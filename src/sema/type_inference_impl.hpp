@@ -1465,15 +1465,19 @@
                                 if (uret.empty() || uret == "void") {
                                     return wrap_stdlib_ret(mit->second, TypeId::Void());
                                 }
-                                const auto dotq = recv_t.rfind('.');
+                                const auto dotq = base_recv.rfind('.');
                                 std::string qual = (dotq == std::string::npos)
                                     ? local_qualifier_for_module_sema(mit->second.module_import, mit->second.ns_alias)
-                                    : recv_t.substr(0, dotq);
+                                    : base_recv.substr(0, dotq);
                                 std::string qtype = qualify_stdlib_type_sema(mit->second, qual);
                                 if (!call->type_args.empty()) {
                                     std::string targ = cf_.type_table.to_string(resolve_typeref(call->type_args[0]));
                                     if (auto p = qtype.find("[T]"); p != std::string::npos && !targ.empty()) {
                                         qtype.replace(p, 3, "[" + targ + "]");
+                                    }
+                                } else if (!generic_arg.empty()) {
+                                    if (auto p = qtype.find("[T]"); p != std::string::npos) {
+                                        qtype.replace(p, 3, "[" + generic_arg + "]");
                                     }
                                 }
                                 return wrap_stdlib_ret(mit->second, type_id_of(qtype));
