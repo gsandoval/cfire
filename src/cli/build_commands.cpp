@@ -300,6 +300,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
     if (sub == "run" || sub == "test" || sub == "bench") {
         bool is_test = (sub == "test" || sub == "bench");
         const bool allow_test_cache = is_test &&
+            !args.no_test_cache &&
             !cfire::build::g_no_binary_cache &&
             !args.bench_mode &&
             !args.force_fuzz &&
@@ -375,13 +376,24 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     return false;
                 });
 
+                struct DiscoveryError {
+                    std::filesystem::path file;
+                    std::string error;
+                };
+                std::vector<DiscoveryError> discovery_errors;
                 std::unordered_set<std::string> seen_pkg_suites;
                 std::vector<std::filesystem::path> suite_entries;
                 for (const auto& fpath : all_cf) {
                     auto raw = cfire::build::read_file_text(fpath);
-                    if (!raw) continue;
+                    if (!raw) {
+                        discovery_errors.push_back({fpath, raw.error()});
+                        continue;
+                    }
                     auto ast = cfire::frontend::parse_source(fpath.string(), *raw);
-                    if (!ast) continue;
+                    if (!ast) {
+                        discovery_errors.push_back({fpath, ast.error()});
+                        continue;
+                    }
                     cfire::frontend::append_doctests(fpath.string(), *raw, *ast);
                     bool is_test_name = fpath.filename().string().ends_with("_test.cf");
                     if (!is_test_name && ast->tests.empty()) continue;
@@ -394,13 +406,57 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     suite_entries.push_back(fpath);
                 }
 
-                if (suite_entries.empty()) {
-                    if (args.json_mode) {
-                        std::println("{{\"success\": true, \"passed\": 0, \"failed\": 0, \"tests\": []}}");
-                    } else {
-                        std::println("✓ No test suites found in {}", args.target.string());
+                int total_passed = 0;
+                int total_failed = 0;
+                int suite_failures = 0;
+                std::string combined_tests_json;
+
+                auto json_esc = [](std::string_view sv) -> std::string {
+                    std::string out;
+                    out.reserve(sv.size() + 8);
+                    for (char ch : sv) {
+                        switch (ch) {
+                            case '"': out += "\\\""; break;
+                            case '\\': out += "\\\\"; break;
+                            case '\n': out += "\\n"; break;
+                            case '\r': out += "\\r"; break;
+                            case '\t': out += "\\t"; break;
+                            default: out.push_back(ch); break;
+                        }
                     }
-                    return 0;
+                    return out;
+                };
+
+                for (const auto& derr : discovery_errors) {
+                    ++suite_failures;
+                    ++total_failed;
+                    if (args.json_mode) {
+                        if (!combined_tests_json.empty()) combined_tests_json += ", ";
+                        combined_tests_json += std::format(
+                            "{{\"name\": \"{} (parse error)\", \"status\": \"fail\", \"error\": \"{}\"}}",
+                            json_esc(derr.file.generic_string()),
+                            json_esc(derr.error));
+                    } else {
+                        std::println(stderr, "{}", derr.error);
+                    }
+                }
+
+                if (suite_entries.empty()) {
+                    if (discovery_errors.empty()) {
+                        if (args.json_mode) {
+                            std::println("{{\"success\": true, \"passed\": 0, \"failed\": 0, \"tests\": []}}");
+                        } else {
+                            std::println("✓ No test suites found in {}", args.target.string());
+                        }
+                        return 0;
+                    }
+                    if (args.json_mode) {
+                        std::println("{{\"success\": false, \"passed\": 0, \"failed\": {}, \"tests\": [{}]}}",
+                            total_failed, combined_tests_json);
+                    } else {
+                        std::println(stderr, "✗ {} file(s) failed to parse in {}", discovery_errors.size(), args.target.string());
+                    }
+                    return 1;
                 }
 
                 std::vector<std::expected<cfire::build::TestSuiteDeps, std::string>> suite_deps;
@@ -440,10 +496,6 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     }
                 }
 
-                int total_passed = 0;
-                int total_failed = 0;
-                int suite_failures = 0;
-                std::string combined_tests_json;
                 std::unordered_map<std::string, std::string> passed_file_hashes;
 
                 for (std::size_t idx = 0; idx < suite_entries.size(); ++idx) {

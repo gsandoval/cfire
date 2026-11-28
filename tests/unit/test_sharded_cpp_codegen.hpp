@@ -1254,6 +1254,171 @@ pub fn alert_score(x: i64) -> i64 {
             "Subtest F alerts_test .o is preserved after alerts.cf rebuild (no prefix-collision eviction)");
     }
 
+    // 7. Subtest G: Local C++ header content hashing, sorted package headers, @link.rsp linking,
+    //    unparseable test file failures, and `cfire test --no-cache` vs `--no-bin-cache`.
+    {
+        std::error_code ec;
+        // 7a. Local C++ header mtime stability + `@link.rsp` response-file linking (with spaces in path)
+        const auto rsp_ws = root.dir / "rsp space ws";
+        test_sharded_codegen_detail::write_text(rsp_ws / "inc" / "local_hdr.h",
+            "#pragma once\ninline int cf_local_val() { return 41; }\n");
+        test_sharded_codegen_detail::write_text(rsp_ws / "sub" / "b_file.cf", R"CF(package sub
+
+pub type BetaItem struct { y: i64 }
+pub fn b_val() -> i64 { return 2 }
+)CF");
+        test_sharded_codegen_detail::write_text(rsp_ws / "sub" / "a_file.cf", R"CF(package sub
+
+pub type AlphaItem struct { x: i64 }
+pub fn a_val() -> i64 { return 1 }
+)CF");
+        const auto main_cf = rsp_ws / "app" / "main.cf";
+        test_sharded_codegen_detail::write_text(main_cf, R"CF(package main
+
+import "../sub"
+import cpp "../inc/local_hdr.h"
+
+fn main() {
+    mut hv: i64 = 0
+    cpp { hv = cf_local_val(); }
+    println("RSP={}", hv + sub.a_val() + sub.b_val())
+}
+)CF");
+
+        flags_guard.set(true, false);
+        const auto rsp_bin = test_sharded_codegen_detail::exe_path(rsp_ws / "app_out");
+        auto rb1 = cfire::build::build_native(main_cf, rt_dir, rsp_bin, false);
+        require(rb1.has_value() && rb1->used_sharded,
+            "Subtest G sharded build with local header and spaces succeeds: " + (rb1 ? "" : rb1.error()));
+        if (!rb1) return;
+
+        const auto rsp_file = main_cf.parent_path() / ".cfire" / "gen" / "shards" / "main" / "link.rsp";
+        require(std::filesystem::exists(rsp_file, ec),
+            "Subtest G wrote sharded linker response file link.rsp");
+        int run_rc = 0;
+        std::string rsp_out = test_sharded_codegen_detail::trim_str(
+            cfire::bridge::run_command_capture(cfire::bridge::shell_quote(rsp_bin.string()) + " 2>&1", run_rc));
+        require(run_rc == 0 && rsp_out == "RSP=44",
+            "Subtest G binary linked via link.rsp outputs RSP=44, got: '" + rsp_out + "'");
+
+        // CF-220: subpackage files loaded in sorted order and pkg_sub.hpp stays identical regardless of file creation order
+        const auto pkg_sub_hpp_p = main_cf.parent_path() / ".cfire" / "gen" / "shards" / "main" / "pkg_sub.hpp";
+        const std::string pkg_sub_hpp_1 = test_sharded_codegen_detail::read_text(pkg_sub_hpp_p);
+        auto pos_a = pkg_sub_hpp_1.find("struct AlphaItem");
+        auto pos_b = pkg_sub_hpp_1.find("struct BetaItem");
+        require(pos_a != std::string::npos && pos_b != std::string::npos && pos_a < pos_b,
+            "Subtest G pkg_sub.hpp emits sorted file order (AlphaItem before BetaItem)");
+
+        const auto order_ws2 = root.dir / "det_pkg_order_2";
+        test_sharded_codegen_detail::write_text(order_ws2 / "sub" / "a_file.cf", R"CF(package sub
+
+pub type AlphaItem struct { x: i64 }
+pub fn a_val() -> i64 { return 1 }
+)CF");
+        test_sharded_codegen_detail::write_text(order_ws2 / "sub" / "b_file.cf", R"CF(package sub
+
+pub type BetaItem struct { y: i64 }
+pub fn b_val() -> i64 { return 2 }
+)CF");
+        const auto main2_cf = order_ws2 / "app" / "main.cf";
+        test_sharded_codegen_detail::write_text(main2_cf, R"CF(package main
+
+import "../sub"
+
+fn main() {
+    println("{}", sub.a_val() + sub.b_val())
+}
+)CF");
+        const auto bin2 = test_sharded_codegen_detail::exe_path(order_ws2 / "app_out2");
+        auto rb_ord2 = cfire::build::build_native(main2_cf, rt_dir, bin2, false);
+        require(rb_ord2.has_value() && rb_ord2->used_sharded, "Subtest G reverse-created pkg builds");
+        const std::string pkg_sub_hpp_2 = test_sharded_codegen_detail::read_text(
+            main2_cf.parent_path() / ".cfire" / "gen" / "shards" / "main" / "pkg_sub.hpp");
+        require(pkg_sub_hpp_1 == pkg_sub_hpp_2,
+            "Subtest G pkg_sub.hpp is byte-identical regardless of subpackage file creation order");
+
+        // CF-218: Touching local C++ header mtime must NOT force recompile
+        std::filesystem::last_write_time(rsp_ws / "inc" / "local_hdr.h",
+            std::filesystem::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+        auto rb_mtime = cfire::build::build_native(main_cf, rt_dir, rsp_bin, false);
+        require(rb_mtime.has_value() && rb_mtime->sharded_recompiled_units == 0,
+            std::format("Subtest G touching local_hdr.h mtime recompiles 0 units, got {}",
+                rb_mtime ? rb_mtime->sharded_recompiled_units : 999));
+
+        // Modifying local C++ header content invalidates and recompiles cleanly
+        test_sharded_codegen_detail::write_text(rsp_ws / "inc" / "local_hdr.h",
+            "#pragma once\ninline int cf_local_val() { return 50; }\n");
+        auto rb_edit = cfire::build::build_native(main_cf, rt_dir, rsp_bin, false);
+        require(rb_edit.has_value() && rb_edit->sharded_recompiled_units > 0,
+            "Subtest G changing local_hdr.h content triggers recompile");
+        std::string rsp_out_edit = test_sharded_codegen_detail::trim_str(
+            cfire::bridge::run_command_capture(cfire::bridge::shell_quote(rsp_bin.string()) + " 2>&1", run_rc));
+        require(run_rc == 0 && rsp_out_edit == "RSP=53",
+            "Subtest G binary after local_hdr.h content change outputs RSP=53, got: '" + rsp_out_edit + "'");
+
+        const std::string cfire_bin = cfire::bridge::shell_quote(cfire_exe());
+        int cli_rc = 0;
+
+        // 7b. CF-217: Unparseable test file must fail `cfire test <dir>` (both standalone and mixed)
+        const auto bad_only_dir = root.dir / "bad_only_tests";
+        test_sharded_codegen_detail::write_text(bad_only_dir / "broken_test.cf",
+            "package broken\nfn oops( {\n");
+        std::string bad_only_out = cfire::bridge::run_command_capture(
+            std::format("{} test {} 2>&1", cfire_bin, cfire::bridge::shell_quote(bad_only_dir.string())), cli_rc);
+        require(cli_rc != 0 && !bad_only_out.contains("No test suites found"),
+            std::format("Subtest G unparseable test dir exits non-zero (rc={}):\n{}", cli_rc, bad_only_out));
+
+        std::string bad_json_out = cfire::bridge::run_command_capture(
+            std::format("{} test --json {} 2>&1", cfire_bin, cfire::bridge::shell_quote(bad_only_dir.string())), cli_rc);
+        require(cli_rc != 0 && bad_json_out.contains(R"("success": false)") && bad_json_out.contains("parse error"),
+            std::format("Subtest G unparseable test --json reports success:false (rc={}):\n{}", cli_rc, bad_json_out));
+
+        const auto mixed_dir = root.dir / "mixed_tests";
+        test_sharded_codegen_detail::write_text(mixed_dir / "good" / "good_test.cf",
+            "package good\ntest \"good_runs\" {\n    assert_eq(i64(2 + 2), i64(4))\n}\n");
+        test_sharded_codegen_detail::write_text(mixed_dir / "bad" / "bad_test.cf",
+            "package bad\ntest \"broken\" {\n    x :=\n}\n");
+        std::string mixed_out = cfire::bridge::run_command_capture(
+            std::format("{} test {} 2>&1", cfire_bin, cfire::bridge::shell_quote(mixed_dir.string())), cli_rc);
+        require(cli_rc != 0 && mixed_out.contains("PASS: good_runs"),
+            std::format("Subtest G mixed dir runs good suite and still fails on syntax error (rc={}):\n{}", cli_rc, mixed_out));
+
+        // 7c. CF-221: `cfire test --no-cache` bypasses TestResultCache but hits BinaryCache;
+        //     `--no-bin-cache` bypasses both and relinks (`link.rsp` recreated).
+        const auto cache_ws = root.dir / "test_cache_split";
+        test_sharded_codegen_detail::write_text(cache_ws / "lib" / "lib.cf",
+            "package lib\npub fn val() -> i64 { return 9 }\n");
+        test_sharded_codegen_detail::write_text(cache_ws / "app" / "app_test.cf", R"CF(package app
+import "../lib"
+test "split_cache_ok" {
+    assert_eq(lib.val(), i64(9))
+}
+)CF");
+        const std::string app_suite_q = cfire::bridge::shell_quote((cache_ws / "app").string());
+        std::string tc1 = cfire::bridge::run_command_capture(
+            std::format("{} test {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+        require(cli_rc == 0 && !tc1.contains("(cached) PASS") && tc1.contains("PASS: split_cache_ok"),
+            "Subtest G cold test run passes:\n" + tc1);
+
+        const auto test_rsp = cache_ws / "app" / ".cfire" / "gen" / "shards" / "app_test_test" / "link.rsp";
+        require(std::filesystem::exists(test_rsp, ec), "Subtest G initial sharded test created link.rsp");
+        std::filesystem::remove(test_rsp, ec);
+
+        std::string tc_nc = cfire::bridge::run_command_capture(
+            std::format("{} test --no-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+        require(cli_rc == 0 && !tc_nc.contains("(cached) PASS") && tc_nc.contains("PASS: split_cache_ok"),
+            "Subtest G `test --no-cache` bypasses TestResultCache:\n" + tc_nc);
+        require(!std::filesystem::exists(test_rsp, ec),
+            "Subtest G `test --no-cache` hit BinaryCache and did not re-link");
+
+        std::string tc_nbc = cfire::bridge::run_command_capture(
+            std::format("{} test --no-bin-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+        require(cli_rc == 0 && !tc_nbc.contains("(cached) PASS") && tc_nbc.contains("PASS: split_cache_ok"),
+            "Subtest G `test --no-bin-cache` executes tests:\n" + tc_nbc);
+        require(std::filesystem::exists(test_rsp, ec),
+            "Subtest G `test --no-bin-cache` bypassed BinaryCache and relinked via link.rsp");
+    }
+
     std::println("--- PASS: test_sharded_cpp_codegen");
 }
 

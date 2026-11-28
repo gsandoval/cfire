@@ -28,6 +28,7 @@ struct CommonCliArgs {
     bool verify_cpp = false;
     bool explicit_release = false;
     bool changed_only = false;
+    bool no_test_cache = false;
     bool force_fuzz = false;
     bool portable = false;
     bool static_link = false;
@@ -147,6 +148,16 @@ struct CommonCliArgs {
             continue;
         }
         if (arg == "--no-cache") {
+            if (sub == "test" || sub == "bench") {
+                out.no_test_cache = true;
+            } else {
+                cfire::build::g_no_binary_cache = true;
+                cfire::build::ProbeCache::instance().set_bypass_cache(true);
+            }
+            continue;
+        }
+        if (arg == "--no-bin-cache") {
+            out.no_test_cache = true;
             cfire::build::g_no_binary_cache = true;
             cfire::build::ProbeCache::instance().set_bypass_cache(true);
             continue;
@@ -550,7 +561,7 @@ struct CommonCliArgs {
         }
         if (arg.starts_with("-") && arg != "-" && arg != "--") {
             static const std::vector<std::string_view> kKnownFlags = {
-                "--release", "-r", "--debug", "-g", "--no-trap", "--dsym", "--no-cache",
+                "--release", "-r", "--debug", "-g", "--no-trap", "--dsym", "--no-cache", "--no-bin-cache",
                 "--profile", "--sanitize", "--sanitize=address", "--sanitize=thread",
                 "--bench", "--changed", "--fuzz", "--fuzz-runs", "--seed", "--bench-time", "--filter",
                 "--output", "-o", "--icon", "--name", "--app-name", "--bundle-id", "--device",
