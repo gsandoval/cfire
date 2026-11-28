@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -324,7 +325,18 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     if (runtime_dir.empty() || !std::filesystem::exists(runtime_dir, ec) || ec) {
         return "missing";
     }
-    std::vector<std::string> stamps;
+    auto canon_dir = std::filesystem::weakly_canonical(runtime_dir, ec);
+    const std::string cache_key = (!ec && !canon_dir.empty())
+        ? canon_dir.generic_string()
+        : runtime_dir.lexically_normal().generic_string();
+
+    struct HdrEntry {
+        std::string rel;
+        std::filesystem::path path;
+        int64_t mtime_ns = 0;
+        uint64_t sz = 0;
+    };
+    std::vector<HdrEntry> entries;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(runtime_dir, ec)) {
         if (ec) break;
         if (!entry.is_regular_file(ec)) continue;
@@ -335,15 +347,44 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         if (!file_stat_fingerprint(entry.path(), mtime_ns, sz)) continue;
         auto rel = std::filesystem::relative(entry.path(), runtime_dir, ec);
         std::string rel_s = ec ? entry.path().filename().string() : rel.generic_string();
-        stamps.push_back(std::format("{}|{}|{}", rel_s, mtime_ns, sz));
+        entries.push_back(HdrEntry{std::move(rel_s), entry.path(), mtime_ns, sz});
     }
-    std::sort(stamps.begin(), stamps.end());
+    std::sort(entries.begin(), entries.end(), [](const HdrEntry& a, const HdrEntry& b) {
+        return a.rel < b.rel;
+    });
+
+    std::string stat_stamp;
+    stat_stamp.reserve(entries.size() * 48);
+    for (const auto& e : entries) {
+        stat_stamp += std::format("{}|{}|{}\n", e.rel, e.mtime_ns, e.sz);
+    }
+
+    static std::mutex s_cache_mu;
+    static std::unordered_map<std::string, std::pair<std::string, std::string>> s_cache;
+    {
+        std::lock_guard<std::mutex> lk(s_cache_mu);
+        if (auto it = s_cache.find(cache_key); it != s_cache.end() && it->second.first == stat_stamp) {
+            return it->second.second;
+        }
+    }
+
     std::string combined;
-    for (const auto& s : stamps) {
-        combined += s;
-        combined.push_back('\n');
+    combined.reserve(entries.size() * 88);
+    for (const auto& e : entries) {
+        bool ok = false;
+        std::string fhash = sha256_file_hex(e.path, &ok);
+        if (ok && !fhash.empty()) {
+            combined += std::format("{}={}\n", e.rel, fhash);
+        } else {
+            combined += std::format("{}|{}|{}\n", e.rel, e.mtime_ns, e.sz);
+        }
     }
-    return sha256_hex(combined);
+    std::string digest = sha256_hex(combined);
+    {
+        std::lock_guard<std::mutex> lk(s_cache_mu);
+        s_cache[cache_key] = std::make_pair(std::move(stat_stamp), digest);
+    }
+    return digest;
 }
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto extract_pch_umbrella_header(std::string_view cpp_code) -> std::string {

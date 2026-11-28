@@ -2138,7 +2138,9 @@ inline void prune_unpinned_shard_objects(
         for (const auto& [hdr_key, _] : plan.cpp_headers) {
             std::filesystem::path hp = resolve_local_hdr(hdr_key);
             if (!hp.empty()) {
-                hdr_entries.push_back(hp.lexically_normal().string() + "=" + file_fingerprint_string(hp));
+                bool hok = false;
+                std::string hhex = sha256_file_hex(hp, &hok);
+                hdr_entries.push_back(hdr_key + "=" + (hok ? hhex : file_fingerprint_string(hp)));
             }
         }
         std::sort(hdr_entries.begin(), hdr_entries.end());
@@ -2323,7 +2325,9 @@ inline void prune_unpinned_shard_objects(
                     stripped = stripped.substr(1, stripped.size() - 2);
                 }
                 if (std::filesystem::is_regular_file(stripped, lfec)) {
-                    extra_fp += "|lf:" + stripped + "=" + file_fingerprint_string(stripped);
+                    bool lok = false;
+                    std::string lhex = sha256_file_hex(stripped, &lok);
+                    extra_fp += "|lf:" + stripped + "=" + (lok ? lhex : file_fingerprint_string(stripped));
                 }
             }
         }
@@ -2610,14 +2614,27 @@ inline void prune_unpinned_shard_objects(
         }
 
         if (exit_code == 0) {
+            std::string rsp_content;
+            for (const auto& u_obj : unit_obj_paths) {
+                std::string p_str = u_obj.generic_string();
+                rsp_content.push_back('"');
+                for (char ch : p_str) {
+                    if (ch == '\\' || ch == '"') rsp_content.push_back('\\');
+                    rsp_content.push_back(ch);
+                }
+                rsp_content += "\"\n";
+            }
+            const auto rsp_path = shard_dir / "link.rsp";
+            if (auto wr = write_file_if_changed(rsp_path, rsp_content); !wr) {
+                return std::unexpected(wr.error());
+            }
+
             std::string link_cmd = compiler;
             append_link_relevant_cflags(link_cmd);
             if (sanitize) {
                 link_cmd += " " + sanitizer_opt_flags();
             }
-            for (const auto& u_obj : unit_obj_paths) {
-                link_cmd += std::format(" \"{}\"", u_obj.string());
-            }
+            link_cmd += std::format(" \"@{}\"", rsp_path.generic_string());
             link_cmd += std::format(" -o \"{}\"", compile_out_bin.string());
             build_link_ldflags(link_cmd);
             int link_rc = 0;

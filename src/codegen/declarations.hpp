@@ -614,13 +614,21 @@ namespace cfire::frontend {
             if (p.empty() || seen_pkgs.contains(p)) return;
             seen_pkgs.insert(p);
             if (auto it = ast.pkg_imports.find(p); it != ast.pkg_imports.end()) {
-                for (const auto& dep : it->second) {
+                std::vector<std::string> sorted_deps = it->second;
+                std::sort(sorted_deps.begin(), sorted_deps.end());
+                for (const auto& dep : sorted_deps) {
                     self(self, dep);
                 }
             }
             pkg_header_order.push_back(p);
         };
-        for (const auto& [p, _] : ast.pkg_imports) add_pkg_dfs(add_pkg_dfs, p);
+        {
+            std::vector<std::string> sorted_pkg_keys;
+            sorted_pkg_keys.reserve(ast.pkg_imports.size());
+            for (const auto& [p, _] : ast.pkg_imports) sorted_pkg_keys.push_back(p);
+            std::sort(sorted_pkg_keys.begin(), sorted_pkg_keys.end());
+            for (const auto& p : sorted_pkg_keys) add_pkg_dfs(add_pkg_dfs, p);
+        }
         for (const auto& st : ast.structs) add_pkg_dfs(add_pkg_dfs, item_pkg(st.package_name));
         for (const auto& en : ast.enums) add_pkg_dfs(add_pkg_dfs, item_pkg(en.package_name));
         for (const auto& ifc : ast.interfaces) add_pkg_dfs(add_pkg_dfs, item_pkg(ifc.package_name));
@@ -741,7 +749,9 @@ namespace cfire::frontend {
             auto dfs = [&](const auto& self, const std::string& p) -> void {
                 if (p.empty() || !visited_deps.insert(p).second) return;
                 if (auto it = ast.pkg_imports.find(p); it != ast.pkg_imports.end()) {
-                    for (const auto& d : it->second) {
+                    std::vector<std::string> sorted_deps = it->second;
+                    std::sort(sorted_deps.begin(), sorted_deps.end());
+                    for (const auto& d : sorted_deps) {
                         self(self, d);
                     }
                 }
@@ -841,8 +851,12 @@ namespace cfire::frontend {
                     writeln(std::format("#include \"pkg_{}.hpp\"", sanitize_pkg_unit_id(dep)));
                 }
             }
-            for (const auto& def : pkg_defines[pkg]) {
-                emit_guarded_define_with(def, [&](std::string_view line) { writeln(line); });
+            {
+                std::vector<std::string> sorted_defs = pkg_defines[pkg];
+                std::sort(sorted_defs.begin(), sorted_defs.end());
+                for (const auto& def : sorted_defs) {
+                    emit_guarded_define_with(def, [&](std::string_view line) { writeln(line); });
+                }
             }
             {
                 std::set<std::string> core_hdrs;

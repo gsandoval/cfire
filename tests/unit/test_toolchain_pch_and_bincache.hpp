@@ -415,6 +415,26 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
                     "BinaryCache LRU preserves newest entry within budget");
         }
 
+        // runtime_headers_fingerprint hashes file contents rather than mtimes (CF-218)
+        {
+            ScopedTempDir rt_copy("cfire_rt_hash_");
+            auto h1 = rt_copy.file("alpha.hpp", "#pragma once\ninline int cf_alpha() { return 1; }\n");
+            auto h2 = rt_copy.file("sub/beta.h", "#pragma once\n#define CF_BETA 2\n");
+            const std::string fp1 = cfire::build::runtime_headers_fingerprint(rt_copy.path);
+            std::error_code tec;
+            std::filesystem::last_write_time(
+                h1, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(20), tec);
+            std::filesystem::last_write_time(
+                h2, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(40), tec);
+            const std::string fp_mtime = cfire::build::runtime_headers_fingerprint(rt_copy.path);
+            require(fp_mtime == fp1,
+                std::format("runtime_headers_fingerprint ignores mtime changes ({} vs {})", fp1, fp_mtime));
+
+            test_build_cache_detail::write_file_str(h1, "#pragma once\ninline int cf_alpha() { return 2; }\n");
+            const std::string fp_edit = cfire::build::runtime_headers_fingerprint(rt_copy.path);
+            require(fp_edit != fp1, "runtime_headers_fingerprint invalidates when header contents change");
+        }
+
         // Clean project vs clean --cache
         auto clean_proj = cfire::bridge::run_command_capture(
             cfire_exe() + " clean " + cfire::bridge::shell_quote(proj.string()) + " 2>&1", rc);

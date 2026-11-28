@@ -373,6 +373,7 @@ namespace cfire::build {
                         cf_files.push_back(entry.path());
                     }
                 }
+                std::sort(cf_files.begin(), cf_files.end());
             } else if (std::filesystem::exists(target.string() + ".cf")) {
                 cf_files.push_back(target.string() + ".cf");
                 pkg_dir = target.parent_path();
@@ -394,7 +395,7 @@ namespace cfire::build {
                             *item.file_import_idx < root_ast.file_imports.size()) {
                             auto& fi = root_ast.file_imports[*item.file_import_idx];
                             if (fi.resolved_pkg_name.empty()) {
-                                fi.resolved_pkg_name = !imp.alias.empty() ? imp.alias : it->second;
+                                fi.resolved_pkg_name = it->second;
                             }
                         }
                     }
@@ -446,7 +447,7 @@ namespace cfire::build {
                     *item.file_import_idx < root_ast.file_imports.size()) {
                     auto& fi = root_ast.file_imports[*item.file_import_idx];
                     if (fi.resolved_pkg_name.empty()) {
-                        fi.resolved_pkg_name = !imp.alias.empty() ? imp.alias : target_pkg;
+                        fi.resolved_pkg_name = target_pkg;
                     }
                 }
 
