@@ -1507,6 +1507,179 @@ namespace detail {
     }
     return out;
 }
+
+[[nodiscard]] inline auto shard_target_manifest_name(
+    const std::filesystem::path& entry_cf,
+    bool test_mode,
+    bool dev_debug,
+    bool sanitize,
+    std::string_view target_triple
+) -> std::string {
+    std::error_code ec;
+    auto can = std::filesystem::weakly_canonical(entry_cf, ec);
+    std::string entry_str = (!ec && !can.empty())
+        ? can.lexically_normal().generic_string()
+        : std::filesystem::absolute(entry_cf, ec).lexically_normal().generic_string();
+    std::string key = std::format("m-v1|{}|{}|{}|{}|{}|{}",
+        entry_str,
+        test_mode ? 1 : 0,
+        dev_debug ? 1 : 0,
+        sanitize ? 1 : 0,
+        sanitize ? g_sanitizer_set : std::string{},
+        target_triple);
+    return std::format("m_{}.txt", sha256_hex(key).substr(0, 16));
+}
+
+inline void record_shard_manifest(
+    const std::filesystem::path& obj_dir,
+    std::string_view manifest_name,
+    const std::vector<std::filesystem::path>& unit_obj_paths,
+    bool create_if_missing
+) {
+    if (obj_dir.empty() || manifest_name.empty() || unit_obj_paths.empty()) return;
+    std::error_code ec;
+    if (!create_if_missing && !std::filesystem::is_directory(obj_dir, ec)) {
+        return;
+    }
+    const auto mdir = obj_dir / ".manifests";
+    std::filesystem::create_directories(mdir, ec);
+    if (ec) return;
+
+    std::vector<std::string> names;
+    names.reserve(unit_obj_paths.size());
+    for (const auto& p : unit_obj_paths) {
+        std::string fn = p.filename().string();
+        if (!fn.empty()) names.push_back(std::move(fn));
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+
+    std::string content;
+    for (const auto& n : names) {
+        content += n;
+        content.push_back('\n');
+    }
+
+    const auto mpath = mdir / std::string(manifest_name);
+    std::string existing;
+    if (std::filesystem::is_regular_file(mpath, ec) && !ec &&
+        read_text_file(mpath, existing) && existing == content) {
+        std::filesystem::last_write_time(mpath, std::filesystem::file_time_type::clock::now(), ec);
+        return;
+    }
+    (void)atomic_write_text_file(mpath, content);
+}
+
+inline void prune_unpinned_shard_objects(
+    const std::filesystem::path& obj_dir,
+    std::string_view current_manifest_name,
+    const std::vector<std::filesystem::path>& active_obj_paths,
+    std::size_t max_manifests = 256,
+    std::size_t max_unpinned_count = 128,
+    uint64_t max_unpinned_bytes = 512ULL * 1024ULL * 1024ULL,
+    int64_t grace_seconds = 60
+) {
+    std::error_code ec;
+    const auto mdir = obj_dir / ".manifests";
+    std::unordered_set<std::string> pinned;
+    for (const auto& p : active_obj_paths) {
+        std::string fn = p.filename().string();
+        if (!fn.empty()) pinned.insert(std::move(fn));
+    }
+
+    // Step A: Keep at most `max_manifests` newest target manifests by mtime.
+    if (std::filesystem::is_directory(mdir, ec) && !ec) {
+        struct ManifestEntry {
+            std::filesystem::path path;
+            std::string name;
+            std::filesystem::file_time_type mtime{};
+        };
+        std::vector<ManifestEntry> manifests;
+        for (const auto& de : std::filesystem::directory_iterator(mdir, ec)) {
+            if (ec) break;
+            if (!de.is_regular_file(ec)) { ec.clear(); continue; }
+            std::string name = de.path().filename().string();
+            if (!name.starts_with("m_") || !name.ends_with(".txt")) continue;
+            auto mt = de.last_write_time(ec);
+            if (!ec) manifests.push_back(ManifestEntry{de.path(), std::move(name), mt});
+            ec.clear();
+        }
+        if (manifests.size() > max_manifests) {
+            std::sort(manifests.begin(), manifests.end(), [](const ManifestEntry& a, const ManifestEntry& b) {
+                return a.mtime > b.mtime;
+            });
+            std::vector<ManifestEntry> kept;
+            kept.reserve(max_manifests);
+            for (std::size_t i = 0; i < manifests.size(); ++i) {
+                if (i < max_manifests || manifests[i].name == current_manifest_name) {
+                    kept.push_back(std::move(manifests[i]));
+                } else {
+                    std::filesystem::remove(manifests[i].path, ec);
+                    ec.clear();
+                }
+            }
+            manifests = std::move(kept);
+        }
+
+        // Step B: Union all object filenames referenced by live manifests.
+        for (const auto& m : manifests) {
+            std::string body;
+            if (!read_text_file(m.path, body)) continue;
+            std::size_t pos = 0;
+            while (pos < body.size()) {
+                std::size_t nl = body.find('\n', pos);
+                if (nl == std::string::npos) nl = body.size();
+                std::string_view line(body.data() + pos, nl - pos);
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+                    line.remove_suffix(1);
+                }
+                if (!line.empty()) pinned.emplace(line);
+                pos = nl + 1;
+            }
+        }
+    }
+    ec.clear();
+
+    // Step C: Global unpinned `.o` budget with a concurrent-build mtime grace window.
+    struct UnpinnedEntry {
+        std::filesystem::path path;
+        uint64_t size = 0;
+        std::filesystem::file_time_type mtime{};
+    };
+    std::vector<UnpinnedEntry> eligible;
+    uint64_t total_bytes = 0;
+    const auto now = std::filesystem::file_time_type::clock::now();
+    const auto grace_dur = std::chrono::seconds(grace_seconds);
+
+    for (const auto& de : std::filesystem::directory_iterator(obj_dir, ec)) {
+        if (ec) break;
+        if (!de.is_regular_file(ec)) { ec.clear(); continue; }
+        std::string fname = de.path().filename().string();
+        if (!fname.ends_with(".o") || fname.contains(".tmp.") || pinned.contains(fname)) continue;
+        auto mt = de.last_write_time(ec);
+        if (ec) { ec.clear(); continue; }
+        if (mt > now || (now - mt) < grace_dur) continue;
+        uint64_t sz = de.file_size(ec);
+        if (ec) { ec.clear(); sz = 0; }
+        total_bytes += sz;
+        eligible.push_back(UnpinnedEntry{de.path(), sz, mt});
+    }
+
+    if (eligible.size() <= max_unpinned_count && total_bytes <= max_unpinned_bytes) {
+        return;
+    }
+    std::sort(eligible.begin(), eligible.end(), [](const UnpinnedEntry& a, const UnpinnedEntry& b) {
+        return a.mtime < b.mtime;
+    });
+    std::size_t remaining = eligible.size();
+    for (const auto& entry : eligible) {
+        if (remaining <= max_unpinned_count && total_bytes <= max_unpinned_bytes) break;
+        std::filesystem::remove(entry.path, ec);
+        ec.clear();
+        total_bytes = (total_bytes >= entry.size) ? (total_bytes - entry.size) : 0;
+        if (remaining > 0) --remaining;
+    }
+}
 } // namespace detail
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto build_native(
@@ -1986,6 +2159,9 @@ namespace detail {
     const bool use_persistent_obj = (!will_shard && dev_debug && !is_wasm);
     std::filesystem::path obj_path;
     auto obj_dir = will_shard ? detail::resolve_shared_obj_dir(cf_parent) : (cf_parent / ".cfire" / "obj");
+    const std::string shard_manifest_name = will_shard
+        ? detail::shard_target_manifest_name(cf_file, test_mode, dev_debug, sanitize, plan.target_triple)
+        : std::string{};
     std::filesystem::path shard_dir;
     std::vector<std::filesystem::path> unit_cpp_paths;
     std::vector<std::filesystem::path> unit_obj_paths;
@@ -2182,6 +2358,7 @@ namespace detail {
                 plan.used_pch = cached_meta.used_pch;
                 if (will_shard) {
                     plan.sharded_recompiled_units = 0;
+                    detail::record_shard_manifest(obj_dir, shard_manifest_name, unit_obj_paths, false);
                 }
 #if defined(__APPLE__)
                 if (g_emit_dsym && ((will_shard && dev_debug) || (!will_shard && use_persistent_obj)) && !plan.is_ios) {
@@ -2430,37 +2607,6 @@ namespace detail {
 
         if (!dirty_indices.empty()) {
             compile_shard_indices(dirty_indices, true, true);
-
-            if (exit_code == 0) {
-                // Prune stale `.o` files per unit, keeping at most the 8 newest by mtime (never deleting active unit .o).
-                std::error_code pec;
-                for (std::size_t u = 0; u < sharded.units.size(); ++u) {
-                    const std::string prefix = std::format("u_{}_", sharded.units[u].id);
-                    const std::string keep_name = unit_obj_paths[u].filename().string();
-                    struct ObjEntry {
-                        std::filesystem::path path;
-                        std::filesystem::file_time_type mtime{};
-                    };
-                    std::vector<ObjEntry> stale;
-                    for (const auto& de : std::filesystem::directory_iterator(obj_dir, pec)) {
-                        if (pec) break;
-                        std::string fname = de.path().filename().string();
-                        if (fname.starts_with(prefix) && fname.ends_with(".o") && !fname.contains(".tmp.") && fname != keep_name) {
-                            auto mt = de.last_write_time(pec);
-                            if (!pec) stale.push_back(ObjEntry{de.path(), mt});
-                            pec.clear();
-                        }
-                    }
-                    if (stale.size() > 8) {
-                        std::sort(stale.begin(), stale.end(), [](const ObjEntry& a, const ObjEntry& b) {
-                            return a.mtime > b.mtime;
-                        });
-                        for (std::size_t s = 8; s < stale.size(); ++s) {
-                            std::filesystem::remove(stale[s].path, pec);
-                        }
-                    }
-                }
-            }
         }
 
         if (exit_code == 0) {
@@ -2503,6 +2649,12 @@ namespace detail {
                 exit_code = link_rc;
                 output = std::move(link_out);
                 cmd = std::move(link_cmd);
+            }
+        }
+        if (exit_code == 0) {
+            detail::record_shard_manifest(obj_dir, shard_manifest_name, unit_obj_paths, true);
+            if (!dirty_indices.empty()) {
+                detail::prune_unpinned_shard_objects(obj_dir, shard_manifest_name, unit_obj_paths);
             }
         }
     } else {

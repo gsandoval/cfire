@@ -1046,6 +1046,214 @@ fn main() -> void! {
             "pure CLI binary with desc: runs cleanly, got: '" + pcli_out + "'");
     }
 
+    // 6. Subtest F (CF-226 / Option C2): >8 suites sharing `.cfire/obj` never evict each other's
+    //    test runners, orphan unpinned `.o` files are GC'd with a 60s grace window, and prefix-similar
+    //    units (`alerts` vs `alerts_test`) never evict each other.
+    {
+        const auto ws = root.dir / "cf226_many_suites";
+        test_sharded_codegen_detail::write_text(ws / "build.cf", R"CF(package main
+
+fn main() {}
+)CF");
+        test_sharded_codegen_detail::write_text(ws / "common" / "alerts.cf", R"CF(package common
+
+pub fn alert_score(x: i64) -> i64 {
+    return x * 3 + 1
+}
+)CF");
+        test_sharded_codegen_detail::write_text(ws / "common" / "alerts_test.cf", R"CF(package common
+
+test "common_alerts_prefix" {
+    assert_eq(alert_score(4), i64(13))
+}
+)CF");
+
+        constexpr std::size_t kSuites = 10;
+        std::vector<std::filesystem::path> suite_entries;
+        std::vector<std::filesystem::path> suite_bins;
+        suite_entries.reserve(kSuites);
+        suite_bins.reserve(kSuites);
+
+        for (std::size_t i = 0; i < kSuites; ++i) {
+            // Mix `package main` across suites 0..2 and distinct package names across suites 3..9.
+            const std::string pkg = (i < 3) ? std::string("main") : std::format("suite_{:02}", i + 1);
+            const auto sdir = ws / std::format("suites/s{:02}", i + 1);
+            const auto sf = sdir / std::format("s{:02}_test.cf", i + 1);
+            test_sharded_codegen_detail::write_text(sf, std::format(R"CF(package {}
+
+import "../../common"
+
+test "s{:02}_ok" {{
+    assert_eq(common.alert_score({}), i64({}))
+}}
+)CF", pkg, i + 1, i + 2, (i + 2) * 3 + 1));
+            suite_entries.push_back(sf);
+            suite_bins.push_back(test_sharded_codegen_detail::exe_path(ws / std::format("bin_s{:02}", i + 1)));
+        }
+
+        const auto ws_can = std::filesystem::weakly_canonical(ws);
+        const auto ws_obj_dir = ws_can / ".cfire" / "obj";
+        const auto manifests_dir = ws_obj_dir / ".manifests";
+
+        flags_guard.set(true, false);
+
+        // Pass 1: Build all 10 suites cleanly. `common` builds once (on s01) and is reused by s02..s10.
+        std::unordered_set<std::string> runner_objs;
+        for (std::size_t i = 0; i < kSuites; ++i) {
+            auto br = cfire::build::build_native(suite_entries[i], rt_dir, suite_bins[i], true);
+            require(br.has_value() && br->used_sharded,
+                std::format("Subtest F pass 1 suite {} build succeeds: {}", i + 1, br ? "" : br.error()));
+            if (!br) return;
+            if (i == 0) {
+                require(br->sharded_recompiled_units == br->sharded_total_units,
+                    std::format("Subtest F suite 1 builds all units cleanly (got {}/{})",
+                        br->sharded_recompiled_units, br->sharded_total_units));
+            } else {
+                // Only sXX_test + its suite-scoped __test_main_* runner compile (common is reused).
+                require(br->sharded_recompiled_units == 2,
+                    std::format("Subtest F suite {} must reuse common .o and compile 2 units, got {}",
+                        i + 1, br->sharded_recompiled_units));
+            }
+            for (const auto& obj_str : br->sharded_object_files) {
+                const std::string fname = std::filesystem::path(obj_str).filename().string();
+                if (fname.starts_with("u___test_main_")) {
+                    runner_objs.insert(fname);
+                }
+            }
+        }
+        require(runner_objs.size() == kSuites,
+            std::format("Subtest F expected {} distinct suite runner .o files, got {}", kSuites, runner_objs.size()));
+
+        std::size_t manifest_count = 0;
+        std::error_code ec;
+        for (const auto& de : std::filesystem::directory_iterator(manifests_dir, ec)) {
+            if (!ec && de.is_regular_file() && de.path().filename().string().starts_with("m_")) {
+                ++manifest_count;
+            }
+        }
+        require(manifest_count == kSuites,
+            std::format("Subtest F expected {} manifests in .cfire/obj/.manifests, got {}", kSuites, manifest_count));
+
+        // Verify all 10 runner `.o` files are still present on disk (no cross-suite eviction).
+        for (const auto& ro : runner_objs) {
+            require(std::filesystem::exists(ws_obj_dir / ro, ec),
+                std::format("Subtest F runner object '{}' was evicted unexpectedly", ro));
+        }
+
+        // Pass 2: Rebuild all 10 suites with nothing changed -> MUST be 0 recompiled across all 10!
+        for (std::size_t i = 0; i < kSuites; ++i) {
+            auto br2 = cfire::build::build_native(suite_entries[i], rt_dir, suite_bins[i], true);
+            require(br2.has_value() && br2->used_sharded && br2->sharded_recompiled_units == 0,
+                std::format("Subtest F pass 2 warm suite {} must recompile 0 units, got {}",
+                    i + 1, br2 ? br2->sharded_recompiled_units : 999));
+        }
+
+        // Targeted edit: changing s03 recompiles ONLY s03 (2 units); other 9 suites remain 0!
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        test_sharded_codegen_detail::write_text(suite_entries[2], R"CF(package main
+
+import "../../common"
+
+test "s03_ok" {
+    assert_eq(common.alert_score(4), i64(13))
+}
+
+test "s03_extra" {
+    assert_eq(common.alert_score(5), i64(16))
+}
+)CF");
+        auto b_s3 = cfire::build::build_native(suite_entries[2], rt_dir, suite_bins[2], true);
+        require(b_s3.has_value() && b_s3->used_sharded && b_s3->sharded_recompiled_units == 2,
+            std::format("Subtest F edited suite s03 should recompile ONLY 2 units (test file + runner), got {}",
+                b_s3 ? b_s3->sharded_recompiled_units : 999));
+        for (std::size_t i = 0; i < kSuites; ++i) {
+            if (i == 2) continue;
+            auto b_other = cfire::build::build_native(suite_entries[i], rt_dir, suite_bins[i], true);
+            require(b_other.has_value() && b_other->sharded_recompiled_units == 0,
+                std::format("Subtest F unedited suite {} must remain 0 recompiled after s03 edit, got {}",
+                    i + 1, b_other ? b_other->sharded_recompiled_units : 999));
+        }
+
+        // Unpinned GC + 60s concurrent-build grace window + pinned preservation:
+        // Inject 1 fresh unpinned `.o` and 140 backdated unpinned `.o` files into `.cfire/obj`.
+        const auto fresh_orphan = ws_obj_dir / "u_orphan_fresh_0000000000000000.o";
+        test_sharded_codegen_detail::write_text(fresh_orphan, "fresh");
+        const auto old_time = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(180);
+        for (std::size_t j = 0; j < 140; ++j) {
+            const auto old_p = ws_obj_dir / std::format("u_orphan_old_{:03}_0000000000000000.o", j);
+            test_sharded_codegen_detail::write_text(old_p, "stale");
+            std::filesystem::last_write_time(old_p, old_time, ec);
+        }
+
+        // Make a dirty edit in s01 so GC runs after linking.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        test_sharded_codegen_detail::write_text(suite_entries[0], R"CF(package main
+
+import "../../common"
+
+test "s01_ok" {
+    assert_eq(common.alert_score(2), i64(7))
+}
+
+test "s01_gc_dirty" {
+    assert_eq(common.alert_score(3), i64(10))
+}
+)CF");
+        auto b_gc = cfire::build::build_native(suite_entries[0], rt_dir, suite_bins[0], true);
+        require(b_gc.has_value() && b_gc->sharded_recompiled_units == 2,
+            std::format("Subtest F s01 dirty build triggers GC cleanly (got {})",
+                b_gc ? b_gc->sharded_recompiled_units : 999));
+
+        require(std::filesystem::exists(fresh_orphan, ec),
+            "Subtest F unpinned .o newer than 60s grace window is spared");
+        std::size_t old_remaining = 0;
+        for (const auto& de : std::filesystem::directory_iterator(ws_obj_dir, ec)) {
+            if (!ec && de.is_regular_file() &&
+                de.path().filename().string().starts_with("u_orphan_old_")) {
+                ++old_remaining;
+            }
+        }
+        require(old_remaining <= 128 && old_remaining >= 100,
+            std::format("Subtest F expected backdated unpinned orphans pruned to <= 128 budget, got {}", old_remaining));
+        // Every other suite must remain 0 recompiled (all pinned objects survived GC!).
+        for (std::size_t i = 1; i < kSuites; ++i) {
+            auto b_after_gc = cfire::build::build_native(suite_entries[i], rt_dir, suite_bins[i], true);
+            require(b_after_gc.has_value() && b_after_gc->sharded_recompiled_units == 0,
+                std::format("Subtest F suite {} must have 0 recompiled after GC (pinned objects preserved), got {}",
+                    i + 1, b_after_gc ? b_after_gc->sharded_recompiled_units : 999));
+        }
+
+        // Prefix-collision immunity: `alerts.cf` vs `alerts_test.cf` in `common`
+        const auto common_test_bin = test_sharded_codegen_detail::exe_path(ws / "bin_common");
+        auto bc1 = cfire::build::build_native(ws / "common" / "alerts_test.cf", rt_dir, common_test_bin, true);
+        require(bc1.has_value() && bc1->used_sharded, "Subtest F common suite builds cleanly");
+        std::filesystem::path alerts_test_obj;
+        if (bc1) {
+            for (const auto& os : bc1->sharded_object_files) {
+                if (std::filesystem::path(os).filename().string().starts_with("u_common__alerts_5ftest_")) {
+                    alerts_test_obj = os;
+                    break;
+                }
+            }
+        }
+        require(!alerts_test_obj.empty() && std::filesystem::exists(alerts_test_obj, ec) &&
+                alerts_test_obj.filename().string().starts_with("u_common__alerts_"),
+            "Subtest F found u_common__alerts_5ftest_*.o sharing prefix u_common__alerts_");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        test_sharded_codegen_detail::write_text(ws / "common" / "alerts.cf", R"CF(package common
+
+pub fn alert_score(x: i64) -> i64 {
+    return x * 3 + 2 - 1
+}
+)CF");
+        auto bc2 = cfire::build::build_native(ws / "common" / "alerts_test.cf", rt_dir, common_test_bin, true);
+        require(bc2.has_value() && bc2->sharded_recompiled_units == 1,
+            std::format("Subtest F editing alerts.cf recompiles ONLY common__alerts (not alerts_test or runner), got {}",
+                bc2 ? bc2->sharded_recompiled_units : 999));
+        require(std::filesystem::exists(alerts_test_obj, ec),
+            "Subtest F alerts_test .o is preserved after alerts.cf rebuild (no prefix-collision eviction)");
+    }
+
     std::println("--- PASS: test_sharded_cpp_codegen");
 }
 

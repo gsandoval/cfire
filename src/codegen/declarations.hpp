@@ -1097,8 +1097,17 @@ namespace cfire::frontend {
             std::vector<std::string> tm_defs = meta.defines;
             std::sort(tm_defs.begin(), tm_defs.end());
 
+            const std::string entry_norm = norm_src(ast.path);
+            std::string runner_uid = std::format("__test_main_{}_{}",
+                sanitize_pkg_unit_id(entry_pkg),
+                short_path_hash(entry_norm.empty() ? entry_pkg : entry_norm));
+            if (!used_unit_ids.insert(runner_uid).second) {
+                runner_uid += "_" + short_path_hash(entry_pkg + "\n" + entry_norm);
+                used_unit_ids.insert(runner_uid);
+            }
+
             sharded.units.push_back(CppUnit{
-                .id = "__test_main",
+                .id = runner_uid,
                 .pkg_name = entry_pkg,
                 .source_path = ast.path,
                 .filename = "unit___test_main.cpp",
