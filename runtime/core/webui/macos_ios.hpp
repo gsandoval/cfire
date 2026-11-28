@@ -189,7 +189,7 @@ createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
     const char* curUtf8 = curStr ? [curStr UTF8String] : nullptr;
     if (curUtf8 && cfire::webui::detail::is_app_origin(curUtf8)) {
         [webView reload];
-    } else {
+    } else if ([webView.configuration urlSchemeHandlerForURLScheme:@"app"] != nil) {
         NSURL* home = [NSURL URLWithString:@"app://localhost/index.html"];
         [webView loadRequest:[NSURLRequest requestWithURL:home]];
     }

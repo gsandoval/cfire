@@ -1355,6 +1355,9 @@ int main(int argc, char** argv) {
 
         // 1. Inspect CfireWKWebView Release security defaults + live toggle + context menu suppression + file drop
         WKWebViewConfiguration* config = [[WKWebViewConfiguration alloc] init];
+        CfireWebUISchemeHandler* sh = [[CfireWebUISchemeHandler alloc] init];
+        sh->state = state;
+        [config setURLSchemeHandler:sh forURLScheme:@"app"];
         cfire::webui::detail::apply_macos_webview_prefs(config, nil, state->devtools_enabled);
         id devExtras = [config.preferences valueForKey:@"developerExtrasEnabled"];
         if (!devExtras || [devExtras boolValue] != NO) return 3;
@@ -1483,8 +1486,6 @@ int main(int argc, char** argv) {
 
         // 4. Verify SchemeHandler omits wildcard CORS, MessageHandler enforces top-frame app://,
         //    NavigationDelegate blocks external URLs & handles WebContent termination, openURLs + app:active
-        CfireWebUISchemeHandler* sh = [[CfireWebUISchemeHandler alloc] init];
-        sh->state = state;
         CfireTestURLSchemeTask* task = [[CfireTestURLSchemeTask alloc] init];
         task.request = [NSURLRequest requestWithURL:[NSURL URLWithString:@"app://localhost/index.html"]];
         [sh webView:wv startURLSchemeTask:task];
