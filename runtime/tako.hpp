@@ -1138,7 +1138,7 @@ public:
                 bytes.assign(res.data, res.len);
             }
             tako_c_free(res);
-            return Blob{.data = std::move(bytes), .content_type = "application/octet-stream"};
+            return Blob{.data = std::move(bytes), .content_type = "application/octet-stream", .filename = ""};
         }
 #else
         (void)ctx;
@@ -1146,7 +1146,7 @@ public:
         auto& b = detail::local_store().buckets[name_];
         auto it = b.find(std::string(key));
         if (it == b.end()) return cfire::make_error(not_found("not found"));
-        return Blob{.data = it->second.first, .content_type = it->second.second};
+        return Blob{.data = it->second.first, .content_type = it->second.second, .filename = ""};
     }
 
     std::expected<void, cfire::Error> remove(Ctx ctx, std::string_view key) const {
