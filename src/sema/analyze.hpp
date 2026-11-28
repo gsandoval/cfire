@@ -407,9 +407,12 @@ namespace cfire::frontend {
                     if (!mp.empty() && mp != cf.normalize_pkg(decl_pkg)) {
                         cf.mark_qualifier_used(decl_path, mp);
                     }
-                    if (const DeclVisInfo* dv = cf.lookup_type_vis(bound, decl_pkg)) {
-                        cf.mark_type_used(dv->package_name, dv->name);
-                        report_private_top(decl_pkg, *dv, decl_path, decl_line, 1);
+                    if (!scope_type_params.contains(bound)) {
+                        if (const DeclVisInfo* dv = cf.lookup_type_vis(bound, decl_pkg)) {
+                            cf.mark_type_used(dv->package_name, dv->name);
+                            cf.mark_package_import_used(decl_path, decl_pkg, dv->package_name);
+                            report_private_top(decl_pkg, *dv, decl_path, decl_line, 1);
+                        }
                     }
                     continue;
                 }
@@ -441,9 +444,12 @@ namespace cfire::frontend {
             if (auto dot = tr.name.find('.'); dot != std::string::npos) {
                 cf.mark_qualifier_used(src_path, tr.name.substr(0, dot));
             }
-            if (const DeclVisInfo* dv = cf.lookup_type_vis(tr.name, active_decl_pkg)) {
-                if (mark_root_used) cf.mark_type_used(dv->package_name, dv->name);
-                report_private_top(active_decl_pkg, *dv, src_path, line, col);
+            if (!scope_type_params.contains(tr.name)) {
+                if (const DeclVisInfo* dv = cf.lookup_type_vis(tr.name, active_decl_pkg)) {
+                    if (mark_root_used) cf.mark_type_used(dv->package_name, dv->name);
+                    cf.mark_package_import_used(src_path, active_decl_pkg, dv->package_name);
+                    report_private_top(active_decl_pkg, *dv, src_path, line, col);
+                }
             }
         }
         // no raw pointer types (C++ interop only) and no `&T` / `&mut T` reference types.
@@ -1098,7 +1104,10 @@ namespace cfire::frontend {
             }
             if (qual.empty()) continue;
 
-            const bool is_dup = !seen_file_quals.insert(imp_file + "::" + qual).second;
+            const std::string dup_key = imp.is_cpp
+                ? (imp_file + "::cpp::" + imp.path)
+                : (imp_file + "::" + qual);
+            const bool is_dup = !seen_file_quals.insert(dup_key).second;
             auto qit = cf.usage.used_qualifiers_by_file.find(imp_file);
             const bool used = !is_dup && (qit != cf.usage.used_qualifiers_by_file.end() && qit->second.contains(qual));
             if (!used && emitted_unused_imp.insert(line_key).second) {

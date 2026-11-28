@@ -461,11 +461,13 @@
                 if (target_sig->receiver) {
                     if (const DeclVisInfo* dv = cf_.lookup_type_vis(target_sig->receiver->type.name, pkg_name_)) {
                         cf_.mark_type_used(dv->package_name, dv->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                         check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                             dv->source_path, dv->line, line, col);
                     }
                     cf_.mark_method_used(target_sig->receiver->type.name, target_sig->name);
                 } else {
+                    cf_.mark_package_import_used(path_, pkg_name_, target_sig->package_name);
                     check_cross_package_decl(target_sig->package_name, target_sig->is_pub, "fn", target_sig->name,
                         target_sig->source_path, target_sig->line, line, col);
                     if (target_sig->name != fn_name_ ||
@@ -1338,9 +1340,21 @@
                         }
                         if (const auto* en = resolve_enum_by_prefix_sema(pat.enum_prefix)) {
                             cf_.mark_type_used(en->package_name, en->name);
+                            cf_.mark_package_import_used(path_, pkg_name_, en->package_name);
                             check_cross_package_decl(en->package_name, en->is_pub, "enum",
                                 CheckedFile::strip_pkg_mangle(en->name), en->source_path, en->line, pat.line, 1);
                             if (enum_name.empty()) enum_name = en->name;
+                        }
+                    } else if (!pat.variant_name.empty() && !pat.is_some && !pat.is_none && !pat.is_ok && !pat.is_err &&
+                               !cf_.ambiguous_variants.contains(pat.variant_name)) {
+                        if (auto vit = cf_.variant_to_enum.find(pat.variant_name); vit != cf_.variant_to_enum.end()) {
+                            if (auto eit = cf_.enums.find(vit->second); eit != cf_.enums.end()) {
+                                const auto& en = eit->second;
+                                cf_.mark_type_used(en.package_name, en.name);
+                                cf_.mark_package_import_used(path_, pkg_name_, en.package_name);
+                                check_cross_package_decl(en.package_name, en.is_pub, "enum",
+                                    CheckedFile::strip_pkg_mangle(en.name), en.source_path, en.line, pat.line, 1);
+                            }
                         }
                     }
                 }

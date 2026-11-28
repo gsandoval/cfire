@@ -772,8 +772,14 @@
             TypeId recv_t = unwrap_receiver_type(infer_expr_type_id_sema(mem.object), /*unwrap_opt=*/true);
             if (recv_t.is_valid() && !recv_t.is_unknown() && !recv_t.is_error()) {
                 const auto& rd = cf_.type_table.get(recv_t);
+                if (rd.kind == TypeKind::TypeParam) {
+                    return nullptr;
+                }
                 std::string owner = (rd.kind == TypeKind::GenericInst) ? rd.base_name : rd.name;
                 if (auto lb = owner.find('['); lb != std::string::npos) owner = owner.substr(0, lb);
+                if (fn_type_params_.contains(owner)) {
+                    return nullptr;
+                }
                 auto try_owner = [&](const std::string& o) -> const FnDecl* {
                     if (o.empty()) return nullptr;
                     if (auto mit = cf_.methods.find(o + "::" + mem.field); mit != cf_.methods.end()) {
@@ -801,6 +807,9 @@
             if (auto vt = var_types_.find(obj_id->name); vt != var_types_.end()) {
                 std::string o = vt->second;
                 if (auto lb = o.find('['); lb != std::string::npos) o = o.substr(0, lb);
+                if (fn_type_params_.contains(o)) {
+                    return nullptr;
+                }
                 if (auto mit = cf_.methods.find(o + "::" + mem.field); mit != cf_.methods.end()) {
                     return &mit->second;
                 }

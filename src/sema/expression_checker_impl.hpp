@@ -737,6 +737,19 @@
                 return res;
             }
         }
+        for (const auto& gv : cf_.ast.global_vars) {
+            if (gv.name == name) {
+                res.kind = SymbolKind::Global;
+                res.package_name = gv.package_name;
+                res.type_name = gv.type ? gv.type->name : "";
+                if (!gv.package_name.empty() && cf_.colliding_gv_names.contains(gv.name)) {
+                    res.canonical_name = std::format("cfire_pkg_{}__{}", gv.package_name, sanitize_cpp_ident(gv.name));
+                } else {
+                    res.canonical_name = sanitize_cpp_ident(gv.name);
+                }
+                return res;
+            }
+        }
         // 7. Function
         if (!pkg_name_.empty()) {
             if (auto pit = cf_.fn_sigs.find(pkg_name_ + "." + name); pit != cf_.fn_sigs.end()) {
@@ -862,15 +875,18 @@
         // 2. Struct fields and methods
         std::string owner_type;
         TypeId raw_obj_t = TypeId::Unknown();
+        bool is_type_param_recv = false;
         if (mem.object) {
             raw_obj_t = infer_expr_type_id_sema(mem.object);
             TypeId un_ot = unwrap_receiver_type(raw_obj_t, /*unwrap_opt=*/true);
             const auto& uod = cf_.type_table.get(un_ot);
+            if (uod.kind == TypeKind::TypeParam) is_type_param_recv = true;
             owner_type = (uod.kind == TypeKind::GenericInst) ? uod.base_name : uod.name;
             if (auto lb = owner_type.find('['); lb != std::string::npos) owner_type = owner_type.substr(0, lb);
         }
         if (owner_type.empty()) owner_type = type_name_of(mem.object);
-        if (!owner_type.empty()) {
+        if (fn_type_params_.contains(owner_type)) is_type_param_recv = true;
+        if (!is_type_param_recv && !owner_type.empty()) {
             if (auto sit = cf_.struct_tags.find(owner_type); sit != cf_.struct_tags.end()) {
                 for (const auto& f : sit->second) {
                     if (f.field_name == mem.field) {
@@ -1450,12 +1466,14 @@
                     }
                     if (const auto* en = resolve_enum_by_prefix_sema(prefix)) {
                         cf_.mark_type_used(en->package_name, en->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, en->package_name);
                         check_cross_package_decl(en->package_name, en->is_pub, "enum",
                             CheckedFile::strip_pkg_mangle(en->name), en->source_path, en->line, e->line, e->col);
                     } else if (dot != std::string::npos && dcol != std::string::npos && dot < dcol) {
                         std::string epfx = id->name.substr(0, dcol);
                         if (const auto* qen = resolve_enum_by_prefix_sema(epfx)) {
                             cf_.mark_type_used(qen->package_name, qen->name);
+                            cf_.mark_package_import_used(path_, pkg_name_, qen->package_name);
                             check_cross_package_decl(qen->package_name, qen->is_pub, "enum",
                                 CheckedFile::strip_pkg_mangle(qen->name), qen->source_path, qen->line, e->line, e->col);
                         }
@@ -1470,12 +1488,14 @@
                 } else if (res.kind == SymbolKind::EnumVariant) {
                     if (const DeclVisInfo* dv = cf_.lookup_type_vis(res.owner_type, pkg_name_)) {
                         cf_.mark_type_used(dv->package_name, dv->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                         check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                             dv->source_path, dv->line, e->line, e->col);
                     }
                 } else if (res.kind == SymbolKind::Struct) {
                     if (const DeclVisInfo* dv = cf_.lookup_type_vis(res.type_name, pkg_name_)) {
                         cf_.mark_type_used(dv->package_name, dv->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                         check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                             dv->source_path, dv->line, e->line, e->col);
                     }
@@ -1483,6 +1503,7 @@
                     for (const auto& gv : cf_.ast.global_vars) {
                         if (gv.name == id->name && cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(res.package_name)) {
                             cf_.mark_global_used(gv.package_name, gv.name);
+                            cf_.mark_package_import_used(path_, pkg_name_, gv.package_name);
                             check_cross_package_decl(gv.package_name, gv.is_pub, "global", gv.name,
                                 gv.source_path, gv.line, e->line, e->col);
                             break;
@@ -1497,6 +1518,7 @@
                         if (auto it = cf_.fn_sigs.find(id->name); it != cf_.fn_sigs.end()) sig = &it->second;
                     }
                     if (sig && !sig->receiver) {
+                        cf_.mark_package_import_used(path_, pkg_name_, sig->package_name);
                         check_cross_package_decl(sig->package_name, sig->is_pub, "fn", sig->name,
                             sig->source_path, sig->line, e->line, e->col);
                         if (sig->name != fn_name_ || cf_.normalize_pkg(sig->package_name) != cf_.normalize_pkg(pkg_name_)) {
@@ -1562,6 +1584,7 @@
                 if (const auto* qen = resolve_enum_by_prefix_sema(oid->name + "." + mem->field)) {
                     cf_.mark_qualifier_used(path_, oid->name);
                     cf_.mark_type_used(qen->package_name, qen->name);
+                    cf_.mark_package_import_used(path_, pkg_name_, qen->package_name);
                     check_cross_package_decl(qen->package_name, qen->is_pub, "enum",
                         CheckedFile::strip_pkg_mangle(qen->name), qen->source_path, qen->line, e->line, e->col);
                 }
@@ -1580,6 +1603,7 @@
                         if (auto it = cf_.fn_sigs.find(mem->field); it != cf_.fn_sigs.end()) sig = &it->second;
                     }
                     if (sig && !sig->receiver) {
+                        cf_.mark_package_import_used(path_, pkg_name_, sig->package_name);
                         check_cross_package_decl(sig->package_name, sig->is_pub, "fn", sig->name,
                             sig->source_path, sig->line, e->line, e->col);
                         if (sig->name != fn_name_ || cf_.normalize_pkg(sig->package_name) != cf_.normalize_pkg(pkg_name_)) {
@@ -1590,6 +1614,7 @@
                     for (const auto& gv : cf_.ast.global_vars) {
                         if (gv.name == mem->field && cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(res.package_name)) {
                             cf_.mark_global_used(gv.package_name, gv.name);
+                            cf_.mark_package_import_used(path_, pkg_name_, gv.package_name);
                             check_cross_package_decl(gv.package_name, gv.is_pub, "global", gv.name,
                                 gv.source_path, gv.line, e->line, e->col);
                             break;
@@ -1598,6 +1623,7 @@
                 } else if (res.kind == SymbolKind::EnumVariant) {
                     if (const DeclVisInfo* dv = cf_.lookup_type_vis(res.owner_type, pkg_name_)) {
                         cf_.mark_type_used(dv->package_name, dv->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                         check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                             dv->source_path, dv->line, e->line, e->col);
                     }
@@ -1703,6 +1729,7 @@
                 }
                 if (const DeclVisInfo* dv = cf_.lookup_type_vis(st->type_name, pkg_name_)) {
                     cf_.mark_type_used(dv->package_name, dv->name);
+                    cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                     check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                         dv->source_path, dv->line, e->line, e->col);
                 }

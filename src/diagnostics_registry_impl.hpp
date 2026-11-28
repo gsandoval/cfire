@@ -358,6 +358,7 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
     }
 
     if (d.code == "cfire/UNUSED-VAR" || d.code == "cfire/UNUSED-PARAM") {
+        if (fact_of(d, "write_only") == "1") return;
         std::string name = fact_of(d, "name");
         if (!name.empty() && !name.starts_with('_') && d.line >= 1 && static_cast<std::size_t>(d.line - 1) < lines.size()) {
             const std::string& ln = lines[static_cast<std::size_t>(d.line - 1)];

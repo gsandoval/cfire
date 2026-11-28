@@ -593,6 +593,184 @@ fn main() {
             .assert_contains("PASS: uses test_only_helper", "second cfire test passes");
     }
 
+    // 6. Regression suite for multiple `import cpp` headers, write-only var fix-its,
+    //    foreign generics over private `main` types, and bare cross-package symbols.
+    {
+        ScopedTempDir ws("cfire_sema_hygiene_regressions");
+
+        // 6a. Two distinct `import cpp "..."` headers must not be flagged as duplicate unused imports,
+        //     whereas importing the exact same C++ header twice IS a duplicate.
+        ws.file("mcpp/hdr_a.h", "#pragma once\nstatic inline int cfa_val(void) { return 11; }\n");
+        ws.file("mcpp/hdr_b.h", "#pragma once\nstatic inline int cfb_val(void) { return 22; }\n");
+        auto multi_cpp_cf = ws.file("mcpp/multi.cf", R"CF(package mcpp
+
+import cpp "hdr_a.h"
+import cpp "hdr_b.h"
+
+pub fn sum_cpp() -> i64 {
+    mut s: i64 = 0
+    cpp { s = cfa_val() + cfb_val(); }
+    return s
+}
+)CF");
+        auto dup_cpp_cf = ws.file("mcpp_dup/dup.cf", R"CF(package mcpp_dup
+
+import cpp "hdr_a.h"
+import cpp "hdr_a.h"
+
+pub fn f() -> i64 {
+    mut s: i64 = 0
+    cpp { s = 1; }
+    return s
+}
+)CF");
+        ws.file("mcpp_dup/hdr_a.h", "#pragma once\nstatic inline int cfa_d(void) { return 1; }\n");
+
+        cfire::analysis::CheckOptions mopts;
+        mopts.verify_cpp_backend = false;
+        mopts.resolve_sibling_packages = false;
+        auto mcpp_diags = cfire::analysis::check_source(
+            multi_cpp_cf.string(), cfire::fs::read_text(multi_cpp_cf).value_or(""), mopts);
+        require(!has_diag(mcpp_diags, "cfire/UNUSED-IMPORT"),
+            "two distinct `import cpp` headers used by cpp {} emit zero UNUSED-IMPORT warnings");
+
+        auto dcpp_diags = cfire::analysis::check_source(
+            dup_cpp_cf.string(), cfire::fs::read_text(dup_cpp_cf).value_or(""), mopts);
+        require(has_diag(dcpp_diags, "cfire/UNUSED-IMPORT", "duplicate"),
+            "duplicate identical `import cpp` header still warns duplicate unused import");
+
+        // 6b. Write-only variable suppresses broken single-site `_` fix-it while regular unread local keeps it.
+        auto wo_cf = ws.file("write_only_fix/wo.cf", R"CF(package main
+
+fn main() {
+    mut w := 1
+    w = 2
+    u := 3
+}
+)CF");
+        auto wo_diags = cfire::analysis::check_source(
+            wo_cf.string(), cfire::fs::read_text(wo_cf).value_or(""), mopts);
+        bool saw_wo_diag = false;
+        bool saw_u_fixit = false;
+        for (const auto& d : wo_diags) {
+            if (d.code == "cfire/UNUSED-VAR" && d.message.contains("'w'")) {
+                saw_wo_diag = true;
+                require(d.fixits.empty(),
+                    "write-only UNUSED-VAR must have 0 fix-its so single-site `_` rename cannot break writes");
+            }
+            if (d.code == "cfire/UNUSED-VAR" && d.message.contains("'u'")) {
+                saw_u_fixit = !d.fixits.empty();
+            }
+        }
+        require(saw_wo_diag && saw_u_fixit,
+            "write-only UNUSED-VAR diagnosed without fix-it while unread local retains fix-it");
+        run_cfire(std::format("fix --only cfire/UNUSED-VAR \"{}\"", wo_cf.string()))
+            .assert_ok("cfire fix --only cfire/UNUSED-VAR exits 0");
+        std::string wo_after = cfire::fs::read_text(wo_cf).value_or("");
+        require(wo_after.contains("mut w := 1") && wo_after.contains("w = 2") && wo_after.contains("_u := 3"),
+            std::format("cfire fix preserved write-only `w` and prefixed unread `u`, got:\n{}", wo_after));
+        run_cfire(std::format("check \"{}\"", wo_cf.string()))
+            .assert_ok("write-only file still checks cleanly after cfire fix --only cfire/UNUSED-VAR");
+
+        // 6c. Passing private `package main` type to another package's generic must NOT require `pub`
+        //     nor trigger `cfire/PRIVATE-SYMBOL` / `cfire/REDUNDANT-PUB`.
+        ws.file("genpkg/gen.cf", R"CF(package genpkg
+
+pub type Renderable interface {
+    fn label() -> str
+}
+
+pub fn render_any[T: Renderable](v: T) -> str {
+    return "[" + v.label() + "]"
+}
+
+pub fn echo_same_tp[LocalPriv](v: LocalPriv) -> LocalPriv {
+    return v
+}
+)CF");
+        auto gen_main_cf = ws.file("genapp/main.cf", R"CF(package main
+
+import "../genpkg"
+
+type LocalPriv struct {
+    text: str
+}
+
+fn (p: LocalPriv) label() -> str {
+    return p.text
+}
+
+fn main() {
+    lp := LocalPriv{text: "ok"}
+    got := genpkg.render_any(lp)
+    same := genpkg.echo_same_tp(LocalPriv{text: got})
+    println("GEN={}", same.text)
+}
+)CF");
+        cfire::analysis::CheckOptions gopts;
+        gopts.verify_cpp_backend = false;
+        gopts.resolve_sibling_packages = true;
+        auto gen_diags = cfire::analysis::check_source(
+            gen_main_cf.string(), cfire::fs::read_text(gen_main_cf).value_or(""), gopts);
+        require(!has_diag(gen_diags, "cfire/PRIVATE-SYMBOL") && !has_diag(gen_diags, "cfire/REDUNDANT-PUB"),
+            "private main type passed to foreign generic emits zero PRIVATE-SYMBOL or REDUNDANT-PUB diagnostics");
+        run_cfire(std::format("check --verify-cpp \"{}\"", gen_main_cf.string()))
+            .assert_ok("foreign generic with private main type passes check --verify-cpp");
+        run_cfire(std::format("run --no-cache \"{}\"", gen_main_cf.string()))
+            .assert_ok("foreign generic with private main type runs")
+            .assert_contains("GEN=[ok]", "foreign generic with private main type output matches");
+
+        // 6d. Bare references to another package's symbols:
+        //     - private bare symbols trigger `cfire/PRIVATE-SYMBOL`
+        //     - pub bare symbols mark the package import used (so `cfire fix` preserves it)
+        ws.file("barepriv/barepriv.cf", R"CF(package barepriv
+
+PRIV_VAL := 7
+type PrivBox struct { n: i64 }
+fn priv_add(x: i64) -> i64 { return x + PRIV_VAL }
+)CF");
+        auto bare_priv_main = ws.file("barepriv_app/main.cf", R"CF(package main
+
+import "../barepriv"
+
+fn main() {
+    b := PrivBox{n: 3}
+    println("{} {}", priv_add(b.n), PRIV_VAL)
+}
+)CF");
+        auto bare_priv_diags = cfire::analysis::check_source(
+            bare_priv_main.string(), cfire::fs::read_text(bare_priv_main).value_or(""), gopts);
+        require(count_diag(bare_priv_diags, "cfire/PRIVATE-SYMBOL") >= 3,
+            "bare cross-package private type, fn, and global emit PRIVATE-SYMBOL");
+
+        ws.file("barepub/barepub.cf", R"CF(package barepub
+
+pub BARE_CONST := 40
+pub type BareItem struct { v: i64 }
+pub fn bare_bump(x: i64) -> i64 { return x + BARE_CONST }
+)CF");
+        auto bare_pub_main = ws.file("barepub_app/main.cf", R"CF(package main
+
+import "../barepub"
+
+fn main() {
+    it := BareItem{v: 2}
+    println("BARE={}", bare_bump(it.v))
+}
+)CF");
+        auto bare_pub_diags = cfire::analysis::check_source(
+            bare_pub_main.string(), cfire::fs::read_text(bare_pub_main).value_or(""), gopts);
+        require(!has_diag(bare_pub_diags, "cfire/UNUSED-IMPORT") && !has_diag(bare_pub_diags, "cfire/PRIVATE-SYMBOL"),
+            "bare cross-package pub symbol marks relative import used with zero warnings");
+        run_cfire(std::format("fix \"{}\"", bare_pub_main.string())).assert_ok("cfire fix preserves bare-used import");
+        std::string bare_after_fix = cfire::fs::read_text(bare_pub_main).value_or("");
+        require(bare_after_fix.contains(R"(import "../barepub")"),
+            std::format("cfire fix must keep ../barepub import when used bare, got:\n{}", bare_after_fix));
+        run_cfire(std::format("run --no-cache \"{}\"", bare_pub_main.string()))
+            .assert_ok("bare cross-package pub app runs")
+            .assert_contains("BARE=42", "bare cross-package pub app output matches");
+    }
+
     (void)rt_dir;
     std::println("--- PASS: test_pub_and_unused_diagnostics");
 }

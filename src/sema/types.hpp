@@ -1296,6 +1296,24 @@ struct CheckedFile {
         usage.used_qualifiers_by_file[normalize_file_key(file)].insert(std::string(qual));
     }
 
+    void mark_package_import_used(std::string_view file, std::string_view cur_pkg, std::string_view target_pkg) const {
+        std::string ncur = normalize_pkg(cur_pkg);
+        std::string ntgt = normalize_pkg(target_pkg);
+        if (ntgt.empty() || ncur == ntgt) return;
+        mark_qualifier_used(file, ntgt);
+        std::string nf = normalize_file_key(file);
+        const auto& imps = !ast.file_imports.empty() ? ast.file_imports : ast.imports;
+        for (const auto& imp : imps) {
+            if (imp.is_cpp) continue;
+            std::string imp_file = normalize_file_key(
+                imp.source_path.empty() ? std::string_view(ast.path) : std::string_view(imp.source_path));
+            if (imp_file != nf) continue;
+            if (!imp.resolved_pkg_name.empty() && imp.resolved_pkg_name == ntgt) {
+                mark_qualifier_used(file, !imp.alias.empty() ? imp.alias : imp.resolved_pkg_name);
+            }
+        }
+    }
+
     void mark_file_cpp_block(std::string_view file) const {
         usage.files_with_cpp_block.insert(normalize_file_key(file));
     }

@@ -85,11 +85,13 @@
                     std::format("unused parameter '{}'; prefix with '_' to ignore", b.name),
                     {{"name", b.name}}));
             } else {
+                std::unordered_map<std::string, std::string> facts{{"name", b.name}};
+                if (b.written_after_init) facts["write_only"] = "1";
                 emit_warning(diag_at(b.line, b.col, "cfire/UNUSED-VAR",
                     b.written_after_init
                         ? std::format("variable '{}' is assigned but never read", b.name)
                         : std::format("unused variable '{}'; prefix with '_' to ignore", b.name),
-                    {{"name", b.name}}));
+                    std::move(facts)));
             }
         }
     }
@@ -155,10 +157,13 @@
                 if (auto dot = cur.name.find('.'); dot != std::string::npos) {
                     cf_.mark_qualifier_used(path_, cur.name.substr(0, dot));
                 }
-                if (const DeclVisInfo* dv = cf_.lookup_type_vis(cur.name, pkg_name_)) {
-                    cf_.mark_type_used(dv->package_name, dv->name);
-                    check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
-                        dv->source_path, dv->line, line, col);
+                if (!fn_type_params_.contains(cur.name)) {
+                    if (const DeclVisInfo* dv = cf_.lookup_type_vis(cur.name, pkg_name_)) {
+                        cf_.mark_type_used(dv->package_name, dv->name);
+                        cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
+                        check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
+                            dv->source_path, dv->line, line, col);
+                    }
                 }
             }
             if (cur.elem_type) self(self, *cur.elem_type);
@@ -882,6 +887,25 @@
         }
         if (const auto* id = std::get_if<IdentExpr>(&as.target->node)) {
             if (id->name == "_") return {};
+            const bool is_local_target =
+                param_names_.contains(id->name) ||
+                local_defined_vars_.contains(id->name) ||
+                mut_vars_.contains(id->name) ||
+                imm_vars_.contains(id->name);
+            if (!is_local_target) {
+                if (auto res = resolve_ident(id->name); res && res->kind == SymbolKind::Global) {
+                    for (const auto& gv : cf_.ast.global_vars) {
+                        if (gv.name == id->name &&
+                            cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(res->package_name)) {
+                            cf_.mark_global_used(gv.package_name, gv.name);
+                            cf_.mark_package_import_used(path_, pkg_name_, gv.package_name);
+                            check_cross_package_decl(gv.package_name, gv.is_pub, "global", gv.name,
+                                gv.source_path, gv.line, as.line, 1);
+                            break;
+                        }
+                    }
+                }
+            }
             if (as.op == "=") {
                 (void)mark_binding_written(id->name);
             }
