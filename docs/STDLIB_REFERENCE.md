@@ -1880,10 +1880,10 @@ fn main() {
 | `fn (ch: Channel) is_eof() -> bool` | `ch.is_eof()` | Returns `true` if the remote channel has reached EOF. | `if ch.is_eof() { break }` |
 | `fn (mut ch: Channel) close()` | `ch.close()` | Sends EOF and closes the SSH channel. | `defer ch.close()` |
 
-### `ext:tako` (`tako`) — Tako Cloud SDK Primitives (S3, SQS)
+### `ext:tako` (`tako`) — Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)
 
-- **Auto-Link Flags:** `(header-only)`
-- **Overview:** Cloud primitives and storage compatibility services (`ext:tako`).
+- **Auto-Link Flags:** `(header-only / libtako)`
+- **Overview:** Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (`ext:tako`).
 
 **Practical Example:**
 ```cf
@@ -1900,6 +1900,46 @@ fn main() -> void! {
 }
 ```
 
+**Types:**
+
+| Type | Kind | Description |
+|---|---|---|
+| `tako.Empty` | struct | Empty request or response payload. |
+| `tako.User` | struct | Authenticated user identity. Fields: `id: str`, `email: str`, `name: str`, `provider: str`, `roles: []str`. |
+| `tako.HttpReq` | struct | Incoming HTTP request envelope. Fields: `method: str`, `path: str`, `raw_query: str`, `body: str`, `ctx_id: u64`. |
+| `tako.HttpRes` | struct | Outgoing HTTP response envelope. Fields: `status: i32`, `body: str`, `content_type: str`. |
+| `tako.Blob` | struct | Binary or text blob response payload. Fields: `data: str`, `content_type: str`, `filename: str`. |
+| `tako.WebhookReq` | struct | Raw inbound webhook request envelope. Fields: `body: str`, `raw_query: str`, `ctx_id: u64`. |
+| `tako.Ctx` | struct | Request or background execution context. Fields: `id: u64`, `request_host: str`. |
+| `tako.ServiceOpts` | struct | Options for `tako.service(...)`. Fields: `profile: str`, `domain: str`, `domains: any`. |
+| `tako.RouteOpts` | struct | Options for `tako.api`, `tako.page`, and `tako.webhook`. Fields: `sign_in: bool`, `allow: str`, `private_route: bool`, `max_age: i32`, `idempotent: bool`, `tool: str`. |
+| `tako.AuthOpts` | struct | Provider flags for `tako.auth(...)`. Fields: `google: bool`, `password: bool`, `oauth: bool`. |
+| `tako.CronOpts` | struct | Options for `tako.cron(...)`. Fields: `timezone: str`, `singleflight: bool`. |
+| `tako.QueueOpts` | struct | Options for `tako.queue(...)`. Fields: `rate_limit: i32`. |
+| `tako.SiteOpts` | struct | Options for `tako.site(...)`. Fields: `fallback: str`. |
+| `tako.DiskOpts` | struct | Options for `tako.disk(...)`. Fields: `mount_path: str`. |
+| `tako.MountOpts` | struct | Low-level runtime mount options. Fields: `require_auth: bool`, `policy: str`, `cache_sec: i32`. |
+| `tako.ServeOpts` | struct | Low-level runtime serve options. Fields: `has_auth: bool`, `auth_providers: str`, `has_bucket: bool`, `has_cron: bool`, `site_dir: str`, `site_opts_json: str`. |
+| `tako.Site` | handle | Declared static/template site handle. |
+| `tako.Entity[T]` | handle | Typed Datastore entity handle. |
+| `tako.Tx[T]` | handle | Entity transaction handle. |
+| `tako.Query[T]` | handle | Composable entity query builder. |
+| `tako.Bucket` | handle | Cloud Storage bucket handle. |
+| `tako.Disk` | handle | Mounted persistent disk handle. |
+| `tako.Queue[T]` | handle | Async task queue handle. |
+| `tako.Topic[T]` | handle | Pub/Sub topic handle. |
+| `tako.Job[T]` | handle | Batch job handle. |
+| `tako.Cache[T]` | handle | In-memory cache handle. |
+| `tako.Lock` | handle | Distributed lease lock handle. |
+| `tako.Secret` | handle | Secret Manager value handle. |
+| `tako.Counter` | handle | Monotonic metric counter handle. |
+| `tako.Histogram` | handle | Distribution metric histogram handle. |
+| `tako.TestApp` | handle | In-process Tako integration test harness. |
+| `tako.S3Object` | struct | Downloaded S3 object. Fields: `key: str`, `data: str`, `etag: str`. |
+| `tako.S3Service` | handle | S3-compatible storage client. |
+| `tako.SQSMessage` | struct | Received SQS queue message. Fields: `id: str`, `body: str`, `receipt_handle: str`. |
+| `tako.SQSService` | handle | SQS-compatible queue client. |
+
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
 | `fn NewS3Service() -> S3Service` | `cfire::tako::NewS3Service()` | Creates an S3 compatible storage service client. | `s3 := tako.NewS3Service()` |
@@ -1910,6 +1950,118 @@ fn main() -> void! {
 | `fn (mut s: SQSService) CreateQueue(name: str, fifo: bool = false) -> str!` | `s.CreateQueue(name, fifo)` | Creates a message queue and returns its URL. | `q := try sqs.CreateQueue("q", true)` |
 | `fn (mut s: SQSService) SendMessage(queue_url: str, body: str, group: str = "", dedup: str = "") -> str!` | `s.SendMessage(queue_url, body, group, dedup)` | Publishes a message to the queue. | `id := try sqs.SendMessage(q, "body")` |
 | `fn (mut s: SQSService) ReceiveMessages(queue_url: str, max_messages: i32 = 1) -> []SQSMessage!` | `s.ReceiveMessages(queue_url, max_messages)` | Receives available messages from the queue. | `msgs := try sqs.ReceiveMessages(q, 1)` |
+| `fn entity[T](name: str) -> Entity[T]` | `cfire::tako::entity<T>(name)` | Declares a Datastore entity kind. | `users := tako.entity[User]("User")` |
+| `fn bucket(name: str) -> Bucket` | `cfire::tako::bucket(name)` | Declares a GCS bucket. | `uploads := tako.bucket("uploads")` |
+| `fn disk(name: str, opts: DiskOpts = DiskOpts{}) -> Disk` | `cfire::tako::disk(name, opts)` | Declares a disk. | `d := tako.disk("scratch")` |
+| `fn queue[T](name: str, opts: QueueOpts = QueueOpts{}) -> Queue[T]` | `cfire::tako::queue<T>(name, opts)` | Declares a queue. | `q := tako.queue[Job]("jobs")` |
+| `fn topic[T](name: str) -> Topic[T]` | `cfire::tako::topic<T>(name)` | Declares a topic. | `t := tako.topic[Event]("events")` |
+| `fn job[T](name: str) -> Job[T]` | `cfire::tako::job<T>(name)` | Declares a job. | `j := tako.job[Task]("batch")` |
+| `fn cache[T](name: str, ttl_sec: i32 = 300) -> Cache[T]` | `cfire::tako::cache<T>(name, ttl_sec)` | Declares a cache. | `c := tako.cache[str]("c", 60)` |
+| `fn lock(name: str) -> Lock` | `cfire::tako::lock(name)` | Declares a lease lock. | `lk := tako.lock("sync")` |
+| `fn secret(name: str) -> Secret` | `cfire::tako::secret(name)` | Declares a secret. | `s := tako.secret("API_KEY")` |
+| `fn counter(name: str) -> Counter` | `cfire::tako::counter(name)` | Declares a counter. | `c := tako.counter("reqs")` |
+| `fn histogram(name: str) -> Histogram` | `cfire::tako::histogram(name)` | Declares a histogram. | `h := tako.histogram("dur")` |
+| `fn site(dir: str, opts: SiteOpts = SiteOpts{}) -> Site` | `cfire::tako::site(dir, opts)` | Declares a static/SSR site. | `s := tako.site("./web")` |
+| `fn service(name_or_opts: any, opts: ServiceOpts = ServiceOpts{}) -> ServiceOpts` | `cfire::tako::service(name_or_opts, opts)` | Declares service configuration. | `_ = tako.service("app", tako.ServiceOpts{})` |
+| `fn auth(...providers: any) -> str` | `cfire::tako::auth(providers)` | Declares authentication. | `_ = tako.auth(tako.AuthOpts{oauth: true})` |
+| `fn role(name: str) -> str` | `cfire::tako::role(name)` | Declares a role. | `_ = tako.role("admin")` |
+| `fn require_role(name: str) -> str` | `cfire::tako::require_role(name)` | Requires a role. | `r := tako.require_role("admin")` |
+| `fn alert_email(addr: str) -> str` | `cfire::tako::alert_email(addr)` | Declares an email alert channel. | `ch := tako.alert_email("ops@example.com")` |
+| `fn alert_webhook(url: str) -> str` | `cfire::tako::alert_webhook(url)` | Declares a webhook alert channel. | `ch := tako.alert_webhook("https://hooks.example.com")` |
+| `fn alert_topic(topic: any) -> str` | `cfire::tako::alert_topic(topic)` | Declares a topic alert channel. | `ch := tako.alert_topic(alerts)` |
+| `fn alert(cond: any, ...channels: any) -> str` | `cfire::tako::alert(cond, channels)` | Declares a Cloud Monitoring alert. | `_ = tako.alert("5xx_rate > 0.01", ch)` |
+| `fn api(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` | `cfire::tako::api(route, handler, opts)` | Declares an API endpoint. | `_ = tako.api("GET /health", handler)` |
+| `fn page(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` | `cfire::tako::page(route, handler, opts)` | Declares a Page endpoint. | `_ = tako.page("GET /", home_page)` |
+| `fn webhook(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` | `cfire::tako::webhook(route, handler, opts)` | Declares a signed webhook endpoint. | `_ = tako.webhook("POST /hooks", hook_fn)` |
+| `fn worker(q: any, handler: any) -> any` | `cfire::tako::worker(q, handler)` | Declares a queue worker. | `_ = tako.worker(jobs, run_job)` |
+| `fn subscribe(t: any, handler: any) -> any` | `cfire::tako::subscribe(t, handler)` | Declares a topic subscriber. | `_ = tako.subscribe(events, on_ev)` |
+| `fn subscribe_bucket(b: Bucket, handler: any) -> any` | `cfire::tako::subscribe_bucket(b, handler)` | Declares a bucket event subscriber. | `_ = tako.subscribe_bucket(uploads, on_put)` |
+| `fn cron(schedule: str, handler: any, opts: CronOpts = CronOpts{}) -> any` | `cfire::tako::cron(schedule, handler, opts)` | Declares a scheduled cron handler. | `_ = tako.cron("every 1h", cleanup)` |
+| `fn runner(j: any, handler: any) -> any` | `cfire::tako::runner(j, handler)` | Declares a job runner. | `_ = tako.runner(batch, run_batch)` |
+| `fn singleton(handler: any) -> any` | `cfire::tako::singleton(handler)` | Declares a singleton loop. | `_ = tako.singleton(loop_fn)` |
+| `fn new_test_app() -> TestApp` | `cfire::tako::new_test_app()` | Creates a TestApp. | `mut app := tako.new_test_app()` |
+| `fn ctx_from_req(req: HttpReq) -> Ctx` | `cfire::tako::ctx_from_req(req)` | Extracts Ctx from HttpReq. | `ctx := tako.ctx_from_req(req)` |
+| `fn json_res(status: i32, body: str) -> HttpRes` | `cfire::tako::json_res(status, body)` | Constructs a JSON HTTP response. | `res := tako.json_res(200, "{}")` |
+| `fn page_res(status: i32, val: any) -> HttpRes` | `cfire::tako::page_res(status, val)` | Constructs an HTML/redirect HTTP response. | `res := tako.page_res(200, "<h1>Hi</h1>")` |
+| `fn blob_res(b: Blob) -> HttpRes` | `cfire::tako::blob_res(b)` | Constructs a Blob HTTP response. | `res := tako.blob_res(blob)` |
+| `fn redirect(status: i32, location: str) -> str` | `cfire::tako::redirect(status, location)` | Constructs a redirect payload. | `loc := tako.redirect(302, "/")` |
+| `fn bad_request(msg: str) -> str` | `cfire::tako::bad_request(msg)` | 400 error helper. | `return error(tako.bad_request("invalid"))` |
+| `fn unauthorized(msg: str) -> str` | `cfire::tako::unauthorized(msg)` | 401 error helper. | `return error(tako.unauthorized("denied"))` |
+| `fn forbidden(msg: str) -> str` | `cfire::tako::forbidden(msg)` | 403 error helper. | `return error(tako.forbidden("forbidden"))` |
+| `fn not_found(msg: str) -> str` | `cfire::tako::not_found(msg)` | 404 error helper. | `return error(tako.not_found("missing"))` |
+| `fn conflict(msg: str) -> str` | `cfire::tako::conflict(msg)` | 409 error helper. | `return error(tako.conflict("exists"))` |
+| `fn boot()` | `cfire::tako::boot()` | Boots libtako runtime. | `tako.boot()` |
+| `fn register_entity(name: str, id_field: str, indexes: str, composites: str)` | `cfire::tako::register_entity(name, id_field, indexes, composites)` | Registers an entity schema. | `tako.register_entity("User", "id", "", "[]")` |
+| `fn register_roles(roles_csv: str)` | `cfire::tako::register_roles(roles_csv)` | Registers roles. | `tako.register_roles("admin")` |
+| `fn mount_json(pattern: str, handler: any, opts: MountOpts = MountOpts{})` | `cfire::tako::mount_json(pattern, handler, opts)` | Mounts JSON route. | `tako.mount_json("GET /hi", handler)` |
+| `fn mount_json_opts(pattern: str, handler: any, opts_json: str)` | `cfire::tako::mount_json_opts(pattern, handler, opts_json)` | Mounts JSON route with JSON opts. | `tako.mount_json_opts("GET /hi", handler, "{}")` |
+| `fn mount_webhook(pattern: str, handler: any, opts_json: str)` | `cfire::tako::mount_webhook(pattern, handler, opts_json)` | Mounts webhook route. | `tako.mount_webhook("POST /wh", handler, "{}")` |
+| `fn mount_page(pattern: str, handler: any, opts_json: str)` | `cfire::tako::mount_page(pattern, handler, opts_json)` | Mounts page route. | `tako.mount_page("GET /", handler, "{}")` |
+| `fn mount_blob(pattern: str, handler: any, opts_json: str)` | `cfire::tako::mount_blob(pattern, handler, opts_json)` | Mounts blob route. | `tako.mount_blob("GET /file", handler, "{}")` |
+| `fn mount_site(dir: str, opts_json: str = "{}")` | `cfire::tako::mount_site(dir, opts_json)` | Mounts static/SSR site. | `tako.mount_site("./web")` |
+| `fn mount_oauth(providers_csv: str)` | `cfire::tako::mount_oauth(providers_csv)` | Mounts OAuth 2.1 endpoints. | `tako.mount_oauth("google")` |
+| `fn register_worker(var_name: str, queue_name: str, handler: any)` | `cfire::tako::register_worker(var_name, queue_name, handler)` | Registers worker. | `tako.register_worker("w", "jobs", fn_w)` |
+| `fn register_cron(var_name: str, schedule: str, singleflight: bool, handler: any)` | `cfire::tako::register_cron(var_name, schedule, singleflight, handler)` | Registers cron. | `tako.register_cron("c", "every 1h", true, fn_c)` |
+| `fn serve(opts: ServeOpts = ServeOpts{}) -> i32` | `cfire::tako::serve(opts)` | Starts server. | `_ = tako.serve()` |
+| `fn prepare_site_set(set_key: str, base_dir: str, overlay_json: str) -> void!` | `cfire::tako::prepare_site_set(set_key, base_dir, overlay_json)` | Prepares immutable template set. | `try tako.prepare_site_set("s1", "./web", "{}")` |
+| `fn render_site_set(ctx: Ctx, set_key: str, tmpl_name: str, with_layout: bool, view_model_json: str) -> str!` | `cfire::tako::render_site_set(ctx, set_key, tmpl_name, with_layout, view_model_json)` | Renders template set with CSRF. | `html := try tako.render_site_set(ctx, "s1", "home.html", true, "{}")` |
+| `fn (c: Ctx) host() -> str` | `c.host()` | Returns normalized request hostname. | `h := ctx.host()` |
+| `fn (c: Ctx) header(name: str) -> str` | `c.header(name)` | Returns request header. | `v := ctx.header("X-Custom")` |
+| `fn (c: Ctx) req_header(name: str) -> str` | `c.req_header(name)` | Returns request header. | `v := ctx.req_header("X-Custom")` |
+| `fn (c: Ctx) user() -> User?` | `c.user()` | Returns authenticated user if present. | `u := ctx.user()` |
+| `fn (c: Ctx) now_unix() -> i64` | `c.now_unix()` | Current unix timestamp. | `ts := ctx.now_unix()` |
+| `fn (c: Ctx) log_info(msg: str, ...kvs: any)` | `c.log_info(msg)` | Logs structured info. | `ctx.log_info("started")` |
+| `fn (r: HttpReq) path_string(name: str) -> str` | `r.path_string(name)` | Path parameter. | `id := req.path_string("id")` |
+| `fn (r: HttpReq) query_string(name: str) -> str` | `r.query_string(name)` | Query parameter. | `q := req.query_string("q")` |
+| `fn (r: HttpReq) query_bool(name: str) -> bool` | `r.query_bool(name)` | Query bool. | `b := req.query_bool("ok")` |
+| `fn (r: HttpReq) query_i64(name: str) -> i64` | `r.query_i64(name)` | Query i64. | `n := req.query_i64("page")` |
+| `fn (r: HttpReq) query_f64(name: str) -> f64` | `r.query_f64(name)` | Query f64. | `x := req.query_f64("min")` |
+| `fn (r: HttpReq) form_string(name: str) -> str` | `r.form_string(name)` | Form string. | `v := req.form_string("name")` |
+| `fn (r: HttpReq) header_string(name: str) -> str` | `r.header_string(name)` | Header string. | `v := req.header_string("Accept")` |
+| `fn (r: WebhookReq) header_string(name: str) -> str` | `r.header_string(name)` | Webhook header string. | `sig := req.header_string("X-Sig")` |
+| `fn (r: WebhookReq) path_string(name: str) -> str` | `r.path_string(name)` | Webhook path param. | `id := req.path_string("id")` |
+| `fn (r: WebhookReq) query_string(name: str) -> str` | `r.query_string(name)` | Webhook query param. | `q := req.query_string("v")` |
+| `fn (e: Entity[T]) get(ctx: Ctx, id: str) -> T!` | `e.get(ctx, id)` | Gets entity by id. | `u := try users.get(ctx, "1")` |
+| `fn (e: Entity[T]) put(ctx: Ctx, val: T) -> void!` | `e.put(ctx, val)` | Puts entity. | `try users.put(ctx, u)` |
+| `fn (e: Entity[T]) remove(ctx: Ctx, id: str) -> void!` | `e.remove(ctx, id)` | Deletes entity by id. | `try users.remove(ctx, "1")` |
+| `fn (e: Entity[T]) query() -> Query[T]` | `e.query()` | Starts query. | `q := users.query()` |
+| `fn (e: Entity[T]) tx(ctx: Ctx, cb: any) -> void!` | `e.tx(ctx, cb)` | Runs transaction. | `try users.tx(ctx) |tx| { _ = tx }` |
+| `fn (tx: Tx[T]) get(id: str) -> T!` | `tx.get(id)` | Tx get. | `u := try tx.get("1")` |
+| `fn (tx: Tx[T]) put(val: T) -> void!` | `tx.put(val)` | Tx put. | `try tx.put(u)` |
+| `fn (tx: Tx[T]) remove(id: str) -> void!` | `tx.remove(id)` | Tx remove. | `try tx.remove("1")` |
+| `fn (mut q: Query[T]) where(field: str, op: str, val: any) -> Query[T]` | `q.where(field, op, val)` | Adds filter. | `q2 := q.where("active", "=", true)` |
+| `fn (mut q: Query[T]) order_by(field: str) -> Query[T]` | `q.order_by(field)` | Adds order_by. | `q2 := q.order_by("created_at")` |
+| `fn (mut q: Query[T]) limit(n: i32) -> Query[T]` | `q.limit(n)` | Adds limit. | `q2 := q.limit(20)` |
+| `fn (q: Query[T]) all(ctx: Ctx) -> []T!` | `q.all(ctx)` | Executes query. | `rows := try q.all(ctx)` |
+| `fn (b: Bucket) put(ctx: Ctx, key: str, data: str, content_type: str = "application/octet-stream") -> void!` | `b.put(ctx, key, data, content_type)` | Writes object. | `try uploads.put(ctx, "a.txt", "hi", "text/plain")` |
+| `fn (b: Bucket) get(ctx: Ctx, key: str) -> Blob!` | `b.get(ctx, key)` | Reads object. | `obj := try uploads.get(ctx, "a.txt")` |
+| `fn (b: Bucket) remove(ctx: Ctx, key: str) -> void!` | `b.remove(ctx, key)` | Deletes object. | `try uploads.remove(ctx, "a.txt")` |
+| `fn (b: Bucket) signed_url(ctx: Ctx, key: str, method: str, ttl_sec: i32 = 900, content_type: str = "") -> str!` | `b.signed_url(ctx, key, method, ttl_sec, content_type)` | Generates signed URL. | `url := try uploads.signed_url(ctx, "a.txt", "GET", 600)` |
+| `fn (d: Disk) path(ctx: Ctx, rel: str) -> str` | `d.path(ctx, rel)` | Resolves path. | `p := scratch.path(ctx, "out.bin")` |
+| `fn (d: Disk) read_file(ctx: Ctx, rel: str) -> str!` | `d.read_file(ctx, rel)` | Reads file. | `s := try scratch.read_file(ctx, "a.txt")` |
+| `fn (d: Disk) write_file(ctx: Ctx, rel: str, data: str) -> void!` | `d.write_file(ctx, rel, data)` | Writes file. | `try scratch.write_file(ctx, "a.txt", "hi")` |
+| `fn (d: Disk) remove(ctx: Ctx, rel: str) -> void!` | `d.remove(ctx, rel)` | Removes file. | `try scratch.remove(ctx, "a.txt")` |
+| `fn (q: Queue[T]) publish(ctx: Ctx, msg: T, delay_sec: i32 = 0) -> void!` | `q.publish(ctx, msg, delay_sec)` | Publishes message. | `try jobs.publish(ctx, j, 0)` |
+| `fn (t: Topic[T]) publish(ctx: Ctx, msg: T) -> void!` | `t.publish(ctx, msg)` | Publishes event. | `try events.publish(ctx, ev)` |
+| `fn (c: Cache[T]) get(ctx: Ctx, key: str) -> T?` | `c.get(ctx, key)` | Reads cache. | `v := cache.get(ctx, "k")` |
+| `fn (c: Cache[T]) set(ctx: Ctx, key: str, val: T, ttl_sec: i32 = 300) -> void!` | `c.set(ctx, key, val, ttl_sec)` | Writes cache. | `try cache.set(ctx, "k", "v", 60)` |
+| `fn (c: Cache[T]) remove(ctx: Ctx, key: str) -> void!` | `c.remove(ctx, key)` | Deletes cache key. | `try cache.remove(ctx, "k")` |
+| `fn (l: Lock) with_lease(ctx: Ctx, ttl_sec: i32, cb: any) -> void!` | `l.with_lease(ctx, ttl_sec, cb)` | Runs with lease. | `try lk.with_lease(ctx, 10) || {}` |
+| `fn (s: Secret) get(ctx: Ctx) -> str!` | `s.get(ctx)` | Reads secret. | `k := try sec.get(ctx)` |
+| `fn (s: Secret) value() -> str!` | `s.value()` | Reads secret without ctx. | `k := sec.value()` |
+| `fn (c: Counter) inc(ctx: Ctx, delta: i64 = 1)` | `c.inc(ctx, delta)` | Increments counter. | `hits.inc(ctx, 1)` |
+| `fn (h: Histogram) observe(ctx: Ctx, val: f64)` | `h.observe(ctx, val)` | Records histogram observation. | `lat.observe(ctx, 12.5)` |
+| `fn (a: TestApp) ctx() -> Ctx` | `a.ctx()` | Test context. | `ctx := app.ctx()` |
+| `fn (a: TestApp) sign_in(name: str) -> User` | `a.sign_in(name)` | Synthetic test user. | `u := app.sign_in("alice")` |
+| `fn (a: TestApp) set_secret(name: str, val: str)` | `a.set_secret(name, val)` | Sets test secret. | `app.set_secret("KEY", "val")` |
+| `fn (a: TestApp) drain() -> void!` | `a.drain()` | Drains queues. | `try app.drain()` |
+| `fn (a: TestApp) drain_queues() -> void!` | `a.drain_queues()` | Drains queues. | `try app.drain_queues()` |
+| `fn (a: TestApp) set_host(host: str)` | `a.set_host(host)` | Sets request host. | `app.set_host("shop.test")` |
+| `fn (a: TestApp) advance(ms: i64)` | `a.advance(ms)` | Advances virtual clock. | `app.advance(1000)` |
+| `fn (a: TestApp) advance_cron(name: str) -> void!` | `a.advance_cron(name)` | Advances named cron. | `try app.advance_cron("tick")` |
+| `fn (a: TestApp) fail_next(backend: str, n: i32 = 1)` | `a.fail_next(backend, n)` | Injects backend faults. | `app.fail_next("datastore", 1)` |
+| `fn (a: TestApp) clear_faults()` | `a.clear_faults()` | Clears injected faults. | `app.clear_faults()` |
+| `fn (mut a: TestApp) close()` | `a.close()` | Closes TestApp. | `defer app.close()` |
 
 ### `ext:webui` (`webui`) — Hybrid Native WebView & Two-Way Typed RPC Application Framework
 

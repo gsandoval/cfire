@@ -1011,7 +1011,43 @@ Functions & Methods:
 - `fn (mut ch: Channel) close()`: Sends EOF and closes the SSH channel.
 
 ### `import "ext:tako"` (alias: `tako`)
-Cloud primitives and storage compatibility services (`ext:tako`).
+Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (`ext:tako`).
+Types:
+- `Empty`: Empty request or response payload.
+- `User`: Authenticated user identity.
+- `HttpReq`: Incoming HTTP request envelope.
+- `HttpRes`: Outgoing HTTP response envelope.
+- `Blob`: Binary or text blob response payload.
+- `WebhookReq`: Raw inbound webhook request envelope.
+- `Ctx`: Request or background execution context.
+- `ServiceOpts`: Options for `tako.service(...)`.
+- `RouteOpts`: Options for `tako.api`, `tako.page`, and `tako.webhook`.
+- `AuthOpts`: Provider flags for `tako.auth(...)`.
+- `CronOpts`: Options for `tako.cron(...)`.
+- `QueueOpts`: Options for `tako.queue(...)`.
+- `SiteOpts`: Options for `tako.site(...)`.
+- `DiskOpts`: Options for `tako.disk(...)`.
+- `MountOpts`: Low-level runtime mount options.
+- `ServeOpts`: Low-level runtime serve options.
+- `Site`: Declared static/template site handle.
+- `Entity[T]`: Typed Datastore entity handle.
+- `Tx[T]`: Entity transaction handle.
+- `Query[T]`: Composable entity query builder.
+- `Bucket`: Cloud Storage bucket handle.
+- `Disk`: Mounted persistent disk handle.
+- `Queue[T]`: Async task queue handle.
+- `Topic[T]`: Pub/Sub topic handle.
+- `Job[T]`: Batch job handle.
+- `Cache[T]`: In-memory cache handle.
+- `Lock`: Distributed lease lock handle.
+- `Secret`: Secret Manager value handle.
+- `Counter`: Monotonic metric counter handle.
+- `Histogram`: Distribution metric histogram handle.
+- `TestApp`: In-process Tako integration test harness.
+- `S3Object`: Downloaded S3 object.
+- `S3Service`: S3-compatible storage client.
+- `SQSMessage`: Received SQS queue message.
+- `SQSService`: SQS-compatible queue client.
 Functions & Methods:
 - `fn NewS3Service() -> S3Service` (call: `tako.NewS3Service`): Creates an S3 compatible storage service client.
 - `fn NewSQSService() -> SQSService` (call: `tako.NewSQSService`): Creates an SQS compatible message queue service client.
@@ -1021,6 +1057,118 @@ Functions & Methods:
 - `fn (mut s: SQSService) CreateQueue(name: str, fifo: bool = false) -> str!`: Creates a message queue and returns its URL.
 - `fn (mut s: SQSService) SendMessage(queue_url: str, body: str, group: str = "", dedup: str = "") -> str!`: Publishes a message to the queue.
 - `fn (mut s: SQSService) ReceiveMessages(queue_url: str, max_messages: i32 = 1) -> []SQSMessage!`: Receives available messages from the queue.
+- `fn entity[T](name: str) -> Entity[T]` (call: `tako.entity`): Declares a Datastore entity kind.
+- `fn bucket(name: str) -> Bucket` (call: `tako.bucket`): Declares a GCS bucket.
+- `fn disk(name: str, opts: DiskOpts = DiskOpts{}) -> Disk` (call: `tako.disk`): Declares a disk.
+- `fn queue[T](name: str, opts: QueueOpts = QueueOpts{}) -> Queue[T]` (call: `tako.queue`): Declares a queue.
+- `fn topic[T](name: str) -> Topic[T]` (call: `tako.topic`): Declares a topic.
+- `fn job[T](name: str) -> Job[T]` (call: `tako.job`): Declares a job.
+- `fn cache[T](name: str, ttl_sec: i32 = 300) -> Cache[T]` (call: `tako.cache`): Declares a cache.
+- `fn lock(name: str) -> Lock` (call: `tako.lock`): Declares a lease lock.
+- `fn secret(name: str) -> Secret` (call: `tako.secret`): Declares a secret.
+- `fn counter(name: str) -> Counter` (call: `tako.counter`): Declares a counter.
+- `fn histogram(name: str) -> Histogram` (call: `tako.histogram`): Declares a histogram.
+- `fn site(dir: str, opts: SiteOpts = SiteOpts{}) -> Site` (call: `tako.site`): Declares a static/SSR site.
+- `fn service(name_or_opts: any, opts: ServiceOpts = ServiceOpts{}) -> ServiceOpts` (call: `tako.service`): Declares service configuration.
+- `fn auth(...providers: any) -> str` (call: `tako.auth`): Declares authentication.
+- `fn role(name: str) -> str` (call: `tako.role`): Declares a role.
+- `fn require_role(name: str) -> str` (call: `tako.require_role`): Requires a role.
+- `fn alert_email(addr: str) -> str` (call: `tako.alert_email`): Declares an email alert channel.
+- `fn alert_webhook(url: str) -> str` (call: `tako.alert_webhook`): Declares a webhook alert channel.
+- `fn alert_topic(topic: any) -> str` (call: `tako.alert_topic`): Declares a topic alert channel.
+- `fn alert(cond: any, ...channels: any) -> str` (call: `tako.alert`): Declares a Cloud Monitoring alert.
+- `fn api(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` (call: `tako.api`): Declares an API endpoint.
+- `fn page(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` (call: `tako.page`): Declares a Page endpoint.
+- `fn webhook(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any` (call: `tako.webhook`): Declares a signed webhook endpoint.
+- `fn worker(q: any, handler: any) -> any` (call: `tako.worker`): Declares a queue worker.
+- `fn subscribe(t: any, handler: any) -> any` (call: `tako.subscribe`): Declares a topic subscriber.
+- `fn subscribe_bucket(b: Bucket, handler: any) -> any` (call: `tako.subscribe_bucket`): Declares a bucket event subscriber.
+- `fn cron(schedule: str, handler: any, opts: CronOpts = CronOpts{}) -> any` (call: `tako.cron`): Declares a scheduled cron handler.
+- `fn runner(j: any, handler: any) -> any` (call: `tako.runner`): Declares a job runner.
+- `fn singleton(handler: any) -> any` (call: `tako.singleton`): Declares a singleton loop.
+- `fn new_test_app() -> TestApp` (call: `tako.new_test_app`): Creates a TestApp.
+- `fn ctx_from_req(req: HttpReq) -> Ctx` (call: `tako.ctx_from_req`): Extracts Ctx from HttpReq.
+- `fn json_res(status: i32, body: str) -> HttpRes` (call: `tako.json_res`): Constructs a JSON HTTP response.
+- `fn page_res(status: i32, val: any) -> HttpRes` (call: `tako.page_res`): Constructs an HTML/redirect HTTP response.
+- `fn blob_res(b: Blob) -> HttpRes` (call: `tako.blob_res`): Constructs a Blob HTTP response.
+- `fn redirect(status: i32, location: str) -> str` (call: `tako.redirect`): Constructs a redirect payload.
+- `fn bad_request(msg: str) -> str` (call: `tako.bad_request`): 400 error helper.
+- `fn unauthorized(msg: str) -> str` (call: `tako.unauthorized`): 401 error helper.
+- `fn forbidden(msg: str) -> str` (call: `tako.forbidden`): 403 error helper.
+- `fn not_found(msg: str) -> str` (call: `tako.not_found`): 404 error helper.
+- `fn conflict(msg: str) -> str` (call: `tako.conflict`): 409 error helper.
+- `fn boot()` (call: `tako.boot`): Boots libtako runtime.
+- `fn register_entity(name: str, id_field: str, indexes: str, composites: str)` (call: `tako.register_entity`): Registers an entity schema.
+- `fn register_roles(roles_csv: str)` (call: `tako.register_roles`): Registers roles.
+- `fn mount_json(pattern: str, handler: any, opts: MountOpts = MountOpts{})` (call: `tako.mount_json`): Mounts JSON route.
+- `fn mount_json_opts(pattern: str, handler: any, opts_json: str)` (call: `tako.mount_json_opts`): Mounts JSON route with JSON opts.
+- `fn mount_webhook(pattern: str, handler: any, opts_json: str)` (call: `tako.mount_webhook`): Mounts webhook route.
+- `fn mount_page(pattern: str, handler: any, opts_json: str)` (call: `tako.mount_page`): Mounts page route.
+- `fn mount_blob(pattern: str, handler: any, opts_json: str)` (call: `tako.mount_blob`): Mounts blob route.
+- `fn mount_site(dir: str, opts_json: str = "{}")` (call: `tako.mount_site`): Mounts static/SSR site.
+- `fn mount_oauth(providers_csv: str)` (call: `tako.mount_oauth`): Mounts OAuth 2.1 endpoints.
+- `fn register_worker(var_name: str, queue_name: str, handler: any)` (call: `tako.register_worker`): Registers worker.
+- `fn register_cron(var_name: str, schedule: str, singleflight: bool, handler: any)` (call: `tako.register_cron`): Registers cron.
+- `fn serve(opts: ServeOpts = ServeOpts{}) -> i32` (call: `tako.serve`): Starts server.
+- `fn prepare_site_set(set_key: str, base_dir: str, overlay_json: str) -> void!` (call: `tako.prepare_site_set`): Prepares immutable template set.
+- `fn render_site_set(ctx: Ctx, set_key: str, tmpl_name: str, with_layout: bool, view_model_json: str) -> str!` (call: `tako.render_site_set`): Renders template set with CSRF.
+- `fn (c: Ctx) host() -> str`: Returns normalized request hostname.
+- `fn (c: Ctx) header(name: str) -> str`: Returns request header.
+- `fn (c: Ctx) req_header(name: str) -> str`: Returns request header.
+- `fn (c: Ctx) user() -> User?`: Returns authenticated user if present.
+- `fn (c: Ctx) now_unix() -> i64`: Current unix timestamp.
+- `fn (c: Ctx) log_info(msg: str, ...kvs: any)`: Logs structured info.
+- `fn (r: HttpReq) path_string(name: str) -> str`: Path parameter.
+- `fn (r: HttpReq) query_string(name: str) -> str`: Query parameter.
+- `fn (r: HttpReq) query_bool(name: str) -> bool`: Query bool.
+- `fn (r: HttpReq) query_i64(name: str) -> i64`: Query i64.
+- `fn (r: HttpReq) query_f64(name: str) -> f64`: Query f64.
+- `fn (r: HttpReq) form_string(name: str) -> str`: Form string.
+- `fn (r: HttpReq) header_string(name: str) -> str`: Header string.
+- `fn (r: WebhookReq) header_string(name: str) -> str`: Webhook header string.
+- `fn (r: WebhookReq) path_string(name: str) -> str`: Webhook path param.
+- `fn (r: WebhookReq) query_string(name: str) -> str`: Webhook query param.
+- `fn (e: Entity[T]) get(ctx: Ctx, id: str) -> T!`: Gets entity by id.
+- `fn (e: Entity[T]) put(ctx: Ctx, val: T) -> void!`: Puts entity.
+- `fn (e: Entity[T]) remove(ctx: Ctx, id: str) -> void!`: Deletes entity by id.
+- `fn (e: Entity[T]) query() -> Query[T]`: Starts query.
+- `fn (e: Entity[T]) tx(ctx: Ctx, cb: any) -> void!`: Runs transaction.
+- `fn (tx: Tx[T]) get(id: str) -> T!`: Tx get.
+- `fn (tx: Tx[T]) put(val: T) -> void!`: Tx put.
+- `fn (tx: Tx[T]) remove(id: str) -> void!`: Tx remove.
+- `fn (mut q: Query[T]) where(field: str, op: str, val: any) -> Query[T]`: Adds filter.
+- `fn (mut q: Query[T]) order_by(field: str) -> Query[T]`: Adds order_by.
+- `fn (mut q: Query[T]) limit(n: i32) -> Query[T]`: Adds limit.
+- `fn (q: Query[T]) all(ctx: Ctx) -> []T!`: Executes query.
+- `fn (b: Bucket) put(ctx: Ctx, key: str, data: str, content_type: str = "application/octet-stream") -> void!`: Writes object.
+- `fn (b: Bucket) get(ctx: Ctx, key: str) -> Blob!`: Reads object.
+- `fn (b: Bucket) remove(ctx: Ctx, key: str) -> void!`: Deletes object.
+- `fn (b: Bucket) signed_url(ctx: Ctx, key: str, method: str, ttl_sec: i32 = 900, content_type: str = "") -> str!`: Generates signed URL.
+- `fn (d: Disk) path(ctx: Ctx, rel: str) -> str`: Resolves path.
+- `fn (d: Disk) read_file(ctx: Ctx, rel: str) -> str!`: Reads file.
+- `fn (d: Disk) write_file(ctx: Ctx, rel: str, data: str) -> void!`: Writes file.
+- `fn (d: Disk) remove(ctx: Ctx, rel: str) -> void!`: Removes file.
+- `fn (q: Queue[T]) publish(ctx: Ctx, msg: T, delay_sec: i32 = 0) -> void!`: Publishes message.
+- `fn (t: Topic[T]) publish(ctx: Ctx, msg: T) -> void!`: Publishes event.
+- `fn (c: Cache[T]) get(ctx: Ctx, key: str) -> T?`: Reads cache.
+- `fn (c: Cache[T]) set(ctx: Ctx, key: str, val: T, ttl_sec: i32 = 300) -> void!`: Writes cache.
+- `fn (c: Cache[T]) remove(ctx: Ctx, key: str) -> void!`: Deletes cache key.
+- `fn (l: Lock) with_lease(ctx: Ctx, ttl_sec: i32, cb: any) -> void!`: Runs with lease.
+- `fn (s: Secret) get(ctx: Ctx) -> str!`: Reads secret.
+- `fn (s: Secret) value() -> str!`: Reads secret without ctx.
+- `fn (c: Counter) inc(ctx: Ctx, delta: i64 = 1)`: Increments counter.
+- `fn (h: Histogram) observe(ctx: Ctx, val: f64)`: Records histogram observation.
+- `fn (a: TestApp) ctx() -> Ctx`: Test context.
+- `fn (a: TestApp) sign_in(name: str) -> User`: Synthetic test user.
+- `fn (a: TestApp) set_secret(name: str, val: str)`: Sets test secret.
+- `fn (a: TestApp) drain() -> void!`: Drains queues.
+- `fn (a: TestApp) drain_queues() -> void!`: Drains queues.
+- `fn (a: TestApp) set_host(host: str)`: Sets request host.
+- `fn (a: TestApp) advance(ms: i64)`: Advances virtual clock.
+- `fn (a: TestApp) advance_cron(name: str) -> void!`: Advances named cron.
+- `fn (a: TestApp) fail_next(backend: str, n: i32 = 1)`: Injects backend faults.
+- `fn (a: TestApp) clear_faults()`: Clears injected faults.
+- `fn (mut a: TestApp) close()`: Closes TestApp.
 
 ### `import "ext:webui"` (alias: `webui`)
 Wails/Tauri-style hybrid desktop and mobile application runtime hosting an OS-native WebView (`WKWebView` on macOS & iOS, `WebKitGTK` on Linux, `WebView2` on Windows) over a custom `app://localhost/` URI scheme with two-way typed struct RPC (`app.bind[T]`), live event streaming (`app.on`, `app.emit`), reactive key-value state (`app.set_state`), and an injected `window.backend.*` ES6 Proxy + `window.invoke` + `window.runtime.*` JavaScript bridge.

@@ -2088,7 +2088,7 @@ syncCfireThemeBtn();
           <option value="mod-sodium">ext:crypto/sodium (9 fns)</option>
           <option value="mod-sqlite">ext:db/sqlite (8 fns)</option>
           <option value="mod-ssh">ext:net/ssh (27 fns)</option>
-          <option value="mod-tako">ext:tako (8 fns)</option>
+          <option value="mod-tako">ext:tako (120 fns)</option>
           <option value="mod-webui">ext:webui (71 fns)</option>
           <option value="diagnostics">Diagnostics (39 Rules)</option>
         </select>
@@ -2145,7 +2145,7 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-sodium" id="nav-pane-mod-sodium" onclick="navigateToRefPane('mod-sodium'); return false;"><code>ext:crypto/sodium</code> <span style="color:var(--muted);font-size:0.75rem;">(9)</span></a></li>
           <li class="nav-item"><a href="#mod-sqlite" id="nav-pane-mod-sqlite" onclick="navigateToRefPane('mod-sqlite'); return false;"><code>ext:db/sqlite</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
           <li class="nav-item"><a href="#mod-ssh" id="nav-pane-mod-ssh" onclick="navigateToRefPane('mod-ssh'); return false;"><code>ext:net/ssh</code> <span style="color:var(--muted);font-size:0.75rem;">(27)</span></a></li>
-          <li class="nav-item"><a href="#mod-tako" id="nav-pane-mod-tako" onclick="navigateToRefPane('mod-tako'); return false;"><code>ext:tako</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
+          <li class="nav-item"><a href="#mod-tako" id="nav-pane-mod-tako" onclick="navigateToRefPane('mod-tako'); return false;"><code>ext:tako</code> <span style="color:var(--muted);font-size:0.75rem;">(120)</span></a></li>
           <li class="nav-item"><a href="#mod-webui" id="nav-pane-mod-webui" onclick="navigateToRefPane('mod-webui'); return false;"><code>ext:webui</code> <span style="color:var(--muted);font-size:0.75rem;">(71)</span></a></li>
         </ul>
         <h4 style="margin-top:1rem;">Vendor Libraries (0)</h4>
@@ -2517,10 +2517,10 @@ syncCfireThemeBtn();
           <a href="#mod-tako" class="ref-mod-card" onclick="navigateToRefPane('mod-tako'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">ext:tako</span>
-              <span class="ref-mod-card-count">8 fns</span>
+              <span class="ref-mod-card-count">120 fns</span>
             </div>
-            <div class="ref-mod-card-title">Tako Cloud SDK Primitives (S3, SQS)</div>
-            <div class="ref-mod-card-desc">Cloud primitives and storage compatibility services (<code>ext:tako</code>).</div>
+            <div class="ref-mod-card-title">Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</div>
+            <div class="ref-mod-card-desc">Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (<code>ext:tako</code>).</div>
           </a>
           <a href="#mod-webui" class="ref-mod-card" onclick="navigateToRefPane('mod-webui'); return false;">
             <div class="ref-mod-card-head">
@@ -4705,13 +4705,13 @@ fn main() {
           </a>
           <a href="#mod-tako" class="pager-card next" onclick="navigateToRefPane('mod-tako'); return false;">
             <span class="pager-dir">Next Module (36/37) &rarr;</span>
-            <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS)</span>
+            <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</span>
           </a>
         </nav>
       </article>
-      <article class="ref-pane" id="ref-pane-mod-tako" data-pane-id="mod-tako" data-pane-short="ext:tako" data-pane-title="ext:tako — Tako Cloud SDK Primitives (S3, SQS)">
-        <h2 id="mod-tako" style="margin-top:0.25rem;"><code>import "ext:tako"</code> &mdash; Tako Cloud SDK Primitives (S3, SQS)</h2>
-        <p>Cloud primitives and storage compatibility services (<code>ext:tako</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>tako.*</code> &bull; 8 exported functions</small></p>
+      <article class="ref-pane" id="ref-pane-mod-tako" data-pane-id="mod-tako" data-pane-short="ext:tako" data-pane-title="ext:tako — Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)">
+        <h2 id="mod-tako" style="margin-top:0.25rem;"><code>import "ext:tako"</code> &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</h2>
+        <p>Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (<code>ext:tako</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only / libtako)</code> &bull; Namespace: <code>tako.*</code> &bull; 120 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4725,6 +4725,46 @@ fn main() -&gt; void! {
     println(&quot;Stored payload: {}&quot;, obj.Body)
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>tako.Empty</code></td><td>struct</td><td>Empty request or response payload.</td></tr>
+            <tr><td><code>tako.User</code></td><td>struct</td><td>Authenticated user identity.<br/>Fields: <code>id: str</code>, <code>email: str</code>, <code>name: str</code>, <code>provider: str</code>, <code>roles: []str</code></td></tr>
+            <tr><td><code>tako.HttpReq</code></td><td>struct</td><td>Incoming HTTP request envelope.<br/>Fields: <code>method: str</code>, <code>path: str</code>, <code>raw_query: str</code>, <code>body: str</code>, <code>ctx_id: u64</code></td></tr>
+            <tr><td><code>tako.HttpRes</code></td><td>struct</td><td>Outgoing HTTP response envelope.<br/>Fields: <code>status: i32</code>, <code>body: str</code>, <code>content_type: str</code></td></tr>
+            <tr><td><code>tako.Blob</code></td><td>struct</td><td>Binary or text blob response payload.<br/>Fields: <code>data: str</code>, <code>content_type: str</code>, <code>filename: str</code></td></tr>
+            <tr><td><code>tako.WebhookReq</code></td><td>struct</td><td>Raw inbound webhook request envelope.<br/>Fields: <code>body: str</code>, <code>raw_query: str</code>, <code>ctx_id: u64</code></td></tr>
+            <tr><td><code>tako.Ctx</code></td><td>struct</td><td>Request or background execution context.<br/>Fields: <code>id: u64</code>, <code>request_host: str</code></td></tr>
+            <tr><td><code>tako.ServiceOpts</code></td><td>struct</td><td>Options for <code>tako.service(...)</code>.<br/>Fields: <code>profile: str</code>, <code>domain: str</code>, <code>domains: any</code></td></tr>
+            <tr><td><code>tako.RouteOpts</code></td><td>struct</td><td>Options for <code>tako.api</code>, <code>tako.page</code>, and <code>tako.webhook</code>.<br/>Fields: <code>sign_in: bool</code>, <code>allow: str</code>, <code>private_route: bool</code>, <code>max_age: i32</code>, <code>idempotent: bool</code>, <code>tool: str</code></td></tr>
+            <tr><td><code>tako.AuthOpts</code></td><td>struct</td><td>Provider flags for <code>tako.auth(...)</code>.<br/>Fields: <code>google: bool</code>, <code>password: bool</code>, <code>oauth: bool</code></td></tr>
+            <tr><td><code>tako.CronOpts</code></td><td>struct</td><td>Options for <code>tako.cron(...)</code>.<br/>Fields: <code>timezone: str</code>, <code>singleflight: bool</code></td></tr>
+            <tr><td><code>tako.QueueOpts</code></td><td>struct</td><td>Options for <code>tako.queue(...)</code>.<br/>Fields: <code>rate_limit: i32</code></td></tr>
+            <tr><td><code>tako.SiteOpts</code></td><td>struct</td><td>Options for <code>tako.site(...)</code>.<br/>Fields: <code>fallback: str</code></td></tr>
+            <tr><td><code>tako.DiskOpts</code></td><td>struct</td><td>Options for <code>tako.disk(...)</code>.<br/>Fields: <code>mount_path: str</code></td></tr>
+            <tr><td><code>tako.MountOpts</code></td><td>struct</td><td>Low-level runtime mount options.<br/>Fields: <code>require_auth: bool</code>, <code>policy: str</code>, <code>cache_sec: i32</code></td></tr>
+            <tr><td><code>tako.ServeOpts</code></td><td>struct</td><td>Low-level runtime serve options.<br/>Fields: <code>has_auth: bool</code>, <code>auth_providers: str</code>, <code>has_bucket: bool</code>, <code>has_cron: bool</code>, <code>site_dir: str</code>, <code>site_opts_json: str</code></td></tr>
+            <tr><td><code>tako.Site</code></td><td>handle</td><td>Declared static/template site handle.</td></tr>
+            <tr><td><code>tako.Entity[T]</code></td><td>handle</td><td>Typed Datastore entity handle.</td></tr>
+            <tr><td><code>tako.Tx[T]</code></td><td>handle</td><td>Entity transaction handle.</td></tr>
+            <tr><td><code>tako.Query[T]</code></td><td>handle</td><td>Composable entity query builder.</td></tr>
+            <tr><td><code>tako.Bucket</code></td><td>handle</td><td>Cloud Storage bucket handle.</td></tr>
+            <tr><td><code>tako.Disk</code></td><td>handle</td><td>Mounted persistent disk handle.</td></tr>
+            <tr><td><code>tako.Queue[T]</code></td><td>handle</td><td>Async task queue handle.</td></tr>
+            <tr><td><code>tako.Topic[T]</code></td><td>handle</td><td>Pub/Sub topic handle.</td></tr>
+            <tr><td><code>tako.Job[T]</code></td><td>handle</td><td>Batch job handle.</td></tr>
+            <tr><td><code>tako.Cache[T]</code></td><td>handle</td><td>In-memory cache handle.</td></tr>
+            <tr><td><code>tako.Lock</code></td><td>handle</td><td>Distributed lease lock handle.</td></tr>
+            <tr><td><code>tako.Secret</code></td><td>handle</td><td>Secret Manager value handle.</td></tr>
+            <tr><td><code>tako.Counter</code></td><td>handle</td><td>Monotonic metric counter handle.</td></tr>
+            <tr><td><code>tako.Histogram</code></td><td>handle</td><td>Distribution metric histogram handle.</td></tr>
+            <tr><td><code>tako.TestApp</code></td><td>handle</td><td>In-process Tako integration test harness.</td></tr>
+            <tr><td><code>tako.S3Object</code></td><td>struct</td><td>Downloaded S3 object.<br/>Fields: <code>key: str</code>, <code>data: str</code>, <code>etag: str</code></td></tr>
+            <tr><td><code>tako.S3Service</code></td><td>handle</td><td>S3-compatible storage client.</td></tr>
+            <tr><td><code>tako.SQSMessage</code></td><td>struct</td><td>Received SQS queue message.<br/>Fields: <code>id: str</code>, <code>body: str</code>, <code>receipt_handle: str</code></td></tr>
+            <tr><td><code>tako.SQSService</code></td><td>handle</td><td>SQS-compatible queue client.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
             <tr><td><code>fn NewS3Service() -&gt; S3Service</code></td><td><code>cfire::tako::NewS3Service()</code></td><td>Creates an S3 compatible storage service client.<br/><code>s3 := tako.NewS3Service()</code></td></tr>
@@ -4735,6 +4775,118 @@ fn main() -&gt; void! {
             <tr><td><code>fn (mut s: SQSService) CreateQueue(name: str, fifo: bool = false) -&gt; str!</code></td><td><code>s.CreateQueue(name, fifo)</code></td><td>Creates a message queue and returns its URL.<br/><code>q := try sqs.CreateQueue(&quot;q&quot;, true)</code></td></tr>
             <tr><td><code>fn (mut s: SQSService) SendMessage(queue_url: str, body: str, group: str = &quot;&quot;, dedup: str = &quot;&quot;) -&gt; str!</code></td><td><code>s.SendMessage(queue_url, body, group, dedup)</code></td><td>Publishes a message to the queue.<br/><code>id := try sqs.SendMessage(q, &quot;body&quot;)</code></td></tr>
             <tr><td><code>fn (mut s: SQSService) ReceiveMessages(queue_url: str, max_messages: i32 = 1) -&gt; []SQSMessage!</code></td><td><code>s.ReceiveMessages(queue_url, max_messages)</code></td><td>Receives available messages from the queue.<br/><code>msgs := try sqs.ReceiveMessages(q, 1)</code></td></tr>
+            <tr><td><code>fn entity[T](name: str) -&gt; Entity[T]</code></td><td><code>cfire::tako::entity&lt;T&gt;(name)</code></td><td>Declares a Datastore entity kind.<br/><code>users := tako.entity[User](&quot;User&quot;)</code></td></tr>
+            <tr><td><code>fn bucket(name: str) -&gt; Bucket</code></td><td><code>cfire::tako::bucket(name)</code></td><td>Declares a GCS bucket.<br/><code>uploads := tako.bucket(&quot;uploads&quot;)</code></td></tr>
+            <tr><td><code>fn disk(name: str, opts: DiskOpts = DiskOpts{}) -&gt; Disk</code></td><td><code>cfire::tako::disk(name, opts)</code></td><td>Declares a disk.<br/><code>d := tako.disk(&quot;scratch&quot;)</code></td></tr>
+            <tr><td><code>fn queue[T](name: str, opts: QueueOpts = QueueOpts{}) -&gt; Queue[T]</code></td><td><code>cfire::tako::queue&lt;T&gt;(name, opts)</code></td><td>Declares a queue.<br/><code>q := tako.queue[Job](&quot;jobs&quot;)</code></td></tr>
+            <tr><td><code>fn topic[T](name: str) -&gt; Topic[T]</code></td><td><code>cfire::tako::topic&lt;T&gt;(name)</code></td><td>Declares a topic.<br/><code>t := tako.topic[Event](&quot;events&quot;)</code></td></tr>
+            <tr><td><code>fn job[T](name: str) -&gt; Job[T]</code></td><td><code>cfire::tako::job&lt;T&gt;(name)</code></td><td>Declares a job.<br/><code>j := tako.job[Task](&quot;batch&quot;)</code></td></tr>
+            <tr><td><code>fn cache[T](name: str, ttl_sec: i32 = 300) -&gt; Cache[T]</code></td><td><code>cfire::tako::cache&lt;T&gt;(name, ttl_sec)</code></td><td>Declares a cache.<br/><code>c := tako.cache[str](&quot;c&quot;, 60)</code></td></tr>
+            <tr><td><code>fn lock(name: str) -&gt; Lock</code></td><td><code>cfire::tako::lock(name)</code></td><td>Declares a lease lock.<br/><code>lk := tako.lock(&quot;sync&quot;)</code></td></tr>
+            <tr><td><code>fn secret(name: str) -&gt; Secret</code></td><td><code>cfire::tako::secret(name)</code></td><td>Declares a secret.<br/><code>s := tako.secret(&quot;API_KEY&quot;)</code></td></tr>
+            <tr><td><code>fn counter(name: str) -&gt; Counter</code></td><td><code>cfire::tako::counter(name)</code></td><td>Declares a counter.<br/><code>c := tako.counter(&quot;reqs&quot;)</code></td></tr>
+            <tr><td><code>fn histogram(name: str) -&gt; Histogram</code></td><td><code>cfire::tako::histogram(name)</code></td><td>Declares a histogram.<br/><code>h := tako.histogram(&quot;dur&quot;)</code></td></tr>
+            <tr><td><code>fn site(dir: str, opts: SiteOpts = SiteOpts{}) -&gt; Site</code></td><td><code>cfire::tako::site(dir, opts)</code></td><td>Declares a static/SSR site.<br/><code>s := tako.site(&quot;./web&quot;)</code></td></tr>
+            <tr><td><code>fn service(name_or_opts: any, opts: ServiceOpts = ServiceOpts{}) -&gt; ServiceOpts</code></td><td><code>cfire::tako::service(name_or_opts, opts)</code></td><td>Declares service configuration.<br/><code>_ = tako.service(&quot;app&quot;, tako.ServiceOpts{})</code></td></tr>
+            <tr><td><code>fn auth(...providers: any) -&gt; str</code></td><td><code>cfire::tako::auth(providers)</code></td><td>Declares authentication.<br/><code>_ = tako.auth(tako.AuthOpts{oauth: true})</code></td></tr>
+            <tr><td><code>fn role(name: str) -&gt; str</code></td><td><code>cfire::tako::role(name)</code></td><td>Declares a role.<br/><code>_ = tako.role(&quot;admin&quot;)</code></td></tr>
+            <tr><td><code>fn require_role(name: str) -&gt; str</code></td><td><code>cfire::tako::require_role(name)</code></td><td>Requires a role.<br/><code>r := tako.require_role(&quot;admin&quot;)</code></td></tr>
+            <tr><td><code>fn alert_email(addr: str) -&gt; str</code></td><td><code>cfire::tako::alert_email(addr)</code></td><td>Declares an email alert channel.<br/><code>ch := tako.alert_email(&quot;ops@example.com&quot;)</code></td></tr>
+            <tr><td><code>fn alert_webhook(url: str) -&gt; str</code></td><td><code>cfire::tako::alert_webhook(url)</code></td><td>Declares a webhook alert channel.<br/><code>ch := tako.alert_webhook(&quot;https://hooks.example.com&quot;)</code></td></tr>
+            <tr><td><code>fn alert_topic(topic: any) -&gt; str</code></td><td><code>cfire::tako::alert_topic(topic)</code></td><td>Declares a topic alert channel.<br/><code>ch := tako.alert_topic(alerts)</code></td></tr>
+            <tr><td><code>fn alert(cond: any, ...channels: any) -&gt; str</code></td><td><code>cfire::tako::alert(cond, channels)</code></td><td>Declares a Cloud Monitoring alert.<br/><code>_ = tako.alert(&quot;5xx_rate &gt; 0.01&quot;, ch)</code></td></tr>
+            <tr><td><code>fn api(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -&gt; any</code></td><td><code>cfire::tako::api(route, handler, opts)</code></td><td>Declares an API endpoint.<br/><code>_ = tako.api(&quot;GET /health&quot;, handler)</code></td></tr>
+            <tr><td><code>fn page(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -&gt; any</code></td><td><code>cfire::tako::page(route, handler, opts)</code></td><td>Declares a Page endpoint.<br/><code>_ = tako.page(&quot;GET /&quot;, home_page)</code></td></tr>
+            <tr><td><code>fn webhook(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -&gt; any</code></td><td><code>cfire::tako::webhook(route, handler, opts)</code></td><td>Declares a signed webhook endpoint.<br/><code>_ = tako.webhook(&quot;POST /hooks&quot;, hook_fn)</code></td></tr>
+            <tr><td><code>fn worker(q: any, handler: any) -&gt; any</code></td><td><code>cfire::tako::worker(q, handler)</code></td><td>Declares a queue worker.<br/><code>_ = tako.worker(jobs, run_job)</code></td></tr>
+            <tr><td><code>fn subscribe(t: any, handler: any) -&gt; any</code></td><td><code>cfire::tako::subscribe(t, handler)</code></td><td>Declares a topic subscriber.<br/><code>_ = tako.subscribe(events, on_ev)</code></td></tr>
+            <tr><td><code>fn subscribe_bucket(b: Bucket, handler: any) -&gt; any</code></td><td><code>cfire::tako::subscribe_bucket(b, handler)</code></td><td>Declares a bucket event subscriber.<br/><code>_ = tako.subscribe_bucket(uploads, on_put)</code></td></tr>
+            <tr><td><code>fn cron(schedule: str, handler: any, opts: CronOpts = CronOpts{}) -&gt; any</code></td><td><code>cfire::tako::cron(schedule, handler, opts)</code></td><td>Declares a scheduled cron handler.<br/><code>_ = tako.cron(&quot;every 1h&quot;, cleanup)</code></td></tr>
+            <tr><td><code>fn runner(j: any, handler: any) -&gt; any</code></td><td><code>cfire::tako::runner(j, handler)</code></td><td>Declares a job runner.<br/><code>_ = tako.runner(batch, run_batch)</code></td></tr>
+            <tr><td><code>fn singleton(handler: any) -&gt; any</code></td><td><code>cfire::tako::singleton(handler)</code></td><td>Declares a singleton loop.<br/><code>_ = tako.singleton(loop_fn)</code></td></tr>
+            <tr><td><code>fn new_test_app() -&gt; TestApp</code></td><td><code>cfire::tako::new_test_app()</code></td><td>Creates a TestApp.<br/><code>mut app := tako.new_test_app()</code></td></tr>
+            <tr><td><code>fn ctx_from_req(req: HttpReq) -&gt; Ctx</code></td><td><code>cfire::tako::ctx_from_req(req)</code></td><td>Extracts Ctx from HttpReq.<br/><code>ctx := tako.ctx_from_req(req)</code></td></tr>
+            <tr><td><code>fn json_res(status: i32, body: str) -&gt; HttpRes</code></td><td><code>cfire::tako::json_res(status, body)</code></td><td>Constructs a JSON HTTP response.<br/><code>res := tako.json_res(200, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn page_res(status: i32, val: any) -&gt; HttpRes</code></td><td><code>cfire::tako::page_res(status, val)</code></td><td>Constructs an HTML/redirect HTTP response.<br/><code>res := tako.page_res(200, &quot;&lt;h1&gt;Hi&lt;/h1&gt;&quot;)</code></td></tr>
+            <tr><td><code>fn blob_res(b: Blob) -&gt; HttpRes</code></td><td><code>cfire::tako::blob_res(b)</code></td><td>Constructs a Blob HTTP response.<br/><code>res := tako.blob_res(blob)</code></td></tr>
+            <tr><td><code>fn redirect(status: i32, location: str) -&gt; str</code></td><td><code>cfire::tako::redirect(status, location)</code></td><td>Constructs a redirect payload.<br/><code>loc := tako.redirect(302, &quot;/&quot;)</code></td></tr>
+            <tr><td><code>fn bad_request(msg: str) -&gt; str</code></td><td><code>cfire::tako::bad_request(msg)</code></td><td>400 error helper.<br/><code>return error(tako.bad_request(&quot;invalid&quot;))</code></td></tr>
+            <tr><td><code>fn unauthorized(msg: str) -&gt; str</code></td><td><code>cfire::tako::unauthorized(msg)</code></td><td>401 error helper.<br/><code>return error(tako.unauthorized(&quot;denied&quot;))</code></td></tr>
+            <tr><td><code>fn forbidden(msg: str) -&gt; str</code></td><td><code>cfire::tako::forbidden(msg)</code></td><td>403 error helper.<br/><code>return error(tako.forbidden(&quot;forbidden&quot;))</code></td></tr>
+            <tr><td><code>fn not_found(msg: str) -&gt; str</code></td><td><code>cfire::tako::not_found(msg)</code></td><td>404 error helper.<br/><code>return error(tako.not_found(&quot;missing&quot;))</code></td></tr>
+            <tr><td><code>fn conflict(msg: str) -&gt; str</code></td><td><code>cfire::tako::conflict(msg)</code></td><td>409 error helper.<br/><code>return error(tako.conflict(&quot;exists&quot;))</code></td></tr>
+            <tr><td><code>fn boot()</code></td><td><code>cfire::tako::boot()</code></td><td>Boots libtako runtime.<br/><code>tako.boot()</code></td></tr>
+            <tr><td><code>fn register_entity(name: str, id_field: str, indexes: str, composites: str)</code></td><td><code>cfire::tako::register_entity(name, id_field, indexes, composites)</code></td><td>Registers an entity schema.<br/><code>tako.register_entity(&quot;User&quot;, &quot;id&quot;, &quot;&quot;, &quot;[]&quot;)</code></td></tr>
+            <tr><td><code>fn register_roles(roles_csv: str)</code></td><td><code>cfire::tako::register_roles(roles_csv)</code></td><td>Registers roles.<br/><code>tako.register_roles(&quot;admin&quot;)</code></td></tr>
+            <tr><td><code>fn mount_json(pattern: str, handler: any, opts: MountOpts = MountOpts{})</code></td><td><code>cfire::tako::mount_json(pattern, handler, opts)</code></td><td>Mounts JSON route.<br/><code>tako.mount_json(&quot;GET /hi&quot;, handler)</code></td></tr>
+            <tr><td><code>fn mount_json_opts(pattern: str, handler: any, opts_json: str)</code></td><td><code>cfire::tako::mount_json_opts(pattern, handler, opts_json)</code></td><td>Mounts JSON route with JSON opts.<br/><code>tako.mount_json_opts(&quot;GET /hi&quot;, handler, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn mount_webhook(pattern: str, handler: any, opts_json: str)</code></td><td><code>cfire::tako::mount_webhook(pattern, handler, opts_json)</code></td><td>Mounts webhook route.<br/><code>tako.mount_webhook(&quot;POST /wh&quot;, handler, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn mount_page(pattern: str, handler: any, opts_json: str)</code></td><td><code>cfire::tako::mount_page(pattern, handler, opts_json)</code></td><td>Mounts page route.<br/><code>tako.mount_page(&quot;GET /&quot;, handler, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn mount_blob(pattern: str, handler: any, opts_json: str)</code></td><td><code>cfire::tako::mount_blob(pattern, handler, opts_json)</code></td><td>Mounts blob route.<br/><code>tako.mount_blob(&quot;GET /file&quot;, handler, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn mount_site(dir: str, opts_json: str = &quot;{}&quot;)</code></td><td><code>cfire::tako::mount_site(dir, opts_json)</code></td><td>Mounts static/SSR site.<br/><code>tako.mount_site(&quot;./web&quot;)</code></td></tr>
+            <tr><td><code>fn mount_oauth(providers_csv: str)</code></td><td><code>cfire::tako::mount_oauth(providers_csv)</code></td><td>Mounts OAuth 2.1 endpoints.<br/><code>tako.mount_oauth(&quot;google&quot;)</code></td></tr>
+            <tr><td><code>fn register_worker(var_name: str, queue_name: str, handler: any)</code></td><td><code>cfire::tako::register_worker(var_name, queue_name, handler)</code></td><td>Registers worker.<br/><code>tako.register_worker(&quot;w&quot;, &quot;jobs&quot;, fn_w)</code></td></tr>
+            <tr><td><code>fn register_cron(var_name: str, schedule: str, singleflight: bool, handler: any)</code></td><td><code>cfire::tako::register_cron(var_name, schedule, singleflight, handler)</code></td><td>Registers cron.<br/><code>tako.register_cron(&quot;c&quot;, &quot;every 1h&quot;, true, fn_c)</code></td></tr>
+            <tr><td><code>fn serve(opts: ServeOpts = ServeOpts{}) -&gt; i32</code></td><td><code>cfire::tako::serve(opts)</code></td><td>Starts server.<br/><code>_ = tako.serve()</code></td></tr>
+            <tr><td><code>fn prepare_site_set(set_key: str, base_dir: str, overlay_json: str) -&gt; void!</code></td><td><code>cfire::tako::prepare_site_set(set_key, base_dir, overlay_json)</code></td><td>Prepares immutable template set.<br/><code>try tako.prepare_site_set(&quot;s1&quot;, &quot;./web&quot;, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn render_site_set(ctx: Ctx, set_key: str, tmpl_name: str, with_layout: bool, view_model_json: str) -&gt; str!</code></td><td><code>cfire::tako::render_site_set(ctx, set_key, tmpl_name, with_layout, view_model_json)</code></td><td>Renders template set with CSRF.<br/><code>html := try tako.render_site_set(ctx, &quot;s1&quot;, &quot;home.html&quot;, true, &quot;{}&quot;)</code></td></tr>
+            <tr><td><code>fn (c: Ctx) host() -&gt; str</code></td><td><code>c.host()</code></td><td>Returns normalized request hostname.<br/><code>h := ctx.host()</code></td></tr>
+            <tr><td><code>fn (c: Ctx) header(name: str) -&gt; str</code></td><td><code>c.header(name)</code></td><td>Returns request header.<br/><code>v := ctx.header(&quot;X-Custom&quot;)</code></td></tr>
+            <tr><td><code>fn (c: Ctx) req_header(name: str) -&gt; str</code></td><td><code>c.req_header(name)</code></td><td>Returns request header.<br/><code>v := ctx.req_header(&quot;X-Custom&quot;)</code></td></tr>
+            <tr><td><code>fn (c: Ctx) user() -&gt; User?</code></td><td><code>c.user()</code></td><td>Returns authenticated user if present.<br/><code>u := ctx.user()</code></td></tr>
+            <tr><td><code>fn (c: Ctx) now_unix() -&gt; i64</code></td><td><code>c.now_unix()</code></td><td>Current unix timestamp.<br/><code>ts := ctx.now_unix()</code></td></tr>
+            <tr><td><code>fn (c: Ctx) log_info(msg: str, ...kvs: any)</code></td><td><code>c.log_info(msg)</code></td><td>Logs structured info.<br/><code>ctx.log_info(&quot;started&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) path_string(name: str) -&gt; str</code></td><td><code>r.path_string(name)</code></td><td>Path parameter.<br/><code>id := req.path_string(&quot;id&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) query_string(name: str) -&gt; str</code></td><td><code>r.query_string(name)</code></td><td>Query parameter.<br/><code>q := req.query_string(&quot;q&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) query_bool(name: str) -&gt; bool</code></td><td><code>r.query_bool(name)</code></td><td>Query bool.<br/><code>b := req.query_bool(&quot;ok&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) query_i64(name: str) -&gt; i64</code></td><td><code>r.query_i64(name)</code></td><td>Query i64.<br/><code>n := req.query_i64(&quot;page&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) query_f64(name: str) -&gt; f64</code></td><td><code>r.query_f64(name)</code></td><td>Query f64.<br/><code>x := req.query_f64(&quot;min&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) form_string(name: str) -&gt; str</code></td><td><code>r.form_string(name)</code></td><td>Form string.<br/><code>v := req.form_string(&quot;name&quot;)</code></td></tr>
+            <tr><td><code>fn (r: HttpReq) header_string(name: str) -&gt; str</code></td><td><code>r.header_string(name)</code></td><td>Header string.<br/><code>v := req.header_string(&quot;Accept&quot;)</code></td></tr>
+            <tr><td><code>fn (r: WebhookReq) header_string(name: str) -&gt; str</code></td><td><code>r.header_string(name)</code></td><td>Webhook header string.<br/><code>sig := req.header_string(&quot;X-Sig&quot;)</code></td></tr>
+            <tr><td><code>fn (r: WebhookReq) path_string(name: str) -&gt; str</code></td><td><code>r.path_string(name)</code></td><td>Webhook path param.<br/><code>id := req.path_string(&quot;id&quot;)</code></td></tr>
+            <tr><td><code>fn (r: WebhookReq) query_string(name: str) -&gt; str</code></td><td><code>r.query_string(name)</code></td><td>Webhook query param.<br/><code>q := req.query_string(&quot;v&quot;)</code></td></tr>
+            <tr><td><code>fn (e: Entity[T]) get(ctx: Ctx, id: str) -&gt; T!</code></td><td><code>e.get(ctx, id)</code></td><td>Gets entity by id.<br/><code>u := try users.get(ctx, &quot;1&quot;)</code></td></tr>
+            <tr><td><code>fn (e: Entity[T]) put(ctx: Ctx, val: T) -&gt; void!</code></td><td><code>e.put(ctx, val)</code></td><td>Puts entity.<br/><code>try users.put(ctx, u)</code></td></tr>
+            <tr><td><code>fn (e: Entity[T]) remove(ctx: Ctx, id: str) -&gt; void!</code></td><td><code>e.remove(ctx, id)</code></td><td>Deletes entity by id.<br/><code>try users.remove(ctx, &quot;1&quot;)</code></td></tr>
+            <tr><td><code>fn (e: Entity[T]) query() -&gt; Query[T]</code></td><td><code>e.query()</code></td><td>Starts query.<br/><code>q := users.query()</code></td></tr>
+            <tr><td><code>fn (e: Entity[T]) tx(ctx: Ctx, cb: any) -&gt; void!</code></td><td><code>e.tx(ctx, cb)</code></td><td>Runs transaction.<br/><code>try users.tx(ctx) |tx| { _ = tx }</code></td></tr>
+            <tr><td><code>fn (tx: Tx[T]) get(id: str) -&gt; T!</code></td><td><code>tx.get(id)</code></td><td>Tx get.<br/><code>u := try tx.get(&quot;1&quot;)</code></td></tr>
+            <tr><td><code>fn (tx: Tx[T]) put(val: T) -&gt; void!</code></td><td><code>tx.put(val)</code></td><td>Tx put.<br/><code>try tx.put(u)</code></td></tr>
+            <tr><td><code>fn (tx: Tx[T]) remove(id: str) -&gt; void!</code></td><td><code>tx.remove(id)</code></td><td>Tx remove.<br/><code>try tx.remove(&quot;1&quot;)</code></td></tr>
+            <tr><td><code>fn (mut q: Query[T]) where(field: str, op: str, val: any) -&gt; Query[T]</code></td><td><code>q.where(field, op, val)</code></td><td>Adds filter.<br/><code>q2 := q.where(&quot;active&quot;, &quot;=&quot;, true)</code></td></tr>
+            <tr><td><code>fn (mut q: Query[T]) order_by(field: str) -&gt; Query[T]</code></td><td><code>q.order_by(field)</code></td><td>Adds order_by.<br/><code>q2 := q.order_by(&quot;created_at&quot;)</code></td></tr>
+            <tr><td><code>fn (mut q: Query[T]) limit(n: i32) -&gt; Query[T]</code></td><td><code>q.limit(n)</code></td><td>Adds limit.<br/><code>q2 := q.limit(20)</code></td></tr>
+            <tr><td><code>fn (q: Query[T]) all(ctx: Ctx) -&gt; []T!</code></td><td><code>q.all(ctx)</code></td><td>Executes query.<br/><code>rows := try q.all(ctx)</code></td></tr>
+            <tr><td><code>fn (b: Bucket) put(ctx: Ctx, key: str, data: str, content_type: str = &quot;application/octet-stream&quot;) -&gt; void!</code></td><td><code>b.put(ctx, key, data, content_type)</code></td><td>Writes object.<br/><code>try uploads.put(ctx, &quot;a.txt&quot;, &quot;hi&quot;, &quot;text/plain&quot;)</code></td></tr>
+            <tr><td><code>fn (b: Bucket) get(ctx: Ctx, key: str) -&gt; Blob!</code></td><td><code>b.get(ctx, key)</code></td><td>Reads object.<br/><code>obj := try uploads.get(ctx, &quot;a.txt&quot;)</code></td></tr>
+            <tr><td><code>fn (b: Bucket) remove(ctx: Ctx, key: str) -&gt; void!</code></td><td><code>b.remove(ctx, key)</code></td><td>Deletes object.<br/><code>try uploads.remove(ctx, &quot;a.txt&quot;)</code></td></tr>
+            <tr><td><code>fn (b: Bucket) signed_url(ctx: Ctx, key: str, method: str, ttl_sec: i32 = 900, content_type: str = &quot;&quot;) -&gt; str!</code></td><td><code>b.signed_url(ctx, key, method, ttl_sec, content_type)</code></td><td>Generates signed URL.<br/><code>url := try uploads.signed_url(ctx, &quot;a.txt&quot;, &quot;GET&quot;, 600)</code></td></tr>
+            <tr><td><code>fn (d: Disk) path(ctx: Ctx, rel: str) -&gt; str</code></td><td><code>d.path(ctx, rel)</code></td><td>Resolves path.<br/><code>p := scratch.path(ctx, &quot;out.bin&quot;)</code></td></tr>
+            <tr><td><code>fn (d: Disk) read_file(ctx: Ctx, rel: str) -&gt; str!</code></td><td><code>d.read_file(ctx, rel)</code></td><td>Reads file.<br/><code>s := try scratch.read_file(ctx, &quot;a.txt&quot;)</code></td></tr>
+            <tr><td><code>fn (d: Disk) write_file(ctx: Ctx, rel: str, data: str) -&gt; void!</code></td><td><code>d.write_file(ctx, rel, data)</code></td><td>Writes file.<br/><code>try scratch.write_file(ctx, &quot;a.txt&quot;, &quot;hi&quot;)</code></td></tr>
+            <tr><td><code>fn (d: Disk) remove(ctx: Ctx, rel: str) -&gt; void!</code></td><td><code>d.remove(ctx, rel)</code></td><td>Removes file.<br/><code>try scratch.remove(ctx, &quot;a.txt&quot;)</code></td></tr>
+            <tr><td><code>fn (q: Queue[T]) publish(ctx: Ctx, msg: T, delay_sec: i32 = 0) -&gt; void!</code></td><td><code>q.publish(ctx, msg, delay_sec)</code></td><td>Publishes message.<br/><code>try jobs.publish(ctx, j, 0)</code></td></tr>
+            <tr><td><code>fn (t: Topic[T]) publish(ctx: Ctx, msg: T) -&gt; void!</code></td><td><code>t.publish(ctx, msg)</code></td><td>Publishes event.<br/><code>try events.publish(ctx, ev)</code></td></tr>
+            <tr><td><code>fn (c: Cache[T]) get(ctx: Ctx, key: str) -&gt; T?</code></td><td><code>c.get(ctx, key)</code></td><td>Reads cache.<br/><code>v := cache.get(ctx, &quot;k&quot;)</code></td></tr>
+            <tr><td><code>fn (c: Cache[T]) set(ctx: Ctx, key: str, val: T, ttl_sec: i32 = 300) -&gt; void!</code></td><td><code>c.set(ctx, key, val, ttl_sec)</code></td><td>Writes cache.<br/><code>try cache.set(ctx, &quot;k&quot;, &quot;v&quot;, 60)</code></td></tr>
+            <tr><td><code>fn (c: Cache[T]) remove(ctx: Ctx, key: str) -&gt; void!</code></td><td><code>c.remove(ctx, key)</code></td><td>Deletes cache key.<br/><code>try cache.remove(ctx, &quot;k&quot;)</code></td></tr>
+            <tr><td><code>fn (l: Lock) with_lease(ctx: Ctx, ttl_sec: i32, cb: any) -&gt; void!</code></td><td><code>l.with_lease(ctx, ttl_sec, cb)</code></td><td>Runs with lease.<br/><code>try lk.with_lease(ctx, 10) || {}</code></td></tr>
+            <tr><td><code>fn (s: Secret) get(ctx: Ctx) -&gt; str!</code></td><td><code>s.get(ctx)</code></td><td>Reads secret.<br/><code>k := try sec.get(ctx)</code></td></tr>
+            <tr><td><code>fn (s: Secret) value() -&gt; str!</code></td><td><code>s.value()</code></td><td>Reads secret without ctx.<br/><code>k := sec.value()</code></td></tr>
+            <tr><td><code>fn (c: Counter) inc(ctx: Ctx, delta: i64 = 1)</code></td><td><code>c.inc(ctx, delta)</code></td><td>Increments counter.<br/><code>hits.inc(ctx, 1)</code></td></tr>
+            <tr><td><code>fn (h: Histogram) observe(ctx: Ctx, val: f64)</code></td><td><code>h.observe(ctx, val)</code></td><td>Records histogram observation.<br/><code>lat.observe(ctx, 12.5)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) ctx() -&gt; Ctx</code></td><td><code>a.ctx()</code></td><td>Test context.<br/><code>ctx := app.ctx()</code></td></tr>
+            <tr><td><code>fn (a: TestApp) sign_in(name: str) -&gt; User</code></td><td><code>a.sign_in(name)</code></td><td>Synthetic test user.<br/><code>u := app.sign_in(&quot;alice&quot;)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) set_secret(name: str, val: str)</code></td><td><code>a.set_secret(name, val)</code></td><td>Sets test secret.<br/><code>app.set_secret(&quot;KEY&quot;, &quot;val&quot;)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) drain() -&gt; void!</code></td><td><code>a.drain()</code></td><td>Drains queues.<br/><code>try app.drain()</code></td></tr>
+            <tr><td><code>fn (a: TestApp) drain_queues() -&gt; void!</code></td><td><code>a.drain_queues()</code></td><td>Drains queues.<br/><code>try app.drain_queues()</code></td></tr>
+            <tr><td><code>fn (a: TestApp) set_host(host: str)</code></td><td><code>a.set_host(host)</code></td><td>Sets request host.<br/><code>app.set_host(&quot;shop.test&quot;)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) advance(ms: i64)</code></td><td><code>a.advance(ms)</code></td><td>Advances virtual clock.<br/><code>app.advance(1000)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) advance_cron(name: str) -&gt; void!</code></td><td><code>a.advance_cron(name)</code></td><td>Advances named cron.<br/><code>try app.advance_cron(&quot;tick&quot;)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) fail_next(backend: str, n: i32 = 1)</code></td><td><code>a.fail_next(backend, n)</code></td><td>Injects backend faults.<br/><code>app.fail_next(&quot;datastore&quot;, 1)</code></td></tr>
+            <tr><td><code>fn (a: TestApp) clear_faults()</code></td><td><code>a.clear_faults()</code></td><td>Clears injected faults.<br/><code>app.clear_faults()</code></td></tr>
+            <tr><td><code>fn (mut a: TestApp) close()</code></td><td><code>a.close()</code></td><td>Closes TestApp.<br/><code>defer app.close()</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
@@ -4884,7 +5036,7 @@ fn main() {
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-tako" class="pager-card prev" onclick="navigateToRefPane('mod-tako'); return false;">
             <span class="pager-dir">&larr; Previous Module (36/37)</span>
-            <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS)</span>
+            <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</span>
           </a>
           <a href="#diagnostics" class="pager-card next" onclick="navigateToRefPane('diagnostics'); return false;">
             <span class="pager-dir">Diagnostics Reference &rarr;</span>

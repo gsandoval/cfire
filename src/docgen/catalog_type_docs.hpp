@@ -243,6 +243,96 @@ namespace detail {
             {"name", "str", "The entry name."},
             {"is_dir", "bool", "Whether it is a directory."}}},
     };
+    if (mod == "ext:tako") return {
+        {"Empty", "struct", "Empty request or response payload."},
+        {"User", "struct", "Authenticated user identity.", {
+            {"id", "str", "User identifier."},
+            {"email", "str", "Verified email address."},
+            {"name", "str", "Display name."},
+            {"provider", "str", "Identity provider name."},
+            {"roles", "[]str", "Granted roles."}}},
+        {"HttpReq", "struct", "Incoming HTTP request envelope.", {
+            {"method", "str", "HTTP method."},
+            {"path", "str", "Request path."},
+            {"raw_query", "str", "Raw query string."},
+            {"body", "str", "Request body."},
+            {"ctx_id", "u64", "Opaque runtime context handle."}}},
+        {"HttpRes", "struct", "Outgoing HTTP response envelope.", {
+            {"status", "i32", "HTTP status code."},
+            {"body", "str", "Response body."},
+            {"content_type", "str", "Response MIME type."}}},
+        {"Blob", "struct", "Binary or text blob response payload.", {
+            {"data", "str", "Payload bytes."},
+            {"content_type", "str", "MIME type."},
+            {"filename", "str", "Optional download filename."}}},
+        {"WebhookReq", "struct", "Raw inbound webhook request envelope.", {
+            {"body", "str", "Unparsed raw request body."},
+            {"raw_query", "str", "Raw query string."},
+            {"ctx_id", "u64", "Opaque runtime context handle."}}},
+        {"Ctx", "struct", "Request or background execution context.", {
+            {"id", "u64", "Opaque runtime context handle."},
+            {"request_host", "str", "Normalized inbound Host header."}}},
+        {"ServiceOpts", "struct", "Options for `tako.service(...)`.", {
+            {"profile", "str", "Service profile."},
+            {"domain", "str", "Primary custom domain."},
+            {"domains", "any", "Domain list (`[]str`)."}}},
+        {"RouteOpts", "struct", "Options for `tako.api`, `tako.page`, and `tako.webhook`.", {
+            {"sign_in", "bool", "Require signed-in session."},
+            {"allow", "str", "Required role."},
+            {"private_route", "bool", "Restrict to private access."},
+            {"max_age", "i32", "Cache-Control max age in seconds."},
+            {"idempotent", "bool", "Enable idempotency enforcement."},
+            {"tool", "str", "Expose route as MCP tool."}}},
+        {"AuthOpts", "struct", "Provider flags for `tako.auth(...)`.", {
+            {"google", "bool", "Enable Google OAuth."},
+            {"password", "bool", "Enable password auth."},
+            {"oauth", "bool", "Enable OAuth 2.1 + PKCE server."}}},
+        {"CronOpts", "struct", "Options for `tako.cron(...)`.", {
+            {"timezone", "str", "IANA timezone name."},
+            {"singleflight", "bool", "Prevent overlapping runs."}}},
+        {"QueueOpts", "struct", "Options for `tako.queue(...)`.", {
+            {"rate_limit", "i32", "Maximum dispatch rate per second."}}},
+        {"SiteOpts", "struct", "Options for `tako.site(...)`.", {
+            {"fallback", "str", "SPA fallback file."}}},
+        {"DiskOpts", "struct", "Options for `tako.disk(...)`.", {
+            {"mount_path", "str", "Mount path."}}},
+        {"MountOpts", "struct", "Low-level runtime mount options.", {
+            {"require_auth", "bool", "Require authentication."},
+            {"policy", "str", "Required role policy."},
+            {"cache_sec", "i32", "Cache TTL in seconds."}}},
+        {"ServeOpts", "struct", "Low-level runtime serve options.", {
+            {"has_auth", "bool", "Auth enabled flag."},
+            {"auth_providers", "str", "Comma-separated providers."},
+            {"has_bucket", "bool", "Bucket enabled flag."},
+            {"has_cron", "bool", "Cron enabled flag."},
+            {"site_dir", "str", "Static site directory."},
+            {"site_opts_json", "str", "Serialized site options."}}},
+        {"Site", "handle", "Declared static/template site handle."},
+        {"Entity[T]", "handle", "Typed Datastore entity handle."},
+        {"Tx[T]", "handle", "Entity transaction handle."},
+        {"Query[T]", "handle", "Composable entity query builder."},
+        {"Bucket", "handle", "Cloud Storage bucket handle."},
+        {"Disk", "handle", "Mounted persistent disk handle."},
+        {"Queue[T]", "handle", "Async task queue handle."},
+        {"Topic[T]", "handle", "Pub/Sub topic handle."},
+        {"Job[T]", "handle", "Batch job handle."},
+        {"Cache[T]", "handle", "In-memory cache handle."},
+        {"Lock", "handle", "Distributed lease lock handle."},
+        {"Secret", "handle", "Secret Manager value handle."},
+        {"Counter", "handle", "Monotonic metric counter handle."},
+        {"Histogram", "handle", "Distribution metric histogram handle."},
+        {"TestApp", "handle", "In-process Tako integration test harness."},
+        {"S3Object", "struct", "Downloaded S3 object.", {
+            {"key", "str", "Object key."},
+            {"data", "str", "Object payload."},
+            {"etag", "str", "Object ETag."}}},
+        {"S3Service", "handle", "S3-compatible storage client."},
+        {"SQSMessage", "struct", "Received SQS queue message.", {
+            {"id", "str", "Message identifier."},
+            {"body", "str", "Message body."},
+            {"receipt_handle", "str", "Receipt handle."}}},
+        {"SQSService", "handle", "SQS-compatible queue client."},
+    };
     if (mod == "ext:webui") return {
         {"App", "handle", "A native desktop window running a web UI, with RPC between the page and cfire."},
     };

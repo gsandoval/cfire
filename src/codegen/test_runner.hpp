@@ -81,6 +81,11 @@ inline void emit_auto_json_and_main_harness(
     if (em.used_core_.contains("sodium")) {
         em.writeln("(void)cfire::sodium::detail::ensure_init();");
     }
+    if (em.used_core_.contains("tako")) {
+        em.writeln("#if defined(CFIRE_HAS_LIBTAKO)");
+        em.writeln("tako_c_warmup();");
+        em.writeln("#endif");
+    }
     bool has_cpp_import = false;
     for (const auto& imp : ast.imports) {
         if (imp.is_cpp) {

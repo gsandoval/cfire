@@ -1214,6 +1214,7 @@
                 return false;
             }
             if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
+                if (const BuiltinMethod* bm = lookup_builtin_method(*mem)) return !bm->ret.empty() && bm->ret.ends_with('!');
                 const auto& idx = StdlibCatalogIndex::instance();
                 const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
                 if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {

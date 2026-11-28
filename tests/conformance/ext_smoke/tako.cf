@@ -3,6 +3,153 @@
 package main
 
 import "ext:tako"
+import "core:os"
+
+type SmokeItem struct {
+    id: str `entity:"id" json:"id"`
+}
+
+fn on_http(_req: tako.HttpReq) -> tako.HttpRes! {
+    return tako.json_res(200, "{}")
+}
+
+fn on_worker(_ctx: tako.Ctx, _item: SmokeItem) -> void! {
+}
+
+fn on_cron(_ctx: tako.Ctx) -> void! {
+}
+
+fn compile_all_tako_surface() -> void! {
+    mut app := tako.new_test_app()
+    defer app.close()
+    _ = app.sign_in("alice")
+    app.set_secret("SMOKE_SEC", "secret-val")
+    app.set_host("smoke.example.com")
+    app.advance(100)
+    try app.advance_cron("tick")
+    app.fail_next("datastore", 1)
+    app.clear_faults()
+    try app.drain()
+    try app.drain_queues()
+
+    ctx := app.ctx()
+    _ = ctx.host()
+    _ = ctx.header("X-Test")
+    _ = ctx.req_header("X-Test")
+    _ = ctx.user()
+    _ = ctx.now_unix()
+    ctx.log_info("smoke", "k", "v")
+
+    hreq := tako.HttpReq{method: "GET", path: "/", raw_query: "q=1&b=true&i=2&f=1.5", body: "", ctx_id: ctx.id}
+    _ = tako.ctx_from_req(hreq)
+    _ = hreq.path_string("id")
+    _ = hreq.query_string("q")
+    _ = hreq.query_bool("b")
+    _ = hreq.query_i64("i")
+    _ = hreq.query_f64("f")
+    _ = hreq.form_string("f")
+    _ = hreq.header_string("Accept")
+
+    wreq := tako.WebhookReq{body: "{}", raw_query: "v=1", ctx_id: ctx.id}
+    _ = wreq.header_string("Stripe-Signature")
+    _ = wreq.path_string("id")
+    _ = wreq.query_string("v")
+
+    items := tako.entity[SmokeItem]("smoke_items")
+    try items.put(ctx, SmokeItem{id: "i1"})
+    _ = try items.get(ctx, "i1")
+    try items.tx(ctx, |tx: tako.Tx[SmokeItem]| -> void! {
+        try tx.put(SmokeItem{id: "i2"})
+        _ = try tx.get("i2")
+        try tx.remove("i2")
+    })
+    mut q := items.query().where("id", "==", "i1").order_by("id").limit(5)
+    _ = try q.all(ctx)
+    try items.remove(ctx, "i1")
+
+    uploads := tako.bucket("uploads")
+    try uploads.put(ctx, "k.txt", "hello", "text/plain")
+    b := try uploads.get(ctx, "k.txt")
+    _ = tako.blob_res(b)
+    _ = try uploads.signed_url(ctx, "k.txt", "GET", 60, "")
+    try uploads.remove(ctx, "k.txt")
+
+    scratch := tako.disk("scratch", tako.DiskOpts{})
+    _ = scratch.path(ctx, "f.txt")
+    try scratch.write_file(ctx, "f.txt", "data")
+    _ = try scratch.read_file(ctx, "f.txt")
+    try scratch.remove(ctx, "f.txt")
+
+    jq := tako.queue[SmokeItem]("jobs", tako.QueueOpts{})
+    try jq.publish(ctx, SmokeItem{id: "q1"}, 0)
+
+    tp := tako.topic[SmokeItem]("events")
+    try tp.publish(ctx, SmokeItem{id: "t1"})
+
+    _ = tako.job[SmokeItem]("batch")
+
+    c := tako.cache[str]("cache", 60)
+    try c.set(ctx, "k", "v", 60)
+    _ = c.get(ctx, "k")
+    try c.remove(ctx, "k")
+
+    lk := tako.lock("smoke-lock")
+    try lk.with_lease(ctx, 10, || -> void! {})
+
+    sec := tako.secret("SMOKE_SEC")
+    _ = try sec.get(ctx)
+    _ = try sec.value()
+
+    cnt := tako.counter("smoke-cnt")
+    cnt.inc(ctx, 1)
+    hist := tako.histogram("smoke-hist")
+    hist.observe(ctx, 1.0)
+
+    _ = tako.site("./web", tako.SiteOpts{})
+    _ = tako.service("smoke", tako.ServiceOpts{})
+    _ = tako.auth("google", tako.AuthOpts{})
+    _ = tako.role("admin")
+    _ = tako.require_role("admin")
+    ch1 := tako.alert_email("ops@example.com")
+    _ = tako.alert_webhook("https://example.com/hook")
+    _ = tako.alert_topic(tp)
+    _ = tako.alert("5xx > 1", ch1)
+
+    _ = tako.api("GET /api", on_http, tako.RouteOpts{})
+    _ = tako.page("GET /", on_http, tako.RouteOpts{})
+    _ = tako.webhook("POST /wh", on_http, tako.RouteOpts{})
+    _ = tako.worker(jq, on_worker)
+    _ = tako.subscribe(tp, on_worker)
+    _ = tako.subscribe_bucket(uploads, on_worker)
+    _ = tako.cron("every 1h", on_cron, tako.CronOpts{})
+    _ = tako.runner(tako.job[SmokeItem]("j"), on_worker)
+    _ = tako.singleton(on_cron)
+
+    _ = tako.json_res(200, "{}")
+    _ = tako.page_res(200, "<h1>ok</h1>")
+    _ = tako.redirect(302, "/")
+    _ = tako.bad_request("bad")
+    _ = tako.unauthorized("unauth")
+    _ = tako.forbidden("forbid")
+    _ = tako.not_found("missing")
+    _ = tako.conflict("conflict")
+
+    tako.boot()
+    tako.register_entity("SmokeItem", "id", "", "[]")
+    tako.register_roles("admin")
+    tako.mount_json("GET /j", on_http, tako.MountOpts{})
+    tako.mount_json_opts("GET /jo", on_http, "{}")
+    tako.mount_webhook("POST /wh", on_http, "{}")
+    tako.mount_page("GET /p", on_http, "{}")
+    tako.mount_blob("GET /b", on_http, "{}")
+    tako.mount_site("./web", "{}")
+    tako.mount_oauth("google")
+    tako.register_worker("w", "jobs", |_ctx: tako.Ctx, _pay: str| -> void! {})
+    tako.register_cron("c", "every 1h", true, on_cron)
+    try tako.prepare_site_set("s1", "./web", "{}")
+    _ = try tako.render_site_set(ctx, "s1", "home.html", true, "{}")
+    _ = tako.serve(tako.ServeOpts{})
+}
 
 fn main() {
     mut s3 := tako.NewS3Service()
@@ -21,6 +168,10 @@ fn main() {
     msgs := try sqs.ReceiveMessages(q_url, 1)
     assert_eq(msgs.len(), 1)
     assert_eq(msgs[0].Body, "{\"ok\":true}")
+
+    if os.args().len() > 999999 {
+        _ = compile_all_tako_surface() or {}
+    }
 
     println("ext:tako ok")
 }
