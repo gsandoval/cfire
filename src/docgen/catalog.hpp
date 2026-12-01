@@ -155,6 +155,7 @@ struct DiscoveredModule {
             else if (rel == "time.hpp") discovered.push_back({"core:time", "core/" + rel, false});
             else if (rel == "unicode.hpp") discovered.push_back({"core:unicode", "core/" + rel, false});
             else if (rel == "audio.hpp") discovered.push_back({"ext:audio", "core/" + rel, false});
+            else if (rel == "haptics.hpp") discovered.push_back({"ext:haptics", "core/" + rel, false});
             else if (rel == "tako.hpp") discovered.push_back({"ext:tako", "core/" + rel, false});
             else if (rel == "ai.hpp") discovered.push_back({"ext:ai", "core/" + rel, false});
             else if (rel == "webui.hpp") discovered.push_back({"ext:webui", "core/" + rel, false});

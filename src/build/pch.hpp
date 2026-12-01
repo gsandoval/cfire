@@ -618,6 +618,13 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
             out.push_back(cflags[++i]);
             continue;
         }
+        if (f.starts_with("-DCFIRE_APP_ICON_PATH")) {
+            continue;
+        }
+        if (f == "-D" && i + 1 < cflags.size() && cflags[i + 1].starts_with("CFIRE_APP_ICON_PATH")) {
+            ++i;
+            continue;
+        }
         if (f.starts_with("-I") && f.size() > 2) {
             if (is_ephemeral_include_dir(std::string_view(f).substr(2))) {
                 continue;
@@ -735,7 +742,11 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     auto tmp_pch_path = pch_dir / std::format("{}.tmp.{}.pch", stem, current_pid());
     std::string cmd = cxx_bin;
     for (const auto& f : filtered_cflags) {
-        cmd += " " + f;
+        if (f.starts_with("-D") && (f.contains('"') || f.contains(' '))) {
+            cmd += " " + bridge::shell_quote(f);
+        } else {
+            cmd += " " + f;
+        }
     }
     cmd += std::format(
         " {}{}{} -x c++-header \"{}\" -o \"{}\"",

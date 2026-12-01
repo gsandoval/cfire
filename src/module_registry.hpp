@@ -69,6 +69,9 @@ struct ResolvedImport {
     if (raw_path == "core:audio") {
         return "ext:audio";
     }
+    if (raw_path == "core:haptics") {
+        return "ext:haptics";
+    }
     if (raw_path == "core:tako" || raw_path == "pkg:tako") {
         return "ext:tako";
     }

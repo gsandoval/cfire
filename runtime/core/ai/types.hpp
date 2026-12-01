@@ -48,8 +48,8 @@ enum class Provider : std::int32_t {
     Ollama = 3,
     OpenAICompatible = 4,
     Local = 5,
-    Apple = 5,
-    Mock = 6
+    Mock = 6,
+    Apple = 7
 };
 
 struct Attachment {

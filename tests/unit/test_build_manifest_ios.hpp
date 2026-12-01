@@ -622,6 +622,18 @@ app := build.Executable{
     require(ios_plist.contains("<key>UIStatusBarHidden</key>\n    <true/>") &&
             ios_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>\n    <false/>"),
         "iOS Info.plist emits boolean <true/>/<false/> extras");
+    require(ios_plist.contains("<key>UIRequiredDeviceCapabilities</key>\n    <array>\n        <string>arm64</string>\n    </array>"),
+        "iOS Info.plist emits UIRequiredDeviceCapabilities with arm64");
+    require(!ios_plist.contains("<key>UIRequiresFullScreen</key>"),
+        "iOS Info.plist omits UIRequiresFullScreen when iPad is not targeted");
+
+    auto ipad_plan = pplan;
+    ipad_plan.ios_device_family = {1, 2};
+    ipad_plan.ios_orientations = {"UIInterfaceOrientationPortrait"};
+    const std::string ipad_plist = cfire::build::generate_ios_info_plist(
+        ipad_plan, "demo", dt, "    <key>CFBundleIconName</key>\n    <string>AppIcon</string>\n", false);
+    require(ipad_plist.contains("<key>UIRequiresFullScreen</key>\n    <true/>"),
+        "iOS Info.plist emits UIRequiresFullScreen when iPad is included with partial orientations");
 
     const std::string mac_plist = cfire::build::generate_macos_info_plist(pplan, "demo", true);
     require(mac_plist.contains("<key>LSMinimumSystemVersion</key>\n    <string>14.2</string>"),
@@ -1229,6 +1241,105 @@ fn main() {
 #endif
 }
 
+inline void check_swift_sources_haptics_icon_pch_and_ios_ai([[maybe_unused]] const std::filesystem::path& rt_dir) {
+#if defined(__APPLE__)
+    ScopedTempDir tmp("cfire_swift_ios_upgrade");
+    auto cache_dir = tmp.subpath("cache");
+    ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
+
+    // 1. Native .swift in build.cf Sources + SwiftBridgingHeader + Icon with host PCH enabled
+    {
+        (void)tmp.file("sw_app/assets/icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect width=\"64\" height=\"64\" fill=\"#FF4D00\"/></svg>");
+        (void)tmp.file("sw_app/native/bridge.h", "#pragma once\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\ntypedef struct SwPairPod { int32_t a; int32_t b; } SwPairPod;\nint32_t sw_sum_pair(SwPairPod p);\n#ifdef __cplusplus\n}\n#endif\n");
+        (void)tmp.file("sw_app/native/math.swift", "@_cdecl(\"sw_sum_pair\")\npublic func sw_sum_pair(_ p: SwPairPod) -> Int32 {\n    return sw_double(p.a) + p.b\n}\n");
+        (void)tmp.file("sw_app/native/helper.swift", "func sw_double(_ x: Int32) -> Int32 { return x * 2 }\n");
+        (void)tmp.file("sw_app/build.cf", R"CF(package build
+import "core:build"
+
+App := build.Executable("sw_icon_test", {
+    Entry: "main.cf",
+    Icon: "assets/icon.svg",
+    SwiftBridgingHeader: "native/bridge.h",
+    Includes: ["native"],
+    Sources: ["native/math.swift", "native/helper.swift"],
+})
+)CF");
+        auto main_cf = tmp.file("sw_app/main.cf", R"CF(package main
+import cpp "bridge.h"
+import "ext:haptics"
+import "ext:ai"
+
+fn main() {
+    p := cpp.SwPairPod{a: 15, b: 12}
+    sum := cpp.sw_sum_pair(p)
+    assert_eq(sum, 42, "Swift module + SwiftBridgingHeader call returns 42")
+
+    haptics.init()
+    assert(haptics.is_supported(), "ext:haptics is supported on Apple host")
+    haptics.selection()
+    haptics.impact(1)
+    haptics.transient(0.6, 0.5)
+    haptics.on_lifecycle(false)
+
+    ap := ai.apple()
+    if !ai.apple_available() {
+        mut got_err := false
+        match ap.ask("hi") {
+            Ok(_) => {}
+            Err(e) => {
+                assert(!e.message().contains("[Apple On-Device AI"), "no fake echo stub when unavailable")
+                got_err = true
+            }
+        }
+        assert(got_err, "ai.apple() returns real Err when unavailable")
+    }
+    println("swift_host_ok={}", sum)
+}
+)CF");
+        auto out_bin = tmp.path / "sw_app_bin";
+        auto plan = cfire::build::build_native(main_cf, rt_dir, out_bin);
+        require(plan.has_value(),
+            std::format("Swift Sources + Icon PCH + ext:haptics build_native failed: {}", plan ? "" : plan.error()));
+        if (plan) {
+            int rc = 0;
+            std::string run_out = cfire::bridge::run_command_capture(
+                cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc);
+            require(rc == 0 && run_out.contains("swift_host_ok=42"),
+                std::format("Swift Sources host binary failed (rc={}):\n{}", rc, run_out));
+        }
+
+        // 2. Cross-compile same app + ext:audio + ext:haptics + ext:ai for iOS Simulator (arm64-apple-ios17.0-simulator)
+        int has_sim = 0;
+        std::string sim_sdk = cfire::build::trim_whitespace(
+            cfire::bridge::run_command_capture("xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null", has_sim));
+        if (has_sim == 0 && !sim_sdk.empty()) {
+            auto ios_main = tmp.file("sw_app/ios_smoke.cf", R"CF(package main
+import cpp "bridge.h"
+import "ext:audio"
+import "ext:haptics"
+import "ext:ai"
+
+test "ios_sim_smoke" {
+    p := cpp.SwPairPod{a: 20, b: 2}
+    assert_eq(cpp.sw_sum_pair(p), 42)
+    haptics.init()
+    _ = haptics.is_supported()
+    _ = ai.apple_available()
+    _ = audio.gen_sfx(audio.SfxPreset::Tap)
+    println("ios_sim_link_ok")
+}
+)CF");
+            auto ios_bin = tmp.path / "sw_app_ios_sim";
+            auto iplan = cfire::build::build_native(
+                ios_main, rt_dir, ios_bin, true, false, "ios-sim");
+            require(iplan.has_value(),
+                std::format("iOS Simulator Swift+AVAudioEngine+Haptics+AI test compile failed: {}",
+                    iplan ? "" : iplan.error()));
+        }
+    }
+#endif
+}
+
 } // namespace test_build_manifest_ios_detail
 
 void test_build_manifest_ios(const std::filesystem::path& rt_dir) {
@@ -1241,5 +1352,6 @@ void test_build_manifest_ios(const std::filesystem::path& rt_dir) {
     test_build_manifest_ios_detail::check_apple_bundle_packaging_and_signing(rt_dir);
     test_build_manifest_ios_detail::check_windows_versioninfo_packaging(rt_dir);
     test_build_manifest_ios_detail::check_wave_f8_manifest_conditionals_and_step(rt_dir);
+    test_build_manifest_ios_detail::check_swift_sources_haptics_icon_pch_and_ios_ai(rt_dir);
     std::println("--- PASS: test_build_manifest_ios");
 }

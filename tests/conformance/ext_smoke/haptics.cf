@@ -1,0 +1,19 @@
+// expect: stdout
+// | ext:haptics ok
+package main
+
+import "ext:haptics"
+
+fn main() {
+    haptics.init()
+    _ = haptics.is_supported()
+    haptics.on_lifecycle(true)
+    haptics.impact(1)
+    haptics.selection()
+    haptics.notify(0)
+    haptics.transient(0.7, 0.5)
+    haptics.set_continuous(true, 0.4, 0.4)
+    haptics.set_continuous(false, 0.0, 0.0)
+    haptics.on_lifecycle(false)
+    println("ext:haptics ok")
+}

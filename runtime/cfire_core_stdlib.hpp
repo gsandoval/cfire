@@ -24,6 +24,7 @@
 #include "core/collections.hpp"
 #include "core/unicode.hpp"
 #include "core/audio.hpp"
+#include "core/haptics.hpp"
 #include "core/ai.hpp"
 #include "core/webui.hpp"
 #include "core/ssh.hpp"

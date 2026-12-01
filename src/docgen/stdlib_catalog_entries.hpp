@@ -126,6 +126,9 @@ inline void apply_module_metadata(StdModuleDoc& m) {
         m.header_path = "core/audio.hpp";
         m.core_key = "audio";
         m.types = {"Waveform", "SfxPreset", "Wave", "Sound", "Stream"};
+    } else if (m.import_path == "ext:haptics") {
+        m.header_path = "core/haptics.hpp";
+        m.core_key = "haptics";
     } else if (m.import_path == "ext:compress/zstd") {
         m.header_path = "core/compress.hpp";
         m.core_key = "compress";
@@ -723,7 +726,9 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "Unified AI SDK built around stateful `Client` and `Agent` objects supporting Cross-Platform On-Device Intelligence (`ai.local()` / `ai.apple()`: `NaturalLanguage`/`PDFKit`/`Vision` on Apple; dynamic `libtesseract`/`pdftotext` + pure C++23 decoders and AVX2/NEON SIMD on Linux/Windows/WASM), OpenAI (`ai.openai()`), Anthropic Claude (`ai.anthropic()`), Google Gemini (`ai.gemini()`), Ollama (`ai.ollama()`), vLLM/llama.cpp (`ai.openai_compatible()`), and deterministic offline mocks (`ai.mock()`, `ai.mock_sequence()`), with multi-turn tool-calling agents (`make(ai.Agent, client, model)`), self-correcting structured outputs (`Client.generate_struct[T]`, `Agent.run_struct[T]`, `Agent.run_struct_validated[T]`) backed by compile-time `validate:\"...\"` struct tags, stateful client embeddings/OCR/language recognition (`Client.embed`, `Client.embed_image`, `Client.ocr`, `Client.detect_language`), pure stateless document parsers (`load_document`, `chunk_document`), SIMD vector math (`cosine_similarity`, `l2_distance`, `dot_product`, `normalize`), and a Model Context Protocol server (`McpServer`) that shares tool definitions with `Agent` (`use_mcp`).",
             {
                 {"local", "fn local() -> Client", "cfire::ai::local()", "Creates a cross-platform on-device `Client` (`default_model: \"local\"`) backed by Apple `NaturalLanguage`/`Vision`/`PDFKit` on macOS/iOS and `libtesseract`/`pdftotext` + pure C++23 SIMD embeddings on Linux/Windows/WASM.", "client := ai.local()"},
-                {"apple", "fn apple() -> Client", "cfire::ai::apple()", "Alias for `ai.local()` creating an on-device `Client` (`default_model: \"local\"`).", "client := ai.apple()"},
+                {"apple", "fn apple() -> Client", "cfire::ai::apple()", "Creates a native Apple Intelligence `Client` (`Provider::Apple`) backed by Apple `FoundationModels` on macOS/iOS 26+ (returns an explicit unavailable `Error` when unsupported).", "client := ai.apple()"},
+                {"apple_available", "fn apple_available() -> bool", "cfire::ai::apple_available()", "Returns `true` when Apple Intelligence `FoundationModels` is available on the current macOS/iOS device.", "if ai.apple_available() { ... }"},
+                {"apple_prewarm", "fn apple_prewarm(instructions: str = \"\")", "cfire::ai::apple_prewarm(instructions)", "Prewarms an Apple Intelligence `FoundationModels` session asynchronously in the background with optional system instructions.", "ai.apple_prewarm(sys_prompt)"},
                 {"openai", "fn openai(api_key: str = \"\", model: str = \"gpt-4o-mini\") -> Client", "cfire::ai::openai(api_key, model)", "Creates an OpenAI client (reads `OPENAI_API_KEY` if `api_key` is empty).", "client := ai.openai()"},
                 {"anthropic", "fn anthropic(api_key: str = \"\", model: str = \"claude-3-5-sonnet-latest\") -> Client", "cfire::ai::anthropic(api_key, model)", "Creates an Anthropic Claude client (reads `ANTHROPIC_API_KEY` if `api_key` is empty).", "client := ai.anthropic()"},
                 {"gemini", "fn gemini(api_key: str = \"\", model: str = \"gemini-2.5-flash\") -> Client", "cfire::ai::gemini(api_key, model)", "Creates a Google Gemini client (reads `GEMINI_API_KEY` or `GOOGLE_API_KEY` if `api_key` is empty).", "client := ai.gemini()"},
@@ -750,6 +755,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Client.chat_with_tools", "fn (c: Client) chat_with_tools(messages: []Message, tools: []Tool) -> ChatResponse!", "c.chat_with_tools(messages, tools)", "Executes a chat completion with compile-time schema-typed `tools` and returns any requested `ToolCall` invocations.", "res := try client.chat_with_tools(msgs, [weather_tool])"},
                 {"Client.stream", "fn (c: Client) stream(messages: []Message, on_delta: fn(str)) -> str!", "c.stream(messages, on_delta)", "Streams tokens in real time via SSE across OpenAI, Anthropic, Gemini, or Ollama, invoking `on_delta` for each token chunk.", "full := try client.stream(msgs, |tok| { print(\"{}\", tok) })"},
                 {"Client.generate_struct", "fn (c: Client) generate_struct[T](prompt: str) -> T!", "c.generate_struct<T>(prompt)", "Enforces `json.schema[T]()` on the model response, parses and validates `T` (including `validate:\"...\"` constraints), and automatically feeds validation errors back to the model to self-correct.", "inv := try client.generate_struct[Invoice](raw_text)"},
+                {"Client.generate_struct_once", "fn (c: Client) generate_struct_once[T](prompt: str, system_prompt: str = \"\") -> T!", "c.generate_struct_once<T>(prompt, system_prompt)", "Enforces `json.schema[T]()` with an optional `system_prompt` in a single pass (`max_retries = 0`) for low-latency on-device inference.", "inv := try client.generate_struct_once[Tune](prompt, sys_prompt)"},
                 {"Client.generate_struct_from_file", "fn (c: Client) generate_struct_from_file[T](prompt: str, file_path: str) -> T!", "c.generate_struct_from_file<T>(prompt, file_path)", "Extracts a strongly-typed `cfire` struct `T` directly from an image, PDF, slide deck, or document using compile-time `json.schema[T]()` with self-correcting validation retries.", "inv := try client.generate_struct_from_file[Invoice](\"Extract fields\", \"receipt.png\")"},
                 {"Client.embed", "fn (c: Client) embed(text: str) -> []f32!", "c.embed(text)", "Generates a normalized `[]f32` embedding vector using `c`'s provider and `default_model` (or pass `(model, text)` to override).", "vec := try client.embed(\"compile-time memory safety\")"},
                 {"Client.embed_image", "fn (c: Client) embed_image(path: str) -> []f32!", "c.embed_image(path)", "Computes a normalized `[]f32` visual/multimodal embedding vector for an image file using `c`'s provider (`ai.local()` decodes PNG/BMP/PPM pixels in pure C++23 with 4x4 RGB/Luma moments, Sobel HOG edge histograms, 8x8 dHash, and fused OCR semantics).", "ivec := try client.embed_image(\"chart.png\")"},
@@ -848,6 +854,20 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Conn.query", "fn (mut db: Conn) query[T](sql: str, ...args) -> []T!", "db.query<T>(sql, args...)", "Executes a `SELECT` query and maps rows directly into struct `T` via `sql:\"...\"` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`).", "rows := try db.query[Doc](\"SELECT id, text FROM docs ORDER BY vec_cosine_similarity(vec, ?1) DESC\", qvec)"},
                 {"Conn.load_extension", "fn (mut db: Conn) load_extension(path: str, entry_point: str = \"\") -> void!", "db.load_extension(path, entry_point)", "Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`).", "try db.load_extension(\"./vec0\")"},
                 {"Conn.tx", "fn (mut db: Conn) tx(block: fn(mut tx: Conn) -> void!) -> void!", "db.tx([&](Conn& tx) { ... })", "Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error.", "try db.tx |mut tx| { ... }"}
+            }
+        },
+        {
+            "ext:haptics", "haptics", "Cross-Platform Tactile Haptics & Detent Engine", "(CoreHaptics / NSHapticFeedbackManager / safe no-op)",
+            "Cross-platform tactile feedback API backed by `CoreHaptics` and UIKit feedback generators on iOS, `NSHapticFeedbackManager` on macOS trackpads, and honest capability reporting (`is_supported() == false`, documented safe no-op) on Linux, Windows, and WebAssembly.",
+            {
+                {"is_supported", "fn is_supported() -> bool", "cfire::haptics::is_supported()", "Returns `true` when tactile haptic actuators are supported on the active OS target (iOS and macOS).", "if haptics.is_supported() { haptics.selection() }"},
+                {"init", "fn init()", "cfire::haptics::init()", "Pre-warms the native haptic engine if supported by the current OS.", "haptics.init()"},
+                {"on_lifecycle", "fn on_lifecycle(active: bool)", "cfire::haptics::on_lifecycle(active)", "Notifies the haptic engine of app foreground/background transitions so iOS `CHHapticEngine` stops cleanly when backgrounded.", "haptics.on_lifecycle(true)"},
+                {"impact", "fn impact(style: i32 = 1)", "cfire::haptics::impact(style)", "Triggers a tactile impact pulse (`0=light`, `1=medium`, `2=heavy`, `3=rigid`, `4=soft`).", "haptics.impact(1)"},
+                {"selection", "fn selection()", "cfire::haptics::selection()", "Triggers a crisp UI detent/picker selection click.", "haptics.selection()"},
+                {"notify", "fn notify(kind: i32 = 0)", "cfire::haptics::notify(kind)", "Triggers a semantic feedback pattern (`0=success`, `1=warning`, `2=error`).", "haptics.notify(0)"},
+                {"transient", "fn transient(intensity: f32 = 0.7, sharpness: f32 = 0.5)", "cfire::haptics::transient(intensity, sharpness)", "Fires a parameterized transient impulse (`0.0..1.0` intensity and sharpness).", "haptics.transient(0.85, 0.75)"},
+                {"set_continuous", "fn set_continuous(active: bool, intensity: f32 = 0.4, sharpness: f32 = 0.4)", "cfire::haptics::set_continuous(active, intensity, sharpness)", "Starts, updates, or stops continuous tactile modulation during dial scrubbing.", "haptics.set_continuous(true, 0.35, 0.5)"}
             }
         },
         {

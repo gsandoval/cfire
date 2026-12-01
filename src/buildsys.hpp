@@ -162,6 +162,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     feed("build_number", plan.build_number);
     feed("app_name", plan.app_name);
     feed("bundle_id", plan.bundle_id);
+    feed("team_id", plan.team_id);
     feed("sign_identity", plan.sign_identity);
     feed("provisioning_profile", plan.provisioning_profile);
     feed("entitlements", plan.entitlements);
@@ -352,7 +353,8 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                                    const std::vector<std::string>& srcs,
                                    const std::vector<std::string>& incs,
                                    const std::vector<std::string>& defs,
-                                   const std::vector<std::string>& cfs) {
+                                   const std::vector<std::string>& cfs,
+                                   const std::string& swift_bh = "") {
         if (srcs.empty()) return;
         for (const auto& ed : plan.external_deps) {
             if (ed.name == dep_name) return;
@@ -364,6 +366,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         dep.base_dir = bcf_parent;
         dep.sources = srcs;
         dep.includes = incs;
+        dep.swift_bridging_header = swift_bh;
         for (const auto& d : parsed->defines) {
             auto eq = d.find('=');
             if (eq == std::string::npos) dep.defines[d] = "1";
@@ -418,9 +421,13 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         if (plan.url_schemes.empty()) plan.url_schemes = matched_exe->url_schemes;
         if (plan.sign_identity.empty()) plan.sign_identity = matched_exe->sign_identity;
+        if (plan.team_id.empty()) plan.team_id = matched_exe->team_id;
         if (plan.provisioning_profile.empty()) plan.provisioning_profile = matched_exe->provisioning_profile;
         if (plan.entitlements.empty()) plan.entitlements = matched_exe->entitlements;
         if (plan.privacy_manifest.empty()) plan.privacy_manifest = matched_exe->privacy_manifest;
+        if (plan.swift_bridging_header.empty() && !matched_exe->swift_bridging_header.empty()) {
+            plan.swift_bridging_header = matched_exe->swift_bridging_header;
+        }
         if (plan.ios_orientations.empty()) plan.ios_orientations = matched_exe->ios_orientations;
         if (plan.ios_device_family.empty()) plan.ios_device_family = matched_exe->ios_device_family;
         auto plan_has_plist = [&](std::string_view key) {
@@ -475,12 +482,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (test_mode || !exact_entry_match) {
             for (const auto& ex : parsed->executables) {
                 apply_manifest_pkg_fields(plan, bcf_parent, ex.pkg_config, ex.libraries, ex.frameworks, ex.includes, ex.defines, ex.cflags, ex.ldflags);
-                add_bcf_sources_dep("__bcf_exe_" + ex.name + "_sources", ex.sources, ex.includes, ex.defines, ex.cflags);
+                add_bcf_sources_dep("__bcf_exe_" + ex.name + "_sources", ex.sources, ex.includes, ex.defines, ex.cflags, ex.swift_bridging_header);
             }
         } else {
             apply_manifest_pkg_fields(
                 plan, bcf_parent, matched_exe->pkg_config, matched_exe->libraries, matched_exe->frameworks, matched_exe->includes, matched_exe->defines, matched_exe->cflags, matched_exe->ldflags);
-            add_bcf_sources_dep("__bcf_exe_" + matched_exe->name + "_sources", matched_exe->sources, matched_exe->includes, matched_exe->defines, matched_exe->cflags);
+            add_bcf_sources_dep("__bcf_exe_" + matched_exe->name + "_sources", matched_exe->sources, matched_exe->includes, matched_exe->defines, matched_exe->cflags, matched_exe->swift_bridging_header);
         }
     }
     for (auto& dep : parsed->external_deps) {
@@ -706,6 +713,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             break;
         }
     }
+    const bool is_apple_runtime_tgt = !is_wasm && !is_win_target &&
+        (plan.is_ios || is_apple_triple(plan.target_triple)
+#if defined(__APPLE__)
+         || plan.target_triple.empty()
+#endif
+        );
     for (const auto& imp : checked.ast.imports) {
         if (!imp.is_cpp) {
             plan.auto_linked.push_back(imp.path);
@@ -738,6 +751,17 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                         "-lobjc"
                     });
                 }
+                if (inspect_clang_ast && is_apple_runtime_tgt) {
+                    auto ai_swift = runtime_dir / "apple" / "cfire_apple_ai.swift";
+                    std::error_code aec;
+                    if (std::filesystem::is_regular_file(ai_swift, aec)) {
+                        auto obj_res = ensure_apple_runtime_swift_obj(ai_swift, "CfireAppleAI", plan);
+                        if (!obj_res) return std::unexpected(obj_res.error());
+                        append_unique_cflag("-DCFIRE_APPLE_AI_SWIFT=1");
+                        plan.ldflags.push_back("-weak_framework");
+                        plan.ldflags.push_back("FoundationModels");
+                    }
+                }
             }
             if (imp.path == "ext:audio") {
                 if (!is_wasm) {
@@ -746,8 +770,18 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                             "-framework", "AudioToolbox",
                             "-framework", "AVFAudio",
                             "-framework", "Foundation",
+                            "-framework", "UIKit",
                             "-lobjc"
                         });
+                        if (inspect_clang_ast) {
+                            auto aud_swift = runtime_dir / "apple" / "cfire_ios_audio.swift";
+                            std::error_code aec;
+                            if (std::filesystem::is_regular_file(aud_swift, aec)) {
+                                auto obj_res = ensure_apple_runtime_swift_obj(aud_swift, "CfireIosAudio", plan);
+                                if (!obj_res) return std::unexpected(obj_res.error());
+                                append_unique_cflag("-DCFIRE_IOS_AUDIO_SWIFT=1");
+                            }
+                        }
                     } else {
 #if defined(__APPLE__)
                         plan.ldflags.insert(plan.ldflags.end(), {
@@ -757,6 +791,33 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
 #elif defined(__linux__)
                         plan.ldflags.insert(plan.ldflags.end(), {"-ldl", "-lpthread"});
 #endif
+                    }
+                }
+            }
+            if (imp.path == "ext:haptics") {
+                if (!is_wasm && !is_win_target && is_apple_runtime_tgt) {
+                    if (plan.is_ios) {
+                        plan.ldflags.insert(plan.ldflags.end(), {
+                            "-framework", "CoreHaptics",
+                            "-framework", "UIKit",
+                            "-framework", "Foundation",
+                            "-lobjc"
+                        });
+                    } else {
+                        plan.ldflags.insert(plan.ldflags.end(), {
+                            "-framework", "AppKit",
+                            "-framework", "Foundation",
+                            "-lobjc"
+                        });
+                    }
+                    if (inspect_clang_ast) {
+                        auto hap_swift = runtime_dir / "apple" / "cfire_apple_haptics.swift";
+                        std::error_code hec;
+                        if (std::filesystem::is_regular_file(hap_swift, hec)) {
+                            auto obj_res = ensure_apple_runtime_swift_obj(hap_swift, "CfireAppleHaptics", plan);
+                            if (!obj_res) return std::unexpected(obj_res.error());
+                            append_unique_cflag("-DCFIRE_APPLE_HAPTICS_SWIFT=1");
+                        }
                     }
                 }
             }
@@ -2808,6 +2869,13 @@ inline void prune_unpinned_shard_objects(
 
     if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan); !pk) {
         return std::unexpected(pk.error());
+    }
+    if (!plan.compiled_metallib.empty() && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty()) {
+        std::error_code mec;
+        if (std::filesystem::is_regular_file(plan.compiled_metallib, mec) && compile_out_bin.has_parent_path()) {
+            std::filesystem::copy_file(plan.compiled_metallib, compile_out_bin.parent_path() / "default.metallib",
+                std::filesystem::copy_options::overwrite_existing, mec);
+        }
     }
 
     return plan;

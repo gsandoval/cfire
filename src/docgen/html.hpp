@@ -758,7 +758,7 @@ fn main() {
         {"core:* — OS, Filesystem, Concurrency, CLI & Build", {"fs", "os", "time", "sync", "context", "cli", "log", "keychain", "build"}},
         {"core:* — Networking & Web Protocols", {"net", "url", "tls", "http", "ipc", "websocket"}},
         {"core:* — Cryptography & Hashing", {"aes", "blake3", "hmac", "sha256"}},
-        {"ext:* — Native C Libraries, Audio, Cloud, WebUI & AI Engines", {"ai", "audio", "zstd", "sodium", "sqlite", "ssh", "tako", "webui"}},
+        {"ext:* — Native C Libraries, Audio, Haptics, Cloud, WebUI & AI Engines", {"ai", "audio", "haptics", "zstd", "sodium", "sqlite", "ssh", "tako", "webui"}},
     };
 
     for (const auto& cat : categories) {

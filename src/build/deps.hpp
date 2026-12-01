@@ -351,7 +351,7 @@ inline auto resolve_external_dep_source(
     std::string ar_cmd = resolve_archiver(is_wasm ? std::string_view("wasm32-unknown-emscripten") : std::string_view(plan.target_triple));
     std::string eff_min = dep_effective_macos_min(plan);
     std::string raw = std::format(
-        "dep={}|cxx={}|cc={}|ar={}|target={}|sysroot={}|min={}|shared={}",
+        "dep={}|cxx={}|cc={}|ar={}|target={}|sysroot={}|min={}|iosmin={}|bridge={}|shared={}",
         dep.name,
         compiler_binary_fingerprint(cxx_cmd),
         compiler_binary_fingerprint(cc_cmd),
@@ -359,12 +359,194 @@ inline auto resolve_external_dep_source(
         plan.target_triple,
         plan.sysroot,
         eff_min,
+        plan.ios_min,
+        !dep.swift_bridging_header.empty() ? dep.swift_bridging_header : plan.swift_bridging_header,
         dep_is_shared_build(dep) ? 1 : 0
     );
     for (const auto& cf : dep.extra_cflags) {
         raw += "|cf=" + cf;
     }
     return sha256_hex(raw).substr(0, 12);
+}
+
+[[nodiscard]] inline auto sanitize_swift_module_name(std::string_view raw) -> std::string {
+    std::string out;
+    out.reserve(raw.size() + 4);
+    for (char c : raw) {
+        unsigned char uc = static_cast<unsigned char>(c);
+        if (std::isalnum(uc) || c == '_') out.push_back(c);
+        else out.push_back('_');
+    }
+    if (out.empty() || std::isdigit(static_cast<unsigned char>(out[0]))) {
+        out.insert(out.begin(), 'M');
+    }
+    return out;
+}
+
+[[nodiscard]] inline auto apple_sdk_name_for_plan(const BuildPlan& plan) -> std::string {
+    if (plan.is_ios) {
+        return plan.is_ios_sim ? "iphonesimulator" : "iphoneos";
+    }
+    return "macosx";
+}
+
+[[nodiscard]] inline auto resolve_swift_target_triple(const BuildPlan& plan) -> std::string {
+    if (plan.is_ios) {
+        std::string ios_ver = plan.ios_min.empty() ? std::string(kDefaultIosMinVersion) : plan.ios_min;
+        std::string arch = plan.target_triple.starts_with("x86_64-") ? "x86_64" : "arm64";
+        return plan.is_ios_sim
+            ? std::format("{}-apple-ios{}-simulator", arch, ios_ver)
+            : std::format("{}-apple-ios{}", arch, ios_ver);
+    }
+    std::string arch;
+    if (plan.target_triple.starts_with("x86_64-")) {
+        arch = "x86_64";
+    } else if (plan.target_triple.starts_with("arm64-") || plan.target_triple.starts_with("aarch64-")) {
+        arch = "arm64";
+    } else {
+#if defined(__x86_64__) || defined(_M_X64)
+        arch = "x86_64";
+#else
+        arch = "arm64";
+#endif
+    }
+    std::string mac_min = !plan.macos_min.empty()
+        ? plan.macos_min
+        : resolve_effective_macos_min(plan.target_triple, plan.is_ios, false);
+    if (mac_min.empty()) mac_min = std::string(kDefaultMacosMinVersion);
+    return std::format("{}-apple-macos{}", arch, mac_min);
+}
+
+[[nodiscard]] inline auto query_cached_xcrun_tool_path(std::string_view key, std::string_view cmd) -> std::string {
+#if defined(__APPLE__)
+    static std::mutex s_mu;
+    static std::unordered_map<std::string, std::string> s_cache;
+    {
+        std::lock_guard<std::mutex> lk(s_mu);
+        if (auto it = s_cache.find(std::string(key)); it != s_cache.end()) {
+            return it->second;
+        }
+    }
+    int rc = 0;
+    std::string out = trim_whitespace(bridge::run_command_capture(std::string(cmd), rc));
+    if (rc != 0) out.clear();
+    std::lock_guard<std::mutex> lk(s_mu);
+    s_cache[std::string(key)] = out;
+    return out;
+#else
+    (void)key; (void)cmd;
+    return {};
+#endif
+}
+
+[[nodiscard]] inline auto resolve_swift_sdk_path(const BuildPlan& plan) -> std::string {
+    if (plan.is_ios && !plan.sysroot.empty()) {
+        return dep_strip_quotes(plan.sysroot);
+    }
+    std::string sdk = apple_sdk_name_for_plan(plan);
+    return query_cached_xcrun_tool_path(
+        "sdk:" + sdk,
+        std::format("xcrun --sdk {} --show-sdk-path 2>/dev/null", sdk));
+}
+
+inline void append_swift_runtime_ldflags(BuildPlan& plan) {
+    auto add_u = [&](std::string f) {
+        if (f.empty()) return;
+        if (std::find(plan.ldflags.begin(), plan.ldflags.end(), f) == plan.ldflags.end()) {
+            plan.ldflags.push_back(std::move(f));
+        }
+    };
+    std::string sdk = apple_sdk_name_for_plan(plan);
+    std::string swiftc_path = query_cached_xcrun_tool_path("swiftc", "xcrun --find swiftc 2>/dev/null");
+    if (!swiftc_path.empty()) {
+        std::error_code ec;
+        auto tc_lib = std::filesystem::path(swiftc_path).parent_path().parent_path() / "lib" / "swift" / sdk;
+        if (std::filesystem::is_directory(tc_lib, ec)) {
+            add_u("-L" + tc_lib.string());
+        }
+    }
+    std::string sdk_path = resolve_swift_sdk_path(plan);
+    if (!sdk_path.empty()) {
+        std::error_code ec;
+        auto sdk_swift = std::filesystem::path(sdk_path) / "usr" / "lib" / "swift";
+        if (std::filesystem::is_directory(sdk_swift, ec)) {
+            add_u("-L" + sdk_swift.string());
+        }
+    }
+    add_u("-L/usr/lib/swift");
+    if (!plan.is_ios) {
+        add_u("-Wl,-rpath,/usr/lib/swift");
+    } else {
+        add_u("-Wl,-rpath,@executable_path/Frameworks");
+    }
+}
+
+[[nodiscard]] inline auto ensure_apple_runtime_swift_obj(
+    const std::filesystem::path& swift_file,
+    std::string_view module_name,
+    BuildPlan& plan
+) -> std::expected<std::filesystem::path, std::string> {
+#if !defined(__APPLE__)
+    (void)swift_file; (void)module_name; (void)plan;
+    return std::unexpected("Apple Swift runtime compilation requires macOS with Xcode");
+#else
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(swift_file, ec)) {
+        return std::unexpected(std::format("Swift runtime helper not found: '{}'", swift_file.string()));
+    }
+    bool ok = false;
+    std::string sha = sha256_file_hex(swift_file, &ok);
+    if (!ok || sha.empty()) {
+        sha = file_fingerprint_string(swift_file);
+    }
+    std::string sdk = apple_sdk_name_for_plan(plan);
+    std::string sdk_path = resolve_swift_sdk_path(plan);
+    std::string swift_triple = resolve_swift_target_triple(plan);
+    if (sdk_path.empty()) {
+        return std::unexpected(std::format("failed to locate Xcode SDK '{}' for Swift compilation", sdk));
+    }
+
+    std::string cache_key = sha256_hex(std::format(
+        "rt-swift-v1|{}|{}|{}|{}", swift_file.filename().string(), sha, swift_triple, sdk_path)).substr(0, 16);
+    auto cache_dir = user_libs_cache_dir() / "swift";
+    std::filesystem::create_directories(cache_dir, ec);
+    auto obj_path = cache_dir / std::format("{}_{}.o", swift_file.stem().string(), cache_key);
+
+    if (!std::filesystem::is_regular_file(obj_path, ec) || std::filesystem::file_size(obj_path, ec) == 0) {
+        auto mod_cache = cache_dir / "module_cache";
+        std::filesystem::create_directories(mod_cache, ec);
+        auto tmp_obj = cache_dir / std::format("{}_{}.tmp.{}.o", swift_file.stem().string(), cache_key, current_pid());
+        std::string cmd = std::format(
+            "xcrun --sdk {} swiftc -parse-as-library -whole-module-optimization -O -emit-object "
+            "-module-name {} -target {} -sdk {} -module-cache-path {} -Xcc -fmodules-cache-path={} {} -o {} 2>&1",
+            sdk,
+            sanitize_swift_module_name(module_name),
+            swift_triple,
+            bridge::shell_quote(sdk_path),
+            bridge::shell_quote(mod_cache.string()),
+            bridge::shell_quote(mod_cache.string()),
+            bridge::shell_quote(swift_file.string()),
+            bridge::shell_quote(tmp_obj.string()));
+        int rc = 0;
+        std::string out = bridge::run_command_capture(cmd, rc);
+        if (rc != 0 || !std::filesystem::is_regular_file(tmp_obj, ec)) {
+            std::filesystem::remove(tmp_obj, ec);
+            return std::unexpected(std::format("Swift compilation failed for '{}':\n{}", swift_file.string(), out));
+        }
+        std::filesystem::rename(tmp_obj, obj_path, ec);
+        if (ec && !std::filesystem::is_regular_file(obj_path, ec)) {
+            std::filesystem::copy_file(tmp_obj, obj_path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::filesystem::remove(tmp_obj, ec);
+        }
+    }
+
+    append_swift_runtime_ldflags(plan);
+    std::string obj_str = obj_path.string();
+    if (std::find(plan.ldflags.begin(), plan.ldflags.end(), obj_str) == plan.ldflags.end()) {
+        plan.ldflags.push_back(std::move(obj_str));
+    }
+    return obj_path;
+#endif
 }
 
 [[nodiscard]] inline auto build_dep_cmake_configure_cmd(
@@ -729,7 +911,7 @@ inline auto resolve_external_dep_source(
         }
     }
 
-    // 3. Collect source files (.c / .cpp / .cc) from `dep.sources` or `<src_dir>` / `<src_dir>/src`
+    // 3. Collect source files (.c / .cpp / .cc / .m / .mm / .swift / .metal) from `dep.sources` or `<src_dir>` / `<src_dir>/src`
     std::vector<std::filesystem::path> src_files;
     if (!dep.sources.empty()) {
         for (const auto& rel : dep.sources) {
@@ -750,6 +932,175 @@ inline auto resolve_external_dep_source(
         collect_dir(src_dir / "src");
     }
     if (src_files.empty()) return {};
+
+    std::vector<std::filesystem::path> c_cpp_files;
+    std::vector<std::filesystem::path> swift_files;
+    std::vector<std::filesystem::path> metal_files;
+    for (const auto& sf : src_files) {
+        auto ext = sf.extension();
+        if (ext == ".swift") {
+            swift_files.push_back(sf);
+        } else if (ext == ".metal") {
+            metal_files.push_back(sf);
+        } else {
+            c_cpp_files.push_back(sf);
+        }
+    }
+
+    const bool is_apple_target_cfg = plan.is_ios || is_apple_triple(plan.target_triple)
+#if defined(__APPLE__)
+        || plan.target_triple.empty()
+#endif
+        ;
+
+    if (!swift_files.empty()) {
+#if !defined(__APPLE__)
+        return std::unexpected(std::format(
+            "Swift sources in '{}' require macOS with Xcode", dep.name));
+#else
+        if (!is_apple_target_cfg || is_wasm_triple(plan.target_triple) || is_windows_triple(plan.target_triple)) {
+            return std::unexpected(std::format(
+                "Swift sources in '{}' are only supported on Apple targets (macOS / iOS / iOS Simulator)", dep.name));
+        }
+        std::string sdk = apple_sdk_name_for_plan(plan);
+        std::string sdk_path = resolve_swift_sdk_path(plan);
+        if (sdk_path.empty()) {
+            return std::unexpected(std::format("failed to locate Xcode SDK '{}' for Swift compilation", sdk));
+        }
+        std::string swift_triple = resolve_swift_target_triple(plan);
+
+        std::string raw_bh = !dep.swift_bridging_header.empty() ? dep.swift_bridging_header : plan.swift_bridging_header;
+        std::filesystem::path bridging_hdr;
+        std::error_code bec;
+        if (!raw_bh.empty()) {
+            std::filesystem::path cand(raw_bh);
+            if (cand.is_relative()) cand = src_dir / cand;
+            if (!std::filesystem::is_regular_file(cand, bec)) {
+                return std::unexpected(std::format("SwiftBridgingHeader not found: '{}'", cand.string()));
+            }
+            bridging_hdr = cand;
+        }
+
+        std::string list_hash_in;
+        for (const auto& sf : swift_files) list_hash_in += sf.string() + "\n";
+        std::string swift_key = sha256_hex(list_hash_in).substr(0, 8);
+        auto swift_obj = obj_dir / std::format("{}_{}_swift_{}.o", sanitize_swift_module_name(dep.name), dep_key, swift_key);
+
+        bool need_swift = !std::filesystem::exists(swift_obj, bec) || std::filesystem::file_size(swift_obj, bec) == 0;
+        if (!need_swift) {
+            auto obj_t = std::filesystem::last_write_time(swift_obj, bec);
+            for (const auto& sf : swift_files) {
+                auto st = std::filesystem::last_write_time(sf, bec);
+                if (bec || st > obj_t) {
+                    need_swift = true;
+                    break;
+                }
+            }
+            if (!need_swift && !bridging_hdr.empty()) {
+                auto bt = std::filesystem::last_write_time(bridging_hdr, bec);
+                if (bec || bt > obj_t) need_swift = true;
+            }
+        }
+
+        if (need_swift) {
+            auto swift_mod_cache = obj_dir / "swift_module_cache";
+            std::filesystem::create_directories(swift_mod_cache, bec);
+            std::string mod_base = sanitize_swift_module_name(
+                plan.app_name.empty() ? dep.name : plan.app_name);
+            std::string scmd = std::format(
+                "xcrun --sdk {} swiftc -parse-as-library -whole-module-optimization -emit-object -module-name {} -target {} -sdk {} -module-cache-path {} -Xcc -fmodules-cache-path={}",
+                sdk, mod_base, swift_triple, bridge::shell_quote(sdk_path),
+                bridge::shell_quote(swift_mod_cache.string()),
+                bridge::shell_quote(swift_mod_cache.string()));
+            if (is_dev_debug_profile() || plan.sanitized) {
+                scmd += " -Onone -g";
+            } else {
+                scmd += " -O";
+            }
+            if (!bridging_hdr.empty()) {
+                scmd += " -import-objc-header " + bridge::shell_quote(bridging_hdr.string());
+            }
+            for (const auto& inc : dep.includes) {
+                auto ip = (inc == ".") ? src_dir : (src_dir / inc);
+                scmd += " -I " + bridge::shell_quote(ip.string()) + " -Xcc -I" + bridge::shell_quote(ip.string());
+            }
+            for (const auto& inc : plan.extra_includes) {
+                if (!inc.empty()) {
+                    scmd += " -I " + bridge::shell_quote(inc) + " -Xcc -I" + bridge::shell_quote(inc);
+                }
+            }
+            for (const auto& [k, v] : dep.defines) {
+                if (v == "true" || v == "1") {
+                    scmd += " -D " + k + " -Xcc -D" + k + "=1";
+                } else if (v != "false") {
+                    scmd += " -Xcc -D" + k + "=" + v;
+                }
+            }
+            for (const auto& sf : swift_files) {
+                scmd += " " + bridge::shell_quote(sf.string());
+            }
+            scmd += " -o " + bridge::shell_quote(swift_obj.string()) + " 2>&1";
+            int src_rc = 0;
+            std::string sout = bridge::run_command_capture(scmd, src_rc);
+            if (src_rc != 0 || !std::filesystem::is_regular_file(swift_obj, bec)) {
+                return std::unexpected(std::format("failed to compile Swift sources in '{}':\n{}", dep.name, sout));
+            }
+        }
+        append_swift_runtime_ldflags(plan);
+        plan.ldflags.push_back(swift_obj.string());
+#endif
+    }
+
+    if (!metal_files.empty() && is_apple_target_cfg && !is_wasm_triple(plan.target_triple) && !is_windows_triple(plan.target_triple)) {
+#if defined(__APPLE__)
+        std::string sdk = apple_sdk_name_for_plan(plan);
+        std::string has_metal = query_cached_xcrun_tool_path(
+            "metal:" + sdk,
+            std::format("xcrun --sdk {} metal --version >/dev/null 2>&1 && echo ok || true", sdk));
+        if (has_metal == "ok") {
+            std::vector<std::filesystem::path> air_files;
+            std::error_code mec;
+            for (const auto& mf : metal_files) {
+                std::size_t mh = std::hash<std::string>{}(mf.string());
+                auto air_path = obj_dir / std::format("{}_{:08x}_{}.air", mf.stem().string(), static_cast<std::uint32_t>(mh & 0xFFFFFFFF), dep_key);
+                bool need_m = !std::filesystem::exists(air_path, mec);
+                if (!need_m) {
+                    auto mt = std::filesystem::last_write_time(mf, mec);
+                    auto at = std::filesystem::last_write_time(air_path, mec);
+                    if (mec || mt > at) need_m = true;
+                }
+                if (need_m) {
+                    std::string mcmd = std::format(
+                        "xcrun --sdk {} metal -c {} -I {} -o {} 2>&1",
+                        sdk, bridge::shell_quote(mf.string()),
+                        bridge::shell_quote(mf.parent_path().string()),
+                        bridge::shell_quote(air_path.string()));
+                    int mrc = 0;
+                    std::string mout = bridge::run_command_capture(mcmd, mrc);
+                    if (mrc != 0) {
+                        return std::unexpected(std::format("failed to compile Metal shader '{}':\n{}", mf.string(), mout));
+                    }
+                }
+                air_files.push_back(air_path);
+            }
+            if (!air_files.empty()) {
+                auto metallib_path = lib_dir / "default.metallib";
+                std::string lcmd = std::format("xcrun --sdk {} metallib", sdk);
+                for (const auto& af : air_files) lcmd += " " + bridge::shell_quote(af.string());
+                lcmd += " -o " + bridge::shell_quote(metallib_path.string()) + " 2>&1";
+                int lrc = 0;
+                std::string lout = bridge::run_command_capture(lcmd, lrc);
+                if (lrc != 0) {
+                    return std::unexpected(std::format("failed to link Metal shaders into default.metallib:\n{}", lout));
+                }
+                plan.compiled_metallib = metallib_path.string();
+            }
+        }
+#endif
+    }
+
+    if (c_cpp_files.empty()) return {};
+    src_files = std::move(c_cpp_files);
 
     bool has_max_hdr_mtime = false;
     std::filesystem::file_time_type max_hdr_mtime{};

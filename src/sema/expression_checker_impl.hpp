@@ -1258,7 +1258,7 @@
                 if (mem->field == "read_str" || mem->field == "write_str" ||
                     mem->field == "read_all" || mem->field == "read" || mem->field == "write" ||
                     mem->field == "call_rpc" || mem->field == "run_webview_test" ||
-                    mem->field == "generate_struct" || mem->field == "generate_struct_from_file" ||
+                    mem->field == "generate_struct" || mem->field == "generate_struct_once" || mem->field == "generate_struct_from_file" ||
                     mem->field == "run_struct" || mem->field == "run_struct_validated" ||
                     mem->field == "embed" || mem->field == "embed_image" ||
                     mem->field == "ocr" || mem->field == "detect_language" ||

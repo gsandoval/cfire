@@ -356,8 +356,14 @@ inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) 
           << "    <key>CFBundleSupportedPlatforms</key>\n    <array>\n"
           << std::format("        <string>{}</string>\n", platform_str)
           << "    </array>\n"
-          << std::format("    <key>MinimumOSVersion</key>\n    <string>{}</string>\n", xml_escape_plist(effective_ios_min))
-          << "    <key>UIDeviceFamily</key>\n    <array>\n";
+          << std::format("    <key>MinimumOSVersion</key>\n    <string>{}</string>\n", xml_escape_plist(effective_ios_min));
+    if (!bundle_detail::plan_has_plist_extra(plan, "UIRequiredDeviceCapabilities")) {
+        plist << "    <key>UIRequiredDeviceCapabilities</key>\n"
+              << "    <array>\n"
+              << "        <string>arm64</string>\n"
+              << "    </array>\n";
+    }
+    plist << "    <key>UIDeviceFamily</key>\n    <array>\n";
     for (int fam : device_family) {
         plist << std::format("        <integer>{}</integer>\n", fam);
     }
@@ -389,6 +395,15 @@ inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) 
         plist << std::format("        <string>{}</string>\n", xml_escape_plist(ori));
     }
     plist << "    </array>\n";
+    bool includes_ipad = false;
+    for (int fam : device_family) {
+        if (fam == 2) includes_ipad = true;
+    }
+    if (includes_ipad && orientations.size() < 4 &&
+        !bundle_detail::plan_has_plist_extra(plan, "UIRequiresFullScreen") &&
+        !bundle_detail::plan_has_plist_extra(plan, "UISupportedInterfaceOrientations~ipad")) {
+        plist << "    <key>UIRequiresFullScreen</key>\n    <true/>\n";
+    }
 
     auto emit_dt = [&](std::string_view k, std::string_view v) {
         if (!v.empty() && !bundle_detail::plan_has_plist_extra(plan, k)) {
@@ -680,8 +695,76 @@ struct IosIconResult {
         resolved_entitlements = ent_p.string();
     }
 
-    if (!plan.provisioning_profile.empty()) {
-        std::filesystem::path prof_p = bundle_detail::resolve_relative_project_path(plan.provisioning_profile, project_root);
+    std::string effective_prov_path = plan.provisioning_profile;
+#if defined(__APPLE__)
+    if (effective_prov_path.empty() && plan.is_ios && !plan.is_ios_sim && !plan.bundle_id.empty()) {
+        if (const char* home = std::getenv("HOME")) {
+            std::filesystem::path prof_dir = std::filesystem::path(home) / "Library/Developer/Xcode/UserData/Provisioning Profiles";
+            if (std::filesystem::exists(prof_dir, ec) && std::filesystem::is_directory(prof_dir, ec)) {
+                auto extract_xml_tag = [](std::string_view xml, std::string_view key) -> std::string {
+                    std::string needle = std::format("<key>{}</key>", key);
+                    auto kp = xml.find(needle);
+                    if (kp == std::string_view::npos) return "";
+                    auto sp = xml.find("<string>", kp + needle.size());
+                    auto tp = xml.find("<true/>", kp + needle.size());
+                    auto fp = xml.find("<false/>", kp + needle.size());
+                    auto nk = xml.find("<key>", kp + needle.size());
+                    if (tp != std::string_view::npos && (nk == std::string_view::npos || tp < nk) && (sp == std::string_view::npos || tp < sp)) return "true";
+                    if (fp != std::string_view::npos && (nk == std::string_view::npos || fp < nk) && (sp == std::string_view::npos || fp < sp)) return "false";
+                    if (sp == std::string_view::npos || (nk != std::string_view::npos && sp > nk)) return "";
+                    auto ep = xml.find("</string>", sp + 8);
+                    if (ep == std::string_view::npos) return "";
+                    return std::string(xml.substr(sp + 8, ep - (sp + 8)));
+                };
+                const bool want_dist = plan.sign_identity.contains("Distribution");
+                int best_score = -1;
+                std::filesystem::file_time_type best_mtime{};
+                std::filesystem::path best_path;
+                for (const auto& entry : std::filesystem::directory_iterator(prof_dir, ec)) {
+                    if (entry.path().extension() != ".mobileprovision") continue;
+                    int cms_rc = 0;
+                    std::string plist_xml = bridge::run_command_capture(
+                        std::format("security cms -D -i {} 2>/dev/null", bridge::shell_quote(entry.path().string())), cms_rc);
+                    if (cms_rc != 0 || plist_xml.empty()) continue;
+                    std::string app_id = extract_xml_tag(plist_xml, "application-identifier");
+                    std::string team_pref = extract_xml_tag(plist_xml, "com.apple.developer.team-identifier");
+                    if (app_id.empty()) continue;
+                    auto dot_pos = app_id.find('.');
+                    if (dot_pos == std::string::npos) continue;
+                    std::string id_team = app_id.substr(0, dot_pos);
+                    std::string id_bundle = app_id.substr(dot_pos + 1);
+                    if (team_pref.empty()) team_pref = id_team;
+                    if (!plan.team_id.empty() && team_pref != plan.team_id) continue;
+
+                    bool exact_match = (id_bundle == plan.bundle_id);
+                    bool wildcard_match = (id_bundle == "*");
+                    if (!exact_match && !wildcard_match) continue;
+
+                    std::string get_task = extract_xml_tag(plist_xml, "get-task-allow");
+                    bool has_devices = plist_xml.contains("<key>ProvisionedDevices</key>");
+                    bool is_dev_prof = (get_task == "true");
+                    bool is_store_dist = !is_dev_prof && !has_devices;
+                    if (!want_dist && !is_dev_prof) continue;
+                    if (want_dist && !is_store_dist) continue;
+
+                    int score = (exact_match ? 1000 : 100) + (!plan.team_id.empty() ? 200 : 0);
+                    auto mtime = entry.last_write_time(ec);
+                    if (score > best_score || (score == best_score && mtime > best_mtime)) {
+                        best_score = score;
+                        best_mtime = mtime;
+                        best_path = entry.path();
+                    }
+                }
+                if (!best_path.empty()) {
+                    effective_prov_path = best_path.string();
+                }
+            }
+        }
+    }
+#endif
+
+    if (!effective_prov_path.empty()) {
+        std::filesystem::path prof_p = bundle_detail::resolve_relative_project_path(effective_prov_path, project_root);
         if (!std::filesystem::exists(prof_p, ec)) {
             return std::unexpected(std::format("provisioning profile not found: '{}'", prof_p.string()));
         }
@@ -795,7 +878,7 @@ struct IosIconResult {
     auto abs_ipa = std::filesystem::absolute(ipa_out, ec);
     std::filesystem::remove(abs_ipa, ec);
     int rc = 0;
-    std::string cmd = std::format("cd {} && /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload {} 2>&1",
+    std::string cmd = std::format("cd {} && /usr/bin/ditto -c -k --norsrc --keepParent Payload {} 2>&1",
         bridge::shell_quote(stage.path().string()),
         bridge::shell_quote(abs_ipa.string()));
     std::string out = bridge::run_command_capture(cmd, rc);
@@ -853,6 +936,11 @@ struct IosIconResult {
         if (auto r_res = copy_bundle_resources(plan, cf_file, resources_dir); !r_res) {
             return r_res;
         }
+        if (!plan.compiled_metallib.empty() && std::filesystem::is_regular_file(plan.compiled_metallib, ec)) {
+            std::filesystem::create_directories(resources_dir, ec);
+            std::filesystem::copy_file(plan.compiled_metallib, resources_dir / "default.metallib",
+                std::filesystem::copy_options::overwrite_existing, ec);
+        }
 
         cfire::detail::SecureTempDir sign_tmp("cfire-mac-sign");
         auto ent_res = prepare_provisioning_and_entitlements(
@@ -884,6 +972,10 @@ struct IosIconResult {
 
         if (auto r_res = copy_bundle_resources(plan, cf_file, app_bundle); !r_res) {
             return r_res;
+        }
+        if (!plan.compiled_metallib.empty() && std::filesystem::is_regular_file(plan.compiled_metallib, ec)) {
+            std::filesystem::copy_file(plan.compiled_metallib, app_bundle / "default.metallib",
+                std::filesystem::copy_options::overwrite_existing, ec);
         }
 
         IosIconResult icon_res;
@@ -1228,16 +1320,10 @@ struct IosDeviceInfo {
 #endif
 }
 
-[[nodiscard]] inline auto launch_ios_simulator(
-    const std::filesystem::path& app_bundle,
-    const std::string& bundle_id,
-    const std::string& preferred_device = "",
-    const std::vector<std::string>& run_args = {}
-) -> std::expected<int, std::string> {
+[[nodiscard]] inline auto ensure_booted_ios_simulator(
+    const std::string& preferred_device = ""
+) -> std::expected<void, std::string> {
 #if defined(__APPLE__)
-    if (!std::filesystem::exists(app_bundle)) {
-        return std::unexpected(std::format("iOS app bundle not found: {}", app_bundle.string()));
-    }
     int rc = 0;
     std::string booted_list = bridge::run_command_capture("xcrun simctl list devices booted 2>/dev/null", rc);
     bool has_booted = (booted_list.find("(Booted)") != std::string::npos);
@@ -1269,14 +1355,59 @@ struct IosDeviceInfo {
             return std::unexpected("no available iOS Simulator devices found via `xcrun simctl list devices available`");
         }
     }
+    (void)bridge::run_command_capture("xcrun simctl bootstatus booted -b 2>/dev/null", rc);
+    return {};
+#else
+    (void)preferred_device;
+    return std::unexpected("running iOS Simulator requires macOS with Xcode installed.");
+#endif
+}
+
+[[nodiscard]] inline auto run_ios_simulator_test(
+    const std::filesystem::path& bin_path,
+    const std::vector<std::string>& run_args,
+    std::string& out_capture,
+    const std::string& preferred_device = ""
+) -> std::expected<int, std::string> {
+#if defined(__APPLE__)
+    if (!std::filesystem::exists(bin_path)) {
+        return std::unexpected(std::format("iOS Simulator test binary not found: {}", bin_path.string()));
+    }
+    if (auto b = ensure_booted_ios_simulator(preferred_device); !b) {
+        return std::unexpected(b.error());
+    }
+    std::string cmd = std::format("xcrun simctl spawn booted {}", bridge::shell_quote(bin_path.string()));
+    for (const auto& a : run_args) {
+        cmd += " " + bridge::shell_quote(a);
+    }
+    int rc = 0;
+    out_capture = bridge::run_command_capture(cmd, rc, true);
+    return rc;
+#else
+    (void)bin_path; (void)run_args; (void)out_capture; (void)preferred_device;
+    return std::unexpected("running iOS Simulator tests requires macOS with Xcode installed.");
+#endif
+}
+
+[[nodiscard]] inline auto launch_ios_simulator(
+    const std::filesystem::path& app_bundle,
+    const std::string& bundle_id,
+    const std::string& preferred_device = "",
+    const std::vector<std::string>& run_args = {}
+) -> std::expected<int, std::string> {
+#if defined(__APPLE__)
+    if (!std::filesystem::exists(app_bundle)) {
+        return std::unexpected(std::format("iOS app bundle not found: {}", app_bundle.string()));
+    }
+    if (auto b = ensure_booted_ios_simulator(preferred_device); !b) {
+        return std::unexpected(b.error());
+    }
+    int rc = 0;
 
     // Bring Simulator.app (or Xcode 27+ DeviceHub.app) to front
     (void)bridge::run_command_capture(
         "open -a Simulator 2>/dev/null || open -a DeviceHub 2>/dev/null || open \"/Applications/Xcode.app/Contents/Applications/DeviceHub.app\" 2>/dev/null",
         rc);
-
-    // Wait until booted device finishes boot sequence
-    (void)bridge::run_command_capture("xcrun simctl bootstatus booted -b 2>/dev/null", rc);
 
     std::string inst_out = bridge::run_command_capture(
         std::format("xcrun simctl install booted {} 2>&1", bridge::shell_quote(app_bundle.string())), rc);

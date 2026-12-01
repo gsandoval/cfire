@@ -24,6 +24,7 @@ struct ExternalDepSpec {
     std::vector<std::string> includes{};
     std::unordered_map<std::string, std::string> defines{};
     std::vector<std::string> extra_cflags{};
+    std::string swift_bridging_header{};
     std::string built_archive{}; // Path to compiled .a or shared (.so / .dylib) library
     bool is_shared{false};
 
@@ -85,9 +86,12 @@ struct ExecutableSpec {
     std::string ios_min{};
     std::vector<std::string> ios_orientations{};
     std::vector<int> ios_device_family{};
+    std::string team_id{};
     std::string provisioning_profile{};
     std::string entitlements{};
     std::string privacy_manifest{};
+    std::string swift_bridging_header{};
+    std::string compiled_metallib{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
     std::unordered_set<std::string> info_plist_bool_keys{};
 };
@@ -104,6 +108,7 @@ struct ParsedBuildCf {
     std::vector<std::string> cflags{};
     std::vector<std::string> ldflags{};
     std::vector<std::string> sources{};
+    std::string swift_bridging_header{};
 };
 
 struct BuildPlan {
@@ -161,9 +166,12 @@ struct BuildPlan {
     std::string ios_min{};
     std::vector<std::string> ios_orientations{};
     std::vector<int> ios_device_family{};
+    std::string team_id{};
     std::string provisioning_profile{};
     std::string entitlements{};
     std::string privacy_manifest{};
+    std::string swift_bridging_header{};
+    std::string compiled_metallib{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
     std::unordered_set<std::string> info_plist_bool_keys{};
     std::string manifest_dir{};
@@ -723,12 +731,16 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 std::vector<std::string> fam_items;
                 collect_str_or_arr(*fld.value, fam_items, true);
                 for (const auto& item : fam_items) add_family(item);
+            } else if (fld.name == "TeamId" || fld.name == "TeamID" || fld.name == "team_id") {
+                exe_spec.team_id = eval_str(*fld.value);
             } else if (fld.name == "ProvisioningProfile" || fld.name == "provisioning_profile") {
                 exe_spec.provisioning_profile = eval_str(*fld.value);
             } else if (fld.name == "Entitlements" || fld.name == "entitlements") {
                 exe_spec.entitlements = eval_str(*fld.value);
             } else if (fld.name == "PrivacyManifest" || fld.name == "privacy_manifest") {
                 exe_spec.privacy_manifest = eval_str(*fld.value);
+            } else if (fld.name == "SwiftBridgingHeader" || fld.name == "swift_bridging_header") {
+                exe_spec.swift_bridging_header = eval_str(*fld.value);
             } else if (fld.name == "InfoPlist" || fld.name == "info_plist") {
                 auto r = eval_expr(eval_expr, *fld.value);
                 if (!r) {
@@ -1062,6 +1074,8 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     spec.policy = eval_str(*fld.value);
                 } else if (fld.name == "Driver") {
                     spec.driver = eval_str(*fld.value);
+                } else if (fld.name == "SwiftBridgingHeader" || fld.name == "swift_bridging_header") {
+                    spec.swift_bridging_header = eval_str(*fld.value);
                 } else if (fld.name == "Static") {
                     (void)eval_bool(*fld.value);
                 }

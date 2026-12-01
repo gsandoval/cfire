@@ -580,6 +580,22 @@ fn main() {
     println("Audio RMS: {}, Peak: {}", audio.rms_level(), audio.peak_level())
 })CF";
     }
+    if (mod == "ext:haptics") {
+        return R"CF(package main
+
+import "ext:haptics"
+
+fn main() {
+    haptics.init()
+    if haptics.is_supported() {
+        haptics.selection()
+        haptics.impact(1)
+        haptics.transient(0.8, 0.6)
+        haptics.notify(0)
+    }
+    haptics.on_lifecycle(false)
+})CF";
+    }
     if (mod == "ext:ai") {
         return R"CF(package main
 

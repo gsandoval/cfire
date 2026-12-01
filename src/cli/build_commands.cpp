@@ -526,12 +526,21 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                             continue;
                         }
                     }
+                    const bool is_ios_test = cfire::build::is_ios_target(args.target_triple);
+                    if (is_ios_test && !cfire::build::is_ios_simulator_target(args.target_triple)) {
+                        std::println(stderr,
+                            "error: `cfire test` on iOS targets Simulator (`--target=ios-sim`); physical devices do not support direct test process spawning");
+                        return 1;
+                    }
+                    const std::string eff_test_triple = is_ios_test
+                        ? ((args.target_triple == "ios" || args.target_triple == "ios-sim") ? std::string("ios-sim") : args.target_triple)
+                        : args.target_triple;
                     const char* bin_ext = cfire::build::is_windows_target(args.target_triple) ? ".exe" : "";
                     // Build and run from a private 0700 dir so no other user can swap the binary.
                     cfire::detail::SecureTempDir suite_dir("cfire-test");
                     auto tmp_bin = suite_dir.file(std::format("suite-{}{}", idx, bin_ext));
                     auto plan = cfire::build::build_native(
-                        suite_file, runtime_dir, tmp_bin, true, args.sanitize, args.target_triple,
+                        suite_file, runtime_dir, tmp_bin, true, args.sanitize, eff_test_triple,
                         args.sysroot, args.extra_link_libs, args.extra_includes, args.web_profile, args.subsystem,
                         args.app_name_override, args.bundle_id_override, args.icon_path_override, args.extra_pkg_configs, args.extra_defines
                     );
@@ -546,43 +555,42 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     for (const auto& arg : args.run_args) {
                         cmd += " " + cfire::bridge::shell_quote(arg);
                     }
-                    if (args.json_mode) {
-                        int rc = 0;
-                        std::string out = cfire::bridge::run_command_capture(cmd, rc);
-                        std::filesystem::remove(tmp_bin, test_ec);
-                        if (rc != 0) {
+                    int rc = 0;
+                    std::string out;
+                    if (is_ios_test) {
+                        auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, args.run_args, out, args.ios_device_override);
+                        if (!sim_res) {
                             ++suite_failures;
-                        } else {
-                            if (allow_test_cache && !cache_key.empty() && plan->warnings.empty()) {
-                                cfire::build::TestResultCache::store_pass(cache_key, out);
+                            if (!args.json_mode) {
+                                std::println(stderr, "{}", sim_res.error());
                             }
-                            if (suite_deps[idx].has_value()) {
-                                for (const auto& [fp, fh] : suite_deps[idx]->file_hashes) {
-                                    passed_file_hashes[fp] = fh;
-                                }
-                            }
+                            continue;
                         }
-                        accumulate_json_suite(out, total_passed, total_failed, combined_tests_json);
+                        rc = *sim_res;
+                    } else if (args.json_mode) {
+                        out = cfire::bridge::run_command_capture(cmd, rc);
                     } else {
-                        int rc = 0;
-                        std::string out = cfire::bridge::run_command_capture(cmd, rc, false);
-                        if (!out.empty()) {
-                            std::fwrite(out.data(), 1, out.size(), stdout);
-                            std::fflush(stdout);
+                        out = cfire::bridge::run_command_capture(cmd, rc, false);
+                    }
+                    if (!args.json_mode && !out.empty()) {
+                        std::fwrite(out.data(), 1, out.size(), stdout);
+                        std::fflush(stdout);
+                    }
+                    std::filesystem::remove(tmp_bin, test_ec);
+                    if (rc != 0) {
+                        ++suite_failures;
+                    } else {
+                        if (allow_test_cache && !cache_key.empty() && plan->warnings.empty()) {
+                            cfire::build::TestResultCache::store_pass(cache_key, out);
                         }
-                        std::filesystem::remove(tmp_bin, test_ec);
-                        if (rc != 0) {
-                            ++suite_failures;
-                        } else {
-                            if (allow_test_cache && !cache_key.empty() && plan->warnings.empty()) {
-                                cfire::build::TestResultCache::store_pass(cache_key, out);
-                            }
-                            if (suite_deps[idx].has_value()) {
-                                for (const auto& [fp, fh] : suite_deps[idx]->file_hashes) {
-                                    passed_file_hashes[fp] = fh;
-                                }
+                        if (suite_deps[idx].has_value()) {
+                            for (const auto& [fp, fh] : suite_deps[idx]->file_hashes) {
+                                passed_file_hashes[fp] = fh;
                             }
                         }
+                    }
+                    if (args.json_mode) {
+                        accumulate_json_suite(out, total_passed, total_failed, combined_tests_json);
                     }
                 }
 
@@ -797,7 +805,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             return srv_rc;
         }
 
-        if (cfire::build::is_ios_target(args.target_triple)) {
+        if (!is_test && cfire::build::is_ios_target(args.target_triple)) {
             if (args.ios_device && (args.sign_identity.empty() || args.sign_identity == "-")) {
                 std::error_code bec;
                 auto parent_dir = args.target.parent_path().empty() ? std::filesystem::path(".") : args.target.parent_path();
@@ -897,12 +905,21 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
         }
 
+        const bool is_ios_single_test = is_test && cfire::build::is_ios_target(args.target_triple);
+        if (is_ios_single_test && !cfire::build::is_ios_simulator_target(args.target_triple)) {
+            std::println(stderr,
+                "error: `cfire test` on iOS targets Simulator (`--target=ios-sim`); physical devices do not support direct test process spawning");
+            return 1;
+        }
+        const std::string eff_single_triple = is_ios_single_test
+            ? ((args.target_triple == "ios" || args.target_triple == "ios-sim") ? std::string("ios-sim") : args.target_triple)
+            : args.target_triple;
         const char* bin_ext = cfire::build::is_windows_target(args.target_triple) ? ".exe" : "";
         // Build and run from a private 0700 dir so no other user can swap the binary.
         cfire::detail::SecureTempDir run_dir(std::format("cfire-{}", sub));
         auto tmp_bin = run_dir.file(std::format("{}{}", sub, bin_ext));
         auto plan = cfire::build::build_native(
-            args.target, runtime_dir, tmp_bin, is_test, args.sanitize, args.target_triple,
+            args.target, runtime_dir, tmp_bin, is_test, args.sanitize, eff_single_triple,
             args.sysroot, args.extra_link_libs, args.extra_includes, args.web_profile, args.subsystem,
             args.app_name_override, args.bundle_id_override, args.icon_path_override, args.extra_pkg_configs, args.extra_defines
         );
@@ -916,7 +933,17 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         }
         if (is_test) {
             int rc = 0;
-            std::string out = cfire::bridge::run_command_capture(cmd, rc, false);
+            std::string out;
+            if (is_ios_single_test) {
+                auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, args.run_args, out, args.ios_device_override);
+                if (!sim_res) {
+                    std::println(stderr, "{}", sim_res.error());
+                    return 1;
+                }
+                rc = *sim_res;
+            } else {
+                out = cfire::bridge::run_command_capture(cmd, rc, false);
+            }
             if (!out.empty()) {
                 std::fwrite(out.data(), 1, out.size(), stdout);
                 std::fflush(stdout);

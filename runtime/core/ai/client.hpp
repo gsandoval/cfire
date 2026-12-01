@@ -3,7 +3,83 @@
 
 #include "vision.hpp"
 
+#if defined(__APPLE__) && defined(CFIRE_APPLE_AI_SWIFT)
+extern "C" {
+    std::int32_t cfire_apple_ai_available(void);
+    void cfire_apple_ai_prewarm(const char* sys_prompt);
+    void cfire_apple_ai_free_str(char* ptr);
+    std::int32_t cfire_apple_ai_chat(
+        const char* sys_prompt,
+        const char* user_prompt,
+        const char* schema_json,
+        char** out_text,
+        char** out_err
+    );
+    using CfireAppleAiTokenFn = void (*)(const char* token, void* user_data);
+    std::int32_t cfire_apple_ai_stream(
+        const char* sys_prompt,
+        const char* user_prompt,
+        CfireAppleAiTokenFn on_token,
+        void* user_data,
+        char** out_full,
+        char** out_err
+    );
+}
+#endif
+
 namespace cfire::ai {
+
+[[nodiscard]] inline auto apple_available() noexcept -> bool {
+#if defined(__APPLE__) && defined(CFIRE_APPLE_AI_SWIFT)
+    return cfire_apple_ai_available() != 0;
+#else
+    return false;
+#endif
+}
+
+inline void apple_prewarm(std::string_view instructions = "") noexcept {
+#if defined(__APPLE__) && defined(CFIRE_APPLE_AI_SWIFT)
+    std::string inst(instructions);
+    cfire_apple_ai_prewarm(inst.c_str());
+#else
+    (void)instructions;
+#endif
+}
+
+namespace detail {
+
+[[nodiscard]] inline auto format_apple_messages(
+    const std::vector<Message>& messages,
+    std::string_view extra_sys = ""
+) -> std::pair<std::string, std::string> {
+    std::string sys;
+    if (!extra_sys.empty()) {
+        sys = std::string(extra_sys);
+    }
+    std::vector<const Message*> convo;
+    for (const auto& m : messages) {
+        if (m.role == "system") {
+            if (!m.content.empty()) {
+                if (!sys.empty()) sys += "\n";
+                sys += m.content;
+            }
+        } else {
+            convo.push_back(&m);
+        }
+    }
+    std::string user_prompt;
+    if (convo.size() == 1 && convo[0]->role == "user") {
+        user_prompt = convo[0]->content;
+    } else {
+        for (const auto* m : convo) {
+            if (!user_prompt.empty()) user_prompt += "\n";
+            user_prompt += m->role + ": " + m->content;
+        }
+    }
+    return {std::move(sys), std::move(user_prompt)};
+}
+
+} // namespace detail
 
 // --- Unified AI Client (`OpenAI`, `Anthropic`, `Gemini`, `Ollama`, `OpenAICompatible`, `Apple`) ---
 
@@ -111,6 +187,14 @@ public:
         std::string_view prompt
     ) const -> std::expected<T, cfire::Error> {
         return generate_struct<T>(default_model, prompt, "", 1);
+    }
+
+    template <typename T>
+    [[nodiscard]] auto generate_struct_once(
+        std::string_view prompt,
+        std::string_view system_prompt = ""
+    ) const -> std::expected<T, cfire::Error> {
+        return generate_struct<T>(default_model, prompt, system_prompt, 0);
     }
 
     template <typename T>
@@ -259,17 +343,50 @@ public:
         const std::vector<Message>& messages,
         OnToken&& on_token
     ) const -> std::expected<std::string, cfire::Error> {
-        std::string last_prompt = messages.empty() ? "" : messages.back().content;
         if (provider == Provider::Mock && mock_handler_) {
             auto mres = (*mock_handler_)(messages, {});
             if (!mres) return std::unexpected(mres.error());
             on_token(mres->text);
             return mres->text;
         }
-        if (provider == Provider::Apple) {
+        if (provider == Provider::Local) {
+            std::string last_prompt = messages.empty() ? "" : messages.back().content;
             std::string reply = std::format("[Apple On-Device AI ({})] {}", detect_language(last_prompt), last_prompt);
             on_token(reply);
             return reply;
+        }
+        if (provider == Provider::Apple) {
+#if defined(__APPLE__) && defined(CFIRE_APPLE_AI_SWIFT)
+            auto [sys_str, user_str] = detail::format_apple_messages(messages);
+            struct StreamHookCtx {
+                const std::function<void(std::string_view)>* cb;
+            };
+            std::function<void(std::string_view)> cb_fn = [&](std::string_view delta) {
+                on_token(delta);
+            };
+            StreamHookCtx hook_ctx{&cb_fn};
+            auto c_tok = [](const char* tok, void* ud) {
+                if (!tok || !ud) return;
+                auto* ctx = static_cast<StreamHookCtx*>(ud);
+                if (ctx->cb && *(ctx->cb)) {
+                    (*(ctx->cb))(std::string_view(tok));
+                }
+            };
+            char* out_full = nullptr;
+            char* out_err = nullptr;
+            std::int32_t ok = cfire_apple_ai_stream(
+                sys_str.c_str(), user_str.c_str(), c_tok, &hook_ctx, &out_full, &out_err);
+            std::string full_str = out_full ? std::string(out_full) : std::string();
+            std::string err_str = out_err ? std::string(out_err) : std::string("Apple FoundationModels unavailable on this platform or device");
+            if (out_full) cfire_apple_ai_free_str(out_full);
+            if (out_err) cfire_apple_ai_free_str(out_err);
+            if (ok != 0) {
+                return full_str;
+            }
+            return cfire::make_error(err_str);
+#else
+            return cfire::make_error("Apple FoundationModels unavailable on this platform or device");
+#endif
         }
 
         std::string full_text;
@@ -370,7 +487,8 @@ public:
         std::string_view model,
         std::string_view text
     ) const -> std::expected<std::vector<float>, cfire::Error> {
-        if (model.empty() || model == "local" || model == "apple" || model == "native" || provider == Provider::Local) {
+        if (model.empty() || model == "local" || model == "apple" || model == "native" ||
+            provider == Provider::Local || provider == Provider::Apple) {
             std::string local_override = cfire::os::getenv("CFIRE_LOCAL_EMBED_MODEL").value_or("");
             if (!local_override.empty() && (model.empty() || model == "local")) {
                 Client oll(Provider::Ollama, "", "http://127.0.0.1:11434", local_override);
@@ -671,7 +789,7 @@ private:
         if (provider == Provider::Mock && mock_handler_) {
             return (*mock_handler_)(messages, tools);
         }
-        if (provider == Provider::Apple) {
+        if (provider == Provider::Local) {
             std::string last_user;
             for (const auto& m : messages) {
                 if (m.role == "user") last_user = m.content;
@@ -695,6 +813,33 @@ private:
             }
             out.text = std::format("[Apple On-Device AI ({})] {}", detect_language(last_user), last_user);
             return out;
+        }
+        if (provider == Provider::Apple) {
+#if defined(__APPLE__) && defined(CFIRE_APPLE_AI_SWIFT)
+            auto [sys_str, user_str] = detail::format_apple_messages(messages, system_prompt);
+            std::string schema_str(response_schema_json);
+            char* out_text = nullptr;
+            char* out_err = nullptr;
+            std::int32_t ok = cfire_apple_ai_chat(
+                sys_str.c_str(),
+                user_str.c_str(),
+                schema_str.c_str(),
+                &out_text,
+                &out_err);
+            std::string txt_str = out_text ? std::string(out_text) : std::string();
+            std::string err_str = out_err ? std::string(out_err) : std::string("Apple FoundationModels unavailable on this platform or device");
+            if (out_text) cfire_apple_ai_free_str(out_text);
+            if (out_err) cfire_apple_ai_free_str(out_err);
+            if (ok != 0) {
+                ChatResponse out;
+                out.model = "apple-foundation-models";
+                out.text = std::move(txt_str);
+                return out;
+            }
+            return cfire::make_error(err_str);
+#else
+            return cfire::make_error("Apple FoundationModels unavailable on this platform or device");
+#endif
         }
 
         std::unordered_map<std::string, std::string> headers;
@@ -878,7 +1023,7 @@ private:
 }
 
 [[nodiscard]] inline auto apple() -> Client {
-    return Client(Provider::Local, "", "apple://local", "local");
+    return Client(Provider::Apple, "", "apple://foundation-models", "apple-foundation-models");
 }
 
 [[nodiscard]] inline auto openai(std::string_view api_key = "", std::string_view model = "gpt-4o-mini") -> Client {

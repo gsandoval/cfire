@@ -36,6 +36,8 @@ fn compile_all_ai_surface(mut client: ai.Client, mut agent: ai.Agent, mut mcp: a
 
 fn main() {
     mut c := ai.local()
+    _ = ai.apple_available()
+    ai.apple_prewarm("Be concise.")
     _ = ai.apple()
     _ = ai.openai("sk-test", "gpt-4o-mini")
     _ = ai.anthropic("ak-test", "claude-3-5-sonnet-latest")
@@ -82,6 +84,8 @@ fn main() {
     _ = tools_res.text
     gen := try mc.generate_struct[StructuredReply]("extract")
     assert_eq(gen.summary, "mock")
+    gen_once := try mc.generate_struct_once[StructuredReply]("extract", "sys")
+    assert_eq(gen_once.summary, "mock")
 
     mut mcp := make(ai.McpServer, "smoke", "1.0.0")
     mcp.register_tool[PingArgs]("ping", "Ping") |a| {

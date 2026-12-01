@@ -848,7 +848,9 @@ Types:
 - `ZipEntry`: One file from a zip archive.
 Functions & Methods:
 - `fn local() -> Client` (call: `ai.local`): Creates a cross-platform on-device `Client` (`default_model: "local"`) backed by Apple `NaturalLanguage`/`Vision`/`PDFKit` on macOS/iOS and `libtesseract`/`pdftotext` + pure C++23 SIMD embeddings on Linux/Windows/WASM.
-- `fn apple() -> Client` (call: `ai.apple`): Alias for `ai.local()` creating an on-device `Client` (`default_model: "local"`).
+- `fn apple() -> Client` (call: `ai.apple`): Creates a native Apple Intelligence `Client` (`Provider::Apple`) backed by Apple `FoundationModels` on macOS/iOS 26+ (returns an explicit unavailable `Error` when unsupported).
+- `fn apple_available() -> bool` (call: `ai.apple_available`): Returns `true` when Apple Intelligence `FoundationModels` is available on the current macOS/iOS device.
+- `fn apple_prewarm(instructions: str = "")` (call: `ai.apple_prewarm`): Prewarms an Apple Intelligence `FoundationModels` session asynchronously in the background with optional system instructions.
 - `fn openai(api_key: str = "", model: str = "gpt-4o-mini") -> Client` (call: `ai.openai`): Creates an OpenAI client (reads `OPENAI_API_KEY` if `api_key` is empty).
 - `fn anthropic(api_key: str = "", model: str = "claude-3-5-sonnet-latest") -> Client` (call: `ai.anthropic`): Creates an Anthropic Claude client (reads `ANTHROPIC_API_KEY` if `api_key` is empty).
 - `fn gemini(api_key: str = "", model: str = "gemini-2.5-flash") -> Client` (call: `ai.gemini`): Creates a Google Gemini client (reads `GEMINI_API_KEY` or `GOOGLE_API_KEY` if `api_key` is empty).
@@ -875,6 +877,7 @@ Functions & Methods:
 - `fn (c: Client) chat_with_tools(messages: []Message, tools: []Tool) -> ChatResponse!`: Executes a chat completion with compile-time schema-typed `tools` and returns any requested `ToolCall` invocations.
 - `fn (c: Client) stream(messages: []Message, on_delta: fn(str)) -> str!`: Streams tokens in real time via SSE across OpenAI, Anthropic, Gemini, or Ollama, invoking `on_delta` for each token chunk.
 - `fn (c: Client) generate_struct[T](prompt: str) -> T!`: Enforces `json.schema[T]()` on the model response, parses and validates `T` (including `validate:"..."` constraints), and automatically feeds validation errors back to the model to self-correct.
+- `fn (c: Client) generate_struct_once[T](prompt: str, system_prompt: str = "") -> T!`: Enforces `json.schema[T]()` with an optional `system_prompt` in a single pass (`max_retries = 0`) for low-latency on-device inference.
 - `fn (c: Client) generate_struct_from_file[T](prompt: str, file_path: str) -> T!`: Extracts a strongly-typed `cfire` struct `T` directly from an image, PDF, slide deck, or document using compile-time `json.schema[T]()` with self-correcting validation retries.
 - `fn (c: Client) embed(text: str) -> []f32!`: Generates a normalized `[]f32` embedding vector using `c`'s provider and `default_model` (or pass `(model, text)` to override).
 - `fn (c: Client) embed_image(path: str) -> []f32!`: Computes a normalized `[]f32` visual/multimodal embedding vector for an image file using `c`'s provider (`ai.local()` decodes PNG/BMP/PPM pixels in pure C++23 with 4x4 RGB/Luma moments, Sobel HOG edge histograms, 8x8 dHash, and fused OCR semantics).
@@ -973,6 +976,18 @@ Functions & Methods:
 - `fn (mut db: Conn) query[T](sql: str, ...args) -> []T!`: Executes a `SELECT` query and maps rows directly into struct `T` via `sql:"..."` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`).
 - `fn (mut db: Conn) load_extension(path: str, entry_point: str = "") -> void!`: Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`).
 - `fn (mut db: Conn) tx(block: fn(mut tx: Conn) -> void!) -> void!`: Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error.
+
+### `import "ext:haptics"` (alias: `haptics`)
+Cross-platform tactile feedback API backed by `CoreHaptics` and UIKit feedback generators on iOS, `NSHapticFeedbackManager` on macOS trackpads, and honest capability reporting (`is_supported() == false`, documented safe no-op) on Linux, Windows, and WebAssembly.
+Functions & Methods:
+- `fn is_supported() -> bool` (call: `haptics.is_supported`): Returns `true` when tactile haptic actuators are supported on the active OS target (iOS and macOS).
+- `fn init()` (call: `haptics.init`): Pre-warms the native haptic engine if supported by the current OS.
+- `fn on_lifecycle(active: bool)` (call: `haptics.on_lifecycle`): Notifies the haptic engine of app foreground/background transitions so iOS `CHHapticEngine` stops cleanly when backgrounded.
+- `fn impact(style: i32 = 1)` (call: `haptics.impact`): Triggers a tactile impact pulse (`0=light`, `1=medium`, `2=heavy`, `3=rigid`, `4=soft`).
+- `fn selection()` (call: `haptics.selection`): Triggers a crisp UI detent/picker selection click.
+- `fn notify(kind: i32 = 0)` (call: `haptics.notify`): Triggers a semantic feedback pattern (`0=success`, `1=warning`, `2=error`).
+- `fn transient(intensity: f32 = 0.7, sharpness: f32 = 0.5)` (call: `haptics.transient`): Fires a parameterized transient impulse (`0.0..1.0` intensity and sharpness).
+- `fn set_continuous(active: bool, intensity: f32 = 0.4, sharpness: f32 = 0.4)` (call: `haptics.set_continuous`): Starts, updates, or stops continuous tactile modulation during dial scrubbing.
 
 ### `import "ext:net/ssh"` (alias: `ssh`)
 SSHv2 client, interactive PTY terminal sessions, one-shot command execution, SFTP file transfers, and TCP port forwarding backed by `libssh` (`CFIRE_HAS_LIBSSH=1`) with deterministic loopback/mock support (`ssh.enable_mock_server()`) for headless testing.

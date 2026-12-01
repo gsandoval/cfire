@@ -32,6 +32,15 @@
 #include <time.h>
 #endif
 
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+extern "C" {
+    using CfireAudioPullFn = void (*)(float* out_l, float* out_r, std::int32_t frames);
+    std::int32_t cfire_ios_audio_start(std::int32_t sample_rate, CfireAudioPullFn pull_fn);
+    void cfire_ios_audio_ensure_running(void);
+    void cfire_ios_audio_stop(void);
+}
+#endif
+
 namespace cfire::audio {
 
 enum class Waveform : std::int32_t {
@@ -422,6 +431,31 @@ inline auto engine() noexcept -> Engine& {
     return eng;
 }
 
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+inline void ios_audio_pull_cb(float* out_l, float* out_r, std::int32_t frames) noexcept {
+    if (!out_l || frames <= 0) return;
+    auto& eng = engine();
+    if (!eng.ready.load(std::memory_order_relaxed)) {
+        std::memset(out_l, 0, static_cast<std::size_t>(frames) * sizeof(float));
+        if (out_r) std::memset(out_r, 0, static_cast<std::size_t>(frames) * sizeof(float));
+        return;
+    }
+    float scratch[512 * 2];
+    std::int32_t offset = 0;
+    while (offset < frames) {
+        std::int32_t chunk = std::min<std::int32_t>(512, frames - offset);
+        eng.mix_frames(scratch, chunk);
+        for (std::int32_t i = 0; i < chunk; ++i) {
+            out_l[offset + i] = scratch[i * 2];
+            if (out_r) {
+                out_r[offset + i] = scratch[i * 2 + 1];
+            }
+        }
+        offset += chunk;
+    }
+}
+#endif
+
 #if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
 inline void wasm_pump_audio() noexcept {
     auto& eng = engine();
@@ -458,6 +492,14 @@ inline void wasm_pump_audio() noexcept {
 
     if (!force_headless) {
 #if defined(__APPLE__)
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+        eng.ready.store(true, std::memory_order_relaxed);
+        if (cfire_ios_audio_start(eng.sample_rate, &detail::ios_audio_pull_cb) != 0) {
+            return {};
+        }
+        eng.ready.store(false, std::memory_order_relaxed);
+        eng.headless.store(true, std::memory_order_relaxed);
+#else
 #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
         detail::activate_ios_audio_session();
 #endif
@@ -488,6 +530,7 @@ inline void wasm_pump_audio() noexcept {
         }
         // Fallback to software headless mixer if no audio output hardware exists (e.g. macOS CI runner)
         eng.headless.store(true, std::memory_order_relaxed);
+#endif
 #elif defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
         EM_ASM({
             if (typeof window !== 'undefined' && !window.__cfire_audio_ctx) {
@@ -557,6 +600,9 @@ inline void close() noexcept {
     auto& eng = detail::engine();
     if (!eng.ready.exchange(false, std::memory_order_relaxed)) return;
 #if defined(__APPLE__)
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+    cfire_ios_audio_stop();
+#endif
     if (eng.queue) {
         AudioQueueStop(eng.queue, true);
         AudioQueueDispose(eng.queue, true);
@@ -880,6 +926,11 @@ struct Sound {
         if (!eng.ready.load(std::memory_order_relaxed)) {
             (void)init();
         }
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+        if (!eng.headless.load(std::memory_order_relaxed)) {
+            cfire_ios_audio_ensure_running();
+        }
+#endif
         {
             std::lock_guard<std::mutex> lock(eng.mtx);
             bool placed = false;

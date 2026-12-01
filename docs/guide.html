@@ -2188,7 +2188,7 @@ syncCfireThemeBtn();
       </ul>
         <a href="reference.html" class="sidebar-footer-card">
           <span class="sfc-title">Stdlib Reference</span>
-          <span class="sfc-badge">36 MODULES</span>
+          <span class="sfc-badge">37 MODULES</span>
         </a>
       </div>
     </div>
@@ -2393,10 +2393,10 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsi
   </section>
   <section class="guide-topic" id="topic-ch1-understanding-the-two-stdlib-namespaces-core-ext" data-topic-id="ch1-understanding-the-two-stdlib-namespaces-core-ext" data-topic-title="Understanding the Two Stdlib Namespaces (core:*, ext:*)" data-short-title="1.5 Understanding the Two ..">
 <h3 class="guide-heading" id="ch1-understanding-the-two-stdlib-namespaces-core-ext"><span class="heading-hash">#</span><span class="heading-text">Understanding the Two Stdlib Namespaces (<code>core:*</code>, <code>ext:*</code>)</span></h3>
-<p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 36 built-in modules into two explicit namespaces based on external link requirements:</p>
+<p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 37 built-in modules into two explicit namespaces based on external link requirements:</p>
 <ul>
   <li><strong><code>core:*</code> (Foundational &amp; Platform Core — 28 Modules)</strong>: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (<code>core:unicode</code>, <code>core:regex</code>, <code>core:collections</code>, <code>core:math</code>, <code>core:rand</code>, <code>core:json</code>, <code>core:encoding/*</code>, <code>core:fs</code>, <code>core:os</code>, <code>core:time</code>, <code>core:sync</code>, <code>core:sync/context</code>, <code>core:cli</code>, <code>core:log</code>, <code>core:keychain</code>, <code>core:build</code>, <code>core:net</code>, <code>core:net/url</code>, <code>core:net/tls</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:net/websocket</code>, <code>core:crypto/*</code>) with zero external C library setup required. (String and sort helpers live directly as built-in methods on <code>str</code>, <code>[]T</code>, <code>[N]T</code>, and <code>map[K]V</code>.)</li>
-  <li><strong><code>ext:*</code> (Native C Libraries, Audio, Cloud, WebUI &amp; AI Extensions — 8 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:net/ssh</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
+  <li><strong><code>ext:*</code> (Native C Libraries, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 9 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:haptics</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
   <li><strong>Any other C or C++ library</strong> (raylib, SDL, your own code) is used through <code>import cpp &quot;&lt;header.h&gt;&quot;</code> and, when it needs building, <code>build.CC</code> / <code>build.CMake</code> in <code>build.cf</code> (see Chapter 11). <code>cfire</code> no longer bundles raylib.</li>
 </ul>
 <h4 id="ch1-vendored-first-modules-runtimevendor">Vendored-First Modules (<code>runtime/vendor/</code>)</h4>
@@ -2421,7 +2421,8 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsi
     </thead>
     <tbody>
       <tr><td><code>core:net/tls</code> &amp; <code>core:net/http</code></td><td><code>libssl</code> / <code>libcrypto</code> (<code>pkg-config</code> <code>openssl</code> via dynamic <code>dlopen</code>)</td><td>Apple <code>Foundation</code> <code>NSURLSession</code> on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM</td></tr>
-      <tr><td><code>ext:audio</code></td><td><code>AudioToolbox.framework</code> (macOS/iOS), <code>libasound2</code> (<code>dlopen(&quot;libasound.so.2&quot;)</code>, Linux), Windows WASAPI/WaveOut</td><td><code>WebAudio</code> on WASM; deterministic software mixer in headless environments</td></tr>
+      <tr><td><code>ext:audio</code></td><td><code>AVFAudio</code> / <code>AVAudioEngine</code> (iOS), <code>AudioToolbox.framework</code> (macOS), <code>libasound2</code> (<code>dlopen(&quot;libasound.so.2&quot;)</code>, Linux), Windows WASAPI/WaveOut</td><td><code>WebAudio</code> on WASM; deterministic software mixer in headless environments</td></tr>
+      <tr><td><code>ext:haptics</code></td><td><code>CoreHaptics</code> + UIKit (iOS), <code>NSHapticFeedbackManager</code> (macOS)</td><td>Honest <code>is_supported() == false</code> safe no-op on Linux, Windows, and WASM</td></tr>
       <tr><td><code>core:keychain</code></td><td>macOS/iOS <code>Security.framework</code>; Windows Credential Manager; Linux <code>secret-tool</code> CLI (package <code>libsecret-tools</code>, no <code>pkg-config</code>)</td><td><strong>None.</strong> Any unsupported platform or missing <code>secret-tool</code> returns <code>Err</code>; the in-memory store exists only under <code>CFIRE_TEST_MODE</code> (<code>runtime/core/keychain.hpp</code>).</td></tr>
       <tr><td><code>ext:compress/zstd</code></td><td><code>libzstd</code> (<code>pkg-config</code> <code>libzstd</code>)</td><td>Native <code>libcompression</code> (<code>COMPRESSION_LZFSE</code> / <code>ZLIB</code>) on Apple/iOS; RFC 1951 codec on WASM</td></tr>
       <tr><td><code>ext:crypto/sodium</code></td><td><code>libsodium</code> (<code>pkg-config</code> <code>libsodium</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libsodium</code> the build fails (<code>#error</code> in <code>runtime/core/sodium.hpp</code>).</td></tr>
@@ -6644,7 +6645,7 @@ fn main() -&gt; void! {
       </a>
       <a href="reference.html" class="pager-card pager-next">
         <span class="pager-label">NEXT &rarr;</span>
-        <strong class="pager-title">Stdlib Reference (36 Modules)</strong>
+        <strong class="pager-title">Stdlib Reference (37 Modules)</strong>
       </a>
     </div>
   </section>
@@ -6655,7 +6656,7 @@ fn main() -&gt; void! {
     </a>
     <a href="reference.html" class="pager-card pager-next">
       <span class="pager-label">NEXT &rarr;</span>
-      <strong class="pager-title">Stdlib Reference (36 Modules)</strong>
+      <strong class="pager-title">Stdlib Reference (37 Modules)</strong>
     </a>
   </div>
 </article>
@@ -6855,7 +6856,7 @@ fn main() -&gt; void! {
   <div class="toc-quick-links">
     <div class="toc-header">QUICK LINKS</div>
     <ul class="toc-list">
-      <li><a href="reference.html">Stdlib Catalog (36 Modules) &rarr;</a></li>
+      <li><a href="reference.html">Stdlib Catalog (37 Modules) &rarr;</a></li>
       <li><a href="index.html#landscape">Systems Landscape &rarr;</a></li>
       <li><a href="index.html#benchmarks">Compiler Benchmarks &rarr;</a></li>
       <li><a href="https://github.com/gsandoval/cfire" target="_blank" rel="noopener">GitHub Repository &rarr;</a></li>
