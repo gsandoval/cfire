@@ -175,6 +175,8 @@ public:
 
     [[nodiscard]] auto infer_expr_type_id_sema(const ExprPtr& e) const -> TypeId;
 
+    [[nodiscard]] auto infer_closure_type_id_sema(const ClosureExpr& cl) const -> TypeId;
+
     // Resolves a parsed TypeRef into an interned TypeId, resolving active generic type parameters
     // and qualifying bare nominal names from the specified owning package.
     [[nodiscard]] auto resolve_typeref_in_pkg(const TypeRef& tr, std::string_view owner_pkg) const -> TypeId;
@@ -293,6 +295,25 @@ public:
 
     // arity, argument types and `mut` receivers of builtin method calls, all read from the table.
     [[nodiscard]] auto check_builtin_method_call(const CallExpr& call, const MemberExpr& mem, int line, int col) -> std::expected<void, std::string>;
+
+    [[nodiscard]] auto check_mutable_place(const ExprPtr& obj, std::string_view diag_code, std::string_view action_desc, int line, int col)
+        -> std::expected<void, std::string>;
+
+    [[nodiscard]] auto reject_void_value(const ExprPtr& e, std::string_view context, int line, int col)
+        -> std::expected<void, std::string>;
+
+    [[nodiscard]] auto check_fn_arg_compatible(
+        TypeId want_fn,
+        TypeId got_fn,
+        const ExprPtr& arg_expr,
+        const ClosureExpr* cl,
+        std::string_view context,
+        int line,
+        int col
+    ) -> std::expected<void, std::string>;
+
+    [[nodiscard]] auto check_builtin_callback_arg(const CallExpr& call, const MemberExpr& mem, const BuiltinMethod& bm, int line, int col)
+        -> std::expected<void, std::string>;
 
     // Canonical cfire spelling for raw C++ members, used for the diagnostic hint and `cfire fix`.
     [[nodiscard]] static auto builtin_method_replacement(BuiltinReceiver k, std::string_view m) -> std::string_view;
@@ -468,6 +489,15 @@ public:
 
     // `make(T[, args])`, `make(own[T][, args])`, `make(shared[T][, args])`, `make([]T, len[, cap])`, `make(map[K]V)`.
     [[nodiscard]] auto check_make_call(const CallExpr& call, int line, int col) -> std::expected<void, std::string>;
+
+    [[nodiscard]] auto check_closure_common(
+        const ClosureExpr& cl,
+        TypeId expected,
+        bool is_spawn_call,
+        int line,
+        int col,
+        const ExprPtr* owner_expr = nullptr
+    ) -> std::expected<void, std::string>;
 
     [[nodiscard]] auto check_call_expr(const CallExpr& call, int line, int col, const ExprPtr& self_expr = nullptr) -> std::expected<void, std::string>;
 
@@ -694,6 +724,7 @@ private:
     // the closure being checked and its closure depth, to type its `return` values; the first return
     // type of each closure; and, per scope variable of an active `x := async.scope`, the closures it spawns.
     std::vector<std::pair<const ClosureExpr*, int>> closure_ret_stack_{};
+    std::vector<std::pair<TypeId, int>> closure_expected_ret_stack_{};
     std::unordered_map<const ClosureExpr*, std::string> closure_ret_types_{};
     std::unordered_map<std::string, std::vector<const ClosureExpr*>> value_scope_spawns_{};
     // slot captures: closures passed to `spawn` (only those may capture a slot), the slices whose slot

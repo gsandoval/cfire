@@ -3089,5 +3089,148 @@ fn main() {
     std::println("--- PASS: test_error_binding_and_named_arg_validation");
 }
 
+void test_closure_callbacks_mut_places_and_void_guards() {
+    std::println("=== RUN   test_closure_callbacks_mut_places_and_void_guards");
+
+    // 1. Builtin sort_by / sorted_by callback type inference and checking.
+    require_sema_error(R"CF(package main
+type Pair struct { a i64, b i64 }
+fn main() {
+    mut xs: []Pair = [Pair{a: 1, b: 2}]
+    xs.sort_by(|a, b| a.missing > b.b)
+}
+)CF", "cfire/UNKNOWN-FIELD", "sort_by_unknown_field.cf");
+
+    require_sema_error(R"CF(package main
+type Pair struct { a i64, b i64 }
+fn main() {
+    mut xs: []Pair = [Pair{a: 1, b: 2}]
+    xs.sort_by(|a, b| a.b + b.b)
+}
+)CF", "cfire/TYPE-MISMATCH", "sort_by_non_bool_return.cf");
+
+    require_sema_error(R"CF(package main
+fn main() {
+    xs: []i64 = [3, 1, 2]
+    _ = xs.sorted_by(|a| a > 0)
+}
+)CF", "cfire/TYPE-MISMATCH", "sorted_by_wrong_arity.cf");
+
+    require_sema_error(R"CF(package main
+fn bad_cmp(a: i64, b: i64) -> i64 { return a - b }
+fn main() {
+    mut xs: []i64 = [3, 1, 2]
+    xs.sort_by(bad_cmp)
+}
+)CF", "cfire/TYPE-MISMATCH", "sort_by_bad_fn_ref.cf");
+
+    // 2. call.block_arg signature checking on user functions.
+    require_sema_error(R"CF(package main
+fn apply_pred(f: fn(i32) -> bool) -> bool { return f(1) }
+fn main() {
+    _ = apply_pred(|a, b| true)
+}
+)CF", "cfire/TYPE-MISMATCH", "block_arg_arity_mismatch.cf");
+
+    require_sema_error(R"CF(package main
+fn apply_pred(f: fn(i32) -> bool) -> bool { return f(1) }
+fn main() {
+    _ = apply_pred(|x| "not_bool")
+}
+)CF", "cfire/TYPE-MISMATCH", "block_arg_ret_mismatch.cf");
+
+    // 3. Mutating methods & mut arguments on temporaries and immutable-rooted paths.
+    require_sema_error(R"CF(package main
+fn main() {
+    mut m := make(map[i64]i64)
+    m[1] = 10
+    m.values().sort_by(|a, b| a > b)
+}
+)CF", "cfire/MUT-RECEIVER", "sort_by_temp_rvalue.cf");
+
+    require_sema_error(R"CF(package main
+type Box struct { items: []i64 }
+fn main() {
+    b := Box{items: [3, 1, 2]}
+    b.items.sort()
+}
+)CF", "cfire/MUT-RECEIVER", "sort_immut_struct_field.cf");
+
+    require_sema_error(R"CF(package main
+fn take_mut(mut xs: []i64) { xs.sort() }
+fn main() {
+    mut m := make(map[i64]i64)
+    m[1] = 10
+    take_mut(mut m.values())
+}
+)CF", "cfire/IMMUTABLE-MUT-ARG", "mut_arg_temp.cf");
+
+    // 4. void expression rejection in value positions.
+    require_sema_error(R"CF(package main
+fn main() {
+    mut xs: []i64 = [3, 1]
+    res := xs.sort()
+    _ = res
+}
+)CF", "cfire/TYPE-MISMATCH", "void_var_decl.cf");
+
+    require_sema_error(R"CF(package main
+fn noop() {}
+fn main() {
+    x: void = noop()
+}
+)CF", "cfire/TYPE-MISMATCH", "explicit_void_var.cf");
+
+    require_sema_error(R"CF(package main
+fn noop() {}
+fn main() {
+    mut x := 1
+    x = noop()
+}
+)CF", "cfire/TYPE-MISMATCH", "void_assign.cf");
+
+    require_sema_error(R"CF(package main
+fn noop() {}
+fn main() {
+    println("{}", noop())
+}
+)CF", "cfire/TYPE-MISMATCH", "void_println.cf");
+
+    require_sema_error(R"CF(package main
+fn noop() {}
+fn main() {
+    if noop() { println("x") }
+}
+)CF", "cfire/TYPE-MISMATCH", "void_if_cond.cf");
+
+    require_sema_error(R"CF(package main
+fn noop() {}
+fn main() {
+    arr := [noop()]
+}
+)CF", "cfire/TYPE-MISMATCH", "void_array_elem.cf");
+
+    // 5. Valid expression-bodied closures (defer, generic, escaping, void).
+    require_sema_ok(R"CF(package main
+type Pair struct { a i64, b i64 }
+fn apply[T, U](x: T, f: fn(T) -> U) -> U { return f(x) }
+fn make_tagger(prefix: str) -> fn(str) -> str {
+    return |s| prefix + s
+}
+fn main() {
+    mut xs: []Pair = [Pair{a: 1, b: 10}, Pair{a: 2, b: 20}]
+    defer { xs.sort_by(|a, b| a.b > b.b) }
+    top := xs.sorted_by(|a, b| a.b > b.b)
+    _ = top
+    v := apply(Pair{a: 1, b: 2}, |p| p.b)
+    _ = v
+    tag := make_tagger("ok:")
+    println("{}", tag("go"))
+}
+)CF", "expr_closures_valid.cf");
+
+    std::println("--- PASS: test_closure_callbacks_mut_places_and_void_guards");
+}
+
 #include "test_closed_type_checker.hpp"
 #include "test_pub_and_unused_diagnostics.hpp"

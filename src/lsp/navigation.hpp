@@ -545,12 +545,14 @@ namespace detail {
         return last;
     };
     for (std::size_t i = 0; i < toks.size(); ++i) {
-        // Closures: `|a, mut b: T| body` after `(`, `,`, `:=`, `=`, `)` (trailing block), `{`, `=>` or `return`.
+        // Closures: `|a, mut b: T| body` after `(`, `,`, `:=`, `=`, `)`, `{`, `[`, `:`, `=>`, `return` or `or`.
         if (toks[i].kind == TokenKind::Pipe) {
             const bool opener = i == 0 || toks[i - 1].kind == TokenKind::LParen || toks[i - 1].kind == TokenKind::Comma ||
                                 toks[i - 1].kind == TokenKind::ColonEq || toks[i - 1].kind == TokenKind::Assign ||
                                 toks[i - 1].kind == TokenKind::RParen || toks[i - 1].kind == TokenKind::LBrace ||
-                                toks[i - 1].kind == TokenKind::FatArrow || toks[i - 1].kind == TokenKind::KwReturn;
+                                toks[i - 1].kind == TokenKind::LBracket || toks[i - 1].kind == TokenKind::Colon ||
+                                toks[i - 1].kind == TokenKind::FatArrow || toks[i - 1].kind == TokenKind::KwReturn ||
+                                toks[i - 1].kind == TokenKind::KwOr;
             if (!opener) continue;
             std::size_t close = i + 1;
             bool binds = false;
@@ -564,10 +566,16 @@ namespace detail {
             }
             if (close >= toks.size() || toks[close].kind != TokenKind::Pipe) continue;
             std::size_t b = close + 1;
+            if (b < toks.size() && toks[b].kind == TokenKind::KwAsync) ++b;
             if (b < toks.size() && toks[b].kind == TokenKind::Arrow) {
-                while (b < toks.size() && toks[b].kind != TokenKind::LBrace) ++b;
+                const int arrow_line = toks[b].line;
+                while (b < toks.size() && toks[b].kind != TokenKind::LBrace &&
+                       toks[b].kind != TokenKind::Semicolon && toks[b].line == arrow_line) {
+                    ++b;
+                }
             }
-            if (binds) out.emplace_back(i, body_end(b));
+            if (b < toks.size() && toks[b].kind == TokenKind::KwAsync) ++b;
+            if (binds && b < toks.size()) out.emplace_back(i, body_end(b));
             i = close;
             continue;
         }

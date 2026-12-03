@@ -43,7 +43,7 @@
 auto main(int argc, char** argv) -> int {
     cfire::detail::set_process_args(argc, argv);
     #line 23 "concurrency_and_closures.cf"
-    std::int64_t base = 10;
+    std::int32_t base = 10;
     #line 24 "concurrency_and_closures.cf"
     auto cl = [&](std::int32_t x) -> std::int32_t {
         return (x + base);

@@ -1448,6 +1448,8 @@ CFIRE_CG_INLINE auto Emitter::analyze_closure_returns(
     }
     std::string mut_spec = cl.is_escaping ? " mutable" : "";
     bool is_fallible_void = false;
+    const bool void_expr_body = cl.is_expr_body && !cl.return_type && cl.body.size() == 1 &&
+                                TypeId{cl.resolved_return_type_id}.is_void();
     if (cl.return_type) {
         sb << ")" << mut_spec << " -> " << lower_return_type(*cl.return_type) << " {\n";
         if (cl.return_type->name == "void" && cl.return_type->is_fallible) {
@@ -1459,6 +1461,7 @@ CFIRE_CG_INLINE auto Emitter::analyze_closure_returns(
         bool has_val_ret = false;
         std::string val_ret_cpp;
         analyze_closure_returns(cl.body, cl_local_types, has_fallible, has_val_ret, val_ret_cpp);
+        if (void_expr_body) has_val_ret = false;
         if (has_fallible && !has_val_ret) {
             sb << ")" << mut_spec << " -> std::expected<void, cfire::Error> {\n";
             is_fallible_void = true;
@@ -1485,12 +1488,19 @@ CFIRE_CG_INLINE auto Emitter::analyze_closure_returns(
     Emitter sub = make_sub_emitter(false);
     for (const auto& p : cl.params) sub.local_vars_.insert(p);
     sub.in_fallible_void_ = is_fallible_void;
-    for (const auto& st : cl.body) {
-        sub.emit_stmt(st, false);
+    if (void_expr_body) {
+        if (const auto* rs = std::get_if<ReturnStmt>(&cl.body[0]->node); rs && rs->value) {
+            Stmt tmp{ExprStmt{rs->value}, cl.body[0]->line};
+            sub.emit_stmt(&tmp, false);
+        }
+    } else {
+        for (const auto& st : cl.body) {
+            sub.emit_stmt(st, false);
+        }
     }
     sb << sub.buf_.str();
     if (is_fallible_void) {
-        bool has_ret = !cl.body.empty() && std::holds_alternative<ReturnStmt>(cl.body.back()->node);
+        bool has_ret = !void_expr_body && !cl.body.empty() && std::holds_alternative<ReturnStmt>(cl.body.back()->node);
         if (!has_ret) {
             for (int i = 0; i < indent_; ++i) sb << "    ";
             sb << "return {};\n";

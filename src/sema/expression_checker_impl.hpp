@@ -65,7 +65,14 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_builtin_type(std::string_view spec, TypeId self) const -> TypeId {
         while (!spec.empty() && spec.front() == ' ') spec.remove_prefix(1);
         while (!spec.empty() && (spec.back() == ' ' || spec.back() == '=')) spec.remove_suffix(1);
-        if (spec.empty() || spec == "fn") return TypeId::Unknown();
+        if (spec.empty()) return TypeId::Unknown();
+        if (spec == "fn") {
+            TypeId elem = resolve_builtin_type("T", self);
+            if (elem.is_valid() && !elem.is_unknown()) {
+                return cf_.type_table.make_function({elem, elem}, TypeId::Bool());
+            }
+            return TypeId::Unknown();
+        }
         if (spec.ends_with('?')) {
             TypeId inner = resolve_builtin_type(spec.substr(0, spec.size() - 1), self);
             return inner.is_valid() ? cf_.type_table.make_optional(inner) : inner;
@@ -144,6 +151,9 @@
             rest.remove_prefix(comma + 1);
         }
         for (std::size_t i = 0; i < call.args.size() && i < params.size(); ++i) {
+            std::string_view pspec = params[i];
+            while (!pspec.empty() && pspec.front() == ' ') pspec.remove_prefix(1);
+            if (pspec == "fn") continue;
             const auto& arg = call.args[i];
             TypeId want_t = resolve_builtin_type(params[i], self);
             if (arg.value && std::holds_alternative<ArrayLitExpr>(arg.value->node) && !is_concrete_checkable_type(want_t)) continue;
@@ -156,10 +166,211 @@
             }
         }
         if (bm->mutates) {
-            if (const auto* oid = std::get_if<IdentExpr>(&mem.object->node);
-                oid && imm_vars_.contains(oid->name) && !smart_ptr_vars_.contains(oid->name)) {
-                return emit_error(diag_at(line, col, "cfire/MUT-RECEIVER", std::format("cannot call mutating method '{}' on immutable variable '{}'; declare it with 'mut'", bm->name, oid->name), {{"var", oid->name}}));
+            if (auto r = check_mutable_place(mem.object, "cfire/MUT-RECEIVER", std::format("call mutating method '{}'", bm->name), line, col); !r) {
+                return r;
             }
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_mutable_place(
+        const ExprPtr& obj, std::string_view diag_code, std::string_view action_desc, int line, int col
+    ) -> std::expected<void, std::string> {
+        if (!obj) return {};
+        const Expr* cur = obj;
+        while (cur) {
+            if (const auto* id = std::get_if<IdentExpr>(&cur->node)) {
+                if (imm_vars_.contains(id->name) && !smart_ptr_vars_.contains(id->name)) {
+                    if (cur == obj) {
+                        if (auto vit = var_type_ids_.find(id->name); vit != var_type_ids_.end()) {
+                            const auto& vd = cf_.type_table.get(vit->second);
+                            if (vd.kind == TypeKind::MutPtr || vd.kind == TypeKind::MutBorrow) return {};
+                        }
+                    }
+                    if (diag_code == "cfire/MUT-RECEIVER") {
+                        return emit_error(diag_at(line, col, diag_code,
+                            std::format("cannot {} on immutable variable '{}'; declare it with 'mut'", action_desc, id->name),
+                            {{"var", id->name}}));
+                    }
+                    return emit_error(diag_at(line, col, diag_code,
+                        std::format("cannot {} immutable variable '{}'", action_desc, id->name),
+                        {{"var", id->name}}));
+                }
+                if (!is_ident_in_scope_sema(id->name)) {
+                    for (const auto& gv : cf_.ast.global_vars) {
+                        if (gv.name == id->name && !gv.is_mut &&
+                            (gv.package_name.empty() || gv.package_name == pkg_name_)) {
+                            return emit_error(diag_at(line, col, diag_code,
+                                std::format("cannot {} immutable global '{}'", action_desc, id->name)));
+                        }
+                    }
+                }
+                return {};
+            }
+            if (const auto* un = std::get_if<UnaryExpr>(&cur->node); un && un->op == "*" && un->operand) {
+                TypeId ot = infer_expr_type_id_sema(un->operand);
+                if (ot.is_valid() && !ot.is_unknown() && !ot.is_error() && !ot.is_foreign()) {
+                    const auto& od = cf_.type_table.get(ot);
+                    if (od.kind == TypeKind::RawPtr || od.kind == TypeKind::Borrow) {
+                        return emit_error(diag_at(line, col, diag_code,
+                            std::format("cannot {} through read-only pointer or borrow", action_desc)));
+                    }
+                }
+                return {};
+            }
+            if (const auto* mem = std::get_if<MemberExpr>(&cur->node); mem && mem->object) {
+                TypeId ot = infer_expr_type_id_sema(mem->object);
+                if (ot.is_valid() && !ot.is_unknown() && !ot.is_error() && !ot.is_foreign()) {
+                    const auto& od = cf_.type_table.get(ot);
+                    if (od.kind == TypeKind::Own || od.kind == TypeKind::Shared ||
+                        od.kind == TypeKind::MutPtr || od.kind == TypeKind::MutBorrow) {
+                        return {};
+                    }
+                    if (od.kind == TypeKind::RawPtr || od.kind == TypeKind::Borrow) {
+                        return emit_error(diag_at(line, col, diag_code,
+                            std::format("cannot {} through read-only pointer or borrow", action_desc)));
+                    }
+                }
+                if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node);
+                    oid && smart_ptr_vars_.contains(oid->name)) {
+                    return {};
+                }
+                cur = mem->object;
+                continue;
+            }
+            if (const auto* idx = std::get_if<IndexExpr>(&cur->node); idx && idx->object) {
+                TypeId ot = infer_expr_type_id_sema(idx->object);
+                if (ot.is_valid() && !ot.is_unknown() && !ot.is_error() && !ot.is_foreign()) {
+                    const auto& od = cf_.type_table.get(ot);
+                    if (od.kind == TypeKind::Own || od.kind == TypeKind::Shared ||
+                        od.kind == TypeKind::MutPtr || od.kind == TypeKind::MutBorrow) {
+                        return {};
+                    }
+                    if (od.kind == TypeKind::RawPtr || od.kind == TypeKind::Borrow) {
+                        return emit_error(diag_at(line, col, diag_code,
+                            std::format("cannot {} through read-only pointer or borrow", action_desc)));
+                    }
+                }
+                cur = idx->object;
+                continue;
+            }
+            return emit_error(diag_at(line, col, diag_code,
+                std::format("cannot {} on a temporary or read-only expression; bind it to a 'mut' variable first", action_desc)));
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::reject_void_value(
+        const ExprPtr& e, std::string_view context, int line, int col
+    ) -> std::expected<void, std::string> {
+        if (!e) return {};
+        TypeId t = infer_expr_type_id_sema(e);
+        if (t.is_void()) {
+            int dline = e->line > 0 ? e->line : line;
+            int dcol = e->col > 0 ? e->col : col;
+            return emit_error(diag_at(dline, dcol, "cfire/TYPE-MISMATCH",
+                std::format("cannot use 'void' expression in {}", context)));
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_fn_arg_compatible(
+        TypeId want_fn,
+        TypeId got_fn,
+        const ExprPtr& arg_expr,
+        const ClosureExpr* cl,
+        std::string_view context,
+        int line,
+        int col
+    ) -> std::expected<void, std::string> {
+        if (!want_fn.is_valid() || want_fn.is_unknown() || want_fn.is_foreign() || want_fn.is_error()) return {};
+        if (!got_fn.is_valid() || got_fn.is_unknown() || got_fn.is_foreign() || got_fn.is_error()) return {};
+        const auto& wd = cf_.type_table.get(want_fn);
+        if (wd.kind != TypeKind::Function) return {};
+        const auto& gd = cf_.type_table.get(got_fn);
+        if (gd.kind != TypeKind::Function) {
+            return check_type_compatible(want_fn, got_fn, arg_expr, context, line, col);
+        }
+        if (wd.param_types.size() != gd.param_types.size()) {
+            return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                std::format("type mismatch for {}: expected '{}', got '{}'",
+                    context, cf_.type_table.to_string(want_fn), cf_.type_table.to_string(got_fn))));
+        }
+        const TypeId str_view = type_id_of("&str");
+        auto is_str_like = [&](TypeId t) { return t == TypeId::Str() || (str_view.is_valid() && t == str_view); };
+        for (std::size_t i = 0; i < wd.param_types.size(); ++i) {
+            TypeId wp = wd.param_types[i];
+            TypeId gp = gd.param_types[i];
+            if (!wp.is_valid() || wp.is_unknown() || wp.is_foreign() || wp.is_error() || cf_.type_table.contains_type_param(wp)) continue;
+            if (!gp.is_valid() || gp.is_unknown() || gp.is_foreign() || gp.is_error() || cf_.type_table.contains_type_param(gp)) continue;
+            if (wp == gp || (is_str_like(wp) && is_str_like(gp))) continue;
+            return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                std::format("type mismatch for {}: parameter {} expects '{}', got '{}'",
+                    context, i + 1, cf_.type_table.to_string(wp), cf_.type_table.to_string(gp))));
+        }
+        TypeId wr = wd.ret_type;
+        TypeId gr = gd.ret_type;
+        if (!wr.is_valid() || wr.is_unknown() || wr.is_foreign() || wr.is_error() || cf_.type_table.contains_type_param(wr)) return {};
+        if (!gr.is_valid() || gr.is_unknown() || gr.is_foreign() || gr.is_error() || cf_.type_table.contains_type_param(gr)) return {};
+        if (wr == gr) return {};
+        const TypeId err_t = type_id_of("Error");
+        if (cl) {
+            if (gr.is_void()) {
+                if (wr.is_void() || (cf_.type_table.is_fallible(wr) && cf_.type_table.unwrap_fallible(wr).is_void())) {
+                    return {};
+                }
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    std::format("type mismatch for {}: expected '{}', got closure returning 'void'",
+                        context, cf_.type_table.to_string(want_fn))));
+            }
+            const ExprPtr* first_ret_expr = nullptr;
+            for (const auto& st : cl->body) {
+                if (!st) continue;
+                if (const auto* rs = std::get_if<ReturnStmt>(&st->node); rs && rs->value) {
+                    if (type_name_of(rs->value) == "Error") continue;
+                    first_ret_expr = &rs->value;
+                    break;
+                }
+            }
+            TypeId target_ret = cf_.type_table.is_fallible(wr) ? cf_.type_table.unwrap_fallible(wr) : wr;
+            if (first_ret_expr) {
+                if (err_t.is_valid() && gr == err_t && cf_.type_table.is_fallible(wr)) return {};
+                return check_type_compatible(target_ret, gr, *first_ret_expr,
+                    std::format("return value of {}", context), (*first_ret_expr)->line, (*first_ret_expr)->col);
+            }
+        }
+        if (cf_.type_table.is_fallible(wr)) {
+            TypeId uw = cf_.type_table.unwrap_fallible(wr);
+            if (gr == uw || (err_t.is_valid() && gr == err_t)) return {};
+            if (cf_.type_table.is_assignable(uw, gr)) return {};
+        } else if (cf_.type_table.is_optional(wr)) {
+            if (cf_.type_table.is_assignable(wr, gr)) return {};
+        } else if (cf_.type_table.is_assignable(wr, gr)) {
+            return {};
+        }
+        return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+            std::format("type mismatch for {}: expected '{}', got '{}'",
+                context, cf_.type_table.to_string(want_fn), cf_.type_table.to_string(got_fn))));
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_builtin_callback_arg(
+        const CallExpr& call, const MemberExpr& mem, const BuiltinMethod& bm, int line, int col
+    ) -> std::expected<void, std::string> {
+        if (bm.params != "fn") return {};
+        TypeId self_tid = builtin_self_type(mem.object);
+        TypeId want_fn = resolve_builtin_type("fn", self_tid);
+        if (!want_fn.is_valid() || want_fn.is_unknown()) return {};
+        std::string self_name = self_tid.is_valid() ? cf_.type_table.to_string(self_tid) : std::string("value");
+        std::string ctx = std::format("argument 1 of '{}.{}'", self_name, bm.name);
+        if (!call.args.empty() && call.args[0].value) {
+            TypeId got_fn = infer_expr_type_id_sema(call.args[0].value);
+            const auto* cl = std::get_if<ClosureExpr>(&call.args[0].value->node);
+            return check_fn_arg_compatible(want_fn, got_fn, call.args[0].value, cl, ctx, call.args[0].line, call.args[0].col);
+        }
+        if (call.block_arg) {
+            TypeId got_fn = infer_closure_type_id_sema(*call.block_arg);
+            int cl_line = !call.block_arg->body.empty() && call.block_arg->body[0] ? call.block_arg->body[0]->line : line;
+            return check_fn_arg_compatible(want_fn, got_fn, nullptr, &*call.block_arg, ctx, cl_line, col);
         }
         return {};
     }
@@ -1762,6 +1973,7 @@
             }
             for (const auto& f : st->fields) {
                 if (auto r = check_expr(f.value); !r) return finalize(std::move(r));
+                if (auto r = reject_void_value(f.value, std::format("struct field '{}'", f.name), e->line, e->col); !r) return finalize(std::move(r));
             }
             if (auto r = check_struct_literal_fields(*st, e->line, e->col); !r) return finalize(std::move(r));
             for (const auto& f : st->fields) {
@@ -1781,6 +1993,7 @@
             }
             for (const auto& el : arr->elements) {
                 if (auto r = check_expr(el, elem_exp); !r) return finalize(std::move(r));
+                if (auto r = reject_void_value(el, "array literal element", e->line, e->col); !r) return finalize(std::move(r));
             }
             if (!elem_exp.is_unknown()) {
                 arr->resolved_elem_type_id = elem_exp.index;
@@ -1818,91 +2031,12 @@
                 TypeId elem_exp = (exp_desc.kind == TypeKind::Tuple && i < exp_desc.param_types.size())
                     ? exp_desc.param_types[i] : TypeId::Unknown();
                 if (auto r = check_expr(tup->elements[i], elem_exp); !r) return finalize(std::move(r));
+                if (auto r = reject_void_value(tup->elements[i], "tuple literal element", e->line, e->col); !r) return finalize(std::move(r));
             }
             return finalize({});
         }
         if (const auto* cl = std::get_if<ClosureExpr>(&e->node)) {
-            if (auto r = check_slot_captures(*cl, e->line); !r) return finalize(std::move(r));
-            std::unordered_set<std::string> saved_slots = active_slot_captures_;
-            for (const auto& sc : cl->slot_captures) active_slot_captures_.insert(sc.first);
-            auto slots_guard = cfire::scope_exit([this, saved_slots] { active_slot_captures_ = saved_slots; });
-            ++in_closure_depth_;
-            closure_ret_stack_.emplace_back(cl, in_closure_depth_);
-            auto ret_guard = cfire::scope_exit([this] { closure_ret_stack_.pop_back(); });
-            int saved_loop_depth = loop_depth_;
-            int saved_invalid_unwrap = in_invalid_unwrap_context_;
-            int saved_escaping_entry_scope = escaping_closure_entry_scope_;
-            bool was_escaping = cl->is_escaping;
-            if (was_escaping) {
-                ++in_escaping_closure_depth_;
-                escaping_closure_entry_scope_ = scope_depth_;
-            }
-            loop_depth_ = 0;
-            in_invalid_unwrap_context_ = 0;
-            auto cl_guard = cfire::scope_exit([this, saved_loop_depth, saved_invalid_unwrap, was_escaping, saved_escaping_entry_scope] {
-                --in_closure_depth_;
-                if (was_escaping) {
-                    --in_escaping_closure_depth_;
-                    escaping_closure_entry_scope_ = saved_escaping_entry_scope;
-                }
-                loop_depth_ = saved_loop_depth;
-                in_invalid_unwrap_context_ = saved_invalid_unwrap;
-            });
-            ScopeGuard sg(*this);
-            auto hint_it = closure_param_hints_.find(cl);
-            const TypeDesc* exp_fn = (expected.is_valid() && cf_.type_table.get(expected).kind == TypeKind::Function)
-                ? &cf_.type_table.get(expected) : nullptr;
-            if (exp_fn && exp_fn->ret_type.is_valid() && !exp_fn->ret_type.is_unknown()) {
-                closure_ret_types_.try_emplace(cl, cf_.type_table.to_string(exp_fn->ret_type));
-            } else if (cl->return_type.has_value()) {
-                record_typeref_use_and_check_visibility(*cl->return_type, e->line, e->col);
-                TypeId rt = (cl->return_type->name == "void" || cl->return_type->name.empty())
-                    ? (cl->return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void()) : TypeId::Void())
-                    : resolve_typeref(*cl->return_type);
-                if (rt.is_valid() && !rt.is_unknown()) {
-                    closure_ret_types_[cl] = cf_.type_table.to_string(rt);
-                }
-            }
-            cl->resolved_param_types.clear();
-            cl->resolved_param_types.reserve(cl->params.size());
-            for (std::size_t i = 0; i < cl->params.size(); ++i) {
-                bool is_mut = (i < cl->param_intents.size()) &&
-                              (cl->param_intents[i] == "mut" || cl->param_intents[i] == "out");
-                bind_scoped_var(cl->params[i], is_mut, e->line, e->col, /*track=*/false);
-                register_tracked_binding(cl->params[i], e->line, e->col, /*is_param=*/true, /*is_mut_param=*/is_mut, /*is_self=*/false);
-                TypeId pt = TypeId::Unknown();
-                bool typed = i < cl->param_types.size() && cl->param_types[i].has_value();
-                if (typed) {
-                    record_typeref_use_and_check_visibility(*cl->param_types[i], e->line, e->col);
-                    pt = resolve_typeref(*cl->param_types[i]);
-                    var_types_[cl->params[i]] = format_type_ref_sema(*cl->param_types[i]);
-                } else if (hint_it != closure_param_hints_.end() && i < hint_it->second.size() && !hint_it->second[i].empty()) {
-                    pt = type_id_of(hint_it->second[i]);
-                    var_types_[cl->params[i]] = hint_it->second[i];
-                } else if (exp_fn && i < exp_fn->param_types.size() && exp_fn->param_types[i].is_valid()) {
-                    pt = exp_fn->param_types[i];
-                    var_types_[cl->params[i]] = cf_.type_table.to_string(pt);
-                }
-                if (pt.is_valid() && !pt.is_unknown()) {
-                    var_type_ids_[cl->params[i]] = pt;
-                    if (cf_.type_table.is_optional(pt)) optional_vars_.insert(cl->params[i]);
-                    if (cf_.type_table.is_fallible(pt)) fallible_vars_.insert(cl->params[i]);
-                }
-                cl->resolved_param_types.push_back(pt.index);
-            }
-            if (auto r = check_block_stmts(cl->body); !r) return finalize(std::move(r));
-            TypeId ret_t = TypeId::Void();
-            if (cl->return_type.has_value()) {
-                ret_t = (cl->return_type->name == "void" || cl->return_type->name.empty())
-                    ? (cl->return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void()) : TypeId::Void())
-                    : resolve_typeref(*cl->return_type);
-            } else if (auto rit = closure_ret_types_.find(cl); rit != closure_ret_types_.end() && !rit->second.empty()) {
-                ret_t = type_id_of(rit->second);
-            }
-            cl->resolved_return_type_id = ret_t.index;
-            std::vector<TypeId> resolved_ps;
-            for (uint32_t pi : cl->resolved_param_types) resolved_ps.push_back(TypeId{pi});
-            e->resolved_type_id = cf_.type_table.make_function(std::move(resolved_ps), ret_t).index;
+            if (auto r = check_closure_common(*cl, expected, false, e->line, e->col, &e); !r) return finalize(std::move(r));
             return finalize({});
         }
         if (auto* call = std::get_if<CallExpr>(&e->node)) {
@@ -2152,6 +2286,9 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_unary_expr(const UnaryExpr& un, int line, int col) -> std::expected<void, std::string> {
         if (auto r = check_expr(un.operand); !r) return r;
+        if (un.op != "move") {
+            if (auto r = reject_void_value(un.operand, std::format("unary '{}' operand", un.op), line, col); !r) return r;
+        }
         if (un.operand && (un.op == "-" || un.op == "+" || un.op == "~")) {
             TypeId ot = infer_expr_type_id_sema(un.operand);
             if (!ot.is_unknown() && !ot.is_error() && !ot.is_foreign() && !ot.is_never()) {
@@ -2216,14 +2353,23 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_binary_expr(const BinaryExpr& bin, int line, int col) -> std::expected<void, std::string> {
         if (auto r = check_expr(bin.left); !r) return r;
+        if (auto r = reject_void_value(bin.left, std::format("left operand of '{}'", bin.op), line, col); !r) return r;
         if (bin.op == "&&" || bin.op == "||") {
             ++in_invalid_unwrap_context_;
             auto guard = cfire::scope_exit([this] { --in_invalid_unwrap_context_; });
+            const std::size_t eb_left = errors_.size();
             if (auto r = check_expr(bin.right); !r) return r;
-            if (auto r = check_bool_condition(bin.left, std::format("left operand of '{}'", bin.op)); !r) return r;
-            if (auto r = check_bool_condition(bin.right, std::format("right operand of '{}'", bin.op)); !r) return r;
+            const std::size_t eb_right = errors_.size();
+            if (auto r = reject_void_value(bin.right, std::format("right operand of '{}'", bin.op), line, col); !r) return r;
+            if (errors_.size() == eb_left) {
+                if (auto r = check_bool_condition(bin.left, std::format("left operand of '{}'", bin.op)); !r) return r;
+            }
+            if (errors_.size() == eb_right) {
+                if (auto r = check_bool_condition(bin.right, std::format("right operand of '{}'", bin.op)); !r) return r;
+            }
         } else {
             if (auto r = check_expr(bin.right); !r) return r;
+            if (auto r = reject_void_value(bin.right, std::format("right operand of '{}'", bin.op), line, col); !r) return r;
         }
         if (bin.op == "<<" || bin.op == ">>") {
             if (auto r = check_const_shift_count(bin.left, bin.right, line, col); !r) return r;
@@ -3036,6 +3182,137 @@
     }
 
 
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_closure_common(
+        const ClosureExpr& cl,
+        TypeId expected,
+        bool is_spawn_call,
+        int line,
+        int col,
+        const ExprPtr* owner_expr
+    ) -> std::expected<void, std::string> {
+        if (is_spawn_call) spawn_closures_.insert(&cl);
+        if (auto r = check_slot_captures(cl, line); !r) return r;
+        std::unordered_set<std::string> saved_slots = active_slot_captures_;
+        for (const auto& sc : cl.slot_captures) active_slot_captures_.insert(sc.first);
+        auto slots_guard = cfire::scope_exit([this, saved_slots] { active_slot_captures_ = saved_slots; });
+        ++in_closure_depth_;
+        closure_ret_stack_.emplace_back(&cl, in_closure_depth_);
+        auto ret_guard = cfire::scope_exit([this] { closure_ret_stack_.pop_back(); });
+        int saved_defer_depth = in_defer_depth_;
+        int saved_loop_depth = loop_depth_;
+        int saved_invalid_unwrap = in_invalid_unwrap_context_;
+        int saved_escaping_entry_scope = escaping_closure_entry_scope_;
+        bool was_escaping = cl.is_escaping || is_spawn_call;
+        if (was_escaping) {
+            ++in_escaping_closure_depth_;
+            escaping_closure_entry_scope_ = scope_depth_;
+        }
+        int saved_spawn_entry_scope = spawn_entry_scope_;
+        if (is_spawn_call) {
+            ++in_spawn_closure_depth_;
+            spawn_entry_scope_ = scope_depth_;
+        }
+        in_defer_depth_ = 0;
+        loop_depth_ = 0;
+        in_invalid_unwrap_context_ = 0;
+        auto cl_guard = cfire::scope_exit([this, saved_defer_depth, saved_loop_depth, saved_invalid_unwrap,
+                                           was_escaping, saved_escaping_entry_scope, is_spawn_call, saved_spawn_entry_scope] {
+            --in_closure_depth_;
+            if (is_spawn_call) {
+                --in_spawn_closure_depth_;
+                spawn_entry_scope_ = saved_spawn_entry_scope;
+            }
+            if (was_escaping) {
+                --in_escaping_closure_depth_;
+                escaping_closure_entry_scope_ = saved_escaping_entry_scope;
+            }
+            in_defer_depth_ = saved_defer_depth;
+            loop_depth_ = saved_loop_depth;
+            in_invalid_unwrap_context_ = saved_invalid_unwrap;
+        });
+        ScopeGuard sg(*this);
+        auto hint_it = closure_param_hints_.find(&cl);
+        const TypeDesc* exp_fn = (expected.is_valid() && cf_.type_table.get(expected).kind == TypeKind::Function)
+            ? &cf_.type_table.get(expected) : nullptr;
+        TypeId expected_ret = TypeId::Unknown();
+        if (cl.return_type.has_value()) {
+            record_typeref_use_and_check_visibility(*cl.return_type, line, col);
+            TypeId rt = (cl.return_type->name == "void" || cl.return_type->name.empty())
+                ? (cl.return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void()) : TypeId::Void())
+                : resolve_typeref(*cl.return_type);
+            if (rt.is_valid() && !rt.is_unknown()) {
+                closure_ret_types_[&cl] = cf_.type_table.to_string(rt);
+                expected_ret = rt;
+            }
+        } else if (exp_fn && exp_fn->ret_type.is_valid() && !exp_fn->ret_type.is_unknown() &&
+                   !cf_.type_table.contains_type_param(exp_fn->ret_type)) {
+            expected_ret = exp_fn->ret_type;
+        }
+        closure_expected_ret_stack_.emplace_back(expected_ret, in_closure_depth_);
+        auto exp_ret_guard = cfire::scope_exit([this] { closure_expected_ret_stack_.pop_back(); });
+        cl.resolved_param_types.clear();
+        cl.resolved_param_types.reserve(cl.params.size());
+        for (std::size_t i = 0; i < cl.params.size(); ++i) {
+            bool is_mut = (i < cl.param_intents.size()) &&
+                          (cl.param_intents[i] == "mut" || cl.param_intents[i] == "out");
+            bind_scoped_var(cl.params[i], is_mut, line, col, /*track=*/false);
+            register_tracked_binding(cl.params[i], line, col, /*is_param=*/true, /*is_mut_param=*/is_mut, /*is_self=*/false);
+            TypeId pt = TypeId::Unknown();
+            bool typed = i < cl.param_types.size() && cl.param_types[i].has_value();
+            if (typed) {
+                record_typeref_use_and_check_visibility(*cl.param_types[i], line, col);
+                pt = resolve_typeref(*cl.param_types[i]);
+                var_types_[cl.params[i]] = format_type_ref_sema(*cl.param_types[i]);
+            } else if (exp_fn && i < exp_fn->param_types.size() && exp_fn->param_types[i].is_valid() &&
+                       !exp_fn->param_types[i].is_unknown() &&
+                       !cf_.type_table.contains_type_param(exp_fn->param_types[i])) {
+                pt = exp_fn->param_types[i];
+                var_types_[cl.params[i]] = cf_.type_table.to_string(pt);
+            } else if (hint_it != closure_param_hints_.end() && i < hint_it->second.size() && !hint_it->second[i].empty()) {
+                pt = type_id_of(hint_it->second[i]);
+                var_types_[cl.params[i]] = hint_it->second[i];
+            }
+            if (pt.is_valid() && !pt.is_unknown()) {
+                var_type_ids_[cl.params[i]] = pt;
+                if (cf_.type_table.is_optional(pt)) optional_vars_.insert(cl.params[i]);
+                if (cf_.type_table.is_fallible(pt)) fallible_vars_.insert(cl.params[i]);
+            }
+            cl.resolved_param_types.push_back(pt.index);
+        }
+        if (auto r = check_block_stmts(cl.body); !r) return r;
+        TypeId ret_t = TypeId::Void();
+        if (cl.return_type.has_value()) {
+            ret_t = (cl.return_type->name == "void" || cl.return_type->name.empty())
+                ? (cl.return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void()) : TypeId::Void())
+                : resolve_typeref(*cl.return_type);
+        } else if (auto rit = closure_ret_types_.find(&cl); rit != closure_ret_types_.end() && !rit->second.empty()) {
+            ret_t = type_id_of(rit->second);
+        } else {
+            bool has_err_ret = false;
+            for (const auto& s : cl.body) {
+                if (!s) continue;
+                if (const auto* rs = std::get_if<ReturnStmt>(&s->node); rs && rs->value && type_name_of(rs->value) == "Error") {
+                    has_err_ret = true;
+                    break;
+                }
+            }
+            if (has_err_ret) {
+                if (exp_fn && exp_fn->ret_type.is_valid() && cf_.type_table.is_fallible(exp_fn->ret_type)) {
+                    ret_t = exp_fn->ret_type;
+                } else {
+                    ret_t = cf_.type_table.make_fallible(TypeId::Void());
+                }
+            }
+        }
+        cl.resolved_return_type_id = ret_t.index;
+        if (owner_expr && *owner_expr) {
+            std::vector<TypeId> resolved_ps;
+            for (uint32_t pi : cl.resolved_param_types) resolved_ps.push_back(TypeId{pi});
+            (*owner_expr)->resolved_type_id = cf_.type_table.make_function(std::move(resolved_ps), ret_t).index;
+        }
+        return {};
+    }
+
     CFIRE_SEMA_INLINE void SemaFnChecker::record_closure_param_hints(const CallExpr& call) {
         std::vector<std::string> param_types;  // declared type text of each callee parameter
         std::vector<std::string> param_names;
@@ -3075,6 +3352,16 @@
                     param_names.push_back(p.name);
                 }
             }
+            if (param_types.empty()) {
+                if (const BuiltinMethod* bm = lookup_builtin_method(*mem); bm && bm->params == "fn") {
+                    TypeId elem = resolve_builtin_type("T", builtin_self_type(mem->object));
+                    if (elem.is_valid() && !elem.is_unknown() && !elem.is_error()) {
+                        std::string es = cf_.type_table.to_string(elem);
+                        param_types.push_back("fn(" + es + ", " + es + ") -> bool");
+                        param_names.push_back("cmp");
+                    }
+                }
+            }
         } else if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node)) {
             if (auto it = cf_.fn_sigs.find(cid->name); it != cf_.fn_sigs.end()) {
                 for (const auto& p : it->second.params) {
@@ -3086,7 +3373,10 @@
         auto is_generic_placeholder = [](std::string_view sv) {
             return sv == "T" || sv == "U" || sv == "K" || sv == "V" || sv == "R" || sv == "E" || sv == "Out" || sv == "Args";
         };
-        auto qualify = [&](std::string t) {
+        auto qualify_impl = [&](auto& self, std::string t) -> std::string {
+            if (t.starts_with("[]")) return "[]" + self(self, t.substr(2));
+            if (t.ends_with('?') && t.size() > 1) return self(self, t.substr(0, t.size() - 1)) + "?";
+            if (t.ends_with('!') && t.size() > 1) return self(self, t.substr(0, t.size() - 1)) + "!";
             // `app.bind[PresetConfig](...) |p|` or `mu.with_lock(|mut v| ...)`: the handler's generic
             // parameter (`fn(T)`, `fn(Args)`) is the call's or receiver's type argument, so builtin methods resolve.
             if (!t.empty() && std::isupper(static_cast<unsigned char>(t[0])) &&
@@ -3101,6 +3391,7 @@
             if (builtin.contains(t) || t.starts_with("[") || t.starts_with("map[")) return t;
             return qualifier + "." + t;
         };
+        auto qualify = [&](std::string t) { return qualify_impl(qualify_impl, std::move(t)); };
         for (std::size_t i = 0; i < call.args.size(); ++i) {
             const auto* cl = call.args[i].value ? std::get_if<ClosureExpr>(&call.args[i].value->node) : nullptr;
             if (!cl) continue;

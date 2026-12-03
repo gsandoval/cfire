@@ -1983,4 +1983,19 @@ To prevent re-introducing previously rejected designs or violating language orth
 
 - **Flint Upstream Wave 2 (`CF-262` – `CF-272`, `Q95` – `Q99`)**: Tracked in [`flint.md`](./flint.md) across Waves `F6`–`F8` (`v0.12.4` P0/P1 compiler, AST bridge, C-lookup, views/copies, `build.cf`, test crash backtraces, Windows WebView2 fixes) and Wave `F9` (`v0.13.0` lean `core:os`/`core:fs` ergonomics, `CF-042` signal safety, `ext:webui` tray/fullscreen parity, macOS `NSURLSession` HTTPS headers).
 - **1:1 Per-File TU Sharding & Incremental Testing (`CF-273`)**: Tracked in [`backlog-build-distribution.md`](./backlog-build-distribution.md) (Wave `B8`).
-- **Next Free IDs**: Future items anywhere in `docs/planning/` start at **`CF-274`** and **`Q100`**.
+- **Next Free IDs**: Future items anywhere in `docs/planning/` start at **`CF-275`** and **`Q101`**.
+
+---
+
+## F. Expression-Bodied Closures, Builtin Callback Typing & Non-Mutating Sequence Helpers (`CF-274`, `Q100`)
+
+| ID | Priority | Component | Summary | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| `CF-274` | **P1** | `src/ast.hpp`, `src/parser_impl.hpp`, `src/formatter_printer.hpp`, `src/lsp/navigation.hpp`, `src/sema/`, `src/codegen/expr.hpp`, `runtime/core/builtin_methods.hpp`, `docs/` | **Expression-Bodied Closures (`\|a, b\| expr`), Builtin Callback Typing (`sort_by`/`sorted_by`), Non-Mutating Sequence Helpers (`sorted`/`sorted_by`/`reversed`) & Sema Soundness Guards (`Q100`)**: Support Rust-style expression-bodied closures in expression positions, unify Sema closure & `block_arg` checking, infer/validate `fn(T, T) -> bool` on `sort_by`/`sorted_by`, close mutating-rvalue/`mut`-arg/`void`-value ICE holes, and add `kBuiltinMethods` example parse/fmt guard | `[DONE]` |
+
+### Architectural Decision Record (`Q100`, resolved 2026-12-01)
+
+- **`Q100` (Expression-Bodied Closures, In-Place vs Copy Sequence Helpers & Sema Soundness)**:
+  - **Grammar**: Expression-bodied closures (`|a, b| expr`, `|| expr`) are accepted in expression positions when no explicit `-> Ret` is written; explicit `-> Ret` and trailing closures after calls keep `{ ... }` blocks (with explicit `return`) so bitwise `|` and logical `||` remain unambiguous.
+  - **Sequence helpers**: Keep `sort()`, `sort_by(cmp)`, and `reverse()` strictly in-place (`void`, requiring a mutable lvalue place via `check_mutable_place`) and add symmetric non-mutating `sorted() -> []T`, `sorted_by(cmp) -> []T`, and `reversed() -> []T` with an rvalue `std::vector<T, A>&&` zero-copy fast path.
+  - **Soundness & prevention**: Unify `ClosureExpr` and `call.block_arg` checking in `check_closure_common`, validate `block_arg` and `BuiltinMethod` callbacks against resolved `Function` types, reject mutating receivers / `mut` arguments on temporaries and immutable-rooted paths, reject `void` values across bindings/assignments/formatting/literals/conditions/ops, and guard every `kBuiltinMethods` doc example with automated parse+fmt checks.

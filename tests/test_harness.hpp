@@ -327,6 +327,7 @@ void test_secure_temp_storage(const std::filesystem::path& rt_dir);
 void test_no_inband_tls_controls(const std::filesystem::path& rt_dir);
 void test_retired_api_migration_rewrites(const std::filesystem::path& rt_dir);
 void test_builtin_runtime_semantics(const std::filesystem::path& rt_dir);
+void test_expr_closures_and_sequence_guards(const std::filesystem::path& rt_dir);
 void test_dual_stack_tcp_listener(const std::filesystem::path& rt_dir);
 void test_formatter_roundtrip_corpus(const std::filesystem::path& rt_dir);
 void test_rename_scopes_and_diff(const std::filesystem::path& rt_dir);
@@ -406,6 +407,7 @@ void test_ipc_stream_security_and_concurrency(const std::filesystem::path& rt_di
 void test_webui_security_and_desktop(const std::filesystem::path& rt_dir);
 void test_build_manifest_ios(const std::filesystem::path& rt_dir);
 void test_closed_type_checker();
+void test_closure_callbacks_mut_places_and_void_guards();
 void test_pub_and_unused_diagnostics(const std::filesystem::path& rt_dir);
 
 // E2E Suites

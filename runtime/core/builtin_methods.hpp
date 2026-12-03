@@ -594,6 +594,39 @@ template <detail::MutableSeq C>
 constexpr void sort(C& c) { std::sort(c.begin(), c.end()); }
 template <detail::MutableSeq C, typename Less>
 constexpr void sort_by(C& c, Less&& less) { std::sort(c.begin(), c.end(), std::forward<Less>(less)); }
+template <typename T, typename A>
+[[nodiscard]] inline auto reversed(std::vector<T, A>&& v) -> std::vector<T, A> {
+    std::reverse(v.begin(), v.end());
+    return std::move(v);
+}
+template <detail::Seq C>
+[[nodiscard]] inline auto reversed(const C& c) -> std::vector<std::remove_const_t<typename C::value_type>> {
+    std::vector<std::remove_const_t<typename C::value_type>> out(c.begin(), c.end());
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+template <typename T, typename A>
+[[nodiscard]] inline auto sorted(std::vector<T, A>&& v) -> std::vector<T, A> {
+    std::sort(v.begin(), v.end());
+    return std::move(v);
+}
+template <detail::Seq C>
+[[nodiscard]] inline auto sorted(const C& c) -> std::vector<std::remove_const_t<typename C::value_type>> {
+    std::vector<std::remove_const_t<typename C::value_type>> out(c.begin(), c.end());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+template <typename T, typename A, typename Less>
+[[nodiscard]] inline auto sorted_by(std::vector<T, A>&& v, Less&& less) -> std::vector<T, A> {
+    std::sort(v.begin(), v.end(), std::forward<Less>(less));
+    return std::move(v);
+}
+template <detail::Seq C, typename Less>
+[[nodiscard]] inline auto sorted_by(const C& c, Less&& less) -> std::vector<std::remove_const_t<typename C::value_type>> {
+    std::vector<std::remove_const_t<typename C::value_type>> out(c.begin(), c.end());
+    std::sort(out.begin(), out.end(), std::forward<Less>(less));
+    return out;
+}
 template <detail::Seq C>
 [[nodiscard]] constexpr auto is_sorted(const C& c) -> bool { return std::is_sorted(c.begin(), c.end()); }
 template <detail::Seq C, typename U>

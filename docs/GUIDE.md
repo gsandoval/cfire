@@ -764,15 +764,17 @@ fn main() {
         total += score
     }
 
-    println("filtered_sum={}", total)
+    // Expression-bodied closures (`|params| expr`) for concise callbacks
+    desc := scores.sorted_by(|a, b| a > b)
+    println("filtered_sum={} top={}", total, desc[0])
 }
 ```
 ```text
 # Output:
-filtered_sum=130
+filtered_sum=130 top=80
 ```
 
-Generic type parameters (`[T]`) lower 1-to-1 to C++23 `template <typename T>` functions—giving you full monomorphization with zero heap boxing or virtual dispatch.
+In expression positions (arguments, variable initializers, `return`), single-expression closures omit braces and `return` (`|a, b| a > b`, `|| 42`). Closures with an explicit `-> Ret` return type or trailing blocks after a call require `{ ... }` with explicit `return`. Generic type parameters (`[T]`) lower 1-to-1 to C++23 `template <typename T>` functions—giving you full monomorphization with zero heap boxing or virtual dispatch.
 
 ### Loan Tracking: How `cfire` Prevents Dangling Views & Iterator Invalidation
 One of the easiest ways to corrupt memory in C++ is taking a view or iterator into a `std::vector` or `std::string`, and then calling `.push_back()` or `.clear()` while that view is still live. If the vector reallocates, the view dangles silently.
@@ -1396,7 +1398,8 @@ Beyond built-in slices (`[]T`) and hash maps (`map[K]V`), `core:collections` giv
 | `core:collections` | `collections.MinQueue[T]` | same as `PriorityQueue[T]`, smallest first (`MinQueue[(i64, i64)]` for Dijkstra `(cost, node)` states) | `std::priority_queue<T, std::vector<T>, std::greater<T>>` |
 | `core:collections` | `collections.Deque[T]` | `.push_front(v)`, `.push_back(v)`, `.pop_front() -> T`, `.pop_back() -> T`, `.len() -> usize` | `std::deque<T>` |
 | builtin | `xs.sort()` / `xs.reverse()` | sorts `xs` ascending or reverses it in place (needs a `mut` binding) | `std::sort` / `std::reverse` |
-| builtin | `xs.sort_by(less)` | `fn(less: fn(T, T) -> bool)` — custom comparator sort | `std::sort(xs.begin(), xs.end(), less)` |
+| builtin | `xs.sort_by(less)` | `fn(less: fn(T, T) -> bool)` — custom comparator sort in place (needs a `mut` binding) | `std::sort(xs.begin(), xs.end(), less)` |
+| builtin | `xs.sorted()` / `xs.sorted_by(less)` / `xs.reversed()` | non-mutating copies returning `[]T` (moves rvalue temporaries in place with zero extra copy) | `cfire::bm::sorted` / `sorted_by` / `reversed` |
 | builtin | `xs.is_sorted()` / `xs.binary_search(v)` | `fn() -> bool` / `fn(v: T) -> usize?` | `std::is_sorted` / `std::lower_bound` |
 | builtin | `xs.contains(v)` / `index_of(v)` / `first()` / `last()` | `-> bool` / `-> usize?` / `-> T?` | linear search and safe ends |
 | builtin | `xs.insert(i, v)` / `remove(i)` / `swap_remove(i)` / `pop()` / `truncate(n)` / `extend(other)` | mutators; out-of-range indices panic; every one invalidates loans | `std::vector` |
@@ -1665,7 +1668,7 @@ fn main() {
         for w in 0..4 {
             s.spawn || {
                 for i in 0..250 {
-                    g := total.lock()
+                    mut g := total.lock()
                     g.value += 2
                     hits.add(1)
                 }

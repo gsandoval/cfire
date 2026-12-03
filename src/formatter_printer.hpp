@@ -353,13 +353,32 @@ struct Item {
     const BracketInfo info = classify();
     const std::vector<bool>& struct_lit = info.struct_lit;
     const std::vector<bool>& type_bracket = info.type_bracket;
-    // Closure parameter pipes: `|a, mut b: T|` followed by a body `{` or a return type `->`.
+    // Closure parameter pipes: `|a, mut b: T|` followed by `{`, `->`, `async`, or in an expression-start
+    // context where binary bitwise `|` cannot appear (`|a, b| a.b > b.b`).
+    auto prev_tok_idx = [&](std::size_t idx) -> std::size_t {
+        for (std::size_t k = idx; k-- > 0;) {
+            if (items[k].kind == Item::Kind::Token) return k;
+        }
+        return items.size();
+    };
+    auto is_closure_opener_ctx = [](TokenKind p) -> bool {
+        switch (p) {
+            case TokenKind::Eof: case TokenKind::LParen: case TokenKind::Comma:
+            case TokenKind::LBracket: case TokenKind::LBrace: case TokenKind::ColonEq:
+            case TokenKind::Assign: case TokenKind::Colon: case TokenKind::FatArrow:
+            case TokenKind::KwReturn: case TokenKind::KwOr: case TokenKind::Semicolon:
+                return true;
+            default:
+                return false;
+        }
+    };
     std::vector<int> closure_pipe(items.size(), 0);  // 1 = opener, 2 = closer
     for (std::size_t i = 0; i < items.size(); ++i) {
         if (tk(i) != TokenKind::Pipe || closure_pipe[i] != 0) continue;
         std::size_t j = i + 1;
         bool params_only = true;
         for (; j < items.size() && tk(j) != TokenKind::Pipe; ++j) {
+            if (items[j].kind != Item::Kind::Token) continue;
             const TokenKind k = tk(j);
             if (!(k == TokenKind::Ident || k == TokenKind::Colon || k == TokenKind::Comma || k == TokenKind::KwMut || k == TokenKind::KwMove ||
                   k == TokenKind::LBracket || k == TokenKind::RBracket || k == TokenKind::Star || k == TokenKind::Amp ||
@@ -369,11 +388,17 @@ struct Item {
                 break;
             }
         }
-        if (params_only && j > i + 1 && j + 1 < items.size() && tk(j) == TokenKind::Pipe &&
-            (tk(j + 1) == TokenKind::LBrace || tk(j + 1) == TokenKind::Arrow)) {
-            closure_pipe[i] = 1;
-            closure_pipe[j] = 2;
-            i = j;
+        if (params_only && j > i + 1 && j + 1 < items.size() && tk(j) == TokenKind::Pipe) {
+            const std::size_t next_t = info.next_tok[j];
+            const TokenKind next_k = next_t < items.size() ? tk(next_t) : TokenKind::Eof;
+            const std::size_t prev_t = prev_tok_idx(i);
+            const TokenKind prev_k = prev_t < items.size() ? tk(prev_t) : TokenKind::Eof;
+            const bool opener_ctx = is_closure_opener_ctx(prev_k) || (prev_t < items.size() && closure_pipe[prev_t] == 2);
+            if (next_k == TokenKind::LBrace || next_k == TokenKind::Arrow || next_k == TokenKind::KwAsync || opener_ctx) {
+                closure_pipe[i] = 1;
+                closure_pipe[j] = 2;
+                i = j;
+            }
         }
     }
 

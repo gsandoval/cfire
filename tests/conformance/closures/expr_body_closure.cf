@@ -1,0 +1,34 @@
+// expect: stdout
+// | hello world 42 15 11
+package main
+
+type Pair struct {
+    a i64
+    b i64
+}
+
+fn apply[T, U](x: T, f: fn(T) -> U) -> U {
+    return f(x)
+}
+
+fn make_greeter(prefix: str) -> fn(str) -> str {
+    return |name| prefix + name
+}
+
+fn run_with_defer() -> i64 {
+    mut xs: []i64 = [5, 15, 10]
+    defer { xs.sort_by(|a, b| a > b) }
+    return xs[1]
+}
+
+fn main() {
+    g := make_greeter("hello ")
+    val := apply[Pair, i64](Pair{a: 1, b: 42}, |p| p.b)
+    d := run_with_defer()
+    mut seen: []i64 = []
+    add := |x: i64| seen.push(x)
+    add(7)
+    assert(seen.len() == 1 && seen[0] == 7, "void expr closure")
+    bump := || 11
+    println("{} {} {} {}", g("world"), val, d, bump())
+}

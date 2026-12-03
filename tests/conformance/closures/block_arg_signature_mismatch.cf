@@ -1,0 +1,8 @@
+package main
+fn apply_pred(f: fn(i32) -> bool) -> bool {
+    return f(1)
+}
+fn main() {
+    _ = apply_pred(|a, b| true) //~ error cfire/TYPE-MISMATCH
+    _ = apply_pred(|x| "bad") //~ error cfire/TYPE-MISMATCH
+}

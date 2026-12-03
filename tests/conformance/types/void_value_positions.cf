@@ -1,0 +1,13 @@
+package main
+fn noop() {}
+fn main() {
+    mut xs: []i64 = [3, 1]
+    a := xs.sort() //~ error cfire/TYPE-MISMATCH
+    _ = a
+    mut b := 1
+    b = noop() //~ error cfire/TYPE-MISMATCH
+    println("{}", noop()) //~ error cfire/TYPE-MISMATCH
+    if noop() { println("no") } //~ error cfire/TYPE-MISMATCH
+    arr := [noop()] //~ error cfire/TYPE-MISMATCH
+    _ = arr
+}

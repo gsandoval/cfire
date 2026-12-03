@@ -3316,15 +3316,17 @@ fn main() {
         total += score
     }
 
-    println(&quot;filtered_sum={}&quot;, total)
+    // Expression-bodied closures (`|params| expr`) for concise callbacks
+    desc := scores.sorted_by(|a, b| a &gt; b)
+    println(&quot;filtered_sum={} top={}&quot;, total, desc[0])
 }
 </code></pre>
 <div class="terminal-tray">
   <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
-  <pre><code>filtered_sum=130
+  <pre><code>filtered_sum=130 top=80
 </code></pre>
 </div>
-<p>Generic type parameters (<code>[T]</code>) lower 1-to-1 to C++23 <code>template &lt;typename T&gt;</code> functions—giving you full monomorphization with zero heap boxing or virtual dispatch.</p>
+<p>In expression positions (arguments, variable initializers, <code>return</code>), single-expression closures omit braces and <code>return</code> (<code>|a, b| a &gt; b</code>, <code>|| 42</code>). Closures with an explicit <code>-&gt; Ret</code> return type or trailing blocks after a call require <code>{ ... }</code> with explicit <code>return</code>. Generic type parameters (<code>[T]</code>) lower 1-to-1 to C++23 <code>template &lt;typename T&gt;</code> functions—giving you full monomorphization with zero heap boxing or virtual dispatch.</p>
     <div class="chapter-pager topic-pager">
       <a href="#ch5-seeing-every-mutation-move-at-the-call-site" class="pager-card pager-prev" onclick="navigateToSubhead('5', 'ch5-seeing-every-mutation-move-at-the-call-site'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 5.1)</span>
@@ -4193,7 +4195,8 @@ fn main() {
       <tr><td><code>core:collections</code></td><td><code>collections.MinQueue[T]</code></td><td>same as <code>PriorityQueue[T]</code>, smallest first (<code>MinQueue[(i64, i64)]</code> for Dijkstra <code>(cost, node)</code> states)</td><td><code>std::priority_queue&lt;T, std::vector&lt;T&gt;, std::greater&lt;T&gt;&gt;</code></td></tr>
       <tr><td><code>core:collections</code></td><td><code>collections.Deque[T]</code></td><td><code>.push_front(v)</code>, <code>.push_back(v)</code>, <code>.pop_front() -&gt; T</code>, <code>.pop_back() -&gt; T</code>, <code>.len() -&gt; usize</code></td><td><code>std::deque&lt;T&gt;</code></td></tr>
       <tr><td>builtin</td><td><code>xs.sort()</code> / <code>xs.reverse()</code></td><td>sorts <code>xs</code> ascending or reverses it in place (needs a <code>mut</code> binding)</td><td><code>std::sort</code> / <code>std::reverse</code></td></tr>
-      <tr><td>builtin</td><td><code>xs.sort_by(less)</code></td><td><code>fn(less: fn(T, T) -&gt; bool)</code> — custom comparator sort</td><td><code>std::sort(xs.begin(), xs.end(), less)</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.sort_by(less)</code></td><td><code>fn(less: fn(T, T) -&gt; bool)</code> — custom comparator sort in place (needs a <code>mut</code> binding)</td><td><code>std::sort(xs.begin(), xs.end(), less)</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.sorted()</code> / <code>xs.sorted_by(less)</code> / <code>xs.reversed()</code></td><td>non-mutating copies returning <code>[]T</code> (moves rvalue temporaries in place with zero extra copy)</td><td><code>cfire::bm::sorted</code> / <code>sorted_by</code> / <code>reversed</code></td></tr>
       <tr><td>builtin</td><td><code>xs.is_sorted()</code> / <code>xs.binary_search(v)</code></td><td><code>fn() -&gt; bool</code> / <code>fn(v: T) -&gt; usize?</code></td><td><code>std::is_sorted</code> / <code>std::lower_bound</code></td></tr>
       <tr><td>builtin</td><td><code>xs.contains(v)</code> / <code>index_of(v)</code> / <code>first()</code> / <code>last()</code></td><td><code>-&gt; bool</code> / <code>-&gt; usize?</code> / <code>-&gt; T?</code></td><td>linear search and safe ends</td></tr>
       <tr><td>builtin</td><td><code>xs.insert(i, v)</code> / <code>remove(i)</code> / <code>swap_remove(i)</code> / <code>pop()</code> / <code>truncate(n)</code> / <code>extend(other)</code></td><td>mutators; out-of-range indices panic; every one invalidates loans</td><td><code>std::vector</code></td></tr>
@@ -4600,7 +4603,7 @@ fn main() {
         for w in 0..4 {
             s.spawn || {
                 for i in 0..250 {
-                    g := total.lock()
+                    mut g := total.lock()
                     g.value += 2
                     hits.add(1)
                 }

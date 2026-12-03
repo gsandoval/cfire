@@ -393,6 +393,10 @@
             if (auto r = check_type_ref_separators(*vd.type, vd.line, vd.col, true); !r) return r;
             record_typeref_use_and_check_visibility(*vd.type, vd.line, vd.col);
             decl_tid = resolve_typeref(*vd.type);
+            if (decl_tid.is_void()) {
+                if (auto r = emit_error(diag_at(vd.line, vd.col, "cfire/TYPE-MISMATCH",
+                    std::format("cannot declare variable '{}' with type 'void'", vd.name))); !r) return r;
+            }
             if (!vd.type->is_slice && !vd.type->is_array && !vd.type->is_optional && !vd.type->is_ptr) {
                 if (auto r = check_int_literal_fits(vd.init, vd.type->name, vd.line, vd.col); !r) return r;
             }
@@ -442,6 +446,10 @@
         }
         if (!vd.type && vd.name != "_" && vd.init) {
             TypeId src_t = infer_expr_type_id_sema(vd.init);
+            if (src_t.is_void() && !init_reported) {
+                if (auto r = emit_error(diag_at(vd.line, vd.col, "cfire/TYPE-MISMATCH",
+                    std::format("cannot initialize variable '{}' with a 'void' expression", vd.name))); !r) return r;
+            }
             if ((src_t.is_unknown() || cf_.type_table.contains_unknown(src_t)) &&
                 !src_t.is_foreign() && !cf_.type_table.contains_foreign(src_t)) {
                 bool is_foreign = false;
@@ -729,6 +737,9 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_destructure_var_decl_stmt(const DestructureVarDeclStmt& dvs) -> std::expected<void, std::string> {
         if (auto r = check_expr(dvs.init); !r) return r;
         TypeId init_t = infer_expr_type_id_sema(dvs.init);
+        if (init_t.is_void()) {
+            return emit_error(diag_at(dvs.line, dvs.col, "cfire/TYPE-MISMATCH", "cannot destructure a 'void' expression"));
+        }
         std::vector<TypeId> elem_tids;
         std::string elem_type;
         if (init_t.is_valid() && !init_t.is_unknown() && !init_t.is_error() && !init_t.is_foreign()) {
@@ -847,6 +858,11 @@
         }
         TypeId expected_rhs = (as.target && as.op == "=") ? infer_expr_type_id_sema(as.target) : TypeId::Unknown();
         if (auto r = check_expr(as.value, expected_rhs); !r) return r;
+        const bool target_is_discard = as.target && std::holds_alternative<IdentExpr>(as.target->node) &&
+                                       std::get<IdentExpr>(as.target->node).name == "_";
+        if (!target_is_discard) {
+            if (auto r = reject_void_value(as.value, "assignment", as.line, 1); !r) return r;
+        }
         if (as.op == "<<=" || as.op == ">>=") {
             if (auto r = check_const_shift_count(as.target, as.value, as.line, 1); !r) return r;
         }
@@ -976,6 +992,9 @@
             if (as.op == "=") {
                 if (auto r = check_expr(as.target); !r) return r;
             }
+            if (as.target) {
+                if (auto r = check_mutable_place(as.target, "cfire/ASSIGN-IMMUTABLE", "assign to", as.line, 1); !r) return r;
+            }
         }
         // Type & operator compatibility check for assignment and compound assignments.
         if (as.target && as.value) {
@@ -1097,11 +1116,20 @@
             if (fn_is_fallible_ && cf_.type_table.is_fallible(expected_ret)) {
                 expected_ret = cf_.type_table.unwrap_fallible(expected_ret);
             }
+        } else if (in_closure_depth_ > 0 && !closure_expected_ret_stack_.empty() &&
+                   closure_expected_ret_stack_.back().second == in_closure_depth_) {
+            TypeId cl_exp = closure_expected_ret_stack_.back().first;
+            if (cl_exp.is_valid() && !cl_exp.is_void() && !cl_exp.is_unknown()) {
+                expected_ret = cf_.type_table.is_fallible(cl_exp) ? cf_.type_table.unwrap_fallible(cl_exp) : cl_exp;
+            }
         }
         if (auto r = check_expr(rt.value, expected_ret); !r) return r;
         const bool returning_error = rt.value && type_name_of(rt.value) == "Error";
         if (rt.value && !returning_error && !closure_ret_stack_.empty() && closure_ret_stack_.back().second == in_closure_depth_) {
-            if (TypeId t = infer_expr_type_id_sema(rt.value); t.is_valid() && !t.is_unknown()) {
+            TypeId t = infer_expr_type_id_sema(rt.value);
+            if (t.is_void()) {
+                closure_ret_types_.try_emplace(closure_ret_stack_.back().first, "void");
+            } else if (t.is_valid() && !t.is_unknown()) {
                 closure_ret_types_.try_emplace(closure_ret_stack_.back().first, cf_.type_table.to_string(t));
             }
         }
@@ -1153,6 +1181,30 @@
             if (auto r = check_type_compatible(want_t, val_t, rt.value, std::format("return value of function '{}'", fn_name_), rt.line, rt.value->col); !r) {
                 return r;
             }
+        } else if (rt.value && in_closure_depth_ > 0 && !closure_ret_stack_.empty() &&
+                   closure_ret_stack_.back().second == in_closure_depth_ &&
+                   closure_ret_stack_.back().first->return_type.has_value() &&
+                   !closure_expected_ret_stack_.empty() &&
+                   closure_expected_ret_stack_.back().second == in_closure_depth_) {
+            TypeId cl_ret = closure_expected_ret_stack_.back().first;
+            if (cl_ret.is_valid() && !cl_ret.is_unknown()) {
+                const bool cl_fallible = cf_.type_table.is_fallible(cl_ret);
+                TypeId want_t = cl_fallible ? cf_.type_table.unwrap_fallible(cl_ret) : cl_ret;
+                TypeId val_t = infer_expr_type_id_sema(rt.value);
+                if (want_t.is_void() && !val_t.is_unknown() && !val_t.is_void() && !val_t.is_never() && !val_t.is_error()) {
+                    if (!cl_fallible || (!returning_error && !cf_.type_table.is_fallible(val_t))) {
+                        return emit_error(diag_at(rt.line, 0, "cfire/TYPE-MISMATCH",
+                            std::format("return type mismatch: closure returns '{}', got '{}'",
+                                cf_.type_table.to_string(cl_ret), cf_.type_table.to_string(val_t))));
+                    }
+                }
+                if (!(cl_fallible && returning_error)) {
+                    TypeId cmp_want = (cl_fallible && cf_.type_table.is_fallible(val_t)) ? cl_ret : want_t;
+                    if (auto r = check_type_compatible(cmp_want, val_t, rt.value, "return value of closure", rt.line, rt.value->col); !r) {
+                        return r;
+                    }
+                }
+            }
         }
         return {};
     }
@@ -1194,7 +1246,11 @@
             }
             if (auto r = check_expr(ifs.cond); !r) return r;
             if (!ifs.unwrap_init) {
-                if (auto r = check_bool_condition(ifs.cond, "'if' condition"); !r) return r;
+                const std::size_t eb = errors_.size();
+                if (auto r = reject_void_value(ifs.cond, "'if' condition", ifs.line, 1); !r) return r;
+                if (errors_.size() == eb) {
+                    if (auto r = check_bool_condition(ifs.cond, "'if' condition"); !r) return r;
+                }
             }
             if (ifs.unwrap_init && !ifs.unwrap_var.empty()) {
                 for (auto it = active_bindings_.rbegin(); it != active_bindings_.rend(); ++it) {

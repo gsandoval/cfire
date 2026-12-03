@@ -20,7 +20,7 @@ fn apply_op(val: i32, op: fn(i32) -> i32) -> i32 {
 }
 
 fn main() {
-    base := 10
+    base: i32 = 10
     cl := |x: i32| -> i32 { return x + base }
     res := apply_op(5, cl)
     _ = run_tasks()

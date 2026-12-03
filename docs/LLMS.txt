@@ -205,8 +205,11 @@ Functions & Methods:
 - `fn (xs: []T) first() -> T?`: Copy of the first element, or `none` when empty.
 - `fn (xs: []T) last() -> T?`: Copy of the last element, or `none` when empty.
 - `fn (xs: []T) reverse()`: Reverses the elements in place.
+- `fn (xs: []T) reversed() -> []T`: Returns a new slice with the elements in reverse order.
 - `fn (xs: []T) sort()`: Sorts in place, ascending.
+- `fn (xs: []T) sorted() -> []T`: Returns a new slice sorted ascending.
 - `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator.
+- `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator.
 - `fn (xs: []T) is_sorted() -> bool`: `true` if the elements are in ascending order.
 - `fn (xs: []T) binary_search(val: T) -> usize?`: Position of `v` in an ascending sequence, or `none`.
 - `fn (xs: []T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements.
@@ -225,8 +228,11 @@ Functions & Methods:
 - `fn (arr: [N]T) first() -> T?`: Copy of the first element, or `none` when empty.
 - `fn (arr: [N]T) last() -> T?`: Copy of the last element, or `none` when empty.
 - `fn (arr: [N]T) reverse()`: Reverses the elements in place.
+- `fn (arr: [N]T) reversed() -> []T`: Returns a new slice with the elements in reverse order.
 - `fn (arr: [N]T) sort()`: Sorts in place, ascending.
+- `fn (arr: [N]T) sorted() -> []T`: Returns a new slice sorted ascending.
 - `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator.
+- `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator.
 - `fn (arr: [N]T) is_sorted() -> bool`: `true` if the elements are in ascending order.
 - `fn (arr: [N]T) binary_search(val: T) -> usize?`: Position of `v` in an ascending sequence, or `none`.
 - `fn (arr: [N]T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements.

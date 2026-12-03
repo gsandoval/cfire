@@ -440,6 +440,7 @@ struct ClosureExpr {
     std::optional<TypeRef> return_type{};
     bool is_async = false;
     bool is_escaping = false;
+    bool is_expr_body = false;
     std::vector<StmtPtr> body{};
     // `scope.spawn |mut codes[i]| { codes[i] = v }`: the task may write that one element and
     // nothing else of `codes`. Each entry is (slice variable, index expression).

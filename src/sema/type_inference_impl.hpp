@@ -1148,6 +1148,11 @@
                         TypeId got = infer_expr_type_id_sema(call->args[idx].value);
                         (void)cf_.type_table.unify(pat, got, inst_env);
                     }
+                    if (call->block_arg && call->args.size() < decl.params.size()) {
+                        TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(decl.params[call->args.size()].type, decl.package_name), &pat_env);
+                        TypeId got = infer_closure_type_id_sema(*call->block_arg);
+                        (void)cf_.type_table.unify(pat, got, inst_env);
+                    }
                     TypeRef ret_tr = canonical_typeref_in_pkg_sema(decl.return_type, decl.package_name);
                     if (ret_tr.name.empty() && !ret_tr.is_slice && !ret_tr.is_array && !ret_tr.is_map &&
                         !ret_tr.is_tuple && !ret_tr.is_fn && ret_tr.smart_wrap.empty()) {
@@ -1399,6 +1404,11 @@
                             TypeId got = infer_expr_type_id_sema(call->args[idx].value);
                             (void)cf_.type_table.unify(pat, got, env);
                         }
+                        if (call->block_arg && call->args.size() < sig->params.size()) {
+                            TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(sig->params[call->args.size()].type, sig->package_name), &pat_env);
+                            TypeId got = infer_closure_type_id_sema(*call->block_arg);
+                            (void)cf_.type_table.unify(pat, got, env);
+                        }
                     }
                     TypeRef ret_tr = canonical_typeref_in_pkg_sema(sig->return_type, sig->package_name);
                     if (ret_tr.name.empty() && !ret_tr.is_slice && !ret_tr.is_array && !ret_tr.is_map &&
@@ -1589,6 +1599,49 @@
     }
 
 
+    CFIRE_SEMA_INLINE auto SemaFnChecker::infer_closure_type_id_sema(const ClosureExpr& cl) const -> TypeId {
+        std::vector<TypeId> ptypes;
+        ptypes.reserve(cl.params.size());
+        for (std::size_t i = 0; i < cl.params.size(); ++i) {
+            if (i < cl.resolved_param_types.size() && cl.resolved_param_types[i] != 0) {
+                ptypes.push_back(TypeId{cl.resolved_param_types[i]});
+            } else if (i < cl.param_types.size() && cl.param_types[i].has_value()) {
+                ptypes.push_back(resolve_typeref(*cl.param_types[i]));
+            } else if (auto h = closure_param_hints_.find(&cl); h != closure_param_hints_.end() && i < h->second.size() && !h->second[i].empty()) {
+                ptypes.push_back(type_id_of(h->second[i]));
+            } else {
+                ptypes.push_back(TypeId::Unknown());
+            }
+        }
+        TypeId ret = TypeId::Unknown();
+        if (cl.resolved_return_type_id != 0) {
+            ret = TypeId{cl.resolved_return_type_id};
+        } else if (cl.return_type.has_value()) {
+            if (cl.return_type->name == "void" || cl.return_type->name.empty()) {
+                ret = cl.return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void())
+                    : cl.return_type->is_optional ? cf_.type_table.make_optional(TypeId::Void())
+                    : TypeId::Void();
+            } else {
+                ret = resolve_typeref(*cl.return_type);
+            }
+        } else if (auto it = closure_ret_types_.find(&cl); it != closure_ret_types_.end() && !it->second.empty()) {
+            ret = type_id_of(it->second);
+        } else {
+            ret = TypeId::Void();
+            for (const auto& s : cl.body) {
+                if (!s) continue;
+                if (const auto* rs = std::get_if<ReturnStmt>(&s->node); rs && rs->value) {
+                    TypeId rt = infer_expr_type_id_sema(rs->value);
+                    if (rt.is_valid() && !rt.is_unknown() && !rt.is_never()) {
+                        ret = rt;
+                        break;
+                    }
+                }
+            }
+        }
+        return cf_.type_table.make_function(std::move(ptypes), ret);
+    }
+
     CFIRE_SEMA_INLINE auto SemaFnChecker::infer_expr_type_id_sema(const ExprPtr& e) const -> TypeId {
         if (!e) return TypeId::Unknown();
         if (e->resolved_type_id != 0) return TypeId{e->resolved_type_id};
@@ -1695,52 +1748,7 @@
             return TypeId::Unknown();
         }
         if (const auto* cl = std::get_if<ClosureExpr>(&e->node)) {
-            std::vector<TypeId> ptypes;
-            ptypes.reserve(cl->params.size());
-            for (std::size_t i = 0; i < cl->params.size(); ++i) {
-                if (i < cl->resolved_param_types.size() && cl->resolved_param_types[i] != 0) {
-                    ptypes.push_back(TypeId{cl->resolved_param_types[i]});
-                } else if (i < cl->param_types.size() && cl->param_types[i].has_value()) {
-                    ptypes.push_back(resolve_typeref(*cl->param_types[i]));
-                } else if (auto h = closure_param_hints_.find(cl); h != closure_param_hints_.end() && i < h->second.size() && !h->second[i].empty()) {
-                    ptypes.push_back(type_id_of(h->second[i]));
-                } else {
-                    ptypes.push_back(TypeId::Unknown());
-                }
-            }
-            TypeId ret = TypeId::Unknown();
-            if (cl->resolved_return_type_id != 0) {
-                ret = TypeId{cl->resolved_return_type_id};
-            } else if (cl->return_type.has_value()) {
-                if (cl->return_type->name == "void" || cl->return_type->name.empty()) {
-                    ret = cl->return_type->is_fallible ? cf_.type_table.make_fallible(TypeId::Void())
-                        : cl->return_type->is_optional ? cf_.type_table.make_optional(TypeId::Void())
-                        : TypeId::Void();
-                } else {
-                    ret = resolve_typeref(*cl->return_type);
-                }
-            } else if (auto it = closure_ret_types_.find(cl); it != closure_ret_types_.end() && !it->second.empty()) {
-                ret = type_id_of(it->second);
-            } else {
-                ret = TypeId::Void();
-                for (const auto& s : cl->body) {
-                    if (!s) continue;
-                    if (const auto* rs = std::get_if<ReturnStmt>(&s->node); rs && rs->value) {
-                        TypeId rt = infer_expr_type_id_sema(rs->value);
-                        if (rt.is_valid() && !rt.is_unknown() && !rt.is_never()) {
-                            ret = rt;
-                            break;
-                        }
-                    }
-                }
-                if (ret.is_void() && !cl->body.empty() && cl->body.back()) {
-                    if (const auto* es = std::get_if<ExprStmt>(&cl->body.back()->node); es && es->expr) {
-                        TypeId rt = infer_expr_type_id_sema(es->expr);
-                        if (rt.is_valid() && !rt.is_unknown() && !rt.is_never()) ret = rt;
-                    }
-                }
-            }
-            return cf_.type_table.make_function(std::move(ptypes), ret);
+            return infer_closure_type_id_sema(*cl);
         }
         if (const auto* or_ex = std::get_if<OrExpr>(&e->node)) {
             if (or_ex->resolved_type_id != 0) return TypeId{or_ex->resolved_type_id};
@@ -3123,7 +3131,25 @@
                 TypeId got = infer_expr_type_id_sema(call.args[i].value);
                 (void)cf_.type_table.unify(pat, got, bindings);
             }
+            if (call.block_arg && call.args.size() < sig.params.size()) {
+                TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(sig.params[call.args.size()].type, sig.package_name), &pat_env);
+                TypeId got = infer_closure_type_id_sema(*call.block_arg);
+                (void)cf_.type_table.unify(pat, got, bindings);
+            }
         }
+        auto resolve_param_want = [&](const ParamDecl& param) -> TypeId {
+            TypeId want = !bindings.empty() || !pat_env.empty()
+                ? cf_.type_table.substitute(cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(param.type, sig.package_name), &pat_env), bindings)
+                : resolve_typeref_in_pkg(param.type, sig.package_name);
+            if (cf_.type_table.contains_type_param(want)) {
+                bool still_unsubstituted = false;
+                for (const auto& tp : sig.type_params) {
+                    if (!bindings.contains(tp.name)) still_unsubstituted = true;
+                }
+                if (still_unsubstituted) return TypeId::Unknown();
+            }
+            return want;
+        };
         for (std::size_t i = 0; i < call.args.size() && i < sig.params.size(); ++i) {
             const auto& arg = call.args[i];
             const ParamDecl* param = &sig.params[i];
@@ -3132,20 +3158,27 @@
                 if (it == sig.params.end()) continue;
                 param = &*it;
             }
-            TypeId want = !bindings.empty() || !pat_env.empty()
-                ? cf_.type_table.substitute(cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(param->type, sig.package_name), &pat_env), bindings)
-                : resolve_typeref_in_pkg(param->type, sig.package_name);
-            if (cf_.type_table.contains_type_param(want)) {
-                // Unsubstituted generic param inside a generic body or handled by check_interface_constraints
-                bool still_unsubstituted = false;
-                for (const auto& tp : sig.type_params) {
-                    if (!bindings.contains(tp.name)) still_unsubstituted = true;
-                }
-                if (still_unsubstituted) continue;
-            }
+            TypeId want = resolve_param_want(*param);
+            if (want.is_unknown()) continue;
             TypeId got = infer_expr_type_id_sema(arg.value);
-            if (auto r = check_type_compatible(want, got, arg.value, std::format("argument {} of '{}'", i + 1, sig.name), arg.line, arg.col); !r) {
+            std::string ctx = std::format("argument {} of '{}'", i + 1, sig.name);
+            if (cf_.type_table.get(want).kind == TypeKind::Function) {
+                const auto* cl = arg.value ? std::get_if<ClosureExpr>(&arg.value->node) : nullptr;
+                if (auto r = check_fn_arg_compatible(want, got, arg.value, cl, ctx, arg.line, arg.col); !r) {
+                    return r;
+                }
+            } else if (auto r = check_type_compatible(want, got, arg.value, ctx, arg.line, arg.col); !r) {
                 return r;
+            }
+        }
+        if (call.block_arg && call.args.size() < sig.params.size()) {
+            TypeId want = resolve_param_want(sig.params[call.args.size()]);
+            if (!want.is_unknown() && cf_.type_table.get(want).kind == TypeKind::Function) {
+                TypeId got = infer_closure_type_id_sema(*call.block_arg);
+                std::string ctx = std::format("argument {} of '{}'", call.args.size() + 1, sig.name);
+                if (auto r = check_fn_arg_compatible(want, got, nullptr, &*call.block_arg, ctx, call.block_arg->body.empty() ? 1 : call.block_arg->body[0]->line, 1); !r) {
+                    return r;
+                }
             }
         }
         return {};

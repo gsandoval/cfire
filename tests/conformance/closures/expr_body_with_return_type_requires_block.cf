@@ -1,0 +1,4 @@
+package main
+fn main() {
+    _ = |x: i32| -> i32 x + 1 //~ error cfire/SYNTAX
+}

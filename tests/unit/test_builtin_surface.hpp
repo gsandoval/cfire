@@ -168,6 +168,14 @@ void test_builtin_runtime_semantics([[maybe_unused]] const std::filesystem::path
     // Slices and maps.
     std::vector<int> xs{3, 1, 2};
     bm::sort(xs);
+    require(bm::reversed(xs) == std::vector<int>{3, 2, 1}, "reversed copy");
+    require(xs == std::vector<int>{1, 2, 3}, "reversed leaves receiver unchanged");
+    require(bm::sorted(std::vector<int>{5, 2, 4}) == std::vector<int>{2, 4, 5}, "sorted rvalue fast path");
+    require(bm::sorted_by(std::vector<int>{1, 3, 2}, [](int a, int b) { return a > b; }) == std::vector<int>{3, 2, 1}, "sorted_by rvalue");
+    std::array<int, 3> arr{9, 1, 5};
+    require(bm::sorted(arr) == std::vector<int>{1, 5, 9}, "sorted on fixed array");
+    cfire::slice_ref<int> view(arr);
+    require(bm::reversed(view) == std::vector<int>{5, 1, 9}, "reversed on slice_ref view");
     bm::extend(xs, xs);
     require(xs == std::vector<int>{1, 2, 3, 1, 2, 3}, "extend with itself copies first");
     require(bm::swap_remove(xs, 0) == 1 && xs.front() == 3 && bm::pop(xs) == std::optional<int>{2}, "swap_remove / pop");
@@ -176,11 +184,109 @@ void test_builtin_runtime_semantics([[maybe_unused]] const std::filesystem::path
             bm::remove(m, std::string("k")) == std::optional<int>{2} && !bm::remove(m, std::string("k")), "map insert/remove return previous");
     // math module.
     require(cfire::math::gcd(12, 18) == 6 && cfire::math::lcm(4, 6) == 12 && cfire::math::gcd(0, 0) == 0, "gcd / lcm");
-    // Every table row that names a receiver kind has a summary and an example (the reference is generated from it).
+    // Every table row that names a receiver kind has a summary and an example (the reference is generated from it),
+    // and every example must parse cleanly and round-trip through the formatter (preventing doc-syntax drift).
     for (const auto& m2 : cfire::frontend::kBuiltinMethods) {
         require(!m2.summary.empty() && !m2.example.empty() && m2.recv != 0, std::format("table row '{}' is documented", m2.name));
+        std::string ex(m2.example);
+        for (std::size_t pos = 0; (pos = ex.find("{ ... }", pos)) != std::string::npos;) {
+            ex.replace(pos, 7, "{}");
+        }
+        std::string stub = "package main\nfn _() {\n    " + ex + "\n}\n";
+        auto parsed = cfire::frontend::parse_source("bm_example.cf", stub);
+        require(parsed.has_value(), std::format("builtin example for '{}' parses: {}", m2.name, parsed ? "" : parsed.error().text()));
+        auto f1 = cfire::fmt::format_source(stub, "bm_example.cf");
+        require(f1.has_value(), std::format("builtin example for '{}' formats: {}", m2.name, f1 ? "" : f1.error()));
+        if (f1) {
+            auto f2 = cfire::fmt::format_source(*f1, "bm_example.cf");
+            require(f2.has_value() && *f2 == *f1, std::format("builtin example for '{}' fmt is idempotent", m2.name));
+            auto reparsed = cfire::frontend::parse_source("bm_example_fmt.cf", *f1);
+            require(reparsed.has_value(), std::format("formatted builtin example for '{}' re-parses", m2.name));
+        }
     }
     std::println("--- PASS: test_builtin_runtime_semantics ");
+}
+
+void test_expr_closures_and_sequence_guards(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_expr_closures_and_sequence_guards");
+    // 1. Parser + formatter round-trip matrix: expression-bodied closures vs bitwise `|`, logical `||`, match or-patterns.
+    struct Case { const char* name; const char* src; };
+    const Case matrix[] = {
+        {"sort_by_expr", "package main\nfn main() {\n    xs.sort_by(|a,b|a.b>b.b)\n}\n"},
+        {"zero_arg_expr", "package main\nfn main() {\n    f:=||42\n    g:=apply(||1+2)\n}\n"},
+        {"typed_param_expr", "package main\nfn main() {\n    inc:=|x:i64|x+1\n    neg:=|x:i64|-x\n}\n"},
+        {"nested_expr_closure", "package main\nfn main() {\n    add:=|a| |b|a+b\n}\n"},
+        {"containers_and_return", "package main\nfn mk()->fn(i64)->i64{\n    arr:=[|x|x+1,|x|x*2]\n    s:=Pair{cmp:|a,b|a<b}\n    return |x|x+10\n}\n"},
+        {"bitwise_and_logical_or", "package main\nfn main() {\n    m:=a|b|c\n    n:=(a)|b|c\n    ok:=p||q\n    match k {\n        A|B|C=>1\n        _=>|y|y+1\n    }\n}\n"},
+        {"trailing_block_remains_block", "package main\nfn main() {\n    for_each(xs)|x|{\n        println(\"{}\",x)\n    }\n    scope.spawn()||{\n        println(\"hi\")\n    }\n}\n"},
+    };
+    for (const auto& c : matrix) {
+        auto p1 = cfire::frontend::parse_source(c.name, c.src);
+        require(p1.has_value(), std::format("parse '{}': {}", c.name, p1 ? "" : p1.error().text()));
+        auto f1 = cfire::fmt::format_source(c.src, c.name);
+        require(f1.has_value(), std::format("format '{}': {}", c.name, f1 ? "" : f1.error()));
+        if (f1) {
+            auto f2 = cfire::fmt::format_source(*f1, c.name);
+            require(f2.has_value() && *f2 == *f1, std::format("format idempotent '{}'", c.name));
+            auto p2 = cfire::frontend::parse_source(c.name, *f1);
+            require(p2.has_value(), std::format("re-parse formatted '{}': {}", c.name, p2 ? "" : p2.error().text()));
+        }
+    }
+
+    // `-> Ret` without `{ ... }` must still be rejected by the parser.
+    auto bad_ret = cfire::frontend::parse_source("bad_ret_expr.cf",
+        "package main\nfn main() {\n    f := |x: i32| -> i32 x + 1\n}\n");
+    require(!bad_ret.has_value(), "expression closure with explicit -> Ret requires { ... } block");
+
+    // 2. End-to-end execution of sorted(), sorted_by(), reversed(), and expression-bodied closures.
+    std::string_view src = R"CF(package main
+type Pair struct {
+    a i64
+    b i64
+}
+fn apply[T, U](x: T, f: fn(T) -> U) -> U {
+    return f(x)
+}
+fn main() {
+    mut freq := make(map[i64]Pair)
+    freq[10] = Pair{a: 10, b: 1}
+    freq[20] = Pair{a: 20, b: 5}
+    freq[30] = Pair{a: 30, b: 3}
+    top := freq.values().sorted_by(|a, b| a.b > b.b)
+    assert(top.len() == 3 && top[0].a == 20 && top[1].a == 30 && top[2].a == 10, "sorted_by on rvalue")
+
+    mut orig: []i64 = [4, 1, 3, 2]
+    asc := orig.sorted()
+    rev := orig.reversed()
+    assert(orig[0] == 4 && asc[0] == 1 && asc[3] == 4 && rev[0] == 2 && rev[3] == 4, "sorted/reversed non-mutating")
+
+    arr: [3]i64 = [9, 2, 7]
+    arr_sorted := arr.sorted()
+    assert(arr_sorted[0] == 2 && arr_sorted[2] == 9, "sorted on fixed array")
+
+    v := apply[Pair, i64](Pair{a: 7, b: 42}, |p| p.b)
+    assert(v == 42, "generic apply with expr closure")
+
+    mut side: []i64 = []
+    bump := |d: i64| side.push(d)
+    bump(11)
+    assert(side.len() == 1 && side[0] == 11, "void expr closure")
+    println("ok:{}:{}:{}", top[0].a, asc[0], v)
+}
+)CF";
+    auto ast = cfire::frontend::parse_source("expr_closures_e2e.cf", src);
+    require(ast.has_value(), ast.has_value() ? "parse expr_closures_e2e.cf" : ast.error().text());
+    if (ast) {
+        auto chk = cfire::frontend::analyze(std::move(*ast));
+        require(chk.has_value(), chk.has_value() ? "analyze expr_closures_e2e.cf" : chk.error());
+        if (chk) {
+            std::string cpp = cfire::frontend::emit_cpp(*chk);
+            auto res = compile_and_run_cpp(cpp, rt_dir, "cfire_expr_closures_e2e");
+            res.assert_ok("expr_closures_e2e execution");
+            res.assert_contains("ok:20:1:42", "expr_closures_e2e stdout");
+        }
+    }
+    std::println("--- PASS: test_expr_closures_and_sequence_guards");
 }
 
 // dual-stack listener, IPv6 peers, and invalid listen addresses are errors (not a bind to every interface).

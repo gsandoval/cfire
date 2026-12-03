@@ -1,0 +1,31 @@
+// expect: stdout
+// | 20:5 1:2:4:9 2:9:1 9:2
+package main
+
+type Pair struct {
+    a i64
+    b i64
+}
+
+fn by_b_desc(x: Pair, y: Pair) -> bool {
+    return x.b > y.b
+}
+
+fn main() {
+    mut freq := make(map[i64]Pair)
+    freq[10] = Pair{a: 10, b: 1}
+    freq[20] = Pair{a: 20, b: 5}
+    freq[30] = Pair{a: 30, b: 3}
+
+    top := freq.values().sorted_by(|a, b| a.b > b.b)
+    mut by_ref := freq.values()
+    by_ref.sort_by(by_b_desc)
+    assert(top[0].a == by_ref[0].a, "expr lambda matches named fn ref")
+
+    mut nums: []i64 = [4, 1, 9, 2]
+    asc := nums.sorted()
+    rev := nums[1..4].reversed()
+    fixed: [3]i64 = [8, 2, 5]
+    f_asc := fixed.sorted()
+    println("{}:{} {}:{}:{}:{} {}:{}:{} {}:{}", top[0].a, top[0].b, asc[0], asc[1], asc[2], asc[3], rev[0], rev[1], rev[2], nums[2], f_asc[0])
+}

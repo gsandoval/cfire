@@ -2053,7 +2053,7 @@ syncCfireThemeBtn();
         </button>
         <select class="mobile-topic-select" id="ref-mobile-pane-select" aria-label="Jump to module" onchange="if(this.value)navigateToRefPane(this.value)">
           <option value="overview">Overview (38 Modules)</option>
-          <option value="mod-builtin">builtin (158 fns)</option>
+          <option value="mod-builtin">builtin (164 fns)</option>
           <option value="mod-build">core:build (22 fns)</option>
           <option value="mod-cli">core:cli (6 fns)</option>
           <option value="mod-collections">core:collections (31 fns)</option>
@@ -2105,7 +2105,7 @@ syncCfireThemeBtn();
         </ul>
         <h4>Builtin Types</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
-          <li class="nav-item"><a href="#mod-builtin" id="nav-pane-mod-builtin" onclick="navigateToRefPane('mod-builtin'); return false;"><code>Builtin Types: Methods, Associated Items & make</code> <span style="color:var(--muted);font-size:0.75rem;">(158)</span></a></li>
+          <li class="nav-item"><a href="#mod-builtin" id="nav-pane-mod-builtin" onclick="navigateToRefPane('mod-builtin'); return false;"><code>Builtin Types: Methods, Associated Items & make</code> <span style="color:var(--muted);font-size:0.75rem;">(164)</span></a></li>
         </ul>
         <h4>Foundational Core (28)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
@@ -2562,7 +2562,7 @@ syncCfireThemeBtn();
       </article>
       <article class="ref-pane" id="ref-pane-mod-builtin" data-pane-id="mod-builtin" data-pane-short="builtin" data-pane-title="builtin — Builtin Types: Methods, Associated Items &amp; make">
         <h2 id="mod-builtin" style="margin-top:0.25rem;"><code>import "builtin"</code> &mdash; Builtin Types: Methods, Associated Items &amp; make</h2>
-        <p>Operations on values of builtin types are methods on the value: <code>s.trim()</code>, <code>xs.sort()</code>, <code>m.keys()</code>, <code>x.abs()</code>, <code>f.sqrt()</code>. Searches return <code>T?</code>, never <code>-1</code>. Limits and parsing belong to the type: <code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s) -&gt; i32!</code>. Bridge wrappers explicitly via <code>opt.or_error(msg[, code]) -&gt; T!</code> and <code>res.ignore_error() -&gt; T?</code>. <code>make</code> is the one construction builtin, and the type decides where memory lives: <code>make(T, args)</code> is a value, <code>make(own[T], args)</code> / <code>make(shared[T], args)</code> are heap-owned, and <code>make([]T, len[, cap])</code> is a slice. In the table, <code>Self</code> is the receiver type, <code>T</code> the element type and <code>K</code>/<code>V</code> the map key/value types. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(always available)</code> &bull; Namespace: <code>builtin.*</code> &bull; 158 exported functions</small></p>
+        <p>Operations on values of builtin types are methods on the value: <code>s.trim()</code>, <code>xs.sort()</code>, <code>m.keys()</code>, <code>x.abs()</code>, <code>f.sqrt()</code>. Searches return <code>T?</code>, never <code>-1</code>. Limits and parsing belong to the type: <code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s) -&gt; i32!</code>. Bridge wrappers explicitly via <code>opt.or_error(msg[, code]) -&gt; T!</code> and <code>res.ignore_error() -&gt; T?</code>. <code>make</code> is the one construction builtin, and the type decides where memory lives: <code>make(T, args)</code> is a value, <code>make(own[T], args)</code> / <code>make(shared[T], args)</code> are heap-owned, and <code>make([]T, len[, cap])</code> is a slice. In the table, <code>Self</code> is the receiver type, <code>T</code> the element type and <code>K</code>/<code>V</code> the map key/value types. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(always available)</code> &bull; Namespace: <code>builtin.*</code> &bull; 164 exported functions</small></p>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
@@ -2671,8 +2671,11 @@ syncCfireThemeBtn();
             <tr><td><code>fn (xs: []T) first() -&gt; T?</code></td><td><code>cfire::bm::first(xs, ...)</code></td><td>Copy of the first element, or <code>none</code> when empty.<br/><code>head := xs.first() or 0</code></td></tr>
             <tr><td><code>fn (xs: []T) last() -&gt; T?</code></td><td><code>cfire::bm::last(xs, ...)</code></td><td>Copy of the last element, or <code>none</code> when empty.<br/><code>tail := xs.last() or 0</code></td></tr>
             <tr><td><code>fn (xs: []T) reverse()</code></td><td><code>cfire::bm::reverse(xs, ...)</code></td><td>Reverses the elements in place.<br/><code>xs.reverse()</code></td></tr>
+            <tr><td><code>fn (xs: []T) reversed() -&gt; []T</code></td><td><code>cfire::bm::reversed(xs, ...)</code></td><td>Returns a new slice with the elements in reverse order.<br/><code>rev := xs.reversed()</code></td></tr>
             <tr><td><code>fn (xs: []T) sort()</code></td><td><code>cfire::bm::sort(xs, ...)</code></td><td>Sorts in place, ascending.<br/><code>xs.sort()</code></td></tr>
+            <tr><td><code>fn (xs: []T) sorted() -&gt; []T</code></td><td><code>cfire::bm::sorted(xs, ...)</code></td><td>Returns a new slice sorted ascending.<br/><code>asc := xs.sorted()</code></td></tr>
             <tr><td><code>fn (xs: []T) sort_by(cmp: fn(T, T) -&gt; bool)</code></td><td><code>cfire::bm::sort_by(xs, ...)</code></td><td>Sorts in place with a strict <code>less(a, b)</code> comparator.<br/><code>xs.sort_by(|a, b| a.score &gt; b.score)</code></td></tr>
+            <tr><td><code>fn (xs: []T) sorted_by(cmp: fn(T, T) -&gt; bool) -&gt; []T</code></td><td><code>cfire::bm::sorted_by(xs, ...)</code></td><td>Returns a new slice sorted with a strict <code>less(a, b)</code> comparator.<br/><code>top := xs.sorted_by(|a, b| a.score &gt; b.score)</code></td></tr>
             <tr><td><code>fn (xs: []T) is_sorted() -&gt; bool</code></td><td><code>cfire::bm::is_sorted(xs, ...)</code></td><td><code>true</code> if the elements are in ascending order.<br/><code>assert(xs.is_sorted())</code></td></tr>
             <tr><td><code>fn (xs: []T) binary_search(val: T) -&gt; usize?</code></td><td><code>cfire::bm::binary_search(xs, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
             <tr><td><code>fn (xs: []T) join(sep: str) -&gt; str</code></td><td><code>cfire::bm::join(xs, ...)</code></td><td>Concatenates a <code>[]str</code> with <code>sep</code> between elements.<br/><code>csv := fields.join(&quot;,&quot;)</code></td></tr>
@@ -2691,8 +2694,11 @@ syncCfireThemeBtn();
             <tr><td><code>fn (arr: [N]T) first() -&gt; T?</code></td><td><code>cfire::bm::first(arr, ...)</code></td><td>Copy of the first element, or <code>none</code> when empty.<br/><code>head := xs.first() or 0</code></td></tr>
             <tr><td><code>fn (arr: [N]T) last() -&gt; T?</code></td><td><code>cfire::bm::last(arr, ...)</code></td><td>Copy of the last element, or <code>none</code> when empty.<br/><code>tail := xs.last() or 0</code></td></tr>
             <tr><td><code>fn (arr: [N]T) reverse()</code></td><td><code>cfire::bm::reverse(arr, ...)</code></td><td>Reverses the elements in place.<br/><code>xs.reverse()</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) reversed() -&gt; []T</code></td><td><code>cfire::bm::reversed(arr, ...)</code></td><td>Returns a new slice with the elements in reverse order.<br/><code>rev := xs.reversed()</code></td></tr>
             <tr><td><code>fn (arr: [N]T) sort()</code></td><td><code>cfire::bm::sort(arr, ...)</code></td><td>Sorts in place, ascending.<br/><code>xs.sort()</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) sorted() -&gt; []T</code></td><td><code>cfire::bm::sorted(arr, ...)</code></td><td>Returns a new slice sorted ascending.<br/><code>asc := xs.sorted()</code></td></tr>
             <tr><td><code>fn (arr: [N]T) sort_by(cmp: fn(T, T) -&gt; bool)</code></td><td><code>cfire::bm::sort_by(arr, ...)</code></td><td>Sorts in place with a strict <code>less(a, b)</code> comparator.<br/><code>xs.sort_by(|a, b| a.score &gt; b.score)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) sorted_by(cmp: fn(T, T) -&gt; bool) -&gt; []T</code></td><td><code>cfire::bm::sorted_by(arr, ...)</code></td><td>Returns a new slice sorted with a strict <code>less(a, b)</code> comparator.<br/><code>top := xs.sorted_by(|a, b| a.score &gt; b.score)</code></td></tr>
             <tr><td><code>fn (arr: [N]T) is_sorted() -&gt; bool</code></td><td><code>cfire::bm::is_sorted(arr, ...)</code></td><td><code>true</code> if the elements are in ascending order.<br/><code>assert(xs.is_sorted())</code></td></tr>
             <tr><td><code>fn (arr: [N]T) binary_search(val: T) -&gt; usize?</code></td><td><code>cfire::bm::binary_search(arr, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
             <tr><td><code>fn (arr: [N]T) join(sep: str) -&gt; str</code></td><td><code>cfire::bm::join(arr, ...)</code></td><td>Concatenates a <code>[]str</code> with <code>sep</code> between elements.<br/><code>csv := fields.join(&quot;,&quot;)</code></td></tr>

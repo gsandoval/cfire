@@ -147,8 +147,11 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"first", BmSeq, "", "T?", false, false, true, "Copy of the first element, or `none` when empty.", "head := xs.first() or 0"},
     BuiltinMethod{"last", BmSeq, "", "T?", false, false, true, "Copy of the last element, or `none` when empty.", "tail := xs.last() or 0"},
     BuiltinMethod{"reverse", BmSeq, "", "void", true, false, true, "Reverses the elements in place.", "xs.reverse()"},
+    BuiltinMethod{"reversed", BmSeq, "", "[]T", false, false, true, "Returns a new slice with the elements in reverse order.", "rev := xs.reversed()"},
     BuiltinMethod{"sort", BmSeq, "", "void", true, false, true, "Sorts in place, ascending.", "xs.sort()"},
+    BuiltinMethod{"sorted", BmSeq, "", "[]T", false, false, true, "Returns a new slice sorted ascending.", "asc := xs.sorted()"},
     BuiltinMethod{"sort_by", BmSeq, "fn", "void", true, false, true, "Sorts in place with a strict `less(a, b)` comparator.", "xs.sort_by(|a, b| a.score > b.score)"},
+    BuiltinMethod{"sorted_by", BmSeq, "fn", "[]T", false, false, true, "Returns a new slice sorted with a strict `less(a, b)` comparator.", "top := xs.sorted_by(|a, b| a.score > b.score)"},
     BuiltinMethod{"is_sorted", BmSeq, "", "bool", false, false, true, "`true` if the elements are in ascending order.", "assert(xs.is_sorted())"},
     BuiltinMethod{"binary_search", BmSeq, "T", "usize?", false, false, true, "Position of `v` in an ascending sequence, or `none`.", "i := xs.binary_search(42) or { return }"},
     BuiltinMethod{"join", BmSlice | BmArray, "&str", "str", false, false, true, "Concatenates a `[]str` with `sep` between elements.", "csv := fields.join(\",\")"},
@@ -673,7 +676,7 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     if (name == "split_n") return idx == 0 ? "sep" : "n";
     if (name == "replace" || name == "replace_all") return idx == 0 ? "from" : "to";
     if (name == "repeat" || name == "truncate") return "n";
-    if (name == "sort_by") return "cmp";
+    if (name == "sort_by" || name == "sorted_by") return "cmp";
     if (name == "binary_search" || name == "push") return "val";
     if (name == "insert") {
         if ((recv & BmMap) != 0) return idx == 0 ? "key" : "val";

@@ -1,0 +1,7 @@
+package main
+fn main() {
+    mut counter: []i64 = []
+    async.scope(workers: 2) |scope| {
+        scope.spawn(|| counter.push(1)) //~ error cfire/ESCAPING-CAPTURE-MUT
+    }
+}

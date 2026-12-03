@@ -2175,7 +2175,8 @@ private:
                     return expr;
                 }
                 case TokenKind::DoublePipe: {
-                    if (peek(1).kind == TokenKind::LBrace || peek(1).kind == TokenKind::Arrow || peek(1).kind == TokenKind::KwAsync) {
+                    if (peek(1).kind == TokenKind::LBrace || peek(1).kind == TokenKind::Arrow ||
+                        (peek(1).kind == TokenKind::KwAsync && (peek(2).kind == TokenKind::LBrace || peek(2).kind == TokenKind::Arrow))) {
                         auto cl = parse_closure_expr();
                         if (!cl) return std::unexpected(cl.error());
                         if (auto* existing_call = std::get_if<CallExpr>(&(*expr)->node); existing_call && !existing_call->block_arg) {
@@ -2311,6 +2312,14 @@ private:
         if (cur().kind == TokenKind::KwAsync) {
             advance();
             cl.is_async = true;
+        }
+        if (!cl.return_type.has_value() && cur().kind != TokenKind::LBrace) {
+            int expr_line = static_cast<int>(cur().line);
+            auto expr = parse_expr();
+            if (!expr) return std::unexpected(expr.error());
+            cl.is_expr_body = true;
+            cl.body.push_back(make_stmt(ReturnStmt{std::move(*expr), expr_line}, expr_line));
+            return cl;
         }
         auto body = parse_block();
         if (!body) return std::unexpected(body.error());

@@ -1,0 +1,15 @@
+package main
+type Pair struct {
+    a i64
+    b i64
+}
+fn bad_cmp(a: Pair, b: Pair) -> i64 {
+    return a.b - b.b
+}
+fn main() {
+    mut xs: []Pair = [Pair{a: 1, b: 2}]
+    xs.sort_by(|a, b| a.missing > b.b) //~ error cfire/UNKNOWN-FIELD
+    xs.sort_by(|a, b| a.b + b.b) //~ error cfire/TYPE-MISMATCH
+    _ = xs.sorted_by(|a| a.b > 0) //~ error cfire/TYPE-MISMATCH
+    xs.sort_by(bad_cmp) //~ error cfire/TYPE-MISMATCH
+}

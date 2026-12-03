@@ -116,8 +116,11 @@
 | `fn (xs: []T) first() -> T?` | `cfire::bm::first(xs, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
 | `fn (xs: []T) last() -> T?` | `cfire::bm::last(xs, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
 | `fn (xs: []T) reverse()` | `cfire::bm::reverse(xs, ...)` | Reverses the elements in place. | `xs.reverse()` |
+| `fn (xs: []T) reversed() -> []T` | `cfire::bm::reversed(xs, ...)` | Returns a new slice with the elements in reverse order. | `rev := xs.reversed()` |
 | `fn (xs: []T) sort()` | `cfire::bm::sort(xs, ...)` | Sorts in place, ascending. | `xs.sort()` |
+| `fn (xs: []T) sorted() -> []T` | `cfire::bm::sorted(xs, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
 | `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(xs, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
+| `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(xs, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
 | `fn (xs: []T) is_sorted() -> bool` | `cfire::bm::is_sorted(xs, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
 | `fn (xs: []T) binary_search(val: T) -> usize?` | `cfire::bm::binary_search(xs, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
 | `fn (xs: []T) join(sep: str) -> str` | `cfire::bm::join(xs, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |
@@ -136,8 +139,11 @@
 | `fn (arr: [N]T) first() -> T?` | `cfire::bm::first(arr, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
 | `fn (arr: [N]T) last() -> T?` | `cfire::bm::last(arr, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
 | `fn (arr: [N]T) reverse()` | `cfire::bm::reverse(arr, ...)` | Reverses the elements in place. | `xs.reverse()` |
+| `fn (arr: [N]T) reversed() -> []T` | `cfire::bm::reversed(arr, ...)` | Returns a new slice with the elements in reverse order. | `rev := xs.reversed()` |
 | `fn (arr: [N]T) sort()` | `cfire::bm::sort(arr, ...)` | Sorts in place, ascending. | `xs.sort()` |
+| `fn (arr: [N]T) sorted() -> []T` | `cfire::bm::sorted(arr, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
 | `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(arr, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
+| `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(arr, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
 | `fn (arr: [N]T) is_sorted() -> bool` | `cfire::bm::is_sorted(arr, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
 | `fn (arr: [N]T) binary_search(val: T) -> usize?` | `cfire::bm::binary_search(arr, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
 | `fn (arr: [N]T) join(sep: str) -> str` | `cfire::bm::join(arr, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |

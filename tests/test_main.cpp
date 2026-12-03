@@ -33,6 +33,7 @@ void run_test_golden_codegen_snapshots(const std::filesystem::path& rt_dir) {
 void run_test_error_binding_and_named_arg_validation(const std::filesystem::path&) { test_error_binding_and_named_arg_validation(); }
 void run_test_in_process_sha256_file_hashing(const std::filesystem::path&) { test_in_process_sha256_file_hashing(); }
 void run_test_closed_type_checker(const std::filesystem::path&) { test_closed_type_checker(); }
+void run_test_closure_callbacks_mut_places_and_void_guards(const std::filesystem::path&) { test_closure_callbacks_mut_places_and_void_guards(); }
 
 inline constexpr SuiteEntry kSuites[] = {
     // Unit suites
@@ -72,6 +73,8 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_secure_runtime_defaults", test_secure_runtime_defaults, true, false, 5},
     {"unit", "test_retired_api_migration_rewrites", test_retired_api_migration_rewrites, true, false, 10},
     {"unit", "test_builtin_runtime_semantics", test_builtin_runtime_semantics, false, false, 10},
+    {"unit", "test_expr_closures_and_sequence_guards", test_expr_closures_and_sequence_guards, false, false, 5},
+    {"unit", "test_closure_callbacks_mut_places_and_void_guards", run_test_closure_callbacks_mut_places_and_void_guards, false, false, 2},
     {"unit", "test_dual_stack_tcp_listener", test_dual_stack_tcp_listener, true, false, 10},
     {"unit", "test_formatter_roundtrip_corpus", test_formatter_roundtrip_corpus, false, false, 10},
     {"unit", "test_rename_scopes_and_diff", test_rename_scopes_and_diff, false, false, 10},
