@@ -27,6 +27,9 @@ namespace detail {
         for (std::size_t i = 0; i < td.variants.size(); ++i) out += std::format("{}`{}.{}::{}`", i ? ", " : "", mod.ns_alias, td.bare_name(), td.variants[i]);
         out += "\n";
     }
+    if (!td.guarantees.empty()) {
+        out += "\n**Guarantees:** " + td.guarantees + "\n";
+    }
     std::string methods;
     const std::string prefix = std::string(td.bare_name()) + ".";
     for (const auto& fn : mod.functions) {
@@ -96,47 +99,56 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
     if (sym.qualifier.empty()) {
         if (sym.name == "println") {
             return "### Built-in Function `println(format, ...args)`\n```cf\nprintln(format: str, ...args: Any) -> void\n```\n"
-                   "Formats and writes text to `stdout` with a trailing newline. Powered by ISO C++23 `std::println`.\n\n"
+                   "Formats and writes text to `stdout` with a trailing newline (`std::println`).\n\n"
+                   "**Guarantees:** Type-checked format string and argument count at compile time; thread-safe per call (buffered `stdout`).\n\n"
                    "**Example:**\n```cf\nprintln(\"Hello {}, count: {}\", name, 42)\n```";
         }
         if (sym.name == "print") {
             return "### Built-in Function `print(format, ...args)`\n```cf\nprint(format: str, ...args: Any) -> void\n```\n"
-                   "Formats and writes text to `stdout` without a trailing newline. Powered by ISO C++23 `std::print`.\n\n"
+                   "Formats and writes text to `stdout` without a trailing newline (`std::print`).\n\n"
+                   "**Guarantees:** Type-checked format string and argument count at compile time; does not flush `stdout` implicitly.\n\n"
                    "**Example:**\n```cf\nprint(\"Processing... \")\n```";
         }
         if (sym.name == "eprintln") {
             return "### Built-in Function `eprintln(format, ...args)`\n```cf\neprintln(format: str, ...args: Any) -> void\n```\n"
-                   "Formats and writes text to `stderr` with a trailing newline. Powered by ISO C++23 `std::println(stderr, ...)`.\n\n"
+                   "Formats and writes text to `stderr` with a trailing newline (`std::println(stderr, ...)`).\n\n"
+                   "**Guarantees:** Type-checked format string and argument count at compile time; unbuffered `stderr` write.\n\n"
                    "**Example:**\n```cf\neprintln(\"Error: failed to open {}\", path)\n```";
         }
         if (sym.name == "eprint") {
             return "### Built-in Function `eprint(format, ...args)`\n```cf\neprint(format: str, ...args: Any) -> void\n```\n"
-                   "Formats and writes text to `stderr` without a trailing newline. Powered by ISO C++23 `std::print(stderr, ...)`.\n\n"
+                   "Formats and writes text to `stderr` without a trailing newline (`std::print(stderr, ...)`).\n\n"
+                   "**Guarantees:** Type-checked format string and argument count at compile time; unbuffered `stderr` write.\n\n"
                    "**Example:**\n```cf\neprint(\"Warning: \")\n```";
         }
         if (sym.name == "panic") {
             return "### Built-in Function `panic(msg)`\n```cf\npanic(msg: str) -> void\n```\n"
-                   "Aborts the current process immediately with a formatted error message to `stderr`.\n\n"
+                   "Aborts execution immediately with a formatted error message to `stderr`.\n\n"
+                   "**Guarantees:** Never returns (diverges cleanly to crash handler/backtraces on macOS, Linux, and Windows).\n\n"
                    "**Example:**\n```cf\npanic(\"unreachable state reached\")\n```";
         }
         if (sym.name == "assert") {
             return "### Built-in Power-Assertion `assert(condition, message)`\n```cf\nassert(cond: bool, msg: str = \"\") -> void\n```\n"
                    "Evaluates `cond` once and aborts execution if false. For binary comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), automatically formats `[left: <val>, right: <val>]` value diffs.\n\n"
+                   "**Guarantees:** Evaluates `cond` once even inside power-assertion rewriting; active in both debug and release builds.\n\n"
                    "**Example:**\n```cf\nassert(capacity >= 1, \"capacity must be positive\")\n```";
         }
         if (sym.name == "assert_eq") {
             return "### Built-in Power-Assertion `assert_eq(left, right, message)`\n```cf\nassert_eq(left: T, right: T, msg: str = \"\") -> void\n```\n"
                    "Evaluates `left` and `right` once, verifies `left == right`, and formats `[left: <val>, right: <val>]` value diffs on failure.\n\n"
+                   "**Guarantees:** Evaluates operands once and requires `T` to support `==`; active in both test and runtime code.\n\n"
                    "**Example:**\n```cf\nassert_eq(actual_count, 42, \"count mismatch\")\n```";
         }
         if (sym.name == "assert_ne") {
             return "### Built-in Power-Assertion `assert_ne(left, right, message)`\n```cf\nassert_ne(left: T, right: T, msg: str = \"\") -> void\n```\n"
                    "Evaluates `left` and `right` once, verifies `left != right`, and formats `[left: <val>, right: <val>]` value diffs on failure.\n\n"
+                   "**Guarantees:** Evaluates operands once and requires `T` to support `!=`; active in both test and runtime code.\n\n"
                    "**Example:**\n```cf\nassert_ne(status, 0, \"expected non-zero status\")\n```";
         }
         if (sym.name == "black_box") {
             return "### Built-in Optimization Barrier `black_box(value)`\n```cf\nblack_box[T](val: T) -> T\n```\n"
                    "Prevents the C++23 optimizer (`-O2`/`-O3`) from constant-folding or dead-code-eliminating benchmark expressions inside `bench \"...\"` blocks.\n\n"
+                   "**Guarantees:** Opaque identity barrier (`volatile`/compiler memory clobber); zero semantic side effects.\n\n"
                    "**Example:**\n```cf\nbench \"hash throughput\" |n in [64, 1024]| {\n    black_box(compute_hash(n))\n}\n```";
         }
         if (sym.name == "fuzz") {
@@ -151,63 +163,177 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                    "**Example:**\n```cf\nbench \"payload encode\" |size in [64, 1024, 16384]| {\n    black_box(encode_payload(size))\n}\n```";
         }
         if (sym.name == "make") {
-            return "### Built-in Constructor `make(T, args...)`\n```cf\nmake(T) / make(T, args...) -> T\nmake(own[T], args...) -> own[T]\nmake(shared[T], args...) -> shared[T]\nmake([]T, len[, cap]) -> []T\nmake(map[K]V) -> map[K]V\nmake(sync.Channel[T], capacity) -> sync.Channel[T]\n```\n"
-                   "The one construction builtin; the type decides where memory lives. `make(T, args)` calls the type's constructor `fn (T) make(...) -> T` "
-                   "(no arguments: default field values); `own[T]` / `shared[T]` place the value on the heap (`std::unique_ptr` / `std::shared_ptr`); "
-                   "slices get `len` zero-filled elements and optional reserved `cap`.\n\n"
-                   "**Example:**\n```cf\nnode := make(own[Node], Node{id: 1})\nbuf := make([]byte, 0, 4096)\n```";
+            return "### Built-in Constructor `make(T, args...)`\n```cf\nmake(T) / make(T, args...) -> T\nmake(own[T], args...) -> own[T]\nmake(shared[T], args...) -> shared[T]\nmake([]T, len[, cap]) -> []T\nmake(collections.Set[T][, unique_by: ..., eq: ..., hash: ...])\nmake(collections.Map[K, V][, unique_by: ..., eq: ..., hash: ...])\nmake(collections.SortedSet[T][, less: ..., by: ..., unique_by: ...])\nmake(collections.SortedMap[K, V][, less: ..., by: ..., unique_by: ...])\nmake(sync.Channel[T], capacity) -> sync.Channel[T]\n```\n"
+                   "The single canonical construction built-in; the type decides where memory lives.\n\n"
+                   "**Guarantees:** `make([]T, len, cap)` zero-initializes `len` elements and panics if `len < 0` or `cap < len`; `make(own[T])`/`make(shared[T])` heap-allocate safely (`unique_ptr`/`shared_ptr`); collection/stdlib constructors invoke the registered factory.\n\n"
+                   "**Example:**\n```cf\nnode := make(own[Node], Node{id: 1})\nbuf := make([]byte, 0, 4096)\nmut seen := make(collections.SortedSet[i64])\n```";
         }
         if (sym.name == "defer") {
             return "### Keyword `defer`\n"
-                   "Schedules a single statement (`defer expr`) or a multi-statement block (`defer { ... }`) to execute when the enclosing function or block exits (LIFO order).\n\n"
-                   "Lowers 1-to-1 to `cfire::scope_exit` in C++23 (`return` inside `defer { ... }` is rejected via `cfire/RETURN-IN-DEFER`).\n\n"
-                   "**Example:**\n```cf\ndefer println(\"Cleaned up session\")\ndefer {\n    file.flush()\n    file.close()\n}\n```";
+                   "Schedules a single statement (`defer expr`) or a multi-statement block (`defer { ... }`) to execute when the enclosing block exits (LIFO order).\n\n"
+                   "**Guarantees:** Lowers 1-to-1 to C++23 RAII scope guard (`cfire::scope_exit`), running on normal return, `try` error early-return, or block exit. `return` and `try` inside `defer` are compile errors (`cfire/RETURN-IN-DEFER`, `cfire/TRY-IN-DEFER`).\n\n"
+                   "**Example:**\n```cf\ndefer println(\"Cleaned up session\")\ndefer {\n    file.flush() or {}\n}\n```";
+        }
+        if (sym.name == "try") {
+            return "### Keyword `try <expr>`\n"
+                   "Evaluates a fallible expression `T!` (or `void!`) and unwraps its success value, or returns the `Error` immediately from the enclosing fallible function.\n\n"
+                   "**Guarantees:** Zero-overhead early return propagation (`std::expected`). Rejected at compile time on non-fallible values (`cfire/REDUNDANT-TRY`), optionals `T?` (`cfire/TRY-ON-OPTIONAL`), non-fallible functions (`cfire/TRY-IN-NON-FALLIBLE-FN`), or inside `defer` (`cfire/TRY-IN-DEFER`).\n\n"
+                   "**Example:**\n```cf\ncontent := try fs.read_text(\"config.json\")\n```";
+        }
+        if (sym.name == "or") {
+            return "### Error & Optional Recovery `<expr> or <fallback | { ... }>`\n"
+                   "Unwraps a fallible `T!` or optional `T?` expression without returning early.\n\n"
+                   "**Guarantees:** `fallback` / recovery block executes **lazily** only when the expression is an error or `none`. `or err { ... }` binds `err: Error` on `T!`, while `T?` uses `or fallback` / `or { ... }` (`cfire/OPTIONAL-OR-ERR`). Value-binding blocks must diverge cleanly.\n\n"
+                   "**Example:**\n```cf\nn := i64.parse(raw) or 0\ndata := fs.read_text(path) or err {\n    return err_result\n}\n```";
+        }
+        if (sym.name == "match") {
+            return "### Pattern Match `match <expr> { ... }`\n"
+                   "Dispatches on algebraic `enum` variants, integers, strings, tuples, or slice patterns (`[]`, `[x]`, `[head, ..tail]`).\n\n"
+                   "**Guarantees:** Exhaustiveness and reachability are verified at compile time (`cfire/NON-EXHAUSTIVE-MATCH`, `cfire/UNREACHABLE-MATCH-ARM`); matched payloads are bound by value/view in the arm scope.\n\n"
+                   "**Example:**\n```cf\nmatch shape {\n    Shape::Circle(r) => { return 3.14159 * r * r }\n    Shape::Rect(w, h) => { return w * h }\n}\n```";
+        }
+        if (sym.name == "str") {
+            return "### Built-in String Type & Conversion `str` / `str(x)`\n```cf\nstr\nfn str(val: []byte | char | Scalar) -> str\n```\n"
+                   "Owned UTF-8 encoded string (lowers to `std::string`; read-only parameters borrow as `std::string_view` without copying).\n\n"
+                   "**Guarantees:** `s.length()` returns the UTF-8 code-point count in O(n) time, while `s.bytes()` returns an O(1) zero-copy `[]byte` view. `str(ch)` / `str(bytes)` encodes Unicode scalar values or copies raw bytes into an owned `str`.\n\n"
+                   "**Example:**\n```cf\nraw := str(bytes_slice)\nword := str('🦀')\n```";
+        }
+        if (sym.name == "byte") {
+            return "### Built-in Byte Type & Conversion `byte` / `byte(x)`\n```cf\nbyte  // canonical alias for u8 (0..=255)\nfn byte(val: Scalar | char) -> byte\n```\n"
+                   "Unsigned 8-bit byte (`uint8_t`), used pervasively in `[]byte` buffers, binary protocols, and I/O.\n\n"
+                   "**Guarantees:** Exact range `0..=255`; `byte(x)` performs explicit conversion, whereas `x.try_as[byte]()` / `x.saturating_as[byte]()` / `x.wrapping_as[byte]()` make overflow policy explicit.\n\n"
+                   "**Example:**\n```cf\nb := byte(ch)\nbuf: []byte = [b'H', b'i']\n```";
+        }
+        if (sym.name == "char") {
+            return "### Built-in Unicode Scalar Type `char` / `char(b)`\n```cf\nchar  // 32-bit Unicode scalar value (char32_t)\nfn char(val: byte | u8 | i32 | u32) -> char\nfn char.from_u32(code: u32) -> char?\n```\n"
+                   "32-bit Unicode scalar value (`'a'`, `'é'`, `'🦀'`, `'\\u{1F980}'`).\n\n"
+                   "**Guarantees:** Strings (`str`) index and count in `char` code points. Use `char.from_u32(n)` for checked conversion (returns `none` on surrogates `0xD800..=0xDFFF` or `> 0x10FFFF`); ASCII helpers like `ch.is_digit()` and `ch.len_utf8()` run in O(1).\n\n"
+                   "**Example:**\n```cf\nch := char.from_u32(0x1F980) or ' '\n```";
+        }
+        if (sym.name == "none") {
+            return "### Keyword `none`\n```cf\nnone  // absent value for any T? optional\n```\n"
+                   "Constructs an empty optional `T?` (`std::nullopt`).\n\n"
+                   "**Guarantees:** Type-inferred from context (`-> T?`, `x: T? = none`, `if x != none`). Nullability exists ONLY through `T?` and is narrowed statically (`cfire/NULL-DEREF`).";
         }
         if (sym.name == "cpp") {
             return "### Block `cpp { ... }`\n"
                    "Directly embeds raw ISO C++23 code into the generated output without syntax translation, providing zero-overhead interoperability.\n\n"
+                   "**Guarantees:** Only inside `cpp { ... }` blocks and `import cpp` headers may C/C++ types (`int`, `std::string`, raw pointers) appear directly.\n\n"
                    "**Example:**\n```cf\ncpp {\n    std::println(\"Direct native C++23 call\");\n}\n```";
         }
     }
 
-    // 1. Check `core:*` stdlib catalog (either `mod.fn` or `mod`)
+    auto append_guarantees = [](std::string& s, std::string_view g) {
+        if (!g.empty()) {
+            s += "\n\n**Guarantees:** ";
+            s += g;
+        }
+    };
+
+    // 1. Check `core:*` / `ext:*` stdlib catalog & associated primitive items (`i64.parse`, `i32.MAX`, `c.SortedSet`)
     if (!sym.name.empty() || !sym.qualifier.empty()) {
-        for (const auto& mod : cfire::doc::stdlib_catalog()) {
-            if (sym.qualifier == mod.ns_alias) {
-                for (const auto& fn : mod.functions) {
+        auto [ast_opt, ws_opt] = get_or_parse_ast(uri, text, line, character);
+        const cfire::frontend::FileAST* ast_ptr = ast_opt ? &(*ast_opt) : nullptr;
+
+        if (!sym.qualifier.empty()) {
+            if (const auto* mod = detail::resolve_stdlib_module_by_alias(sym.qualifier, ast_ptr)) {
+                for (const auto& fn : mod->functions) {
                     if (fn.name == sym.name) {
-                        return std::format("### `{}.{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}\n\n**Example:**\n```cf\n{}\n```",
-                            mod.ns_alias, fn.name, mod.import_path, fn.cf_sig, fn.cpp_lowering, fn.summary, fn.example);
+                        std::string out = std::format("### `{}.{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}",
+                            mod->ns_alias, fn.name, mod->import_path, fn.cf_sig, fn.cpp_lowering, fn.summary);
+                        append_guarantees(out, fn.guarantees);
+                        out += std::format("\n\n**Example:**\n```cf\n{}\n```", fn.example);
+                        return out;
                     }
                 }
+                if (auto [m, td] = detail::find_stdlib_type_doc(mod->ns_alias, sym.name); td != nullptr) {
+                    return detail::render_stdlib_type_doc(*m, *td);
+                }
             }
-            // `http.Request` (a type), `http.Response.json` (an associated function), `log.Level.Debug` (a variant).
-            if (sym.qualifier == mod.ns_alias) {
-                if (auto [m, td] = detail::find_stdlib_type_doc(mod.ns_alias, sym.name); td != nullptr) return detail::render_stdlib_type_doc(*m, *td);
-            }
-            std::string qual = sym.qualifier;  // `log.Level::Debug` arrives as `log.Level::` or `log::Level`
+
+            std::string qual = sym.qualifier;  // `c.SortedSet::...` or `log.Level::Debug`
             while (qual.ends_with(':')) qual.pop_back();
             for (std::size_t c; (c = qual.find("::")) != std::string::npos;) qual.replace(c, 2, ".");
-            if (qual.starts_with(mod.ns_alias + ".")) {
-                const std::string tname = qual.substr(mod.ns_alias.size() + 1);
-                for (const auto& fn : mod.functions) {
-                    if (fn.name == tname + "." + sym.name) {
-                        return std::format("### `{}.{}` (`{}`)\n```cf\n{}\n```\n{}\n\n**Example:**\n```cf\n{}\n```", qual, sym.name, mod.import_path,
-                                           fn.cf_sig, fn.summary, fn.example);
+            if (auto dot = qual.find('.'); dot != std::string::npos) {
+                std::string mod_alias = qual.substr(0, dot);
+                std::string tname = qual.substr(dot + 1);
+                if (const auto* mod = detail::resolve_stdlib_module_by_alias(mod_alias, ast_ptr)) {
+                    for (const auto& fn : mod->functions) {
+                        if (fn.name == tname + "." + sym.name) {
+                            std::string out = std::format("### `{}.{}.{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}",
+                                mod->ns_alias, tname, sym.name, mod->import_path, fn.cf_sig, fn.cpp_lowering, fn.summary);
+                            append_guarantees(out, fn.guarantees);
+                            out += std::format("\n\n**Example:**\n```cf\n{}\n```", fn.example);
+                            return out;
+                        }
+                    }
+                    if (auto [m, td] = detail::find_stdlib_type_doc(mod->ns_alias, tname);
+                        td != nullptr && std::ranges::find(td->variants, sym.name) != td->variants.end()) {
+                        std::string out = std::format("### Enum Variant `{}.{}::{}` (`{}`)\n{}\n\n**Lowered C++23:** `cfire::{}::{}::{}`",
+                            mod->ns_alias, tname, sym.name, mod->import_path, td->summary, mod->ns_alias, tname, sym.name);
+                        append_guarantees(out, td->guarantees);
+                        return out;
                     }
                 }
-                if (auto [m, td] = detail::find_stdlib_type_doc(mod.ns_alias, tname); td != nullptr && std::ranges::find(td->variants, sym.name) != td->variants.end()) {
-                    return std::format("### Enum Variant `{}::{}` (`{}`)\n{}\n\n**Lowered C++23:** `cfire::{}::{}::{}`", qual, sym.name, mod.import_path, td->summary,
-                                       mod.ns_alias, tname, sym.name);
+            }
+
+            // Associated items on canonical primitive & smart-pointer types (`i64.parse`, `i32.MAX`, `char.from_u32`, `str.from_utf8`)
+            std::uint16_t pbits = cfire::frontend::builtin_recv_bits_for_type_name(sym.qualifier);
+            if (sym.name == "parse" && (sym.qualifier == "bool" || (pbits & cfire::frontend::BmNum) != 0)) {
+                return std::format(
+                    "### Associated Function `{}.parse` (builtin)\n```cf\nfn {}.parse(s: str) -> {}!\n```\n"
+                    "**Lowered C++23:** `cfire::bm::parse<{}>(s, \"{}\")`\n\n"
+                    "Parses a complete string literal into `{}`.\n\n"
+                    "**Guarantees:** Trims surrounding ASCII whitespace (`' '`, `\\t`, `\\n`, `\\r`); rejects empty strings, partial matches with trailing characters, malformed signs, or out-of-range values with `Error` (never panics). `bool.parse` accepts `\"true\"`, `\"false\"`, `\"1\"`, `\"0\"`.\n\n"
+                    "**Example:**\n```cf\nval := try {}.parse(raw)\n```",
+                    sym.qualifier, sym.qualifier, sym.qualifier, sym.qualifier, sym.qualifier, sym.qualifier, sym.qualifier);
+            }
+            if ((pbits & cfire::frontend::BmNum) != 0) {
+                if (const auto* ac = cfire::frontend::find_builtin_assoc_const(pbits, sym.name)) {
+                    std::string ty = (ac->name == "BITS") ? "u32" : sym.qualifier;
+                    return std::format(
+                        "### Associated Constant `{}.{}` (builtin)\n```cf\nconst {}.{}: {}\n```\n"
+                        "**Lowered C++23:** `{}`\n\n{}\n\n"
+                        "**Guarantees:** Compile-time IEEE/two's-complement constant for `{}`; O(1), zero runtime overhead.\n\n"
+                        "**Example:**\n```cf\nlimit := {}.{}\n```",
+                        sym.qualifier, ac->name, sym.qualifier, ac->name, ty, ac->cpp, ac->summary, sym.qualifier, sym.qualifier, ac->name);
                 }
             }
-            if (sym.qualifier.empty() && sym.name == mod.ns_alias) {
+            if (sym.qualifier == "char" && sym.name == "from_u32") {
+                return "### Associated Function `char.from_u32` (builtin)\n```cf\nfn char.from_u32(code: u32) -> char?\n```\n"
+                       "Constructs a Unicode scalar `char` from a 32-bit unsigned code point.\n\n"
+                       "**Guarantees:** O(1). Returns `none` for UTF-16 surrogates (`0xD800..=0xDFFF`) or values `> 0x10FFFF`; never panics.\n\n"
+                       "**Example:**\n```cf\nch := char.from_u32(code) or ' '\n```";
+            }
+            if (sym.qualifier == "str" && sym.name == "from_utf8") {
+                return "### Associated Function `str.from_utf8` (builtin)\n```cf\nfn str.from_utf8(bytes: []byte) -> str!\n```\n"
+                       "Validates `bytes` as UTF-8 and constructs an owned `str`.\n\n"
+                       "**Guarantees:** O(n) strict UTF-8 validation; returns an `Error` if any byte sequence is invalid UTF-8 and allocates a new owned `str` on success.\n\n"
+                       "**Example:**\n```cf\ntext := try str.from_utf8(raw_bytes)\n```";
+            }
+            if (sym.qualifier == "str" && sym.name == "from_utf8_lossy") {
+                return "### Associated Function `str.from_utf8_lossy` (builtin)\n```cf\nfn str.from_utf8_lossy(bytes: []byte) -> str\n```\n"
+                       "Decodes `bytes` into an owned `str`, replacing invalid UTF-8 sequences with `U+FFFD` (``).\n\n"
+                       "**Guarantees:** O(n) total conversion (never fails or panics); always yields valid UTF-8.\n\n"
+                       "**Example:**\n```cf\ntext := str.from_utf8_lossy(raw_bytes)\n```";
+            }
+            if (sym.qualifier.starts_with("own[") && sym.qualifier.ends_with("]") && sym.name == "from_raw") {
+                return std::format(
+                    "### Associated Function `{}.from_raw` (builtin)\n```cf\nfn {}.from_raw(p: *mut T) -> {}\n```\n"
+                    "**Lowered C++23:** `std::unique_ptr<T>(p)`\n\n"
+                    "Adopts ownership of a raw heap pointer previously returned by `.release()`.\n\n"
+                    "**Guarantees:** Transfers sole ownership to RAII `own[T]`; adopting a pointer not produced by `.release()` (or adopting twice) is undefined behavior.\n\n"
+                    "**Example:**\n```cf\nbuf := {}.from_raw(c_api_give())\n```",
+                    sym.qualifier, sym.qualifier, sym.qualifier, sym.qualifier);
+            }
+        } else {
+            if (const auto* mod = detail::resolve_stdlib_module_by_alias(sym.name, ast_ptr)) {
                 std::string fns_list;
-                for (const auto& fn : mod.functions) {
+                for (const auto& fn : mod->functions) {
                     fns_list += std::format("- `{}` — {}\n", fn.cf_sig, fn.summary);
                 }
                 return std::format("### `import \"{}\"` (`{}`)\n{}\n\n**Auto-link flags:** `{}`\n\n**Functions:**\n{}",
-                    mod.import_path, mod.ns_alias, mod.overview, mod.link_flags, fns_list);
+                    mod->import_path, sym.name, mod->overview, mod->link_flags, fns_list);
             }
         }
         // Check `core:log` enum types (`log.Level`, `log.Format`) and their variants
@@ -346,39 +472,47 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
 
     // 3. If `qualifier.member` where `qualifier` is a local variable, chained field, or struct/enum:
     if (!sym.qualifier.empty()) {
-        if (sym.name == "length") {
-            return "### Method `.length()`\n```cf\nfn length() -> i64\n```\n**Lowered C++23:** `static_cast<std::int64_t>(.size())` (`std::int64_t`)";
-        }
-        if (sym.name == "data" || sym.name == "data_ptr") {
-            return "### Method `." + sym.name + "()`\n```cf\nfn (s: []T | str) " + sym.name + "() -> *T\n```\n**Lowered C++23:** `({}).data()`\n\nReturns a raw pointer to the underlying contiguous element buffer (`*const c_char` for `str`, `*const T` for immutable slices) for C FFI interop.";
-        }
-        if (sym.name == "bytes") {
-            return "### Method `.bytes()`\n```cf\nfn (s: str) bytes() -> []byte\n```\n**Lowered C++23:** `cfire::to_bytes({})`\n\nReturns an O(1) zero-copy raw byte slice view (`std::span<const std::uint8_t>`) over the string's UTF-8 bytes.";
-        }
-        std::string raw_recv = detail::resolve_qualifier_type(sym.qualifier, ast, ws, env, /*preserve_wrappers=*/true);
+        std::string raw_recv = detail::resolve_qualifier_type(sym.qualifier, ast, ws, env, /*preserve_wrappers=*/true, sema_types);
         while (!raw_recv.empty() && raw_recv.back() == ' ') raw_recv.pop_back();
         if (std::uint16_t raw_bits = cfire::frontend::builtin_recv_bits_for_type_name(raw_recv);
             (raw_bits & (cfire::frontend::BmOptional | cfire::frontend::BmFallible)) != 0) {
             if (const auto* bm = cfire::frontend::find_builtin_method(raw_bits, sym.name)) {
-                return std::format("### `{}.{}` (builtin method)\n```cf\n{}\n```\n{}\n\n**Example:**\n```cf\n{}\n```",
-                    raw_recv, bm->name, cfire::frontend::builtin_method_signature(*bm), bm->summary, bm->example);
+                std::string out = std::format("### `{}.{}` (builtin method)\n```cf\n{}\n```\n{}",
+                    raw_recv, bm->name, cfire::frontend::builtin_method_signature(*bm), bm->summary);
+                append_guarantees(out, bm->guarantees);
+                out += std::format("\n\n**Example:**\n```cf\n{}\n```", bm->example);
+                return out;
             }
         }
         std::string recv_type = detail::strip_wrappers(raw_recv);
+        if (recv_type.starts_with("own[") && sym.name == "release") {
+            return "### `own[T].release` (builtin method)\n```cf\nfn (o: own[T]) release() -> *mut T\n```\n"
+                   "**Lowered C++23:** `o.release()`\n\n"
+                   "Gives up ownership for C interop, returning the raw pointer.\n\n"
+                   "**Guarantees:** O(1). Moves `o`, so any subsequent use is rejected (`cfire/USE-AFTER-MOVE`). Not available on `shared[T]` (`cfire/INVALID-RELEASE`).\n\n"
+                   "**Example:**\n```cf\nc_api_take(buf.release())\n```";
+        }
         if (recv_type == "Error") {
             if (sym.name == "code") {
-                return "### `Error.code` (builtin method)\n```cf\nfn (e: Error) code() -> i32\n```\n**Lowered C++23:** `e.code()`\n\nReturns the machine-readable error code (e.g., `fs.ERR_EXISTS`, `fs.ERR_NOT_FOUND`, `fs.ERR_PERMISSION`, or `0` if unspecified).";
+                return "### `Error.code` (builtin method)\n```cf\nfn (e: Error) code() -> i32\n```\n**Lowered C++23:** `e.code()`\n\n"
+                       "Returns the machine-readable error code (e.g., `fs.ERR_EXISTS`, `fs.ERR_NOT_FOUND`, `fs.ERR_PERMISSION`, or `0` if unspecified).\n\n"
+                       "**Guarantees:** O(1) const accessor; never fails.";
             }
             if (sym.name == "message") {
-                return "### `Error.message` (builtin method)\n```cf\nfn (e: Error) message() -> str\n```\n**Lowered C++23:** `e.message()`\n\nReturns the human-readable diagnostic message carried by this `Error`.";
+                return "### `Error.message` (builtin method)\n```cf\nfn (e: Error) message() -> str\n```\n**Lowered C++23:** `e.message()`\n\n"
+                       "Returns the human-readable diagnostic message carried by this `Error`.\n\n"
+                       "**Guarantees:** O(1) read of the error message string; never panics.";
             }
         }
         // a field of a stdlib struct (`req.body`, `res.exit_code`).
         if (auto dot = recv_type.find('.'); dot != std::string::npos) {
             if (auto [m, td] = detail::find_stdlib_type_doc(recv_type.substr(0, dot), recv_type.substr(dot + 1)); td != nullptr) {
                 for (const auto& f : td->fields) {
-                    if (f.name == sym.name)
-                        return std::format("### Field `{}.{}` (`{}`)\n```cf\n{}: {}\n```\n{}", recv_type, f.name, m->import_path, f.name, f.type, f.summary);
+                    if (f.name == sym.name) {
+                        std::string out = std::format("### Field `{}.{}` (`{}`)\n```cf\n{}: {}\n```\n{}", recv_type, f.name, m->import_path, f.name, f.type, f.summary);
+                        append_guarantees(out, td->guarantees);
+                        return out;
+                    }
                 }
             }
         }
@@ -388,19 +522,50 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                 if (auto dot = fn.name.find('.'); dot != std::string::npos) {
                     std::string htype = fn.name.substr(0, dot);
                     std::string mname = fn.name.substr(dot + 1);
-                    if (detail::match_stdlib_handle_type(recv_type, mod, htype) && mname == sym.name) {
-                        return std::format("### `{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}\n\n**Example:**\n```cf\n{}\n```",
-                            fn.name, mod.import_path, fn.cf_sig, fn.cpp_lowering, fn.summary, fn.example);
+                    if (detail::match_stdlib_handle_type(recv_type, mod, htype, &ast) && mname == sym.name) {
+                        std::string out = std::format("### `{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}",
+                            fn.name, mod.import_path, fn.cf_sig, fn.cpp_lowering, fn.summary);
+                        append_guarantees(out, fn.guarantees);
+                        out += std::format("\n\n**Example:**\n```cf\n{}\n```", fn.example);
+                        return out;
                     }
                 }
             }
         }
         // methods on builtin types (`s.trim`, `xs.sort`, `x.abs`, `opt.or_error`, `res.ignore_error`) from the single table.
         if (std::uint16_t bits = cfire::frontend::builtin_recv_bits_for_type_name(recv_type); bits != 0) {
-            if (const auto* bm = cfire::frontend::find_builtin_method(bits, sym.name)) {
-                return std::format("### `{}.{}` (builtin method)\n```cf\n{}\n```\n{}\n\n**Example:**\n```cf\n{}\n```",
-                    recv_type, bm->name, cfire::frontend::builtin_method_signature(*bm), bm->summary, bm->example);
+            if (sym.name == "length" && recv_type == "str") {
+                return "### `str.length` (builtin method)\n```cf\nfn (s: str) length() -> i64\n```\n"
+                       "**Lowered C++23:** `cfire::bm::length(s)`\n\n"
+                       "Count of Unicode code points (scalar values) in `s`.\n\n"
+                       "**Guarantees:** O(n) UTF-8 scalar scan (invalid UTF-8 bytes count as replacement units). Use `s.bytes().length()` for O(1) raw UTF-8 byte count.\n\n"
+                       "**Example:**\n```cf\nn := s.length()\n```";
             }
+            if (const auto* bm = cfire::frontend::find_builtin_method(bits, sym.name)) {
+                std::string mut_note;
+                if (bm->mutates) mut_note += " Requires `mut` receiver and invalidates active borrowed views.";
+                if (bm->borrows) mut_note += " Returns a zero-copy borrowed view (loan-tracked until owner mutates/moves).";
+                std::string out = std::format("### `{}.{}` (builtin method)\n```cf\n{}\n```\n{}{}",
+                    recv_type, bm->name, cfire::frontend::builtin_method_signature(*bm), bm->summary, mut_note);
+                append_guarantees(out, bm->guarantees);
+                out += std::format("\n\n**Example:**\n```cf\n{}\n```", bm->example);
+                return out;
+            }
+        }
+        // Unresolved receiver fallbacks for `.length()`, `.data()`, `.bytes()`
+        if (sym.name == "length") {
+            return "### Method `.length()`\n```cf\nfn length() -> i64\n```\n"
+                   "**Lowered C++23:** `cfire::bm::length(...)`\n\n"
+                   "Count of elements for slices, fixed arrays, and collections, or Unicode code points for `str`.\n\n"
+                   "**Guarantees:** O(1) element count on `[]T`, `[N]T`, and `collections.*`; O(n) UTF-8 scalar count on `str` (use `.bytes().length()` for O(1) byte length).";
+        }
+        if (sym.name == "data" || sym.name == "data_ptr") {
+            return "### Method `." + sym.name + "()`\n```cf\nfn (s: []T | str) " + sym.name + "() -> *T\n```\n**Lowered C++23:** `({}).data()`\n\nReturns a raw pointer to the underlying contiguous element buffer (`*const c_char` for `str`, `*const T` for immutable slices) for C FFI interop.";
+        }
+        if (sym.name == "bytes") {
+            return "### Method `.bytes()`\n```cf\nfn (s: str | []T) bytes() -> []byte\n```\n**Lowered C++23:** `cfire::to_bytes({})`\n\n"
+                   "Returns an O(1) zero-copy raw byte slice view (`[]byte`) over the string's UTF-8 bytes or contiguous slice buffer.\n\n"
+                   "**Guarantees:** Zero allocation; `.length()` on the returned `[]byte` is O(1) byte count.";
         }
         // Check user struct fields & methods on `recv_type` (both local and imported packages)
         auto check_structs = [&](const std::vector<cfire::frontend::StructDecl>& structs, const std::vector<std::string>& doc_lines, std::size_t max_count) -> std::string {
@@ -513,7 +678,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
             if (!fn.params.empty()) {
                 param_docs = "\n\n**Parameters:**\n";
                 for (const auto& p : fn.params) {
-                    param_docs += std::format("- `{}` (`{}` intent): `{}` $\\rightarrow$ `{}`\n",
+                    param_docs += std::format("- `{}` (`{}` intent): `{}` → `{}`\n",
                         p.name, p.intent, cfire::fmt::format_type_ref(p.type), detail::lower_type_preview(p.type, true, p.intent));
                 }
             }
@@ -601,6 +766,24 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                 return std::format("### Enum Variant `{}.{}`\n```cf\n{}\n```\nLowers to `{}::{}` inside `std::variant` (line {}).",
                     en.name, v.name, cfire::fmt::format_enum_signature(en), en.name, v.name, v.line);
             }
+        }
+    }
+
+    // 5.5 Built-in wrapper constructors (checked after locals/functions so user symbols aren't shadowed)
+    if (sym.qualifier.empty()) {
+        if (sym.name == "error") {
+            return "### Built-in Constructor `error(msg[, code])`\n```cf\nfn error(msg: str, code: i32 = 1) -> T!\n```\n"
+                   "**Lowered C++23:** `std::unexpected(cfire::Error{msg, code})`\n\n"
+                   "Constructs an error return value for the enclosing fallible `T!` or `void!` function.\n\n"
+                   "**Guarantees:** O(1) allocation of `Error` payload; `return error(msg)` immediately unwinds without exceptions (`std::expected`). Default `code` is `1` (`!= 0`).\n\n"
+                   "**Example:**\n```cf\nif count <= 0 { return error(\"invalid count\") }\n```";
+        }
+        if (sym.name == "some") {
+            return "### Built-in Constructor `some(val)`\n```cf\nfn some[T](val: T) -> T?\n```\n"
+                   "**Lowered C++23:** `std::optional<T>(val)`\n\n"
+                   "Explicitly wraps `val` into a present optional `T?`.\n\n"
+                   "**Guarantees:** Zero heap allocation (`std::optional<T>` inline value); unwrap via `or`, `if x != none`, or `if v := x`.\n\n"
+                   "**Example:**\n```cf\nreturn some(found_item)\n```";
         }
     }
 
@@ -749,6 +932,19 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
 
     auto [ast_res, ws] = get_or_parse_ast(uri, text, line, u8_char);
 
+    auto append_sig_guarantees = [](std::string_view summary, std::string_view guarantees, std::string_view extra = "") -> std::string {
+        std::string d(summary);
+        if (!guarantees.empty()) {
+            d += "\n\nGuarantees: ";
+            d += guarantees;
+        }
+        if (!extra.empty()) {
+            d += " ";
+            d += extra;
+        }
+        return d;
+    };
+
     // 1. Check `core:*` / `ext:*` stdlib catalog (supports custom import aliases)
     if (!ctx.qualifier.empty()) {
         if (const auto* mod = detail::resolve_stdlib_module_by_alias(ctx.qualifier, ast_res ? &(*ast_res) : nullptr)) {
@@ -756,7 +952,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
                 if (fn.name == ctx.callee && fn.cf_sig.starts_with("fn ")) {
                     return format_sig_resp(
                         fn.cf_sig,
-                        std::format("{} (C++23: `{}`)", fn.summary, fn.cpp_lowering),
+                        append_sig_guarantees(fn.summary, fn.guarantees, std::format("(C++23: `{}`)", fn.cpp_lowering)),
                         extract_params_from_sig(fn.cf_sig));
                 }
             }
@@ -818,7 +1014,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
                 (raw_bits & (cfire::frontend::BmOptional | cfire::frontend::BmFallible)) != 0) {
                 if (const auto* bm = cfire::frontend::find_builtin_method(raw_bits, ctx.callee)) {
                     std::string sig = cfire::frontend::builtin_method_signature(*bm);
-                    return format_sig_resp(sig, bm->summary, extract_params_from_sig(sig));
+                    return format_sig_resp(sig, append_sig_guarantees(bm->summary, bm->guarantees), extract_params_from_sig(sig));
                 }
             }
             std::string recv_type = detail::strip_wrappers(raw_recv);
@@ -829,14 +1025,16 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
             if (std::uint16_t bits = cfire::frontend::builtin_recv_bits_for_type_name(recv_type); bits != 0) {
                 if (const auto* bm = cfire::frontend::find_builtin_method(bits, ctx.callee)) {
                     std::string sig = cfire::frontend::builtin_method_signature(*bm);
-                    return format_sig_resp(sig, bm->summary, extract_params_from_sig(sig));
+                    return format_sig_resp(sig, append_sig_guarantees(bm->summary, bm->guarantees), extract_params_from_sig(sig));
                 }
             }
             if (ctx.callee == "parse" &&
                 (recv_type == "bool" ||
                  (cfire::frontend::builtin_recv_bits_for_type_name(recv_type) & cfire::frontend::BmNum) != 0)) {
                 std::string sig = std::format("fn {}.parse(s: str) -> {}!", recv_type, recv_type);
-                return format_sig_resp(sig, "Parses a string literal into this type, returning an `Error` if invalid.", {"s: str"});
+                return format_sig_resp(sig,
+                    "Parses a complete string literal into this type.\n\nGuarantees: Trims surrounding ASCII whitespace; returns `Error` on empty, partial, or out-of-range input (never panics).",
+                    {"s: str"});
             }
             if (recv_type == "Error") {
                 if (ctx.callee == "code") return format_sig_resp("fn (e: Error) code() -> i32", "Machine-readable error code.", {});
@@ -861,8 +1059,8 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
                     if (auto dot = fn.name.find('.'); dot != std::string::npos) {
                         std::string htype = fn.name.substr(0, dot);
                         std::string mname = fn.name.substr(dot + 1);
-                        if (detail::match_stdlib_handle_type(recv_type, mod, htype) && mname == ctx.callee) {
-                            return format_sig_resp(fn.cf_sig, fn.summary, extract_params_from_sig(fn.cf_sig));
+                        if (detail::match_stdlib_handle_type(recv_type, mod, htype, &(*ast_res)) && mname == ctx.callee) {
+                            return format_sig_resp(fn.cf_sig, append_sig_guarantees(fn.summary, fn.guarantees), extract_params_from_sig(fn.cf_sig));
                         }
                     }
                 }

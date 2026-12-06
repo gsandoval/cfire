@@ -11,201 +11,191 @@
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn (x: i64) abs() -> Self` | `cfire::bm::abs(x, ...)` | Absolute value. Integer `MIN.abs()` panics; use `checked_abs` or `wrapping_abs`. | `d := (a - b).abs()` |
-| `fn (x: i64) min(other: Self) -> Self` | `cfire::bm::min(x, ...)` | Smaller of the two values (for floats, a NaN operand yields the other operand). | `lo := a.min(b)` |
-| `fn (x: i64) max(other: Self) -> Self` | `cfire::bm::max(x, ...)` | Larger of the two values (for floats, a NaN operand yields the other operand). | `hi := a.max(b)` |
-| `fn (x: i64) clamp(lo: Self, hi: Self) -> Self` | `cfire::bm::clamp(x, ...)` | Restricts the value to `lo..=hi`; panics when `lo > hi` (or either bound is NaN). | `v := x.clamp(0, 255)` |
-| `fn (x: i64) signum() -> Self` | `cfire::bm::signum(x, ...)` | `-1`, `0` or `1` (floats: `-1.0`, `±0.0`, `1.0`, NaN for NaN). | `s := delta.signum()` |
-| `fn (x: i64) pow(exp: Self) -> Self` | `cfire::bm::pow(x, ...)` | Integer power (a negative exponent or overflow panics) or float power. | `kb := base.pow(10)` |
-| `fn (x: i64) count_ones() -> u32` | `cfire::bm::count_ones(x, ...)` | Number of set bits. | `bits := mask.count_ones()` |
-| `fn (x: i64) leading_zeros() -> u32` | `cfire::bm::leading_zeros(x, ...)` | Number of leading zero bits. | `lz := x.leading_zeros()` |
-| `fn (x: i64) trailing_zeros() -> u32` | `cfire::bm::trailing_zeros(x, ...)` | Number of trailing zero bits. | `tz := x.trailing_zeros()` |
-| `fn (x: i64) is_power_of_two() -> bool` | `cfire::bm::is_power_of_two(x, ...)` | `true` for 1, 2, 4, …; `false` for zero and negatives. | `ok := n.is_power_of_two()` |
-| `fn (x: i64) div_euclid(rhs: Self) -> Self` | `cfire::bm::div_euclid(x, ...)` | Euclidean division (the remainder is never negative); panics on division by zero or overflow. | `q := a.div_euclid(b)` |
-| `fn (x: i64) rem_euclid(rhs: Self) -> Self` | `cfire::bm::rem_euclid(x, ...)` | Euclidean remainder, always `>= 0`; integer division by zero panics. | `i := idx.rem_euclid(len)` |
-| `fn (x: i64) checked_add(rhs: Self) -> Self?` | `cfire::bm::checked_add(x, ...)` | `none` on overflow. | `s := a.checked_add(b) or 0` |
-| `fn (x: i64) checked_sub(rhs: Self) -> Self?` | `cfire::bm::checked_sub(x, ...)` | `none` on overflow. | `s := a.checked_sub(b) or 0` |
-| `fn (x: i64) checked_mul(rhs: Self) -> Self?` | `cfire::bm::checked_mul(x, ...)` | `none` on overflow. | `p := a.checked_mul(b) or 0` |
-| `fn (x: i64) checked_div(rhs: Self) -> Self?` | `cfire::bm::checked_div(x, ...)` | `none` on division by zero or overflow (`MIN / -1`). | `q := a.checked_div(b) or 0` |
-| `fn (x: i64) checked_neg() -> Self?` | `cfire::bm::checked_neg(x, ...)` | `none` on overflow (`MIN`, or any non-zero unsigned value). | `n := a.checked_neg() or 0` |
-| `fn (x: i64) checked_abs() -> Self?` | `cfire::bm::checked_abs(x, ...)` | `none` for `MIN`. | `d := a.checked_abs() or 0` |
-| `fn (x: i64) wrapping_add(rhs: Self) -> Self` | `cfire::bm::wrapping_add(x, ...)` | Two's-complement wrapping addition. | `h := h.wrapping_add(c)` |
-| `fn (x: i64) wrapping_sub(rhs: Self) -> Self` | `cfire::bm::wrapping_sub(x, ...)` | Two's-complement wrapping subtraction. | `d := a.wrapping_sub(b)` |
-| `fn (x: i64) wrapping_mul(rhs: Self) -> Self` | `cfire::bm::wrapping_mul(x, ...)` | Two's-complement wrapping multiplication. | `h := h.wrapping_mul(16777619)` |
-| `fn (x: i64) wrapping_div(rhs: Self) -> Self` | `cfire::bm::wrapping_div(x, ...)` | Wrapping division (`MIN / -1 == MIN`); division by zero panics. | `q := a.wrapping_div(b)` |
-| `fn (x: i64) wrapping_neg() -> Self` | `cfire::bm::wrapping_neg(x, ...)` | Two's-complement wrapping negation. | `n := a.wrapping_neg()` |
-| `fn (x: i64) wrapping_abs() -> Self` | `cfire::bm::wrapping_abs(x, ...)` | Absolute value, wrapping for `MIN`. | `d := a.wrapping_abs()` |
-| `fn (x: i64) saturating_add(rhs: Self) -> Self` | `cfire::bm::saturating_add(x, ...)` | Addition clamped to `MIN..=MAX`. | `s := a.saturating_add(b)` |
-| `fn (x: i64) saturating_sub(rhs: Self) -> Self` | `cfire::bm::saturating_sub(x, ...)` | Subtraction clamped to `MIN..=MAX`. | `s := a.saturating_sub(b)` |
-| `fn (x: i64) saturating_mul(rhs: Self) -> Self` | `cfire::bm::saturating_mul(x, ...)` | Multiplication clamped to `MIN..=MAX`. | `p := a.saturating_mul(b)` |
-| `fn (x: i64) saturating_div(rhs: Self) -> Self` | `cfire::bm::saturating_div(x, ...)` | Division clamped to `MIN..=MAX` (`MIN / -1 == MAX`); division by zero panics. | `q := a.saturating_div(b)` |
-| `fn (x: i64) saturating_neg() -> Self` | `cfire::bm::saturating_neg(x, ...)` | Negation clamped to `MIN..=MAX`. | `n := a.saturating_neg()` |
-| `fn (x: i64) wrapping_shl(bits: u32) -> Self` | `(dedicated lowering)` | Left shift with the count taken modulo the bit width. | `x := x.wrapping_shl(n)` |
-| `fn (x: i64) wrapping_shr(bits: u32) -> Self` | `(dedicated lowering)` | Right shift with the count taken modulo the bit width. | `x := x.wrapping_shr(n)` |
-| `fn (x: i64) checked_shl(bits: u32) -> Self?` | `(dedicated lowering)` | `none` when the count is `>=` the bit width. | `x := v.checked_shl(n) or 0` |
-| `fn (x: i64) checked_shr(bits: u32) -> Self?` | `(dedicated lowering)` | `none` when the count is `>=` the bit width. | `x := v.checked_shr(n) or 0` |
-| `fn (x: i64) wrapping_as()` | `(dedicated lowering)` | Conversion to `T` that wraps on overflow: `x.wrapping_as[u8]()`. | `b := x.wrapping_as[u8]()` |
-| `fn (x: i64) saturating_as()` | `(dedicated lowering)` | Conversion to `T` that clamps on overflow: `x.saturating_as[u8]()`. | `b := x.saturating_as[u8]()` |
-| `fn (x: i64) try_as()` | `(dedicated lowering)` | Conversion to `T?`, `none` when the value does not fit: `x.try_as[u8]()`. | `b := x.try_as[u8]() or 0` |
-| `fn (f: f64) abs() -> Self` | `cfire::bm::abs(f, ...)` | Absolute value. Integer `MIN.abs()` panics; use `checked_abs` or `wrapping_abs`. | `d := (a - b).abs()` |
-| `fn (f: f64) min(other: Self) -> Self` | `cfire::bm::min(f, ...)` | Smaller of the two values (for floats, a NaN operand yields the other operand). | `lo := a.min(b)` |
-| `fn (f: f64) max(other: Self) -> Self` | `cfire::bm::max(f, ...)` | Larger of the two values (for floats, a NaN operand yields the other operand). | `hi := a.max(b)` |
-| `fn (f: f64) clamp(lo: Self, hi: Self) -> Self` | `cfire::bm::clamp(f, ...)` | Restricts the value to `lo..=hi`; panics when `lo > hi` (or either bound is NaN). | `v := x.clamp(0, 255)` |
-| `fn (f: f64) signum() -> Self` | `cfire::bm::signum(f, ...)` | `-1`, `0` or `1` (floats: `-1.0`, `±0.0`, `1.0`, NaN for NaN). | `s := delta.signum()` |
-| `fn (f: f64) pow(exp: Self) -> Self` | `cfire::bm::pow(f, ...)` | Integer power (a negative exponent or overflow panics) or float power. | `kb := base.pow(10)` |
-| `fn (f: f64) rem_euclid(rhs: Self) -> Self` | `cfire::bm::rem_euclid(f, ...)` | Euclidean remainder, always `>= 0`; integer division by zero panics. | `i := idx.rem_euclid(len)` |
-| `fn (f: f64) wrapping_as()` | `(dedicated lowering)` | Conversion to `T` that wraps on overflow: `x.wrapping_as[u8]()`. | `b := x.wrapping_as[u8]()` |
-| `fn (f: f64) saturating_as()` | `(dedicated lowering)` | Conversion to `T` that clamps on overflow: `x.saturating_as[u8]()`. | `b := x.saturating_as[u8]()` |
-| `fn (f: f64) try_as()` | `(dedicated lowering)` | Conversion to `T?`, `none` when the value does not fit: `x.try_as[u8]()`. | `b := x.try_as[u8]() or 0` |
-| `fn (f: f64) floor() -> Self` | `cfire::bm::floor(f, ...)` | Largest integer value `<=` x. | `f := x.floor()` |
-| `fn (f: f64) ceil() -> Self` | `cfire::bm::ceil(f, ...)` | Smallest integer value `>=` x. | `c := x.ceil()` |
-| `fn (f: f64) round() -> Self` | `cfire::bm::round(f, ...)` | Nearest integer value, halfway cases away from zero. | `r := x.round()` |
-| `fn (f: f64) trunc() -> Self` | `cfire::bm::trunc(f, ...)` | Integer part, rounding toward zero. | `t := x.trunc()` |
-| `fn (f: f64) fract() -> Self` | `cfire::bm::fract(f, ...)` | Fractional part, `x - x.trunc()`. | `f := x.fract()` |
-| `fn (f: f64) sqrt() -> Self` | `cfire::bm::sqrt(f, ...)` | Square root (NaN for negative input). | `d := (dx * dx + dy * dy).sqrt()` |
-| `fn (f: f64) cbrt() -> Self` | `cfire::bm::cbrt(f, ...)` | Cube root. | `c := v.cbrt()` |
-| `fn (f: f64) powi(exp: i32) -> Self` | `cfire::bm::powi(f, ...)` | Raises to an integer power. | `a := r.powi(2)` |
-| `fn (f: f64) exp() -> Self` | `cfire::bm::exp(f, ...)` | `e` raised to x. | `y := x.exp()` |
-| `fn (f: f64) ln() -> Self` | `cfire::bm::ln(f, ...)` | Natural logarithm. | `y := x.ln()` |
-| `fn (f: f64) log2() -> Self` | `cfire::bm::log2(f, ...)` | Base-2 logarithm. | `bits := n.log2()` |
-| `fn (f: f64) log10() -> Self` | `cfire::bm::log10(f, ...)` | Base-10 logarithm. | `db := 20.0 * a.log10()` |
-| `fn (f: f64) sin() -> Self` | `cfire::bm::sin(f, ...)` | Sine (radians). | `y := t.sin()` |
-| `fn (f: f64) cos() -> Self` | `cfire::bm::cos(f, ...)` | Cosine (radians). | `x := t.cos()` |
-| `fn (f: f64) tan() -> Self` | `cfire::bm::tan(f, ...)` | Tangent (radians). | `m := t.tan()` |
-| `fn (f: f64) asin() -> Self` | `cfire::bm::asin(f, ...)` | Arcsine, in radians. | `a := y.asin()` |
-| `fn (f: f64) acos() -> Self` | `cfire::bm::acos(f, ...)` | Arccosine, in radians. | `a := x.acos()` |
-| `fn (f: f64) atan() -> Self` | `cfire::bm::atan(f, ...)` | Arctangent, in radians (see `math.atan2` for two inputs). | `a := m.atan()` |
-| `fn (f: f64) sinh() -> Self` | `cfire::bm::sinh(f, ...)` | Hyperbolic sine. | `y := x.sinh()` |
-| `fn (f: f64) cosh() -> Self` | `cfire::bm::cosh(f, ...)` | Hyperbolic cosine. | `y := x.cosh()` |
-| `fn (f: f64) tanh() -> Self` | `cfire::bm::tanh(f, ...)` | Hyperbolic tangent. | `y := x.tanh()` |
-| `fn (f: f64) to_degrees() -> Self` | `cfire::bm::to_degrees(f, ...)` | Converts radians to degrees. | `deg := rad.to_degrees()` |
-| `fn (f: f64) to_radians() -> Self` | `cfire::bm::to_radians(f, ...)` | Converts degrees to radians. | `rad := deg.to_radians()` |
-| `fn (f: f64) is_nan() -> bool` | `cfire::bm::is_nan(f, ...)` | `true` for NaN. | `if x.is_nan() { return }` |
-| `fn (f: f64) is_inf() -> bool` | `cfire::bm::is_inf(f, ...)` | `true` for `+inf` or `-inf`. | `if x.is_inf() { return }` |
-| `fn (f: f64) is_finite() -> bool` | `cfire::bm::is_finite(f, ...)` | `true` unless NaN or infinite. | `ok := x.is_finite()` |
-| `fn (ch: char) is_ascii() -> bool` | `cfire::bm::is_ascii(ch, ...)` | `true` when the code point is `<= 0x7F`. | `if ch.is_ascii() { ... }` |
-| `fn (ch: char) is_whitespace() -> bool` | `cfire::bm::is_whitespace(ch, ...)` | `true` for ASCII or Unicode space whitespace. | `if ch.is_whitespace() { continue }` |
-| `fn (ch: char) is_alphabetic() -> bool` | `cfire::bm::is_alphabetic(ch, ...)` | `true` for ASCII alphabetic letters (`a-z`, `A-Z`). | `if ch.is_alphabetic() { ... }` |
-| `fn (ch: char) is_digit() -> bool` | `cfire::bm::is_digit(ch, ...)` | `true` for ASCII decimal digits (`0-9`). | `if ch.is_digit() { ... }` |
-| `fn (ch: char) is_alphanumeric() -> bool` | `cfire::bm::is_alphanumeric(ch, ...)` | `true` for ASCII letters or digits. | `if ch.is_alphanumeric() { ... }` |
-| `fn (ch: char) len_utf8() -> i64` | `cfire::bm::len_utf8(ch, ...)` | Number of bytes needed to encode this character in UTF-8 (1..=4). | `n := ch.len_utf8()` |
-| `fn (ch: char) to_lower() -> char` | `cfire::bm::to_lower(ch, ...)` | ASCII lower-case character. | `lo := ch.to_lower()` |
-| `fn (ch: char) to_upper() -> char` | `cfire::bm::to_upper(ch, ...)` | ASCII upper-case character. | `hi := ch.to_upper()` |
-| `fn (s: str) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
-| `fn (s: str) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
-| `fn (s: str) contains(sub: str|char) -> bool` | `cfire::bm::contains(s, ...)` | `true` if the substring or character occurs. | `if path.contains("..") { return }` |
-| `fn (s: str) starts_with(prefix: str) -> bool` | `cfire::bm::starts_with(s, ...)` | `true` if `s` begins with `prefix`. | `if line.starts_with("#") { continue }` |
-| `fn (s: str) ends_with(suffix: str) -> bool` | `cfire::bm::ends_with(s, ...)` | `true` if `s` ends with `suffix`. | `if name.ends_with(".cf") { ... }` |
-| `fn (s: str) index_of(needle: str|char, start: i64 = default) -> i64?` | `cfire::bm::index_of(s, ...)` | Code-point position of the first occurrence at or after `start` (default 0; panics if negative), or `none`. | `dot := path.index_of(".") or { return }` |
-| `fn (s: str) last_index_of(needle: str|char) -> i64?` | `cfire::bm::last_index_of(s, ...)` | Code-point position of the last occurrence, or `none`. | `slash := path.last_index_of("/") or 0` |
-| `fn (s: str) split(sep: str) -> []str` | `cfire::bm::split(s, ...)` | Splits on every occurrence of `sep` (an empty `s` gives one empty part). | `parts := line.split(",")` |
-| `fn (s: str) split_n(sep: str, n: i64) -> []str` | `cfire::bm::split_n(s, ...)` | Splits into at most `n` parts (panics if `n < 0`); the last part holds the rest. | `kv := line.split_n("=", 2)` |
-| `fn (s: str) lines() -> []str` | `cfire::bm::lines(s, ...)` | Splits on `\n`, dropping a trailing `\r` from each line and a final empty line. | `for line in text.lines() { ... }` |
-| `fn (s: str) trim() -> str` | `cfire::bm::trim(s, ...)` | View without leading and trailing ASCII whitespace. | `name := raw.trim()` |
-| `fn (s: str) trim_start() -> str` | `cfire::bm::trim_start(s, ...)` | View without leading ASCII whitespace. | `body := text.trim_start()` |
-| `fn (s: str) trim_end() -> str` | `cfire::bm::trim_end(s, ...)` | View without trailing ASCII whitespace. | `line := raw.trim_end()` |
-| `fn (s: str) strip_prefix(prefix: str) -> str?` | `cfire::bm::strip_prefix(s, ...)` | View after `prefix`, or `none` if `s` does not start with it. | `rest := arg.strip_prefix("--") or { continue }` |
-| `fn (s: str) strip_suffix(suffix: str) -> str?` | `cfire::bm::strip_suffix(s, ...)` | View before `suffix`, or `none` if `s` does not end with it. | `stem := file.strip_suffix(".cf") or file` |
-| `fn (s: str) replace(from: str, to: str) -> str` | `cfire::bm::replace(s, ...)` | Copy with the first occurrence of `from` replaced. | `s2 := s.replace("a", "b")` |
-| `fn (s: str) replace_all(from: str, to: str) -> str` | `cfire::bm::replace_all(s, ...)` | Copy with every occurrence of `from` replaced. | `s2 := s.replace_all("\t", "    ")` |
-| `fn (s: str) replace_range(start: i64, end: i64, repl: str)` | `cfire::bm::replace_range(s, ...)` | Replaces code-point range `start..end` in place with `repl`. | `s.replace_range(0, 1, "H")` |
-| `fn (s: str) repeat(n: i64) -> str` | `cfire::bm::repeat(s, ...)` | `s` concatenated `n` times. | `rule := "-".repeat(40)` |
-| `fn (s: str) to_upper() -> str` | `cfire::bm::to_upper(s, ...)` | ASCII upper-case copy. | `tag := name.to_upper()` |
-| `fn (s: str) to_lower() -> str` | `cfire::bm::to_lower(s, ...)` | ASCII lower-case copy. | `key := header.to_lower()` |
-| `fn (s: str) chars() -> []char` | `cfire::bm::chars(s, ...)` | Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD). | `for ch in s.chars() { ... }` |
-| `fn (s: str) bytes() -> []byte` | `(dedicated lowering)` | The raw UTF-8 bytes of `s` (O(1) zero-copy view). | `raw := s.bytes()` |
-| `fn (s: str) pop() -> T?` | `cfire::bm::pop(s, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
-| `fn (s: str) get(idx: i64) -> T?` | `cfire::bm::get(s, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
-| `fn (s: str) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). | `xs.push(4)` |
-| `fn (s: str) with_ext(ext: str) -> str` | `(dedicated lowering)` | Path with its extension replaced. | `out := path.with_ext(".o")` |
-| `fn (xs: []T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
-| `fn (xs: []T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
-| `fn (xs: []T) pop() -> T?` | `cfire::bm::pop(xs, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
-| `fn (xs: []T) contains(val: T) -> bool` | `cfire::bm::contains(xs, ...)` | `true` if an element equals `v`. | `if xs.contains(3) { ... }` |
-| `fn (xs: []T) index_of(val: T) -> i64?` | `cfire::bm::index_of(xs, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
-| `fn (xs: []T) get(idx: i64) -> T?` | `cfire::bm::get(xs, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
-| `fn (xs: []T) first() -> T?` | `cfire::bm::first(xs, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
-| `fn (xs: []T) last() -> T?` | `cfire::bm::last(xs, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
-| `fn (xs: []T) reverse()` | `cfire::bm::reverse(xs, ...)` | Reverses the elements in place. | `xs.reverse()` |
-| `fn (xs: []T) reversed() -> []T` | `cfire::bm::reversed(xs, ...)` | Returns a new slice with the elements in reverse order. | `rev := xs.reversed()` |
-| `fn (xs: []T) sort()` | `cfire::bm::sort(xs, ...)` | Sorts in place, ascending. | `xs.sort()` |
-| `fn (xs: []T) sorted() -> []T` | `cfire::bm::sorted(xs, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
-| `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(xs, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
-| `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(xs, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
-| `fn (xs: []T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(xs, ...)` | Sorts in place ascending by `key(item)`. | `xs.sort_by_key(|x| x.score)` |
-| `fn (xs: []T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(xs, ...)` | Returns a new slice sorted ascending by `key(item)`. | `top := xs.sorted_by_key(|x| x.score)` |
-| `fn (xs: []T) is_sorted() -> bool` | `cfire::bm::is_sorted(xs, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
-| `fn (xs: []T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(xs, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
-| `fn (xs: []T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(xs, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
-| `fn (xs: []T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(xs, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
-| `fn (xs: []T) collect() -> []T` | `cfire::bm::collect(xs, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
-| `fn (xs: []T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(xs, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
-| `fn (xs: []T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(xs, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
-| `fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(xs, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
-| `fn (xs: []T) sum() -> T` | `cfire::bm::sum(xs, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
-| `fn (xs: []T) min() -> T?` | `cfire::bm::min(xs, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
-| `fn (xs: []T) max() -> T?` | `cfire::bm::max(xs, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
-| `fn (xs: []T) count() -> i64` | `cfire::bm::count(xs, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
-| `fn (xs: []T) join(sep: str) -> str` | `cfire::bm::join(xs, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |
-| `fn (xs: []T) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). | `xs.push(4)` |
-| `fn (xs: []T) insert(idx: i64, val: T)` | `cfire::bm::insert(xs, ...)` | Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`. | `xs.insert(0, head)` |
-| `fn (xs: []T) remove(idx: i64) -> T` | `cfire::bm::remove(xs, ...)` | Removes and returns the element at `i`, shifting later elements; panics when out of range. | `x := xs.remove(0)` |
-| `fn (xs: []T) swap_remove(idx: i64) -> T` | `cfire::bm::swap_remove(xs, ...)` | Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range. | `x := xs.swap_remove(i)` |
-| `fn (xs: []T) truncate(n: i64)` | `cfire::bm::truncate(xs, ...)` | Keeps the first `n` elements (no effect when `n >= length()`; panics when `n < 0`). | `xs.truncate(10)` |
-| `fn (xs: []T) extend(other: []T)` | `cfire::bm::extend(xs, ...)` | Appends a copy of every element of `other`. | `xs.extend(more)` |
-| `fn (xs: []T) clear()` | `cfire::bm::clear(xs, ...)` | Removes every element. | `xs.clear()` |
-| `fn (xs: []T) bytes() -> []byte` | `(dedicated lowering)` | Byte view of the slice's storage. | `raw := xs.bytes()` |
-| `fn (arr: [N]T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
-| `fn (arr: [N]T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
-| `fn (arr: [N]T) contains(val: T) -> bool` | `cfire::bm::contains(arr, ...)` | `true` if an element equals `v`. | `if xs.contains(3) { ... }` |
-| `fn (arr: [N]T) index_of(val: T) -> i64?` | `cfire::bm::index_of(arr, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
-| `fn (arr: [N]T) get(idx: i64) -> T?` | `cfire::bm::get(arr, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
-| `fn (arr: [N]T) first() -> T?` | `cfire::bm::first(arr, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
-| `fn (arr: [N]T) last() -> T?` | `cfire::bm::last(arr, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
-| `fn (arr: [N]T) reverse()` | `cfire::bm::reverse(arr, ...)` | Reverses the elements in place. | `xs.reverse()` |
-| `fn (arr: [N]T) reversed() -> []T` | `cfire::bm::reversed(arr, ...)` | Returns a new slice with the elements in reverse order. | `rev := xs.reversed()` |
-| `fn (arr: [N]T) sort()` | `cfire::bm::sort(arr, ...)` | Sorts in place, ascending. | `xs.sort()` |
-| `fn (arr: [N]T) sorted() -> []T` | `cfire::bm::sorted(arr, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
-| `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(arr, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
-| `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(arr, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
-| `fn (arr: [N]T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(arr, ...)` | Sorts in place ascending by `key(item)`. | `xs.sort_by_key(|x| x.score)` |
-| `fn (arr: [N]T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(arr, ...)` | Returns a new slice sorted ascending by `key(item)`. | `top := xs.sorted_by_key(|x| x.score)` |
-| `fn (arr: [N]T) is_sorted() -> bool` | `cfire::bm::is_sorted(arr, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
-| `fn (arr: [N]T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(arr, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
-| `fn (arr: [N]T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(arr, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
-| `fn (arr: [N]T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(arr, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
-| `fn (arr: [N]T) collect() -> []T` | `cfire::bm::collect(arr, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
-| `fn (arr: [N]T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(arr, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
-| `fn (arr: [N]T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(arr, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
-| `fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(arr, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
-| `fn (arr: [N]T) sum() -> T` | `cfire::bm::sum(arr, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
-| `fn (arr: [N]T) min() -> T?` | `cfire::bm::min(arr, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
-| `fn (arr: [N]T) max() -> T?` | `cfire::bm::max(arr, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
-| `fn (arr: [N]T) count() -> i64` | `cfire::bm::count(arr, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
-| `fn (arr: [N]T) join(sep: str) -> str` | `cfire::bm::join(arr, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |
-| `fn (view: SeqView[T]) first() -> T?` | `cfire::bm::first(view, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
-| `fn (view: SeqView[T]) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(view, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
-| `fn (view: SeqView[T]) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(view, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
-| `fn (view: SeqView[T]) collect() -> []T` | `cfire::bm::collect(view, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
-| `fn (view: SeqView[T]) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(view, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
-| `fn (view: SeqView[T]) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(view, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
-| `fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(view, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
-| `fn (view: SeqView[T]) sum() -> T` | `cfire::bm::sum(view, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
-| `fn (view: SeqView[T]) min() -> T?` | `cfire::bm::min(view, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
-| `fn (view: SeqView[T]) max() -> T?` | `cfire::bm::max(view, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
-| `fn (view: SeqView[T]) count() -> i64` | `cfire::bm::count(view, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
-| `fn (m: map[K]V) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
-| `fn (m: map[K]V) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
-| `fn (m: map[K]V) clear()` | `cfire::bm::clear(m, ...)` | Removes every element. | `xs.clear()` |
-| `fn (m: map[K]V) contains(key: K) -> bool` | `cfire::bm::contains(m, ...)` | `true` if the key is present. | `if m.contains("id") { ... }` |
-| `fn (m: map[K]V) get(key: K) -> V?` | `cfire::bm::get(m, ...)` | Copy of the value for `k`, or `none`. | `port := cfg.get("port") or 8080` |
-| `fn (m: map[K]V) insert(key: K, val: V) -> V?` | `cfire::bm::insert(m, ...)` | Sets `k` to `v`; returns the previous value, or `none`. | `old := m.insert(k, v)` |
-| `fn (m: map[K]V) remove(key: K) -> V?` | `cfire::bm::remove(m, ...)` | Removes `k`; returns its value, or `none` if absent. | `gone := m.remove(k)` |
-| `fn (m: map[K]V) keys() -> []K` | `cfire::bm::keys(m, ...)` | Copy of the keys, in unspecified order. | `for k in m.keys() { ... }` |
-| `fn (m: map[K]V) values() -> []V` | `cfire::bm::values(m, ...)` | Copy of the values, in unspecified order. | `total := m.values().length()` |
-| `fn (m: map[K]V) entries() -> []MapEntry[K, V]` | `cfire::bm::entries(m, ...)` | Copy of `{ key, value }` entries, in unspecified order. | `for e in m.entries() { ... }` |
-| `fn (opt: T?) or_error(msg: str, code: i32 = default) -> T!` | `cfire::bm::or_error(opt, ...)` | Promote `none` into an error value lazily, unwrapping `some`. | `user := find_user(id).or_error("not found")` |
-| `fn (res: T!) ignore_error() -> T?` | `cfire::bm::ignore_error(res)` | Discard the error of a non-void fallible value, yielding `T?`. | `age := i32.parse(raw).ignore_error()` |
+| `fn (x: i64) abs() -> Self` | `cfire::bm::abs(x, ...)` | Absolute value. Integer `MIN.abs()` panics; use `checked_abs` or `wrapping_abs`. Guarantees: O(1). Panics on signed integer `MIN`; use `checked_abs()` or `wrapping_abs()` when `MIN` is possible. | `d := (a - b).abs()` |
+| `fn (x: i64) min(other: Self) -> Self` | `cfire::bm::min(x, ...)` | Smaller of the two values (for floats, a NaN operand yields the other operand). Guarantees: O(1). Never panics; follows IEEE 754 `fmin` semantics for floats (returns the non-NaN operand if one is NaN). | `lo := a.min(b)` |
+| `fn (x: i64) max(other: Self) -> Self` | `cfire::bm::max(x, ...)` | Larger of the two values (for floats, a NaN operand yields the other operand). Guarantees: O(1). Never panics; follows IEEE 754 `fmax` semantics for floats (returns the non-NaN operand if one is NaN). | `hi := a.max(b)` |
+| `fn (x: i64) clamp(lo: Self, hi: Self) -> Self` | `cfire::bm::clamp(x, ...)` | Restricts the value to `lo..=hi`; panics when `lo > hi` (or either bound is NaN). Guarantees: O(1). Panics if `lo > hi` or either float bound is NaN; propagates NaN input on floats. | `v := x.clamp(0, 255)` |
+| `fn (x: i64) signum() -> Self` | `cfire::bm::signum(x, ...)` | `-1`, `0` or `1` (floats: `-1.0`, `±0.0`, `1.0`, NaN for NaN). Guarantees: O(1). Never panics; returns `0` or `1` for unsigned integers and preserves NaN for floats. | `s := delta.signum()` |
+| `fn (x: i64) pow(exp: Self) -> Self` | `cfire::bm::pow(x, ...)` | Integer power (a negative exponent or overflow panics) or float power. Guarantees: O(log exp) via binary exponentiation for integers. Panics on negative integer exponent or integer overflow; floats follow `std::pow`. | `kb := base.pow(10)` |
+| `fn (x: i64) count_ones() -> u32` | `cfire::bm::count_ones(x, ...)` | Number of set bits. Guarantees: O(1) constant time; treats two's-complement bit pattern as unsigned and never panics. | `bits := mask.count_ones()` |
+| `fn (x: i64) leading_zeros() -> u32` | `cfire::bm::leading_zeros(x, ...)` | Number of leading zero bits. Guarantees: O(1); returns bit width for `0` and never panics. | `lz := x.leading_zeros()` |
+| `fn (x: i64) trailing_zeros() -> u32` | `cfire::bm::trailing_zeros(x, ...)` | Number of trailing zero bits. Guarantees: O(1); returns bit width for `0` and never panics. | `tz := x.trailing_zeros()` |
+| `fn (x: i64) is_power_of_two() -> bool` | `cfire::bm::is_power_of_two(x, ...)` | `true` for 1, 2, 4, …; `false` for zero and negatives. Guarantees: O(1); returns `false` for `0` and all negative signed integers, never panics. | `ok := n.is_power_of_two()` |
+| `fn (x: i64) div_euclid(rhs: Self) -> Self` | `cfire::bm::div_euclid(x, ...)` | Euclidean division (the remainder is never negative); panics on division by zero or overflow. Guarantees: O(1). Panics on division by zero or signed `MIN.div_euclid(-1)`; matches `a == q * b + r` with `0 <= r < |b|`. | `q := a.div_euclid(b)` |
+| `fn (x: i64) rem_euclid(rhs: Self) -> Self` | `cfire::bm::rem_euclid(x, ...)` | Euclidean remainder, always `>= 0`; integer division by zero panics. Guarantees: O(1). Result is always in `0..|rhs|`; panics on integer division by zero or signed `MIN.rem_euclid(-1)`. | `i := idx.rem_euclid(len)` |
+| `fn (x: i64) checked_add(rhs: Self) -> Self?` | `cfire::bm::checked_add(x, ...)` | `none` on overflow. Guarantees: O(1). Total: returns `none` instead of wrapping or panicking on overflow. | `s := a.checked_add(b) or 0` |
+| `fn (x: i64) checked_sub(rhs: Self) -> Self?` | `cfire::bm::checked_sub(x, ...)` | `none` on overflow. Guarantees: O(1). Total: returns `none` on signed/unsigned underflow or overflow. | `s := a.checked_sub(b) or 0` |
+| `fn (x: i64) checked_mul(rhs: Self) -> Self?` | `cfire::bm::checked_mul(x, ...)` | `none` on overflow. Guarantees: O(1). Total: returns `none` instead of wrapping or panicking on overflow. | `p := a.checked_mul(b) or 0` |
+| `fn (x: i64) checked_div(rhs: Self) -> Self?` | `cfire::bm::checked_div(x, ...)` | `none` on division by zero or overflow (`MIN / -1`). Guarantees: O(1). Total: returns `none` on zero divisor or signed `MIN / -1`, never panics. | `q := a.checked_div(b) or 0` |
+| `fn (x: i64) checked_neg() -> Self?` | `cfire::bm::checked_neg(x, ...)` | `none` on overflow (`MIN`, or any non-zero unsigned value). Guarantees: O(1). Total: returns `none` for signed `MIN` or non-zero unsigned values. | `n := a.checked_neg() or 0` |
+| `fn (x: i64) checked_abs() -> Self?` | `cfire::bm::checked_abs(x, ...)` | `none` for `MIN`. Guarantees: O(1). Total: returns `none` for signed `MIN`; never panics. | `d := a.checked_abs() or 0` |
+| `fn (x: i64) wrapping_add(rhs: Self) -> Self` | `cfire::bm::wrapping_add(x, ...)` | Two's-complement wrapping addition. Guarantees: O(1). Modular `2^BITS` arithmetic; well-defined for signed and unsigned without overflow traps. | `h := h.wrapping_add(c)` |
+| `fn (x: i64) wrapping_sub(rhs: Self) -> Self` | `cfire::bm::wrapping_sub(x, ...)` | Two's-complement wrapping subtraction. Guarantees: O(1). Modular `2^BITS` arithmetic; well-defined without UB or traps. | `d := a.wrapping_sub(b)` |
+| `fn (x: i64) wrapping_mul(rhs: Self) -> Self` | `cfire::bm::wrapping_mul(x, ...)` | Two's-complement wrapping multiplication. Guarantees: O(1). Modular `2^BITS` arithmetic; well-defined without UB or traps. | `h := h.wrapping_mul(16777619)` |
+| `fn (x: i64) wrapping_div(rhs: Self) -> Self` | `cfire::bm::wrapping_div(x, ...)` | Wrapping division (`MIN / -1 == MIN`); division by zero panics. Guarantees: O(1). Wraps signed `MIN / -1` to `MIN`; still panics if `rhs == 0`. | `q := a.wrapping_div(b)` |
+| `fn (x: i64) wrapping_neg() -> Self` | `cfire::bm::wrapping_neg(x, ...)` | Two's-complement wrapping negation. Guarantees: O(1). Modular `2^BITS` negation (`MIN` wraps to `MIN`); never panics. | `n := a.wrapping_neg()` |
+| `fn (x: i64) wrapping_abs() -> Self` | `cfire::bm::wrapping_abs(x, ...)` | Absolute value, wrapping for `MIN`. Guarantees: O(1). Returns `MIN` unchanged on signed minimum; never panics. | `d := a.wrapping_abs()` |
+| `fn (x: i64) saturating_add(rhs: Self) -> Self` | `cfire::bm::saturating_add(x, ...)` | Addition clamped to `MIN..=MAX`. Guarantees: O(1). Clamps to type bounds on overflow/underflow; never wraps or panics. | `s := a.saturating_add(b)` |
+| `fn (x: i64) saturating_sub(rhs: Self) -> Self` | `cfire::bm::saturating_sub(x, ...)` | Subtraction clamped to `MIN..=MAX`. Guarantees: O(1). Clamps to type bounds on overflow/underflow; never wraps or panics. | `s := a.saturating_sub(b)` |
+| `fn (x: i64) saturating_mul(rhs: Self) -> Self` | `cfire::bm::saturating_mul(x, ...)` | Multiplication clamped to `MIN..=MAX`. Guarantees: O(1). Clamps to `MIN` or `MAX` on overflow; never wraps or panics. | `p := a.saturating_mul(b)` |
+| `fn (x: i64) saturating_div(rhs: Self) -> Self` | `cfire::bm::saturating_div(x, ...)` | Division clamped to `MIN..=MAX` (`MIN / -1 == MAX`); division by zero panics. Guarantees: O(1). Clamps `MIN / -1` to `MAX`; panics if `rhs == 0`. | `q := a.saturating_div(b)` |
+| `fn (x: i64) saturating_neg() -> Self` | `cfire::bm::saturating_neg(x, ...)` | Negation clamped to `MIN..=MAX`. Guarantees: O(1). Clamps signed `MIN` negation to `MAX`; never panics. | `n := a.saturating_neg()` |
+| `fn (x: i64) wrapping_shl(bits: u32) -> Self` | `(dedicated lowering)` | Left shift with the count taken modulo the bit width. Guarantees: O(1). Masks shift count modulo bit width; never triggers shift UB or panics. | `x := x.wrapping_shl(n)` |
+| `fn (x: i64) wrapping_shr(bits: u32) -> Self` | `(dedicated lowering)` | Right shift with the count taken modulo the bit width. Guarantees: O(1). Masks shift count modulo bit width; arithmetic shift on signed types, logical on unsigned. | `x := x.wrapping_shr(n)` |
+| `fn (x: i64) checked_shl(bits: u32) -> Self?` | `(dedicated lowering)` | `none` when the count is `>=` the bit width. Guarantees: O(1). Total: returns `none` if shift count `>= BITS`. | `x := v.checked_shl(n) or 0` |
+| `fn (x: i64) checked_shr(bits: u32) -> Self?` | `(dedicated lowering)` | `none` when the count is `>=` the bit width. Guarantees: O(1). Total: returns `none` if shift count `>= BITS`. | `x := v.checked_shr(n) or 0` |
+| `fn (x: i64) wrapping_as()` | `(dedicated lowering)` | Conversion to `T` that wraps on overflow: `x.wrapping_as[u8]()`. Guarantees: O(1). Explicit two's-complement truncation/extension to `T`; never panics. | `b := x.wrapping_as[u8]()` |
+| `fn (x: i64) saturating_as()` | `(dedicated lowering)` | Conversion to `T` that clamps on overflow: `x.saturating_as[u8]()`. Guarantees: O(1). Clamps out-of-range values to `T.MIN..=T.MAX` (`0` for float NaN); never panics. | `b := x.saturating_as[u8]()` |
+| `fn (x: i64) try_as()` | `(dedicated lowering)` | Conversion to `T?`, `none` when the value does not fit: `x.try_as[u8]()`. Guarantees: O(1). Lossless/range-checked conversion: returns `none` on sign/range overflow or non-finite floats. | `b := x.try_as[u8]() or 0` |
+| `fn (f: f64) abs() -> Self` | `cfire::bm::abs(f, ...)` | Absolute value. Integer `MIN.abs()` panics; use `checked_abs` or `wrapping_abs`. Guarantees: O(1). Panics on signed integer `MIN`; use `checked_abs()` or `wrapping_abs()` when `MIN` is possible. | `d := (a - b).abs()` |
+| `fn (f: f64) min(other: Self) -> Self` | `cfire::bm::min(f, ...)` | Smaller of the two values (for floats, a NaN operand yields the other operand). Guarantees: O(1). Never panics; follows IEEE 754 `fmin` semantics for floats (returns the non-NaN operand if one is NaN). | `lo := a.min(b)` |
+| `fn (f: f64) max(other: Self) -> Self` | `cfire::bm::max(f, ...)` | Larger of the two values (for floats, a NaN operand yields the other operand). Guarantees: O(1). Never panics; follows IEEE 754 `fmax` semantics for floats (returns the non-NaN operand if one is NaN). | `hi := a.max(b)` |
+| `fn (f: f64) clamp(lo: Self, hi: Self) -> Self` | `cfire::bm::clamp(f, ...)` | Restricts the value to `lo..=hi`; panics when `lo > hi` (or either bound is NaN). Guarantees: O(1). Panics if `lo > hi` or either float bound is NaN; propagates NaN input on floats. | `v := x.clamp(0, 255)` |
+| `fn (f: f64) signum() -> Self` | `cfire::bm::signum(f, ...)` | `-1`, `0` or `1` (floats: `-1.0`, `±0.0`, `1.0`, NaN for NaN). Guarantees: O(1). Never panics; returns `0` or `1` for unsigned integers and preserves NaN for floats. | `s := delta.signum()` |
+| `fn (f: f64) pow(exp: Self) -> Self` | `cfire::bm::pow(f, ...)` | Integer power (a negative exponent or overflow panics) or float power. Guarantees: O(log exp) via binary exponentiation for integers. Panics on negative integer exponent or integer overflow; floats follow `std::pow`. | `kb := base.pow(10)` |
+| `fn (f: f64) rem_euclid(rhs: Self) -> Self` | `cfire::bm::rem_euclid(f, ...)` | Euclidean remainder, always `>= 0`; integer division by zero panics. Guarantees: O(1). Result is always in `0..|rhs|`; panics on integer division by zero or signed `MIN.rem_euclid(-1)`. | `i := idx.rem_euclid(len)` |
+| `fn (f: f64) wrapping_as()` | `(dedicated lowering)` | Conversion to `T` that wraps on overflow: `x.wrapping_as[u8]()`. Guarantees: O(1). Explicit two's-complement truncation/extension to `T`; never panics. | `b := x.wrapping_as[u8]()` |
+| `fn (f: f64) saturating_as()` | `(dedicated lowering)` | Conversion to `T` that clamps on overflow: `x.saturating_as[u8]()`. Guarantees: O(1). Clamps out-of-range values to `T.MIN..=T.MAX` (`0` for float NaN); never panics. | `b := x.saturating_as[u8]()` |
+| `fn (f: f64) try_as()` | `(dedicated lowering)` | Conversion to `T?`, `none` when the value does not fit: `x.try_as[u8]()`. Guarantees: O(1). Lossless/range-checked conversion: returns `none` on sign/range overflow or non-finite floats. | `b := x.try_as[u8]() or 0` |
+| `fn (f: f64) floor() -> Self` | `cfire::bm::floor(f, ...)` | Largest integer value `<=` x. Guarantees: O(1). Preserves NaN and infinities (`±inf`). | `f := x.floor()` |
+| `fn (f: f64) ceil() -> Self` | `cfire::bm::ceil(f, ...)` | Smallest integer value `>=` x. Guarantees: O(1). Preserves NaN and infinities (`±inf`). | `c := x.ceil()` |
+| `fn (f: f64) round() -> Self` | `cfire::bm::round(f, ...)` | Nearest integer value, halfway cases away from zero. Guarantees: O(1). Ties round away from zero (`0.5 -> 1.0`, `-0.5 -> -1.0`); preserves NaN/infinities. | `r := x.round()` |
+| `fn (f: f64) trunc() -> Self` | `cfire::bm::trunc(f, ...)` | Integer part, rounding toward zero. Guarantees: O(1). Preserves sign of zero and NaN/infinities. | `t := x.trunc()` |
+| `fn (f: f64) fract() -> Self` | `cfire::bm::fract(f, ...)` | Fractional part, `x - x.trunc()`. Guarantees: O(1). Preserves sign (`(-1.25).fract() == -0.25`); NaN for `±inf` or NaN. | `f := x.fract()` |
+| `fn (f: f64) sqrt() -> Self` | `cfire::bm::sqrt(f, ...)` | Square root (NaN for negative input). Guarantees: O(1) hardware sqrt where supported; returns NaN for `x < 0.0` (never traps). | `d := (dx * dx + dy * dy).sqrt()` |
+| `fn (f: f64) cbrt() -> Self` | `cfire::bm::cbrt(f, ...)` | Cube root. Guarantees: O(1). Exact sign-preserving real cube root for negative inputs. | `c := v.cbrt()` |
+| `fn (f: f64) powi(exp: i32) -> Self` | `cfire::bm::powi(f, ...)` | Raises to an integer power. Guarantees: O(log |exp|). Accepts negative, zero, and positive `i32` exponents; never panics. | `a := r.powi(2)` |
+| `fn (f: f64) exp() -> Self` | `cfire::bm::exp(f, ...)` | `e` raised to x. Guarantees: O(1). Overflows to `+inf` for large inputs; never panics. | `y := x.exp()` |
+| `fn (f: f64) ln() -> Self` | `cfire::bm::ln(f, ...)` | Natural logarithm. Guarantees: O(1). Returns `-inf` for `0.0` and NaN for `x < 0.0`. | `y := x.ln()` |
+| `fn (f: f64) log2() -> Self` | `cfire::bm::log2(f, ...)` | Base-2 logarithm. Guarantees: O(1). Returns `-inf` for `0.0` and NaN for `x < 0.0`. | `bits := n.log2()` |
+| `fn (f: f64) log10() -> Self` | `cfire::bm::log10(f, ...)` | Base-10 logarithm. Guarantees: O(1). Returns `-inf` for `0.0` and NaN for `x < 0.0`. | `db := 20.0 * a.log10()` |
+| `fn (f: f64) sin() -> Self` | `cfire::bm::sin(f, ...)` | Sine (radians). Guarantees: O(1). Input is in radians; returns NaN for NaN or `±inf`. | `y := t.sin()` |
+| `fn (f: f64) cos() -> Self` | `cfire::bm::cos(f, ...)` | Cosine (radians). Guarantees: O(1). Input is in radians; returns NaN for NaN or `±inf`. | `x := t.cos()` |
+| `fn (f: f64) tan() -> Self` | `cfire::bm::tan(f, ...)` | Tangent (radians). Guarantees: O(1). Input is in radians; returns NaN for NaN or `±inf`. | `m := t.tan()` |
+| `fn (f: f64) asin() -> Self` | `cfire::bm::asin(f, ...)` | Arcsine, in radians. Guarantees: O(1). Returns result in `[-pi/2, pi/2]`, or NaN when `|x| > 1.0`. | `a := y.asin()` |
+| `fn (f: f64) acos() -> Self` | `cfire::bm::acos(f, ...)` | Arccosine, in radians. Guarantees: O(1). Returns result in `[0, pi]`, or NaN when `|x| > 1.0`. | `a := x.acos()` |
+| `fn (f: f64) atan() -> Self` | `cfire::bm::atan(f, ...)` | Arctangent, in radians (see `math.atan2` for two inputs). Guarantees: O(1). Returns result in `[-pi/2, pi/2]` for any non-NaN input. | `a := m.atan()` |
+| `fn (f: f64) sinh() -> Self` | `cfire::bm::sinh(f, ...)` | Hyperbolic sine. Guarantees: O(1). May overflow to `±inf` for large `|x|`; preserves NaN. | `y := x.sinh()` |
+| `fn (f: f64) cosh() -> Self` | `cfire::bm::cosh(f, ...)` | Hyperbolic cosine. Guarantees: O(1). Always `>= 1.0` for finite inputs; overflows to `+inf` for large `|x|`. | `y := x.cosh()` |
+| `fn (f: f64) tanh() -> Self` | `cfire::bm::tanh(f, ...)` | Hyperbolic tangent. Guarantees: O(1). Bounded in `[-1.0, 1.0]` for all non-NaN inputs (`±inf` yields `±1.0`). | `y := x.tanh()` |
+| `fn (f: f64) to_degrees() -> Self` | `cfire::bm::to_degrees(f, ...)` | Converts radians to degrees. Guarantees: O(1) multiplication by `180 / pi`; does not normalize range. | `deg := rad.to_degrees()` |
+| `fn (f: f64) to_radians() -> Self` | `cfire::bm::to_radians(f, ...)` | Converts degrees to radians. Guarantees: O(1) multiplication by `pi / 180`; does not normalize range. | `rad := deg.to_radians()` |
+| `fn (f: f64) is_nan() -> bool` | `cfire::bm::is_nan(f, ...)` | `true` for NaN. Guarantees: O(1). Safe IEEE 754 predicate; use instead of `x != x`. | `if x.is_nan() { return }` |
+| `fn (f: f64) is_inf() -> bool` | `cfire::bm::is_inf(f, ...)` | `true` for `+inf` or `-inf`. Guarantees: O(1). Returns `false` for NaN and finite numbers. | `if x.is_inf() { return }` |
+| `fn (f: f64) is_finite() -> bool` | `cfire::bm::is_finite(f, ...)` | `true` unless NaN or infinite. Guarantees: O(1). True iff neither NaN nor `±inf` (zero and subnormals are finite). | `ok := x.is_finite()` |
+| `fn (ch: char) is_ascii() -> bool` | `cfire::bm::is_ascii(ch, ...)` | `true` when the code point is `<= 0x7F`. Guarantees: O(1); checks `u32 <= 0x7F` with no locale dependence. | `if ch.is_ascii() { ... }` |
+| `fn (ch: char) is_whitespace() -> bool` | `cfire::bm::is_whitespace(ch, ...)` | `true` for ASCII or Unicode space whitespace. Guarantees: O(1); matches ASCII whitespace plus Unicode space separators (`U+0085`, `U+00A0`, `U+2000..=U+200A`, `U+2028`, `U+2029`, `U+202F`, `U+205F`, `U+3000`). | `if ch.is_whitespace() { continue }` |
+| `fn (ch: char) is_alphabetic() -> bool` | `cfire::bm::is_alphabetic(ch, ...)` | `true` for ASCII alphabetic letters (`a-z`, `A-Z`). Guarantees: O(1); ASCII-only (`A-Z`, `a-z`), locale-independent. | `if ch.is_alphabetic() { ... }` |
+| `fn (ch: char) is_digit() -> bool` | `cfire::bm::is_digit(ch, ...)` | `true` for ASCII decimal digits (`0-9`). Guarantees: O(1); ASCII decimal digits `'0'..='9'` only, locale-independent. | `if ch.is_digit() { ... }` |
+| `fn (ch: char) is_alphanumeric() -> bool` | `cfire::bm::is_alphanumeric(ch, ...)` | `true` for ASCII letters or digits. Guarantees: O(1); equivalent to `ch.is_alphabetic() || ch.is_digit()` (ASCII-only). | `if ch.is_alphanumeric() { ... }` |
+| `fn (ch: char) len_utf8() -> i64` | `cfire::bm::len_utf8(ch, ...)` | Number of bytes needed to encode this character in UTF-8 (1..=4). Guarantees: O(1); always returns `1..=4` (values above `U+10FFFF` yield `4`). | `n := ch.len_utf8()` |
+| `fn (ch: char) to_lower() -> char` | `cfire::bm::to_lower(ch, ...)` | ASCII lower-case character. Guarantees: O(1); folds `'A'..='Z'` to `'a'..='z'` and leaves all other code points unchanged. | `lo := ch.to_lower()` |
+| `fn (ch: char) to_upper() -> char` | `cfire::bm::to_upper(ch, ...)` | ASCII upper-case character. Guarantees: O(1); folds `'a'..='z'` to `'A'..='Z'` and leaves all other code points unchanged. | `hi := ch.to_upper()` |
+| `fn (s: str) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). Guarantees: O(n) UTF-8 scalar scan on `str` (use `.bytes().length()` for O(1) byte length); O(1) element count on slices, arrays, and maps. | `n := xs.length()` |
+| `fn (s: str) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. Guarantees: O(1) constant-time emptiness check with no allocation. | `if s.is_empty() { return }` |
+| `fn (s: str) contains(sub: str|char) -> bool` | `cfire::bm::contains(s, ...)` | `true` if the substring or character occurs. Guarantees: O(n * m) worst-case byte search (`m = 1..4` for `char`). Empty substring `""` always returns `true`. | `if path.contains("..") { return }` |
+| `fn (s: str) starts_with(prefix: str) -> bool` | `cfire::bm::starts_with(s, ...)` | `true` if `s` begins with `prefix`. Guarantees: O(prefix.bytes().length()). Empty prefix `""` always returns `true`. | `if line.starts_with("#") { continue }` |
+| `fn (s: str) ends_with(suffix: str) -> bool` | `cfire::bm::ends_with(s, ...)` | `true` if `s` ends with `suffix`. Guarantees: O(suffix.bytes().length()). Empty suffix `""` always returns `true`. | `if name.ends_with(".cf") { ... }` |
+| `fn (s: str) index_of(needle: str|char, start: i64 = default) -> i64?` | `cfire::bm::index_of(s, ...)` | Code-point position of the first occurrence at or after `start` (default 0; panics if negative), or `none`. Guarantees: O(n * m). Returns Unicode code-point index (NOT byte offset). Panics if optional `start < 0`; returns `none` if `start > s.length()` or not found. | `dot := path.index_of(".") or { return }` |
+| `fn (s: str) last_index_of(needle: str|char) -> i64?` | `cfire::bm::last_index_of(s, ...)` | Code-point position of the last occurrence, or `none`. Guarantees: O(n * m). Returns Unicode code-point index (NOT byte offset); empty needle returns `s.length()`. | `slash := path.last_index_of("/") or 0` |
+| `fn (s: str) split(sep: str) -> []str` | `cfire::bm::split(s, ...)` | Splits on every occurrence of `sep` (an empty `s` gives one empty part). Guarantees: O(n). Panics if `sep` is empty `""`. Preserves empty segments on consecutive or trailing separators; allocates a new `[]str`. | `parts := line.split(",")` |
+| `fn (s: str) split_n(sep: str, n: i64) -> []str` | `cfire::bm::split_n(s, ...)` | Splits into at most `n` parts (panics if `n < 0`); the last part holds the rest. Guarantees: O(n). Panics if `sep` is empty or `n < 0`; returns `[]` when `n == 0`. All unsplit remainder stays intact in the last element. | `kv := line.split_n("=", 2)` |
+| `fn (s: str) lines() -> []str` | `cfire::bm::lines(s, ...)` | Splits on `\n`, dropping a trailing `\r` from each line and a final empty line. Guarantees: O(n). Returns `[]` on empty string `""`, strips both `\r\n` and `\n` line endings, and omits a single trailing empty line. | `for line in text.lines() { ... }` |
+| `fn (s: str) trim() -> str` | `cfire::bm::trim(s, ...)` | View without leading and trailing ASCII whitespace. Guarantees: O(k) where `k` is trimmed ASCII whitespace (`' '`, `\t`, `\n`, `\r`, `\v`, `\f`). Borrows the receiver (loan-tracked until owner mutates/moves). | `name := raw.trim()` |
+| `fn (s: str) trim_start() -> str` | `cfire::bm::trim_start(s, ...)` | View without leading ASCII whitespace. Guarantees: O(k) ASCII-whitespace trim from the start; borrows the receiver (loan-tracked) with zero allocation. | `body := text.trim_start()` |
+| `fn (s: str) trim_end() -> str` | `cfire::bm::trim_end(s, ...)` | View without trailing ASCII whitespace. Guarantees: O(k) ASCII-whitespace trim from the end; borrows the receiver (loan-tracked) with zero allocation. | `line := raw.trim_end()` |
+| `fn (s: str) strip_prefix(prefix: str) -> str?` | `cfire::bm::strip_prefix(s, ...)` | View after `prefix`, or `none` if `s` does not start with it. Guarantees: O(prefix.bytes().length()) zero-copy view borrowing receiver (loan-tracked); returns `none` without allocating if prefix does not match. | `rest := arg.strip_prefix("--") or { continue }` |
+| `fn (s: str) strip_suffix(suffix: str) -> str?` | `cfire::bm::strip_suffix(s, ...)` | View before `suffix`, or `none` if `s` does not end with it. Guarantees: O(suffix.bytes().length()) zero-copy view borrowing receiver (loan-tracked); returns `none` without allocating if suffix does not match. | `stem := file.strip_suffix(".cf") or file` |
+| `fn (s: str) replace(from: str, to: str) -> str` | `cfire::bm::replace(s, ...)` | Copy with the first occurrence of `from` replaced. Guarantees: O(n). Allocates a new `str`. If `from` is `""` or absent, returns an unchanged copy. | `s2 := s.replace("a", "b")` |
+| `fn (s: str) replace_all(from: str, to: str) -> str` | `cfire::bm::replace_all(s, ...)` | Copy with every occurrence of `from` replaced. Guarantees: O(n). Non-overlapping left-to-right scan; if `from` is `""` returns a copy unchanged (no infinite loop). | `s2 := s.replace_all("\t", "    ")` |
+| `fn (s: str) replace_range(start: i64, end: i64, repl: str)` | `cfire::bm::replace_range(s, ...)` | Replaces code-point range `start..end` in place with `repl`. Guarantees: O(n) in-place mutation (`mut` receiver required, invalidates borrowed views). Indices are UTF-8 code points; panics if `start < 0 || start > end || end > s.length()`. | `s.replace_range(0, 1, "H")` |
+| `fn (s: str) repeat(n: i64) -> str` | `cfire::bm::repeat(s, ...)` | `s` concatenated `n` times. Guarantees: O(n * len). Panics if `n < 0`; pre-reserves `s.bytes().length() * n` bytes in a single allocation. | `rule := "-".repeat(40)` |
+| `fn (s: str) to_upper() -> str` | `cfire::bm::to_upper(s, ...)` | ASCII upper-case copy. Guarantees: O(n). Converts ASCII `a..=z` only and preserves all non-ASCII UTF-8 bytes verbatim; never mutates in place. | `tag := name.to_upper()` |
+| `fn (s: str) to_lower() -> str` | `cfire::bm::to_lower(s, ...)` | ASCII lower-case copy. Guarantees: O(n). Converts ASCII `A..=Z` only and preserves all non-ASCII UTF-8 bytes verbatim; never mutates in place. | `key := header.to_lower()` |
+| `fn (s: str) chars() -> []char` | `cfire::bm::chars(s, ...)` | Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD). Guarantees: O(n) single pass allocating `[]char`. Invalid UTF-8 byte sequences are safely decoded as replacement `U+FFFD`. | `for ch in s.chars() { ... }` |
+| `fn (s: str) bytes() -> []byte` | `(dedicated lowering)` | The raw UTF-8 bytes of `s` (O(1) zero-copy view). Guarantees: O(1) zero-copy byte view of UTF-8 storage (`raw.length()` is O(1) byte count). Does not allocate or decode UTF-8. | `raw := s.bytes()` |
+| `fn (s: str) pop() -> T?` | `cfire::bm::pop(s, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. Guarantees: O(1) on `[]T` (pops last code point on `str`). Requires `mut` receiver, invalidates borrowed views, returns `none` when empty. | `last := stack.pop() or { break }` |
+| `fn (s: str) get(idx: i64) -> T?` | `cfire::bm::get(s, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics). | `x := xs.get(0) or 0` |
+| `fn (s: str) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). Guarantees: Amortized O(1). Requires `mut` receiver and invalidates all outstanding borrowed views (reallocation safety). | `xs.push(4)` |
+| `fn (s: str) with_ext(ext: str) -> str` | `(dedicated lowering)` | Path with its extension replaced. Guarantees: O(n) allocation; replaces the final filename extension segment without touching parent directories. | `out := path.with_ext(".o")` |
+| `fn (xs: []T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). Guarantees: O(n) UTF-8 scalar scan on `str` (use `.bytes().length()` for O(1) byte length); O(1) element count on slices, arrays, and maps. | `n := xs.length()` |
+| `fn (xs: []T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. Guarantees: O(1) constant-time emptiness check with no allocation. | `if s.is_empty() { return }` |
+| `fn (xs: []T) pop() -> T?` | `cfire::bm::pop(xs, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. Guarantees: O(1) on `[]T` (pops last code point on `str`). Requires `mut` receiver, invalidates borrowed views, returns `none` when empty. | `last := stack.pop() or { break }` |
+| `fn (xs: []T) contains(val: T) -> bool` | `cfire::bm::contains(xs, ...)` | `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences. | `if xs.contains(3) { ... }` |
+| `fn (xs: []T) index_of(val: T) -> i64?` | `cfire::bm::index_of(xs, ...)` | Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`). | `i := xs.index_of(v) or { return }` |
+| `fn (xs: []T) get(idx: i64) -> T?` | `cfire::bm::get(xs, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics). | `x := xs.get(0) or 0` |
+| `fn (xs: []T) first() -> T?` | `cfire::bm::first(xs, ...)` | Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics. | `head := xs.first() or 0` |
+| `fn (xs: []T) last() -> T?` | `cfire::bm::last(xs, ...)` | Copy of the last element, or `none` when empty. Guarantees: O(1) on slices and fixed arrays; returns `none` when empty, never panics. | `tail := xs.last() or 0` |
+| `fn (xs: []T) reverse()` | `cfire::bm::reverse(xs, ...)` | Reverses the elements in place. Guarantees: O(n) time, O(1) space. Requires `mut` receiver and invalidates existing borrowed views. | `xs.reverse()` |
+| `fn (xs: []T) reversed() -> []T` | `cfire::bm::reversed(xs, ...)` | Returns a new slice with the elements in reverse order. Guarantees: O(n) time and allocation; leaves original sequence untouched. | `rev := xs.reversed()` |
+| `fn (xs: []T) sort()` | `cfire::bm::sort(xs, ...)` | Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views. | `xs.sort()` |
+| `fn (xs: []T) sorted() -> []T` | `cfire::bm::sorted(xs, ...)` | Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable. | `asc := xs.sorted()` |
+| `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(xs, ...)` | Sorts in place with a strict `less(a, b)` comparator. Guarantees: O(n log n) via `std::stable_sort`: `cmp(a, b)` MUST define a strict weak ordering (`cmp(x, x) == false`, transitive, asymmetric). Preserves relative order of equal keys. | `xs.sort_by(|a, b| a.score > b.score)` |
+| `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(xs, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. Guarantees: O(n log n) stable sort on a fresh copy; `cmp(a, b)` MUST be a strict weak ordering (`cmp(x, x) == false`). | `top := xs.sorted_by(|a, b| a.score > b.score)` |
+| `fn (xs: []T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(xs, ...)` | Sorts in place ascending by `key(item)`. Guarantees: O(n log n) stable sort (`std::stable_sort`); note `key(item)` is evaluated on each comparison. Requires `mut` receiver. | `xs.sort_by_key(|x| x.score)` |
+| `fn (xs: []T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(xs, ...)` | Returns a new slice sorted ascending by `key(item)`. Guarantees: O(n log n) stable sort on a fresh copy; preserves tie order of items with equal `key(x)`. | `top := xs.sorted_by_key(|x| x.score)` |
+| `fn (xs: []T) is_sorted() -> bool` | `cfire::bm::is_sorted(xs, ...)` | `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element. | `assert(xs.is_sorted())` |
+| `fn (xs: []T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(xs, ...)` | Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index). | `i := xs.binary_search(42) or { return }` |
+| `fn (xs: []T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(xs, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked). | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (xs: []T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(xs, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked). | `doubled := xs.map(|x| x * 2)` |
+| `fn (xs: []T) collect() -> []T` | `cfire::bm::collect(xs, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. Guarantees: O(n) single pass; pre-reserves known source capacity and returns a freshly owned `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (xs: []T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(xs, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (xs: []T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(xs, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence). | `ok := xs.all(|x| x >= 0)` |
+| `fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(xs, ...)` | Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (xs: []T) sum() -> T` | `cfire::bm::sum(xs, ...)` | Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules. | `total := xs.sum()` |
+| `fn (xs: []T) min() -> T?` | `cfire::bm::min(xs, ...)` | Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen. | `lo := xs.min() or 0` |
+| `fn (xs: []T) max() -> T?` | `cfire::bm::max(xs, ...)` | Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen. | `hi := xs.max() or 0` |
+| `fn (xs: []T) count() -> i64` | `cfire::bm::count(xs, ...)` | Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating. | `n := xs.filter(|x| x > 0).count()` |
+| `fn (xs: []T) join(sep: str) -> str` | `cfire::bm::join(xs, ...)` | Concatenates a `[]str` with `sep` between elements. Guarantees: O(total bytes) exact pre-reserved allocation; returns `""` when empty and does not add a trailing `sep`. | `csv := fields.join(",")` |
+| `fn (xs: []T) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). Guarantees: Amortized O(1). Requires `mut` receiver and invalidates all outstanding borrowed views (reallocation safety). | `xs.push(4)` |
+| `fn (xs: []T) insert(idx: i64, val: T)` | `cfire::bm::insert(xs, ...)` | Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`. Guarantees: O(n) element shift. `i == length()` appends at the end; panics if `i < 0 || i > length()`. Invalidates borrowed views. | `xs.insert(0, head)` |
+| `fn (xs: []T) remove(idx: i64) -> T` | `cfire::bm::remove(xs, ...)` | Removes and returns the element at `i`, shifting later elements; panics when out of range. Guarantees: O(n) element shift, preserves relative order. Panics if `i < 0 || i >= length()`. Invalidates borrowed views. | `x := xs.remove(0)` |
+| `fn (xs: []T) swap_remove(idx: i64) -> T` | `cfire::bm::swap_remove(xs, ...)` | Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range. Guarantees: O(1) time without shifting (does NOT preserve order: moves last element into slot `i`). Panics if `i < 0 || i >= length()`. | `x := xs.swap_remove(i)` |
+| `fn (xs: []T) truncate(n: i64)` | `cfire::bm::truncate(xs, ...)` | Keeps the first `n` elements (no effect when `n >= length()`; panics when `n < 0`). Guarantees: O(length - n) trailing destruction. Panics if `n < 0`; no-op if `n >= length()`. Invalidates borrowed views. | `xs.truncate(10)` |
+| `fn (xs: []T) extend(other: []T)` | `cfire::bm::extend(xs, ...)` | Appends a copy of every element of `other`. Guarantees: Amortized O(other.length()) with pre-reserved growth; requires `mut` receiver and invalidates borrowed views. | `xs.extend(more)` |
+| `fn (xs: []T) clear()` | `cfire::bm::clear(xs, ...)` | Removes every element. Guarantees: O(n) destruction, O(1) for trivially destructible elements; retains buffer capacity and invalidates borrowed views. | `xs.clear()` |
+| `fn (xs: []T) bytes() -> []byte` | `(dedicated lowering)` | Byte view of the slice's storage. Guarantees: O(1) zero-copy raw byte view (`[]byte`) backed by the slice's contiguous buffer; intended for I/O and C interop. | `raw := xs.bytes()` |
+| `fn (arr: [N]T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). Guarantees: O(n) UTF-8 scalar scan on `str` (use `.bytes().length()` for O(1) byte length); O(1) element count on slices, arrays, and maps. | `n := xs.length()` |
+| `fn (arr: [N]T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. Guarantees: O(1) constant-time emptiness check with no allocation. | `if s.is_empty() { return }` |
+| `fn (arr: [N]T) contains(val: T) -> bool` | `cfire::bm::contains(arr, ...)` | `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences. | `if xs.contains(3) { ... }` |
+| `fn (arr: [N]T) index_of(val: T) -> i64?` | `cfire::bm::index_of(arr, ...)` | Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`). | `i := xs.index_of(v) or { return }` |
+| `fn (arr: [N]T) get(idx: i64) -> T?` | `cfire::bm::get(arr, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics). | `x := xs.get(0) or 0` |
+| `fn (arr: [N]T) first() -> T?` | `cfire::bm::first(arr, ...)` | Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics. | `head := xs.first() or 0` |
+| `fn (arr: [N]T) last() -> T?` | `cfire::bm::last(arr, ...)` | Copy of the last element, or `none` when empty. Guarantees: O(1) on slices and fixed arrays; returns `none` when empty, never panics. | `tail := xs.last() or 0` |
+| `fn (arr: [N]T) reverse()` | `cfire::bm::reverse(arr, ...)` | Reverses the elements in place. Guarantees: O(n) time, O(1) space. Requires `mut` receiver and invalidates existing borrowed views. | `xs.reverse()` |
+| `fn (arr: [N]T) reversed() -> []T` | `cfire::bm::reversed(arr, ...)` | Returns a new slice with the elements in reverse order. Guarantees: O(n) time and allocation; leaves original sequence untouched. | `rev := xs.reversed()` |
+| `fn (arr: [N]T) sort()` | `cfire::bm::sort(arr, ...)` | Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views. | `xs.sort()` |
+| `fn (arr: [N]T) sorted() -> []T` | `cfire::bm::sorted(arr, ...)` | Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable. | `asc := xs.sorted()` |
+| `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(arr, ...)` | Sorts in place with a strict `less(a, b)` comparator. Guarantees: O(n log n) via `std::stable_sort`: `cmp(a, b)` MUST define a strict weak ordering (`cmp(x, x) == false`, transitive, asymmetric). Preserves relative order of equal keys. | `xs.sort_by(|a, b| a.score > b.score)` |
+| `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(arr, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. Guarantees: O(n log n) stable sort on a fresh copy; `cmp(a, b)` MUST be a strict weak ordering (`cmp(x, x) == false`). | `top := xs.sorted_by(|a, b| a.score > b.score)` |
+| `fn (arr: [N]T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(arr, ...)` | Sorts in place ascending by `key(item)`. Guarantees: O(n log n) stable sort (`std::stable_sort`); note `key(item)` is evaluated on each comparison. Requires `mut` receiver. | `xs.sort_by_key(|x| x.score)` |
+| `fn (arr: [N]T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(arr, ...)` | Returns a new slice sorted ascending by `key(item)`. Guarantees: O(n log n) stable sort on a fresh copy; preserves tie order of items with equal `key(x)`. | `top := xs.sorted_by_key(|x| x.score)` |
+| `fn (arr: [N]T) is_sorted() -> bool` | `cfire::bm::is_sorted(arr, ...)` | `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element. | `assert(xs.is_sorted())` |
+| `fn (arr: [N]T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(arr, ...)` | Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index). | `i := xs.binary_search(42) or { return }` |
+| `fn (arr: [N]T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(arr, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked). | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (arr: [N]T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(arr, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked). | `doubled := xs.map(|x| x * 2)` |
+| `fn (arr: [N]T) collect() -> []T` | `cfire::bm::collect(arr, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. Guarantees: O(n) single pass; pre-reserves known source capacity and returns a freshly owned `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (arr: [N]T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(arr, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (arr: [N]T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(arr, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence). | `ok := xs.all(|x| x >= 0)` |
+| `fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(arr, ...)` | Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (arr: [N]T) sum() -> T` | `cfire::bm::sum(arr, ...)` | Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules. | `total := xs.sum()` |
+| `fn (arr: [N]T) min() -> T?` | `cfire::bm::min(arr, ...)` | Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen. | `lo := xs.min() or 0` |
+| `fn (arr: [N]T) max() -> T?` | `cfire::bm::max(arr, ...)` | Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen. | `hi := xs.max() or 0` |
+| `fn (arr: [N]T) count() -> i64` | `cfire::bm::count(arr, ...)` | Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating. | `n := xs.filter(|x| x > 0).count()` |
+| `fn (arr: [N]T) join(sep: str) -> str` | `cfire::bm::join(arr, ...)` | Concatenates a `[]str` with `sep` between elements. Guarantees: O(total bytes) exact pre-reserved allocation; returns `""` when empty and does not add a trailing `sep`. | `csv := fields.join(",")` |
+| `fn (view: SeqView[T]) first() -> T?` | `cfire::bm::first(view, ...)` | Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics. | `head := xs.first() or 0` |
+| `fn (view: SeqView[T]) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(view, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked). | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (view: SeqView[T]) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(view, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked). | `doubled := xs.map(|x| x * 2)` |
+| `fn (view: SeqView[T]) collect() -> []T` | `cfire::bm::collect(view, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. Guarantees: O(n) single pass; pre-reserves known source capacity and returns a freshly owned `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (view: SeqView[T]) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(view, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (view: SeqView[T]) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(view, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence). | `ok := xs.all(|x| x >= 0)` |
+| `fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(view, ...)` | Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (view: SeqView[T]) sum() -> T` | `cfire::bm::sum(view, ...)` | Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules. | `total := xs.sum()` |
+| `fn (view: SeqView[T]) min() -> T?` | `cfire::bm::min(view, ...)` | Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen. | `lo := xs.min() or 0` |
+| `fn (view: SeqView[T]) max() -> T?` | `cfire::bm::max(view, ...)` | Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen. | `hi := xs.max() or 0` |
+| `fn (view: SeqView[T]) count() -> i64` | `cfire::bm::count(view, ...)` | Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating. | `n := xs.filter(|x| x > 0).count()` |
+| `fn (opt: T?) or_error(msg: str, code: i32 = default) -> T!` | `cfire::bm::or_error(opt, ...)` | Promote `none` into an error value lazily, unwrapping `some`. Guarantees: O(1). Lazily evaluates `msg` ONLY when `none` (wrapping into `cfire::Error` with optional code, default `1`); passes `some` through unchanged. | `user := find_user(id).or_error("not found")` |
+| `fn (res: T!) ignore_error() -> T?` | `cfire::bm::ignore_error(res)` | Discard the error of a non-void fallible value, yielding `T?`. Guarantees: O(1). Discards error payload and turns `err` into `none` (`T -> T?`). Never available on `void!`. | `age := i32.parse(raw).ignore_error()` |
 | `const <int>.MAX: Self` | `std::numeric_limits<std::int64_t>::max()` | Largest value of the type. | `v := i32.MAX` |
 | `const <int>.MIN: Self` | `std::numeric_limits<std::int64_t>::min()` | Smallest value of the type. | `v := i32.MIN` |
 | `const <int>.BITS: u32` | `static_cast<std::uint32_t>(std::numeric_limits<std::make_unsigned_t<std::int64_t>>::digits)` | Width in bits (`u32`). | `v := i32.BITS` |
@@ -220,7 +210,7 @@
 | `make(T) / make(T, args...)` | `T{} / cfire_ctor_T(args...)` | A value of `T`: default field values, or the type's constructor `fn (T) make(...) -> T` (one per type). | `p := make(Point, 3, 4)` |
 | `make(own[T], args...) / make(shared[T], args...)` | `cfire::make_own<T>(...) / cfire::make_shared_ptr<T>(...)` | A heap-owned `T` (`unique_ptr` / `shared_ptr`), built from one `T` value or the constructor's arguments. | `node := make(own[Node], Node{v: 1})` |
 | `make([]T, len) / make([]T, len, cap)` | `cfire::make_slice<T>(len[, cap])` | `len` zero-filled elements, optionally with `cap` reserved; a negative size or `cap < len` panics. | `buf := make([]byte, 0, 4096)` |
-| `make(map[K]V)` | `cfire::Map<K, V>{}` | An empty map (iteration order is unspecified). | `counts := make(map[str]i32)` |
+| `make(collections.Map[K, V][, unique_by: ..., eq: ..., hash: ...])` | `cfire::collections::make_map<K, V>(...)` | Constructs a hash map (`core:collections`) with optional custom uniqueness hooks (iteration order is unspecified; use `collections.SortedMap[K, V]` for ordered keys). | `mut counts := make(collections.Map[str, i32])` |
 | `fn (o: own[T]) release() -> *mut T` | `o.release()` | Gives up ownership for C interop: returns the raw pointer and moves `o`, so any later use is `cfire/USE-AFTER-MOVE`. Not available on `shared[T]`. | `c_api_take(buf.release())` |
 | `fn own[T].from_raw(p: *mut T) -> own[T]` | `std::unique_ptr<T>(p)` | Takes ownership of a pointer produced by `release`. Adopting any other pointer is undefined behavior. | `buf := own[Buffer].from_raw(c_api_give())` |
 
@@ -335,7 +325,7 @@ fn main() {
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn parse[T](args: []str = []) -> T!` | `cfire::cli::parse<T>(argc, argv)` | Parses and validates CLI flags (`str`, `i64`, `i32`, `u16`, `f64`, `bool`) into a tagged struct `T`, returning an `Error` if any numeric or boolean flag argument is invalid. | `args := try cli.parse[Args]()` |
+| `fn parse[T](args: []str = []) -> T!` | `cfire::cli::parse<T>(argc, argv)` | Parses and validates CLI flags (`str`, `i64`, `i32`, `u16`, `f64`, `bool`) into a tagged struct `T`, returning an `Error` if any numeric or boolean flag argument is invalid. Guarantees: Uses compile-time `cli:` / `help:` / `default:` struct tags; prints formatted usage on `--help` / `-h` and returns `Error` on unknown flags or invalid numeric/bool values. | `args := try cli.parse[Args]()` |
 | `fn args() -> []str` | `cfire::cli::args()` | Returns the raw command-line arguments passed to the process (excluding `argv[0]`). | `raw := cli.args()` |
 | `fn subcommand() -> str` | `cfire::cli::subcommand()` | Returns the first non-flag positional argument (subcommand name) or `""` if none. | `cmd := cli.subcommand()` |
 | `fn positional() -> []str` | `cfire::cli::positional()` | Returns all non-flag positional arguments passed on the command line. | `files := cli.positional()` |
@@ -387,90 +377,97 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `collections.Set[T]` | handle | An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`). |
-| `collections.Map[K, V]` | handle | An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`). |
-| `collections.SortedSet[T]` | handle | An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). |
-| `collections.SortedMap[K, V]` | handle | An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). |
-| `collections.Deque[T]` | handle | A double-ended queue: push and pop at both ends in constant time. |
-| `collections.PriorityQueue[T]` | handle | A max-heap: `pop()` returns the largest value first, or `none` when empty. |
-| `collections.MinQueue[T]` | handle | A min-heap: `pop()` returns the smallest value first, or `none` when empty. |
+| `collections.Set[T]` | handle | An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`). Guarantees: Expected O(1) insert/contains/remove. Elements stay in unspecified hash order; `unique_by:` computes equivalence/hash once per item, or supply matching `eq:` + `hash:` hooks. |
+| `collections.Map[K, V]` | handle | An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`). Guarantees: Expected O(1) insert/get/contains/remove. Indexing an immutable map `m[k]` panics if `k` is absent; use `m.get(k) -> V?` for safe lookup or `collections.SortedMap[K, V]` for ordered iteration. |
+| `collections.SortedSet[T]` | handle | An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). Guarantees: Maintains unique elements sorted ascending (`<`, `less:`, or `by:`) via a balanced tree (`std::set`); O(log n) `insert`/`contains`/`remove` and O(log n) `.first()` / `.last()`. Equality defaults to comparator equivalence unless `unique_by:`/`eq:`/`hash:` is provided (dual mode: O(1) uniqueness check + O(log n) order maintenance). |
+| `collections.SortedMap[K, V]` | handle | An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). Guarantees: Maintains keys sorted ascending (`<`, `less:`, or `by:`) at all times; O(log n) `insert`/`get`/`contains`/`remove` and deterministic iteration order for `.keys()`, `.values()`, `.entries()`, `.first()`, `.last()`. |
+| `collections.Deque[T]` | handle | A double-ended queue: push and pop at both ends in constant time. Guarantees: Amortized O(1) `push_front`/`push_back` and O(1) `pop_front`/`pop_back`/`at`. `pop_front()`/`pop_back()` panic when empty; check `.is_empty()` first or use `.at(idx)`. |
+| `collections.PriorityQueue[T]` | handle | A max-heap: `pop()` returns the largest value first, or `none` when empty. Guarantees: O(log n) `push`/`pop`, O(1) `peek`/`top`. `.peek()` and `.pop()` return `T?` safely (`none` when empty); `.top()` panics if empty. |
+| `collections.MinQueue[T]` | handle | A min-heap: `pop()` returns the smallest value first, or `none` when empty. Guarantees: O(log n) `push`/`pop`, O(1) `peek`/`top`. `.peek()` and `.pop()` return `T?` safely (`none` when empty); `.top()` panics if empty. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `type Set[T] struct` | `cfire::collections::Set<T>` | Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`). | `mut s := make(collections.Set[str])` |
-| `fn make[T](unique_by: fn(T) -> U = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> Set[T]` | `cfire::collections::make_set<T>(...)` | Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. | `mut s := make(collections.Set[User], unique_by: |u| u.email)` |
-| `fn (mut s: Set[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists). | `added := s.insert("alpha")` |
-| `fn (mut s: Set[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted. | `created := s.upsert(item)` |
-| `fn (s: Set[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the set. | `if s.contains("alpha") { ... }` |
-| `fn (mut s: Set[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the set; returns `true` if it was present. | `removed := s.remove("alpha")` |
-| `fn (s: Set[T]) length() -> i64` | `s.length()` | Returns the number of elements in the set. | `n := s.length()` |
-| `fn (s: Set[T]) empty() -> bool` | `s.empty()` | Returns `true` when the set has no elements. | `if s.empty() { return }` |
-| `fn (mut s: Set[T]) clear()` | `s.clear()` | Removes every element from the set. | `s.clear()` |
-| `fn (s: Set[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice containing a copy of every element in unspecified order. | `items := s.to_slice()` |
-| `type Map[K, V] struct` | `cfire::collections::Map<K, V>` | Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`). | `mut m := make(collections.Map[str, i64])` |
-| `fn make[K, V](unique_by: fn(K) -> U = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> Map[K, V]` | `cfire::collections::make_map<K, V>(...)` | Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. | `mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())` |
-| `fn (m: Map[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the map. | `if m.contains("id") { ... }` |
-| `fn (m: Map[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. | `v := m.get("port") or 8080` |
-| `fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v`; returns the previous value or `none`. | `old := m.insert("port", 9090)` |
-| `fn (mut m: Map[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. | `gone := m.remove("port")` |
-| `fn (m: Map[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys. | `for k in m.keys() { ... }` |
-| `fn (m: Map[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values. | `vs := m.values()` |
-| `fn (m: Map[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries. | `for e in m.entries() { ... }` |
-| `fn (m: Map[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the map. | `n := m.length()` |
-| `fn (m: Map[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the map is empty. | `if m.empty() { return }` |
-| `fn (mut m: Map[K, V]) clear()` | `m.clear()` | Removes every entry from the map. | `m.clear()` |
-| `type SortedSet[T] struct` | `cfire::collections::SortedSet<T>` | Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). | `mut s := make(collections.SortedSet[i64])` |
-| `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ..., unique_by: fn(T) -> V = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> SortedSet[T]` | `cfire::collections::make_sorted_set<T>(...)` | Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`. | `mut board := make(collections.SortedSet[Player], less: |a, b| a.score > b.score, unique_by: |p| p.id)` |
-| `fn (mut s: SortedSet[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted. | `added := s.insert(item)` |
-| `fn (mut s: SortedSet[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted. | `created := s.upsert(item)` |
-| `fn (s: SortedSet[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the sorted set. | `if s.contains(item) { ... }` |
-| `fn (mut s: SortedSet[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the sorted set; returns `true` if it was present. | `removed := s.remove(item)` |
-| `fn (s: SortedSet[T]) first() -> T?` | `s.first()` | Returns the first element in sorted order, or `none` when empty. | `head := s.first()` |
-| `fn (s: SortedSet[T]) last() -> T?` | `s.last()` | Returns the last element in sorted order, or `none` when empty. | `tail := s.last()` |
-| `fn (s: SortedSet[T]) length() -> i64` | `s.length()` | Returns the number of elements in the sorted set. | `n := s.length()` |
-| `fn (s: SortedSet[T]) empty() -> bool` | `s.empty()` | Returns `true` when the sorted set is empty. | `if s.empty() { return }` |
-| `fn (mut s: SortedSet[T]) clear()` | `s.clear()` | Removes every element from the sorted set. | `s.clear()` |
-| `fn (s: SortedSet[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice of elements in sorted order. | `items := s.to_slice()` |
-| `type SortedMap[K, V] struct` | `cfire::collections::SortedMap<K, V>` | Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). | `mut m := make(collections.SortedMap[str, i64])` |
-| `fn make[K, V](less: fn(K, K) -> bool = ..., by: fn(K) -> U = ..., unique_by: fn(K) -> W = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> SortedMap[K, V]` | `cfire::collections::make_sorted_map<K, V>(...)` | Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`. | `mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() < b.length(), unique_by: |k| k.to_lower())` |
-| `fn (m: SortedMap[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the sorted map. | `if m.contains("id") { ... }` |
-| `fn (m: SortedMap[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. | `v := m.get("port")` |
-| `fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v` preserving sorted order; returns previous value or `none`. | `old := m.insert("port", 9090)` |
-| `fn (mut m: SortedMap[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. | `gone := m.remove("port")` |
-| `fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?` | `m.first()` | Returns the first `{ key, value }` entry in sorted key order, or `none` when empty. | `head := m.first()` |
-| `fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?` | `m.last()` | Returns the last `{ key, value }` entry in sorted key order, or `none` when empty. | `tail := m.last()` |
-| `fn (m: SortedMap[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys in sorted order. | `for k in m.keys() { ... }` |
-| `fn (m: SortedMap[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values in sorted key order. | `vs := m.values()` |
-| `fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries in sorted key order. | `for e in m.entries() { ... }` |
-| `fn (m: SortedMap[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the sorted map. | `n := m.length()` |
-| `fn (m: SortedMap[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the sorted map is empty. | `if m.empty() { return }` |
-| `fn (mut m: SortedMap[K, V]) clear()` | `m.clear()` | Removes every entry from the sorted map. | `m.clear()` |
-| `type PriorityQueue[T] struct` | `cfire::collections::PriorityQueue<T>` | Max-first priority queue (`make(collections.PriorityQueue[T])`). | `mut pq := make(collections.PriorityQueue[i32])` |
-| `fn make[T]() -> PriorityQueue[T]` | `cfire::collections::make_priority_queue<T>()` | Constructs a max-first `PriorityQueue[T]`. | `mut pq := make(collections.PriorityQueue[i32])` |
-| `fn (mut pq: PriorityQueue[T]) push(val: T)` | `pq.push(val)` | Pushes `val` into the max-first priority queue. | `pq.push(42)` |
-| `fn (pq: PriorityQueue[T]) peek() -> T?` | `pq.peek()` | Returns a copy of the largest element without removing it, or `none` when empty. | `top := pq.peek() or 0` |
-| `fn (pq: PriorityQueue[T]) top() -> T` | `pq.top()` | Returns the largest element (panics when empty). | `best := pq.top()` |
-| `fn (mut pq: PriorityQueue[T]) pop() -> T?` | `pq.pop()` | Removes and returns the largest element, or `none` when empty. | `next := pq.pop() or { break }` |
-| `fn (pq: PriorityQueue[T]) length() -> i64` | `pq.length()` | Returns the number of queued elements. | `n := pq.length()` |
-| `fn (pq: PriorityQueue[T]) empty() -> bool` | `pq.empty()` | Returns `true` when the priority queue is empty. | `if pq.empty() { break }` |
-| `type MinQueue[T] struct` | `cfire::collections::MinQueue<T>` | Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first. | `mut open := make(collections.MinQueue[i64])` |
-| `fn make[T]() -> MinQueue[T]` | `cfire::collections::make_min_queue<T>()` | Constructs a min-first `MinQueue[T]`. | `mut open := make(collections.MinQueue[i64])` |
-| `fn (mut q: MinQueue[T]) push(val: T)` | `q.push(val)` | Pushes `val` into the min-first priority queue. | `q.push(10)` |
-| `fn (q: MinQueue[T]) peek() -> T?` | `q.peek()` | Returns a copy of the smallest element without removing it, or `none` when empty. | `lo := q.peek() or 0` |
-| `fn (q: MinQueue[T]) top() -> T` | `q.top()` | Returns the smallest element (panics when empty). | `best := q.top()` |
-| `fn (mut q: MinQueue[T]) pop() -> T?` | `q.pop()` | Removes and returns the smallest element, or `none` when empty. | `next := q.pop() or { break }` |
-| `fn (q: MinQueue[T]) length() -> i64` | `q.length()` | Returns the number of queued elements. | `n := q.length()` |
-| `fn (q: MinQueue[T]) empty() -> bool` | `q.empty()` | Returns `true` when the min-queue is empty. | `if q.empty() { break }` |
-| `type Deque[T] struct` | `cfire::collections::Deque<T>` | Generic double-ended queue (`make(collections.Deque[T])`). | `mut dq := make(collections.Deque[i32])` |
-| `fn make[T]() -> Deque[T]` | `cfire::collections::make_deque<T>()` | Constructs an empty `Deque[T]`. | `mut dq := make(collections.Deque[i32])` |
-| `fn (mut d: Deque[T]) push_back(val: T)` | `d.push_back(val)` | Appends `val` to the back of the deque. | `dq.push_back(1)` |
-| `fn (mut d: Deque[T]) push_front(val: T)` | `d.push_front(val)` | Prepends `val` to the front of the deque. | `dq.push_front(0)` |
-| `fn (mut d: Deque[T]) pop_back() -> T` | `d.pop_back()` | Removes and returns the back element. | `back := dq.pop_back()` |
-| `fn (mut d: Deque[T]) pop_front() -> T` | `d.pop_front()` | Removes and returns the front element. | `front := dq.pop_front()` |
-| `fn (d: Deque[T]) at(idx: usize) -> T?` | `d.at(idx)` | Returns the element at `idx`, or `none` when `idx >= length()`. | `v := dq.at(0) or 0` |
-| `fn (d: Deque[T]) length() -> i64` | `d.length()` | Returns the number of elements in the deque. | `n := dq.length()` |
-| `fn (d: Deque[T]) empty() -> bool` | `d.empty()` | Returns `true` when the deque is empty. | `if dq.empty() { return }` |
-| `fn (mut d: Deque[T]) clear()` | `d.clear()` | Removes every element from the deque. | `dq.clear()` |
+| `type Set[T] struct` | `cfire::collections::Set<T>` | Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`). Guarantees: Expected O(1) lookup and insertion; unordered iteration. Equivalent keys preserve the first inserted value (`upsert` replaces). | `mut s := make(collections.Set[str])` |
+| `fn make[T](unique_by: fn(T) -> U = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> Set[T]` | `cfire::collections::make_set<T>(...)` | Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. Guarantees: Supply at most one uniqueness policy (`unique_by:` OR matching pair `eq:` + `hash:`). | `mut s := make(collections.Set[User], unique_by: |u| u.email)` |
+| `fn (mut s: Set[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists). Guarantees: Expected O(1). Leaves existing equivalent element untouched when returning `false`; use `upsert` to overwrite. | `added := s.insert("alpha")` |
+| `fn (mut s: Set[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted. Guarantees: Expected O(1). Replaces any equivalent entry in place and returns `false` when updating. | `created := s.upsert(item)` |
+| `fn (s: Set[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the set. Guarantees: Expected O(1) lookup using the set's configured equality/uniqueness predicate. | `if s.contains("alpha") { ... }` |
+| `fn (mut s: Set[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the set; returns `true` if it was present. Guarantees: Expected O(1). Safe no-op returning `false` if absent. | `removed := s.remove("alpha")` |
+| `fn (s: Set[T]) length() -> i64` | `s.length()` | Returns the number of elements in the set. Guarantees: O(1) element count. | `n := s.length()` |
+| `fn (s: Set[T]) empty() -> bool` | `s.empty()` | Returns `true` when the set has no elements. Guarantees: O(1) constant-time check. | `if s.empty() { return }` |
+| `fn (s: Set[T]) is_empty() -> bool` | `s.is_empty()` | Returns `true` when the set has no elements. Guarantees: O(1) constant-time check. | `if s.is_empty() { return }` |
+| `fn (mut s: Set[T]) clear()` | `s.clear()` | Removes every element from the set. Guarantees: O(n) element destruction. | `s.clear()` |
+| `fn (s: Set[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice containing a copy of every element in unspecified order. Guarantees: O(n) time and allocation; order is unspecified (chain `.sorted()` if determinism is required). | `items := s.to_slice()` |
+| `type Map[K, V] struct` | `cfire::collections::Map<K, V>` | Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`). Guarantees: Expected O(1) lookup and insertion; unordered iteration. Const `m[k]` panics on missing key (`m.get(k)` returns `V?`). | `mut m := make(collections.Map[str, i64])` |
+| `fn make[K, V](unique_by: fn(K) -> U = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> Map[K, V]` | `cfire::collections::make_map<K, V>(...)` | Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. Guarantees: Supply at most one uniqueness policy (`unique_by:` OR matching pair `eq:` + `hash:`). | `mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())` |
+| `fn (m: Map[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the map. Guarantees: Expected O(1) lookup; never inserts missing keys. | `if m.contains("id") { ... }` |
+| `fn (m: Map[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. Guarantees: Expected O(1) safe lookup returning `none` when absent (unlike `m[k]` on an immutable map, which panics). | `v := m.get("port") or 8080` |
+| `fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v`; returns the previous value or `none`. Guarantees: Expected amortized O(1). Replaces any existing value and returns the old one. | `old := m.insert("port", 9090)` |
+| `fn (mut m: Map[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. Guarantees: Expected O(1). Returns `none` if `k` was absent. | `gone := m.remove("port")` |
+| `fn (m: Map[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys. Guarantees: O(n) time and allocation; order is unspecified (chain `.sorted()` for sorted keys). | `for k in m.keys() { ... }` |
+| `fn (m: Map[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values. Guarantees: O(n) time and allocation in unspecified hash order matching `.keys()`. | `vs := m.values()` |
+| `fn (m: Map[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries. Guarantees: O(n) time and allocation in unspecified hash order. | `for e in m.entries() { ... }` |
+| `fn (m: Map[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the map. Guarantees: O(1) entry count. | `n := m.length()` |
+| `fn (m: Map[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the map is empty. Guarantees: O(1) constant-time check. | `if m.empty() { return }` |
+| `fn (m: Map[K, V]) is_empty() -> bool` | `m.is_empty()` | Returns `true` when the map is empty. Guarantees: O(1) constant-time check. | `if m.is_empty() { return }` |
+| `fn (mut m: Map[K, V]) clear()` | `m.clear()` | Removes every entry from the map. Guarantees: O(n) entry destruction. | `m.clear()` |
+| `type SortedSet[T] struct` | `cfire::collections::SortedSet<T>` | Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). Guarantees: Maintains elements sorted ascending at all times; O(log n) `insert`/`contains`/`remove`. Supports independent sort key vs uniqueness key (`unique_by:`). | `mut s := make(collections.SortedSet[i64])` |
+| `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ..., unique_by: fn(T) -> V = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> SortedSet[T]` | `cfire::collections::make_sorted_set<T>(...)` | Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`. Guarantees: `less:` MUST define a strict weak ordering (`less(x, x) == false`). If neither `unique_by:` nor `eq:` is given, elements with `!less(a,b) && !less(b,a)` are considered equal. | `mut board := make(collections.SortedSet[Player], less: |a, b| a.score > b.score, unique_by: |p| p.id)` |
+| `fn (mut s: SortedSet[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted. Guarantees: O(log n). Preserves existing equivalent item without reordering on duplicate; use `upsert` to update sort position. | `added := s.insert(item)` |
+| `fn (mut s: SortedSet[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted. Guarantees: O(log n). Removes and re-indexes any existing equivalent element so sort position reflects updated fields. | `created := s.upsert(item)` |
+| `fn (s: SortedSet[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the sorted set. Guarantees: O(log n) without `unique_by:`; O(1) expected when `unique_by:` / `eq:`+`hash:` is active. | `if s.contains(item) { ... }` |
+| `fn (mut s: SortedSet[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the sorted set; returns `true` if it was present. Guarantees: O(log n). Safe no-op returning `false` when absent. | `removed := s.remove(item)` |
+| `fn (s: SortedSet[T]) first() -> T?` | `s.first()` | Returns the first element in sorted order, or `none` when empty. Guarantees: O(1) min/first element lookup; returns `none` cleanly when empty. | `head := s.first()` |
+| `fn (s: SortedSet[T]) last() -> T?` | `s.last()` | Returns the last element in sorted order, or `none` when empty. Guarantees: O(1) max/last element lookup; returns `none` cleanly when empty. | `tail := s.last()` |
+| `fn (s: SortedSet[T]) length() -> i64` | `s.length()` | Returns the number of elements in the sorted set. Guarantees: O(1) element count. | `n := s.length()` |
+| `fn (s: SortedSet[T]) empty() -> bool` | `s.empty()` | Returns `true` when the sorted set is empty. Guarantees: O(1) constant-time check. | `if s.empty() { return }` |
+| `fn (s: SortedSet[T]) is_empty() -> bool` | `s.is_empty()` | Returns `true` when the sorted set is empty. Guarantees: O(1) constant-time check. | `if s.is_empty() { return }` |
+| `fn (mut s: SortedSet[T]) clear()` | `s.clear()` | Removes every element from the sorted set. Guarantees: O(n) element destruction. | `s.clear()` |
+| `fn (s: SortedSet[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice of elements in sorted order. Guarantees: O(n) time and allocation; elements are already ordered according to the set comparator. | `items := s.to_slice()` |
+| `type SortedMap[K, V] struct` | `cfire::collections::SortedMap<K, V>` | Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). Guarantees: Maintains keys sorted ascending at all times; O(log n) `insert`/`get`/`contains`/`remove` and deterministic key order. | `mut m := make(collections.SortedMap[str, i64])` |
+| `fn make[K, V](less: fn(K, K) -> bool = ..., by: fn(K) -> U = ..., unique_by: fn(K) -> W = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> SortedMap[K, V]` | `cfire::collections::make_sorted_map<K, V>(...)` | Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`. Guarantees: `less:` MUST define a strict weak ordering on keys. Dual mode allows independent tie-breaking/ordering (`less:`) vs key equality (`unique_by:`). | `mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() < b.length(), unique_by: |k| k.to_lower())` |
+| `fn (m: SortedMap[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the sorted map. Guarantees: O(log n) (expected O(1) when `unique_by:` / `eq:`+`hash:` is active). | `if m.contains("id") { ... }` |
+| `fn (m: SortedMap[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. Guarantees: O(log n) safe lookup returning `none` when absent. | `v := m.get("port")` |
+| `fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v` preserving sorted order; returns previous value or `none`. Guarantees: O(log n). Overwrites existing value for equivalent key and returns previous value. | `old := m.insert("port", 9090)` |
+| `fn (mut m: SortedMap[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. Guarantees: O(log n). Returns `none` when key is absent. | `gone := m.remove("port")` |
+| `fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?` | `m.first()` | Returns the first `{ key, value }` entry in sorted key order, or `none` when empty. Guarantees: O(1) smallest-key entry lookup; returns `none` when empty. | `head := m.first()` |
+| `fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?` | `m.last()` | Returns the last `{ key, value }` entry in sorted key order, or `none` when empty. Guarantees: O(1) largest-key entry lookup; returns `none` when empty. | `tail := m.last()` |
+| `fn (m: SortedMap[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys in sorted order. Guarantees: O(n) time and allocation; deterministic sorted key order. | `for k in m.keys() { ... }` |
+| `fn (m: SortedMap[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values in sorted key order. Guarantees: O(n) time and allocation; ordered by sorted key order. | `vs := m.values()` |
+| `fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries in sorted key order. Guarantees: O(n) time and allocation; deterministic sorted `{ key, value }` slice. | `for e in m.entries() { ... }` |
+| `fn (m: SortedMap[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the sorted map. Guarantees: O(1) entry count. | `n := m.length()` |
+| `fn (m: SortedMap[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the sorted map is empty. Guarantees: O(1) constant-time check. | `if m.empty() { return }` |
+| `fn (m: SortedMap[K, V]) is_empty() -> bool` | `m.is_empty()` | Returns `true` when the sorted map is empty. Guarantees: O(1) constant-time check. | `if m.is_empty() { return }` |
+| `fn (mut m: SortedMap[K, V]) clear()` | `m.clear()` | Removes every entry from the sorted map. Guarantees: O(n) entry destruction. | `m.clear()` |
+| `type PriorityQueue[T] struct` | `cfire::collections::PriorityQueue<T>` | Max-first priority queue (`make(collections.PriorityQueue[T])`). Guarantees: Binary max-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. Duplicate equal priorities retain unspecified tie order. | `mut pq := make(collections.PriorityQueue[i32])` |
+| `fn make[T]() -> PriorityQueue[T]` | `cfire::collections::make_priority_queue<T>()` | Constructs a max-first `PriorityQueue[T]`. Guarantees: Requires `T` to be `<`-comparable. | `mut pq := make(collections.PriorityQueue[i32])` |
+| `fn (mut pq: PriorityQueue[T]) push(val: T)` | `pq.push(val)` | Pushes `val` into the max-first priority queue. Guarantees: O(log n) worst-case (amortized binary heap push). | `pq.push(42)` |
+| `fn (pq: PriorityQueue[T]) peek() -> T?` | `pq.peek()` | Returns a copy of the largest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty. | `top := pq.peek() or 0` |
+| `fn (pq: PriorityQueue[T]) top() -> T` | `pq.top()` | Returns the largest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible. | `best := pq.top()` |
+| `fn (mut pq: PriorityQueue[T]) pop() -> T?` | `pq.pop()` | Removes and returns the largest element, or `none` when empty. Guarantees: O(log n). Never panics; returns `none` when empty. | `next := pq.pop() or { break }` |
+| `fn (pq: PriorityQueue[T]) length() -> i64` | `pq.length()` | Returns the number of queued elements. Guarantees: O(1) element count. | `n := pq.length()` |
+| `fn (pq: PriorityQueue[T]) empty() -> bool` | `pq.empty()` | Returns `true` when the priority queue is empty. Guarantees: O(1) constant-time check. | `if pq.empty() { break }` |
+| `fn (pq: PriorityQueue[T]) is_empty() -> bool` | `pq.is_empty()` | Returns `true` when the priority queue is empty. Guarantees: O(1) constant-time check. | `if pq.is_empty() { break }` |
+| `type MinQueue[T] struct` | `cfire::collections::MinQueue<T>` | Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first. Guarantees: Binary min-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. | `mut open := make(collections.MinQueue[i64])` |
+| `fn make[T]() -> MinQueue[T]` | `cfire::collections::make_min_queue<T>()` | Constructs a min-first `MinQueue[T]`. Guarantees: Requires `T` to be `<`-comparable. | `mut open := make(collections.MinQueue[i64])` |
+| `fn (mut q: MinQueue[T]) push(val: T)` | `q.push(val)` | Pushes `val` into the min-first priority queue. Guarantees: O(log n) worst-case (amortized binary min-heap push). | `q.push(10)` |
+| `fn (q: MinQueue[T]) peek() -> T?` | `q.peek()` | Returns a copy of the smallest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty. | `lo := q.peek() or 0` |
+| `fn (q: MinQueue[T]) top() -> T` | `q.top()` | Returns the smallest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible. | `best := q.top()` |
+| `fn (mut q: MinQueue[T]) pop() -> T?` | `q.pop()` | Removes and returns the smallest element, or `none` when empty. Guarantees: O(log n). Never panics; returns `none` when empty. | `next := q.pop() or { break }` |
+| `fn (q: MinQueue[T]) length() -> i64` | `q.length()` | Returns the number of queued elements. Guarantees: O(1) element count. | `n := q.length()` |
+| `fn (q: MinQueue[T]) empty() -> bool` | `q.empty()` | Returns `true` when the min-queue is empty. Guarantees: O(1) constant-time check. | `if q.empty() { break }` |
+| `fn (q: MinQueue[T]) is_empty() -> bool` | `q.is_empty()` | Returns `true` when the min-queue is empty. Guarantees: O(1) constant-time check. | `if q.is_empty() { break }` |
+| `type Deque[T] struct` | `cfire::collections::Deque<T>` | Generic double-ended queue (`make(collections.Deque[T])`). Guarantees: O(1) amortized end insertion/removal and O(1) indexed `.at(idx)` access. | `mut dq := make(collections.Deque[i32])` |
+| `fn make[T]() -> Deque[T]` | `cfire::collections::make_deque<T>()` | Constructs an empty `Deque[T]`. Guarantees: Empty O(1) initialization. | `mut dq := make(collections.Deque[i32])` |
+| `fn (mut d: Deque[T]) push_back(val: T)` | `d.push_back(val)` | Appends `val` to the back of the deque. Guarantees: Amortized O(1). | `dq.push_back(1)` |
+| `fn (mut d: Deque[T]) push_front(val: T)` | `d.push_front(val)` | Prepends `val` to the front of the deque. Guarantees: Amortized O(1). | `dq.push_front(0)` |
+| `fn (mut d: Deque[T]) pop_back() -> T` | `d.pop_back()` | Removes and returns the back element. Guarantees: O(1). Panics if the deque is empty; check `.is_empty()` first. | `back := dq.pop_back()` |
+| `fn (mut d: Deque[T]) pop_front() -> T` | `d.pop_front()` | Removes and returns the front element. Guarantees: O(1). Panics if the deque is empty; check `.is_empty()` first. | `front := dq.pop_front()` |
+| `fn (d: Deque[T]) at(idx: usize) -> T?` | `d.at(idx)` | Returns the element at `idx`, or `none` when `idx >= length()`. Guarantees: O(1) bounds-checked lookup; never panics on out-of-range index. | `v := dq.at(0) or 0` |
+| `fn (d: Deque[T]) length() -> i64` | `d.length()` | Returns the number of elements in the deque. Guarantees: O(1) element count. | `n := dq.length()` |
+| `fn (d: Deque[T]) empty() -> bool` | `d.empty()` | Returns `true` when the deque is empty. Guarantees: O(1) constant-time check. | `if dq.empty() { return }` |
+| `fn (d: Deque[T]) is_empty() -> bool` | `d.is_empty()` | Returns `true` when the deque is empty. Guarantees: O(1) constant-time check. | `if dq.is_empty() { return }` |
+| `fn (mut d: Deque[T]) clear()` | `d.clear()` | Removes every element from the deque. Guarantees: O(n) element destruction. | `dq.clear()` |
 
 ### `core:crypto/aes` (`aes`) — NIST FIPS 197 AES-256 Symmetric Encryption & GCM AEAD
 
@@ -567,8 +564,8 @@ fn main() {
 |---|---|---|---|
 | `fn sha256_hex(key: str, data: str) -> str` | `cfire::hmac::sha256_hex(key, data)` | Returns a 64-character lowercase hex HMAC-SHA256 digest. | `sig := hmac.sha256_hex(secret, payload)` |
 | `fn sha256_bytes(key: []byte, data: []byte) -> []byte` | `cfire::crypto::hmac_sha256(key, data)` | Computes HMAC-SHA256 over raw byte slices. | `mac := hmac.sha256_bytes(key, data)` |
-| `fn verify(key: str, data: str, mac: str) -> bool` | `cfire::hmac::verify(key, data, mac)` | Verifies in constant time whether `mac` matches the computed HMAC-SHA256 hex digest of `data` under `key`. | `valid := hmac.verify(secret, payload, mac)` |
-| `fn equal(a: str, b: str) -> bool` | `cfire::hmac::equal(a, b)` | Performs a constant-time equality check on two MAC digests to prevent timing attacks. | `ok := hmac.equal(sig1, sig2)` |
+| `fn verify(key: str, data: str, mac: str) -> bool` | `cfire::hmac::verify(key, data, mac)` | Verifies in constant time whether `mac` matches the computed HMAC-SHA256 hex digest of `data` under `key`. Guarantees: Constant-time full-buffer comparison (`hmac.equal`); prevents timing side channels. | `valid := hmac.verify(secret, payload, mac)` |
+| `fn equal(a: str, b: str) -> bool` | `cfire::hmac::equal(a, b)` | Performs a constant-time equality check on two MAC digests to prevent timing attacks. Guarantees: Compares every byte without early return when lengths match; safe for secrets and authentication tags. | `ok := hmac.equal(sig1, sig2)` |
 | `fn hkdf_sha256(ikm: []byte, salt: []byte = [], info: []byte = [], length: usize = 32) -> []byte` | `cfire::hmac::hkdf_sha256(ikm, salt, info, length)` | Derives cryptographic key material of `length` bytes using RFC 5869 HKDF-SHA256 Extract-and-Expand. | `key := hmac.hkdf_sha256(ikm, salt, info, 32)` |
 | `fn hkdf_sha256_hex(ikm: str, salt: str = "", info: str = "", length: usize = 32) -> str` | `cfire::hmac::hkdf_sha256_hex(ikm, salt, info, length)` | Derives a hex-encoded key string using RFC 5869 HKDF-SHA256. | `khex := hmac.hkdf_sha256_hex(secret, "salt", "ctx", 32)` |
 | `fn pbkdf2_sha256(password: str, salt: []byte, iterations: u32 = 600000, length: usize = 32) -> []byte` | `cfire::hmac::pbkdf2_sha256(password, salt, iterations, length)` | Derives a cryptographic key of `length` bytes from `password` and `salt` using RFC 8018 PBKDF2-HMAC-SHA256. | `key := hmac.pbkdf2_sha256(password, salt, 600000, 32)` |
@@ -720,18 +717,18 @@ fn main() {
 |---|---|---|
 | `fs.OpenMode` | enum | How `fs.open` opens a file. Variants: `Read`, `Write`, `Append`, `ReadWrite`. |
 | `fs.SeekWhence` | enum | The origin for `file.seek`. Variants: `Start`, `Current`, `End`. |
-| `fs.File` | handle | An unbuffered OS file handle, closed automatically when it goes out of scope. |
+| `fs.File` | handle | An unbuffered OS file handle, closed automatically when it goes out of scope. Guarantees: RAII wrapper around a POSIX/Win32 OS file handle; automatically closed on scope exit unless wrapping `stdin`/`stdout`/`stderr`. All multi-byte reads/writes handle partial transfers and `EINTR`. |
 | `fs.FileInfo` | struct | File, directory, or symbolic link metadata returned by `fs.stat`. Fields: `size: u64`, `mtime_ms: i64`, `mode: u32`, `is_dir: bool`, `is_symlink: bool`. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn read_bytes(path: str) -> []byte!` | `cfire::fs::read_bytes(path)` | Reads an entire binary file into a byte buffer. | `raw := try fs.read_bytes("input.bin")` |
-| `fn write_bytes(path: str, data: []byte) -> void!` | `cfire::fs::write_bytes(path, data)` | Writes a byte slice to disk (truncating any existing file). | `try fs.write_bytes("out.bin", raw)` |
-| `fn append_bytes(path: str, data: []byte) -> void!` | `cfire::fs::append_bytes(path, data)` | Appends a byte slice to a file on disk (creating the file if it does not exist). | `try fs.append_bytes("out.bin", raw)` |
-| `fn read_text(path: str) -> str!` | `cfire::fs::read_text(path)` | Reads an entire UTF-8 text file into a `str`. | `txt := try fs.read_text("config.json")` |
-| `fn write_text(path: str, text: str) -> void!` | `cfire::fs::write_text(path, text)` | Writes a UTF-8 string to disk. | `try fs.write_text("hello.txt", "sapphire")` |
-| `fn append_text(path: str, text: str) -> void!` | `cfire::fs::append_text(path, text)` | Appends a UTF-8 string to a file on disk. | `try fs.append_text("app.log", "started\n")` |
-| `fn rename(from: str, to: str) -> void!` | `cfire::fs::rename(from, to)` | Renames or moves a file or directory (uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows). | `try fs.rename("tmp.bin", "final.bin")` |
+| `fn read_bytes(path: str) -> []byte!` | `cfire::fs::read_bytes(path)` | Reads an entire binary file into a byte buffer. Guarantees: Opens and reads the entire file without newline or UTF-8 translation; returns `Error` (`ERR_NOT_FOUND`, `ERR_PERMISSION`) if unreadable. | `raw := try fs.read_bytes("input.bin")` |
+| `fn write_bytes(path: str, data: []byte) -> void!` | `cfire::fs::write_bytes(path, data)` | Writes a byte slice to disk (truncating any existing file). Guarantees: Loops across partial OS writes and `EINTR` until all bytes are written or an OS error occurs. | `try fs.write_bytes("out.bin", raw)` |
+| `fn append_bytes(path: str, data: []byte) -> void!` | `cfire::fs::append_bytes(path, data)` | Appends a byte slice to a file on disk (creating the file if it does not exist). Guarantees: Creates file if missing and appends atomically per write call, handling partial writes and `EINTR`. | `try fs.append_bytes("out.bin", raw)` |
+| `fn read_text(path: str) -> str!` | `cfire::fs::read_text(path)` | Reads an entire UTF-8 text file into a `str`. Guarantees: Reads full file contents into memory (`Error` on missing/permission failure). | `txt := try fs.read_text("config.json")` |
+| `fn write_text(path: str, text: str) -> void!` | `cfire::fs::write_text(path, text)` | Writes a UTF-8 string to disk. Guarantees: Creates or truncates target file and writes all bytes, looping on `EINTR` / partial writes. | `try fs.write_text("hello.txt", "sapphire")` |
+| `fn append_text(path: str, text: str) -> void!` | `cfire::fs::append_text(path, text)` | Appends a UTF-8 string to a file on disk. Guarantees: Creates file if absent and appends all bytes across partial writes/`EINTR`. | `try fs.append_text("app.log", "started\n")` |
+| `fn rename(from: str, to: str) -> void!` | `cfire::fs::rename(from, to)` | Renames or moves a file or directory (uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows). Guarantees: Same-filesystem atomic rename/replace (uses `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows). | `try fs.rename("tmp.bin", "final.bin")` |
 | `fn mkdtemp(prefix: str = "cfire-") -> str!` | `cfire::fs::mkdtemp(prefix)` | Creates a unique temporary directory with the given filename `prefix` under the OS temp directory and returns its path. | `tmp := try fs.mkdtemp("work-")` |
 | `fn copy_file(from: str, to: str) -> void!` | `cfire::fs::copy_file(from, to)` | Copies a file from `from` to `to` (overwriting `to` if it exists). | `try fs.copy_file("a.bin", "b.bin")` |
 | `fn file_size(path: str) -> u64!` | `cfire::fs::file_size(path)` | Returns the size of a file in bytes. | `sz := try fs.file_size("input.bin")` |
@@ -812,9 +809,9 @@ fn main() {
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn parse[T](payload: []byte | str) -> T!` | `cfire::json::parse<T>(payload)` | Parses UTF-8 JSON into a struct `T` using `simdjson::ondemand`. | `cfg := try json.parse[Config](raw)` |
-| `fn stringify[T](val: T) -> str` | `cfire::json::stringify<T>(val)` | Serializes a struct `T` (`str`, `u64`, `i64`, `i32`, `f64`, `bool`, `T?`, slices, nested structs) into a JSON string. | `payload := json.stringify(metric)` |
-| `fn schema[T]() -> str` | `cfire::json::schema<T>()` | Generates a Draft 2020-12 / OpenAI Strict Mode / MCP JSON Schema string for struct `T` using `json:"..."` and `desc:"..."` tags. | `s := json.schema[SearchTool]()` |
+| `fn parse[T](payload: []byte | str) -> T!` | `cfire::json::parse<T>(payload)` | Parses UTF-8 JSON into a struct `T` using `simdjson::ondemand`. Guarantees: Uses compile-time field reflection + `simdjson::ondemand`; validates `T?` vs required fields and `validate:"..."` constraints, returning `Error` on malformed JSON or constraint failure. | `cfg := try json.parse[Config](raw)` |
+| `fn stringify[T](val: T) -> str` | `cfire::json::stringify<T>(val)` | Serializes a struct `T` (`str`, `u64`, `i64`, `i32`, `f64`, `bool`, `T?`, slices, nested structs) into a JSON string. Guarantees: Compile-time serializer; rejects unsupported field types (maps, closures, smart pointers) unless tagged `` `json:"-"` `` (`cfire/JSON-UNSUPPORTED-TYPE`). | `payload := json.stringify(metric)` |
+| `fn schema[T]() -> str` | `cfire::json::schema<T>()` | Generates a Draft 2020-12 / OpenAI Strict Mode / MCP JSON Schema string for struct `T` using `json:"..."` and `desc:"..."` tags. Guarantees: Deterministic JSON Schema string generated directly from compile-time struct reflection and field tags; never fails. | `s := json.schema[SearchTool]()` |
 | `fn escape_string(s: str) -> str` | `cfire::json::escape_string(s)` | Escapes quotes, backslashes, and control characters for JSON strings. | `esc := json.escape_string(raw_txt)` |
 | `fn parse_dynamic(payload: str) -> Value!` | `cfire::json::parse_dynamic(payload)` | Parses arbitrary JSON into a recursive dynamic DOM `Value`. | `v := try json.parse_dynamic(raw)` |
 | `fn stringify_dynamic(val: Value, indent: i32 = 0) -> str` | `cfire::json::stringify_dynamic(val, indent)` | Serializes a dynamic DOM `Value` into compact or indented JSON. | `s := json.stringify_dynamic(v, 2)` |
@@ -913,8 +910,8 @@ fn main() {
 | `const LN_10: f64` | `cfire::math::LN_10` | Natural logarithm of 10. | `d := x.ln() / math.LN_10` |
 | `fn atan2(y: f64, x: f64) -> f64` | `cfire::math::atan2(y, x)` | Angle of the point `(x, y)` from the positive x-axis, in radians (`-π..=π`). | `heading := math.atan2(dy, dx)` |
 | `fn hypot(x: f64, y: f64) -> f64` | `cfire::math::hypot(x, y)` | `sqrt(x*x + y*y)` without intermediate overflow or underflow. | `dist := math.hypot(dx, dy)` |
-| `fn gcd(a: i64, b: i64) -> i64` | `cfire::math::gcd(a, b)` | Greatest common divisor (non-negative); `gcd(0, 0) == 0`. Panics for the minimum `i64`. | `g := math.gcd(12, 18)` |
-| `fn lcm(a: i64, b: i64) -> i64` | `cfire::math::lcm(a, b)` | Least common multiple (non-negative); panics on overflow. | `l := math.lcm(4, 6)` |
+| `fn gcd(a: i64, b: i64) -> i64` | `cfire::math::gcd(a, b)` | Greatest common divisor (non-negative); `gcd(0, 0) == 0`. Panics for the minimum `i64`. Guarantees: O(log min(|a|, |b|)). Result is always `>= 0`; panics if `a == i64.MIN` or `b == i64.MIN` (`|MIN|` unrepresentable). | `g := math.gcd(12, 18)` |
+| `fn lcm(a: i64, b: i64) -> i64` | `cfire::math::lcm(a, b)` | Least common multiple (non-negative); panics on overflow. Guarantees: O(log min(|a|, |b|)). Result is always `>= 0` (`0` if either input is `0`); panics on `i64` overflow. | `l := math.lcm(4, 6)` |
 
 ### `core:net` (`net`) — POSIX BSD TCP Sockets & Loopback Networking
 
@@ -1021,9 +1018,9 @@ fn main() {
 |---|---|---|
 | `http.Request` | struct | An HTTP request, as a handler receives it or as you build one to send. Fields: `remote_addr: str`, `method: str`, `path: str`, `raw_query: str`, `query_params: map[str]str`, `headers: map[str]str`, `params: map[str]str`, `body: str`. |
 | `http.Response` | struct | An HTTP response; build one with `http.Response.text`, `.json`, `.html` or `.redirect`. Fields: `status: i32`, `status_code: i32`, `status_text: str`, `headers: map[str]str`, `body: str`. |
-| `http.Router` | handle | Maps method and path patterns to handlers; registering a route returns the router, so calls chain. |
-| `http.HttpServer` | handle | An HTTP server bound to a port (`make(http.Server, port)`); `serve_in_background` runs it and `stop` ends it. |
-| `http.Server` | handle | The name `make(http.Server, port)` constructs; the same type as `http.HttpServer`. |
+| `http.Router` | handle | Maps method and path patterns to handlers; registering a route returns the router, so calls chain. Guarantees: Fluent builder registering HTTP routes and WebSocket upgrade endpoints; exact/parametric matching (`:id`, `*path`) without heap allocation per route dispatch. |
+| `http.HttpServer` | handle | An HTTP server bound to a port (`make(http.Server, port)`); `serve_in_background` runs it and `stop` ends it. Guarantees: Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); worker handlers execute concurrently across connections, so shared mutable state must use `core:sync`. |
+| `http.Server` | handle | The name `make(http.Server, port)` constructs; the same type as `http.HttpServer`. Guarantees: Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); call `stop()` before exit or let scope drop shut workers down cleanly. |
 | `http.SseEvent` | struct | One server-sent event. Fields: `event: str`, `data: str`, `id: str`. |
 | `http.ServerLimits` | struct | Per-connection limits for `http.Server` (with keep-alive and event-loop limits); pass to `server.set_limits(...)`. The server waits on idle and slow connections in an event loop, so `workers` is only how many handlers run at once; `workers = 0` keeps the default (twice the core count, at least 4). An idle keep-alive connection closes after `keepalive_timeout_ms` (0 turns keep-alive off) or after `max_requests_per_conn` requests. Each WebSocket session runs on its own thread, up to `max_websockets`. Over `max_connections` open connections or `max_pending` requests waiting for a worker, a client gets 503. Fields: `header_timeout_ms: i32`, `body_timeout_ms: i32`, `max_body_bytes: usize`, `workers: usize`, `max_pending: usize`, `keepalive_timeout_ms: i32`, `max_requests_per_conn: usize`, `max_websockets: usize`, `max_connections: usize`. |
 | `http.TlsConfig` | struct | Server certificate for `make(http.Server, port, tls: ...)`: set `cert_file`/`key_file`, or `cert_pem`/`key_pem` for in-memory PEM. Fields: `cert_file: str`, `key_file: str`, `cert_pem: str`, `key_pem: str`. |
@@ -1315,7 +1312,7 @@ fn main() {
 | `fn on_signal(sig: i32, handler: fn(i32))` | `cfire::os::on_signal(sig, handler)` | Registers a callback handler for signal `sig` (dispatched outside signal-handler context via an async-signal-safe pipe/event wakeup). | `os.on_signal(28, |sig| { println("resized: {}", sig) })` |
 | `fn exec_output(cmd: str) -> str!` | `cfire::os::exec_output(cmd)` | Executes a shell command via `popen` and returns its captured stdout. | `out := try os.exec_output("uname -s")` |
 | `fn exec(cmd: str) -> str!` | `cfire::os::exec_output(cmd)` | Executes a shell command via `popen` and returns its captured stdout. | `out := try os.exec("uname -s")` |
-| `fn command(binary: str, args: []str = [], cwd: str = "", timeout_ms: i64 = 0) -> ExecResult!` | `cfire::os::command(binary, args, cwd, timeout_ms)` | Spawns a subprocess with explicit argument list, optional working directory `cwd`, and optional `timeout_ms` deadline (`0` disables) with zero shell injection risk, capturing stdout/stderr. | `res := try os.command("git", ["status"], timeout_ms: 5000)` |
+| `fn command(binary: str, args: []str = [], cwd: str = "", timeout_ms: i64 = 0) -> ExecResult!` | `cfire::os::command(binary, args, cwd, timeout_ms)` | Spawns a subprocess with explicit argument list, optional working directory `cwd`, and optional `timeout_ms` deadline (`0` disables) with zero shell injection risk, capturing stdout/stderr. Guarantees: Spawns `binary` directly without `/bin/sh` (`posix_spawnp`/`CreateProcessW`); kills child cleanly on `timeout_ms` expiry. | `res := try os.command("git", ["status"], timeout_ms: 5000)` |
 
 ### `core:rand` (`rand`) — Thread-Local MT19937_64 & CSPRNG Generator
 
@@ -1338,10 +1335,10 @@ fn main() {
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn u64() -> u64` | `cfire::rand::u64()` | Generates a random 64-bit unsigned integer. | `id := rand.u64()` |
-| `fn range_i64(min_incl: i64, max_incl: i64) -> i64` | `cfire::rand::range_i64(min_incl, max_incl)` | Generates a uniform integer in `[min_incl, max_incl]`. | `n := rand.range_i64(1, 10)` |
-| `fn f64_unit() -> f64` | `cfire::rand::f64_unit()` | Generates a uniform `f64` in `[0.0, 1.0)`. | `p := rand.f64_unit()` |
-| `fn bytes(n: usize) -> []byte` | `cfire::rand::bytes(n)` | Generates `n` cryptographically secure random bytes from OS entropy. | `buf := rand.bytes(32)` |
+| `fn u64() -> u64` | `cfire::rand::u64()` | Generates a random 64-bit unsigned integer. Guarantees: Thread-local PRNG (`mt19937_64`); fast and lock-free, NOT cryptographically secure (use `rand.bytes` or `sha256.random_bytes` for keys/tokens). | `id := rand.u64()` |
+| `fn range_i64(min_incl: i64, max_incl: i64) -> i64` | `cfire::rand::range_i64(min_incl, max_incl)` | Generates a uniform integer in `[min_incl, max_incl]`. Guarantees: Thread-local unbiased uniform distribution (`[min_incl, max_incl]` inclusive). | `n := rand.range_i64(1, 10)` |
+| `fn f64_unit() -> f64` | `cfire::rand::f64_unit()` | Generates a uniform `f64` in `[0.0, 1.0)`. Guarantees: Thread-local PRNG; result always satisfies `0.0 <= p && p < 1.0`. | `p := rand.f64_unit()` |
+| `fn bytes(n: usize) -> []byte` | `cfire::rand::bytes(n)` | Generates `n` cryptographically secure random bytes from OS entropy. Guarantees: Backed by OS CSPRNG (`arc4random_buf` / `getrandom` / `BCryptGenRandom`); safe for nonces, salts, and session keys. | `buf := rand.bytes(32)` |
 
 ### `core:regex` (`regex`) — ECMAScript Regular Expressions
 
@@ -1373,7 +1370,7 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `regex.Regex` | handle | A compiled regular expression, from `regex.compile`. |
+| `regex.Regex` | handle | A compiled regular expression, from `regex.compile`. Guarantees: Pre-compiled immutable ECMAScript regex value (`std::regex`); safe to reuse repeatedly without recompiling the pattern. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
@@ -1427,24 +1424,24 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `sync.Mutex[T]` | handle | A value of type `T` behind a lock; `lock()` returns a guard, or use `with_lock`. |
-| `sync.MutexGuard[T]` | handle | Holds a `Mutex[T]` locked and gives access to its value; the lock is released when the guard goes out of scope. |
-| `sync.Channel[T]` | handle | A thread-safe queue between tasks: `send`, `recv`, `try_recv`; `close()` wakes every waiting receiver. |
-| `sync.Atomic[T]` | handle | A value shared between threads and read or changed atomically: `load`, `store`, `add`, `sub`. |
-| `sync.Context` | handle | Carries cancellation and a deadline across tasks; see `core:sync/context`. |
+| `sync.Mutex[T]` | handle | A value of type `T` behind a lock; `lock()` returns a guard, or use `with_lock`. Guarantees: Reference-shared handle (`std::shared_ptr`): copying passes a handle to the SAME mutex. Guards release automatically at scope exit (RAII), preventing leaked locks on early returns or `try`. |
+| `sync.MutexGuard[T]` | handle | Holds a `Mutex[T]` locked and gives access to its value; the lock is released when the guard goes out of scope. Guarantees: Non-copyable RAII lock guard; unlocks deterministically when dropped. |
+| `sync.Channel[T]` | handle | A thread-safe queue between tasks: `send`, `recv`, `try_recv`; `close()` wakes every waiting receiver. Guarantees: Thread-safe MPMC shared handle (`std::shared_ptr`). FIFO delivery; once `close()`d, buffered items drain first before `.recv()` returns `none`. |
+| `sync.Atomic[T]` | handle | A value shared between threads and read or changed atomically: `load`, `store`, `add`, `sub`. Guarantees: Sequential-consistency (`std::memory_order_seq_cst`) lock-free atomic handle shared across copies. |
+| `sync.Context` | handle | Carries cancellation and a deadline across tasks; see `core:sync/context`. Guarantees: Thread-safe cancellation token handle shared across child contexts; cancelling a parent propagates immediately to all descendants. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
 | `fn make[T](capacity: usize = 0) -> Channel[T]` | `cfire::sync::make_channel<T>(capacity)` | `make(sync.Channel[T], capacity)` creates a shared, thread-safe channel of element type `T` (`0` = unbuffered). | `ch := make(sync.Channel[i32], 8)` |
 | `fn make[T](initial: T) -> Mutex[T]` | `cfire::sync::make_mutex<T>(initial)` | `make(sync.Mutex[T], initial)` creates a mutex protecting a value of type `T`; `make(sync.Mutex[void])` is a pure lock. | `mu := make(sync.Mutex[i64], 0)` |
 | `fn make[T](initial: T) -> Atomic[T]` | `cfire::sync::make_atomic<T>(initial)` | `make(sync.Atomic[T], initial)` creates an atomic variable holding `initial`. | `hits := make(sync.Atomic[i64], 0)` |
-| `fn (ch: Channel[T]) send(val: T)` | `ch.send(val)` | Sends a value into the channel and wakes one waiting receiver. | `ch.send(42)` |
-| `fn (ch: Channel[T]) recv() -> T?` | `ch.recv()` | Blocks until a value is available or returns `none` if the channel is closed and empty. | `v := ch.recv() or 0` |
-| `fn (ch: Channel[T]) try_recv() -> T?` | `ch.try_recv()` | Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty. | `v := ch.try_recv() or { return }` |
-| `fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -> T?` | `ch.recv_timeout(timeout_ms)` | Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel. | `v := ch.recv_timeout(50) or { return }` |
-| `fn (ch: Channel[T]) recv_ctx(ctx: Context) -> T!` | `ch.recv_ctx(ctx)` | Receives from the channel or aborts immediately with an error if `ctx` is cancelled. | `v := try ch.recv_ctx(ctx)` |
-| `fn (ch: Channel[T]) length() -> i64` | `ch.length()` | Returns the number of buffered items currently queued in the channel. | `n := ch.length()` |
-| `fn (mut ch: Channel[T]) close()` | `ch.close()` | Closes the channel and wakes all waiting receivers. | `ch.close()` |
+| `fn (ch: Channel[T]) send(val: T)` | `ch.send(val)` | Sends a value into the channel and wakes one waiting receiver. Guarantees: Thread-safe FIFO send; blocks on unbuffered/full bounded channels until space opens or channel closes. | `ch.send(42)` |
+| `fn (ch: Channel[T]) recv() -> T?` | `ch.recv()` | Blocks until a value is available or returns `none` if the channel is closed and empty. Guarantees: Thread-safe FIFO receive; drains all buffered items before returning `none` after `close()`. | `v := ch.recv() or 0` |
+| `fn (ch: Channel[T]) try_recv() -> T?` | `ch.try_recv()` | Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty. Guarantees: O(1) non-blocking lock acquisition; never suspends calling task. | `v := ch.try_recv() or { return }` |
+| `fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -> T?` | `ch.recv_timeout(timeout_ms)` | Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel. Guarantees: Bounded wait using condition variable; returns `none` immediately on closed empty channel. | `v := ch.recv_timeout(50) or { return }` |
+| `fn (ch: Channel[T]) recv_ctx(ctx: Context) -> T!` | `ch.recv_ctx(ctx)` | Receives from the channel or aborts immediately with an error if `ctx` is cancelled. Guarantees: Wakes on either incoming message or context cancellation/deadline; returns `Error` when `ctx` cancels or channel closes empty. | `v := try ch.recv_ctx(ctx)` |
+| `fn (ch: Channel[T]) length() -> i64` | `ch.length()` | Returns the number of buffered items currently queued in the channel. Guarantees: Synchronized O(1) snapshot count of queued items. | `n := ch.length()` |
+| `fn (mut ch: Channel[T]) close()` | `ch.close()` | Closes the channel and wakes all waiting receivers. Guarantees: Idempotent; wakes all blocked receivers and causes subsequent empty reads to yield `none`. | `ch.close()` |
 | `type Mutex[T] struct` | `cfire::sync::MutexT<T>` | Mutual exclusion: `Mutex[T]` protects a value of type `T`; `Mutex[void]` is a pure lock. Copies share the same lock. | `mu := make(sync.Mutex[i64], 0)` |
 | `fn (m: Mutex[T]) lock() -> MutexGuard[T]` | `m.lock()` | `Mutex[T]`: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. `Mutex[void]`: acquires the lock; pair it with `unlock()`. | `mut g := mu.lock()` |
 | `fn (m: Mutex[void]) unlock()` | `m.unlock()` | Releases a `Mutex[void]` acquired with `lock()`. | `lk.unlock()` |
@@ -1486,7 +1483,7 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `context.Context` | handle | Carries cancellation and a deadline across tasks; cancelling a parent cancels its children. |
+| `context.Context` | handle | Carries cancellation and a deadline across tasks; cancelling a parent cancels its children. Guarantees: Thread-safe immutable handle; cancellation is monotonic (idempotent, cannot be un-cancelled) and propagates down the context tree. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
@@ -1525,12 +1522,12 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `time.Duration` | handle | A span of time with nanosecond precision, made with `time.duration_millis(ms)` and friends and passed to `time.sleep`. |
-| `time.Time` | handle | A point in wall-clock time, from `time.now()`, `time.unix(sec)` or `time.from_unix_seconds(sec)`. |
+| `time.Duration` | handle | A span of time with nanosecond precision, made with `time.duration_millis(ms)` and friends and passed to `time.sleep`. Guarantees: Signed 64-bit nanosecond span; cheap value type, never allocates. |
+| `time.Time` | handle | A point in wall-clock time, from `time.now()`, `time.unix(sec)` or `time.from_unix_seconds(sec)`. Guarantees: Wall-clock instant (nanosecond epoch timestamp + UTC/local formatting tag); use `time.now_ms()` for monotonic intervals. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn now_ms() -> i64` | `cfire::time::now_ms()` | Returns monotonic milliseconds from `std::chrono::steady_clock`. | `t0 := time.now_ms()` |
+| `fn now_ms() -> i64` | `cfire::time::now_ms()` | Returns monotonic milliseconds from `std::chrono::steady_clock`. Guarantees: Monotonic (never jumps backwards on NTP/wall-clock changes); suitable for timeouts and elapsed measurements. | `t0 := time.now_ms()` |
 | `fn unix_seconds() -> i64` | `cfire::time::unix_seconds()` | Returns current UTC Unix timestamp in seconds. | `ts := time.unix_seconds()` |
 | `fn sleep_ms(ms: i64)` | `cfire::time::sleep_ms(ms)` | Sleeps the current thread for `ms` milliseconds. | `time.sleep_ms(10)` |
 | `fn sleep_ctx(ctx: Context, ms: i64) -> bool` | `cfire::time::sleep_ctx(ctx, ms)` | Sleeps the current thread for `ms` or until `ctx` is cancelled; returns true if completed without cancellation. | `ok := time.sleep_ctx(ctx, 50)` |
@@ -1909,7 +1906,7 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `sqlite.Conn` | handle | An open SQLite database; `exec` runs statements and `query[T]` maps rows to structs. |
+| `sqlite.Conn` | handle | An open SQLite database; `exec` runs statements and `query[T]` maps rows to structs. Guarantees: RAII connection with `WAL` mode enabled on `sqlite.open`; closed automatically when dropped and rolls back active `tx` closures on error. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
@@ -1920,7 +1917,7 @@ fn main() {
 | `fn (mut db: Conn) exec(sql: str, ...args) -> void!` | `db.exec(sql, args...)` | Executes a parameterized SQL statement (`?1`, `?2`, ...), including `[]f32` vector and `[]byte` BLOB parameters. | `try db.exec("INSERT INTO docs VALUES (?1, ?2)", id, vec)` |
 | `fn (mut db: Conn) query[T](sql: str, ...args) -> []T!` | `db.query<T>(sql, args...)` | Executes a `SELECT` query and maps rows directly into struct `T` via `sql:"..."` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`). | `rows := try db.query[Doc]("SELECT id, text FROM docs ORDER BY vec_cosine_similarity(vec, ?1) DESC", qvec)` |
 | `fn (mut db: Conn) load_extension(path: str, entry_point: str = "") -> void!` | `db.load_extension(path, entry_point)` | Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`). | `try db.load_extension("./vec0")` |
-| `fn (mut db: Conn) tx(block: fn(mut tx: Conn) -> void!) -> void!` | `db.tx([&](Conn& tx) { ... })` | Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error. | `try db.tx |mut tx| { ... }` |
+| `fn (mut db: Conn) tx(block: fn(mut tx: Conn) -> void!) -> void!` | `db.tx([&](Conn& tx) { ... })` | Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error. Guarantees: Commits if `block` succeeds and rolls back automatically (`ROLLBACK`) if `block` returns an `Error`. | `try db.tx |mut tx| { ... }` |
 
 ### `ext:haptics` (`haptics`) — Cross-Platform Tactile Haptics & Detent Engine
 
@@ -2889,18 +2886,20 @@ type Config struct {
 
 **Rejected (`.cf`):**
 ```cf
+import "core:collections"
 type Record struct {
     name: str `json:"name"`
-    meta: map[str]i64 `json:"meta"`
+    meta: collections.Map[str, i64] `json:"meta"`
 }
 fn dump(r: Record) -> str { return json.stringify(r) } // ERROR [cfire/JSON-UNSUPPORTED-TYPE]
 ```
 
 **Accepted (`.cf`):**
 ```cf
+import "core:collections"
 type Record struct {
     name: str `json:"name"`
-    meta: map[str]i64 `json:"-"`
+    meta: collections.Map[str, i64] `json:"-"`
 }
 fn dump(r: Record) -> str { return json.stringify(r) } // OK
 ```
@@ -3054,7 +3053,7 @@ fn main() {
 
 ### `[cfire/INVALID-MOVE]` — No-Op `move` on Rvalue or Scalar `Copy` Variable
 
-`move` transfers ownership of an owned variable (`str`, `[]T`, `map[K]V`, `own[T]`, structs/enums). Applying `move` to a temporary rvalue/literal (`move 42`, `move foo()`) or to a scalar `Copy` primitive (`i32`, `f64`, `bool`) when not required by a `move` parameter has no effect and is rejected.
+`move` transfers ownership of an owned variable (`str`, `[]T`, `collections.Map[K, V]`, `own[T]`, structs/enums). Applying `move` to a temporary rvalue/literal (`move 42`, `move foo()`) or to a scalar `Copy` primitive (`i32`, `f64`, `bool`) when not required by a `move` parameter has no effect and is rejected.
 
 **Rejected (`.cf`):**
 ```cf

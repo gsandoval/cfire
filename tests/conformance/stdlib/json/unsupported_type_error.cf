@@ -1,9 +1,11 @@
 // --- file: dom/dom.cf
 package dom
 
+import "core:collections"
+
 pub type WithMap struct {
     name: str `json:"name"`
-    meta: map[str]i64 `json:"meta"`
+    meta: collections.Map[str, i64] `json:"meta"`
 }
 
 pub type Payload enum {
@@ -14,6 +16,7 @@ pub type Payload enum {
 // --- file: ad/main.cf (entry)
 package main
 
+import "core:collections"
 import "core:json"
 import "../dom"
 
@@ -36,5 +39,5 @@ fn check_bad(w: Wrapper) -> void! {
 }
 
 fn main() {
-    _ = check_bad(Wrapper{ inner: dom.WithMap{ name: "x", meta: make(map[str]i64) } }) or {}
+    _ = check_bad(Wrapper{ inner: dom.WithMap{ name: "x", meta: make(collections.Map[str, i64]) } }) or {}
 }

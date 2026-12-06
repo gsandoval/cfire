@@ -4,7 +4,7 @@ import "core:collections"
 fn main() {
     s := "abc"
     xs := [1, 2]
-    mut m := make(map[str]i64)
+    mut m := make(collections.Map[str, i64])
     m["a"] = 1
     mut set := make(collections.Set[i64])
     set.insert(1)

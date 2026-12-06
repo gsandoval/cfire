@@ -1,0 +1,20 @@
+// expect: stdout
+// | cpp_ok:42:ok:3
+package main
+
+fn main() {
+    mut val: i64 = 0
+    mut tag: str = ""
+    mut sz: i64 = 0
+    cpp {
+        int a = 20;
+        unsigned int b = 22u;
+        double d = static_cast<double>(a + static_cast<int>(b));
+        val = static_cast<std::int64_t>(d);
+        std::string s = "ok";
+        tag = s;
+        std::vector<int> list{10, 20, 30};
+        sz = static_cast<std::int64_t>(list.size());
+    }
+    println("cpp_ok:{}:{}:{}", val, tag, sz)
+}

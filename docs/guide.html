@@ -2395,7 +2395,7 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsi
 <h3 class="guide-heading" id="ch1-understanding-the-two-stdlib-namespaces-core-ext"><span class="heading-hash">#</span><span class="heading-text">Understanding the Two Stdlib Namespaces (<code>core:*</code>, <code>ext:*</code>)</span></h3>
 <p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 37 built-in modules into two explicit namespaces based on external link requirements:</p>
 <ul>
-  <li><strong><code>core:*</code> (Foundational &amp; Platform Core — 28 Modules)</strong>: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (<code>core:unicode</code>, <code>core:regex</code>, <code>core:collections</code>, <code>core:math</code>, <code>core:rand</code>, <code>core:json</code>, <code>core:encoding/*</code>, <code>core:fs</code>, <code>core:os</code>, <code>core:time</code>, <code>core:sync</code>, <code>core:sync/context</code>, <code>core:cli</code>, <code>core:log</code>, <code>core:keychain</code>, <code>core:build</code>, <code>core:net</code>, <code>core:net/url</code>, <code>core:net/tls</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:net/websocket</code>, <code>core:crypto/*</code>) with zero external C library setup required. (String and sort helpers live directly as built-in methods on <code>str</code>, <code>[]T</code>, <code>[N]T</code>, and <code>map[K]V</code>.)</li>
+  <li><strong><code>core:*</code> (Foundational &amp; Platform Core — 28 Modules)</strong>: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (<code>core:unicode</code>, <code>core:regex</code>, <code>core:collections</code>, <code>core:math</code>, <code>core:rand</code>, <code>core:json</code>, <code>core:encoding/*</code>, <code>core:fs</code>, <code>core:os</code>, <code>core:time</code>, <code>core:sync</code>, <code>core:sync/context</code>, <code>core:cli</code>, <code>core:log</code>, <code>core:keychain</code>, <code>core:build</code>, <code>core:net</code>, <code>core:net/url</code>, <code>core:net/tls</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:net/websocket</code>, <code>core:crypto/*</code>) with zero external C library setup required. (String and sort helpers live directly as built-in methods on <code>str</code>, <code>[]T</code>, and <code>[N]T</code>, while hash/sorted sets and maps live in <code>core:collections</code>.)</li>
   <li><strong><code>ext:*</code> (Native C Libraries, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 9 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:haptics</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
   <li><strong>Any other C or C++ library</strong> (raylib, SDL, your own code) is used through <code>import cpp &quot;&lt;header.h&gt;&quot;</code> and, when it needs building, <code>build.CC</code> / <code>build.CMake</code> in <code>build.cf</code> (see Chapter 11). <code>cfire</code> no longer bundles raylib.</li>
 </ul>
@@ -3096,6 +3096,8 @@ fn main() {
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package main
 
+import &quot;core:collections&quot;
+
 fn main() {
     temps: []i64 = [12, -3, 25]
     mut labels: []str = []
@@ -3104,12 +3106,12 @@ fn main() {
         labels.push(&quot;{i}:{kind}&quot;)
     }
 
-    mut stock: map[str]i64 = {}
-    stock[&quot;apples&quot;] = 3
-    stock[&quot;pears&quot;] = 5
+    mut stock := make(collections.Map[str, i64])
+    stock.insert(&quot;apples&quot;, 3)
+    stock.insert(&quot;pears&quot;, 5)
     mut total: i64 = 0
-    for name, count in stock {
-        total += if name.starts_with(&quot;a&quot;) { count * 2 } else { count }
+    for entry in stock.entries() {
+        total += if entry.key.starts_with(&quot;a&quot;) { entry.value * 2 } else { entry.value }
     }
     println(&quot;{} total={}&quot;, labels.join(&quot; &quot;), total)
 }
@@ -5162,7 +5164,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/DEPRECATED-DISCARD</code></td><td>Migration</td><td><code>_ := expr</code> is not a discard form; write <code>_ = expr</code>.</td></tr>
       <tr><td><code>cfire/DEPRECATED-IN-PARAM</code></td><td>Migration</td><td>Explicit <code>in</code> intent; parameters are read-only by default.</td></tr>
       <tr><td><code>cfire/DEPRECATED-INTENT-POS</code></td><td>Migration</td><td><code>x: mut T</code> intent placement; write <code>mut x: T</code>.</td></tr>
-      <tr><td><code>cfire/DEPRECATED-MAP-TYPE</code></td><td>Migration</td><td>Raw <code>map[K]V</code> type syntax is deprecated; use <code>make(collections.Map[K, V])</code> (warning; fixed by <code>cfire fix</code>).</td></tr>
+      <tr><td><code>cfire/DEPRECATED-MAP-TYPE</code></td><td>Migration</td><td>Raw <code>map[K]V</code> type syntax is rejected outside <code>cpp { ... }</code> blocks; use <code>make(collections.Map[K, V])</code> (<code>cfire fix</code> migrates automatically).</td></tr>
       <tr><td><code>cfire/DEPRECATED-SEPARATOR</code></td><td>Syntax</td><td><code>::</code> used where <code>.</code> is required (only enum variants use <code>::</code>).</td></tr>
       <tr><td><code>cfire/DIVIDE-BY-ZERO</code></td><td>Detailed rule</td><td>Compile-Time Division or Modulo by Constant Zero</td></tr>
       <tr><td><code>cfire/DUPLICATE-DECLARATION</code></td><td>Declarations</td><td>Two declarations of the same type, function, method, parameter, or local variable in the same scope.</td></tr>
@@ -5335,10 +5337,10 @@ cfire fix src/main.cf
     <tbody>
       <tr><td><code>http.get</code></td><td><code>fn(url: str, headers = {}, verify_peer: bool = true, timeout_ms: i64 = 30000) -&gt; Response!</code></td><td>Sends an <code>HTTP GET</code> request over <code>http://</code> or <code>https://</code> with an end-to-end deadline (<code>0</code> disables; <code>verify_peer: false</code> accepts self-signed certificates).</td></tr>
       <tr><td><code>http.post</code> / <code>http.request</code></td><td><code>fn(url: str, body: str, ..., timeout_ms: i64 = 30000) -&gt; Response!</code></td><td>Sends an <code>HTTP POST</code> or custom HTTP verb (<code>PUT</code>, <code>PATCH</code>, <code>DELETE</code>) with headers and an end-to-end <code>timeout_ms</code> deadline.</td></tr>
-      <tr><td><code>http.post_sse</code></td><td><code>fn(url: str, body: str, headers: map[str]str = {}, on_event: fn(SseEvent) -&gt; bool, ..., timeout_ms: i64 = 30000) -&gt; Response!</code></td><td>Streams <code>text/event-stream</code> chunks in real time, invoking <code>on_event</code> for each frame until the stream ends or <code>on_event</code> returns <code>false</code>.</td></tr>
+      <tr><td><code>http.post_sse</code></td><td><code>fn(url: str, body: str, headers: collections.Map[str, str] = ..., on_event: fn(SseEvent) -&gt; bool, ..., timeout_ms: i64 = 30000) -&gt; Response!</code></td><td>Streams <code>text/event-stream</code> chunks in real time, invoking <code>on_event</code> for each frame until the stream ends or <code>on_event</code> returns <code>false</code>.</td></tr>
       <tr><td><code>make(http.Router)</code></td><td><code>-&gt; Router</code></td><td>Constructs a pattern-matching router supporting static paths, <code>:param</code> segments, and <code>*</code> wildcards.</td></tr>
       <tr><td><code>router.get</code> / <code>post</code> / <code>put</code> / <code>delete_</code></td><td><code>fn(pattern: str, handler: fn(Request) -&gt; Response)</code></td><td>Registers a route handler for the specified HTTP method and path pattern.</td></tr>
-      <tr><td><code>router.use</code></td><td><code>fn(middleware: fn(Request) -&gt; int)</code></td><td>Runs before route dispatch (<code>0</code> continues; non-zero HTTP status code short-circuits).</td></tr>
+      <tr><td><code>router.use</code></td><td><code>fn(middleware: fn(Request) -&gt; i32)</code></td><td>Runs before route dispatch (<code>0</code> continues; non-zero HTTP status code short-circuits).</td></tr>
       <tr><td><code>router.dispatch</code></td><td><code>fn(req: Request) -&gt; Response</code></td><td>Executes middleware and route matching in memory without opening a network socket.</td></tr>
       <tr><td><code>make(http.Server, port, host: &quot;0.0.0.0&quot;)</code> / <code>http.serve_in_background</code></td><td><code>-&gt; HttpServer!</code></td><td>Binds a multi-threaded HTTP/1.1 or HTTPS (TLS 1.3) server (<code>0</code> picks an ephemeral port via <code>server.port()</code>, <code>host: &quot;127.0.0.1&quot;</code> binds loopback only); move-safe even after starting background serving.</td></tr>
       <tr><td><code>ipc.listen</code> / <code>ipc.connect</code> / <code>conn.peer_credentials</code></td><td><code>-&gt; ipc.Listener!</code> / <code>ipc.Conn!</code> / <code>ipc.PeerCred!</code></td><td>Same-machine private IPC (<code>core:net/ipc</code>) using <code>0600</code> <code>AF_UNIX</code> sockets on POSIX and owner-only Named Pipes on Windows with OS-verified peer PID/UID/same-user credentials (<code>PeerCred{pid, same_user, uid}</code>).</td></tr>
@@ -5354,9 +5356,9 @@ fn main() -&gt; void! {
     mut router := make(http.Router)
 
     // Middleware: return 0 to continue or an HTTP status code to halt dispatch
-    router.use(|req: http.Request| -&gt; int {
-        if req.path == &quot;/forbidden&quot; { return 403 }
-        return 0
+    router.use(|req: http.Request| -&gt; i32 {
+        if req.path == &quot;/forbidden&quot; { return i32(403) }
+        return i32(0)
     })
 
     // Parameterized GET route: /users/:id?format=compact
@@ -5590,7 +5592,7 @@ Dynamic lookup: name=cpu.load, tag[0]=prod
     </thead>
     <tbody>
       <tr><td><code>sqlite.open(path)</code></td><td><code>fn(path: str) -&gt; DB!</code></td><td>Opens a SQLite 3 database at <code>path</code> (or <code>&quot;:memory:&quot;</code>), enables <code>WAL</code>, and registers <code>vec_cosine_similarity</code> &amp; <code>vec_l2_distance</code>.</td></tr>
-      <tr><td><code>db.exec(sql, ...args)</code></td><td><code>fn(sql: str, ...args) -&gt; int!</code></td><td>Binds variadic arguments (<code>int</code>, <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>str</code>, <code>[]byte</code>, <code>[]f32</code>) to <code>?1</code>, <code>?2</code>, ... and returns affected rows.</td></tr>
+      <tr><td><code>db.exec(sql, ...args)</code></td><td><code>fn(sql: str, ...args) -&gt; i64!</code></td><td>Binds variadic arguments (<code>i32</code>, <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>str</code>, <code>[]byte</code>, <code>[]f32</code>) to <code>?1</code>, <code>?2</code>, ... and returns affected rows.</td></tr>
       <tr><td><code>db.query[T](sql, ...args)</code></td><td><code>fn[T](sql: str, ...args) -&gt; []T!</code></td><td>Executes a <code>SELECT</code> query and maps each row into struct <code>T</code> via <code></code> <code>sql:&quot;...&quot;</code> <code></code> / <code></code> <code>json:&quot;...&quot;</code> <code></code> tags.</td></tr>
       <tr><td><code>db.query_one[T](sql, ...args)</code></td><td><code>fn[T](sql: str, ...args) -&gt; T?!</code></td><td>Returns the first matching row as <code>T?</code> (<code>none</code> if the result set is empty).</td></tr>
       <tr><td><code>db.tx(fn_body)</code></td><td><code>fn(body: fn() -&gt; void!) -&gt; void!</code></td><td>Wraps <code>body()</code> in <code>BEGIN IMMEDIATE</code> ... <code>COMMIT</code>, automatically issuing <code>ROLLBACK</code> on error.</td></tr>
@@ -5663,7 +5665,7 @@ fn main() -&gt; void! {
       <tr><th>Module</th><th>Function</th><th>Signature</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>ext:compress/zstd</code></td><td><code>zstd.compress_str</code> / <code>decompress_str</code></td><td><code>fn(data: str, level: int = 3) -&gt; []byte!</code> / <code>fn(frame: []byte) -&gt; str!</code></td><td>Compresses/decompresses RFC 8878 Zstandard frames with XXH64 checksum verification.</td></tr>
+      <tr><td><code>ext:compress/zstd</code></td><td><code>zstd.compress_str</code> / <code>decompress_str</code></td><td><code>fn(data: str, level: i32 = 3) -&gt; []byte!</code> / <code>fn(frame: []byte) -&gt; str!</code></td><td>Compresses/decompresses RFC 8878 Zstandard frames with XXH64 checksum verification.</td></tr>
       <tr><td><code>core:crypto/sha256</code></td><td><code>sha256.hash</code> / <code>sha256.hash_hex</code></td><td><code>fn(data: str) -&gt; [32]byte</code> / <code>str</code></td><td>FIPS 180-4 SHA-256 digest as a 32-byte array or 64-char hex string.</td></tr>
       <tr><td><code>core:crypto/blake3</code></td><td><code>blake3.hash</code> / <code>blake3.hash_hex</code></td><td><code>fn(data: str) -&gt; [32]byte</code> / <code>str</code></td><td>Cryptographic BLAKE3 hash (plus <code>keyed_hash_hex</code> for 32-byte keyed MACs).</td></tr>
       <tr><td><code>core:crypto/hmac</code></td><td><code>hmac.sha256_hex</code> / <code>hmac.verify</code></td><td><code>fn(key: str, msg: str) -&gt; str</code> / <code>bool</code></td><td>RFC 2104 <code>HMAC-SHA256</code> with constant-time <code>O(N)</code> tag comparison.</td></tr>
@@ -6637,7 +6639,7 @@ fn main() -&gt; void! {
       <tr><td><a href="../examples/03-pkg-cache"><code>examples/03-pkg-cache</code></a></td><td>Package Cache</td><td>SQLite3 WAL transactions (<code>ext:db/sqlite</code>), compile-time JSON struct mapping (<code>core:json</code>), SHA-256 (<code>core:crypto/sha256</code>)</td><td><code>cfire run examples/03-pkg-cache/main.cf</code></td></tr>
       <tr><td><a href="../examples/04-async-workers"><code>examples/04-async-workers</code></a></td><td>Async Workers</td><td>Scoped thread pool concurrency (<code>async.scope</code>), disjoint slice writes, MPMC <code>Channel[T]</code> (<code>core:sync</code>)</td><td><code>cfire run examples/04-async-workers/main.cf</code></td></tr>
       <tr><td><a href="../examples/05-cmake-interop"><code>examples/05-cmake-interop</code></a></td><td>CMake Interop</td><td>Clang JSON AST ingestion (<code>import cpp &quot;&lt;zstd.h&gt;&quot;</code>), <code>build.CMake</code> native library orchestration</td><td><code>cfire run examples/05-cmake-interop/main.cf</code></td></tr>
-      <tr><td><a href="../examples/07-types-match-map"><code>examples/07-types-match-map</code></a></td><td>Types &amp; Match</td><td>Algebraic <code>enum</code> sum types (<code>std::variant</code>), exhaustive <code>match</code>, <code>map[K]V</code>, <code>interface</code> C++20 concepts</td><td><code>cfire run examples/07-types-match-map/main.cf</code></td></tr>
+      <tr><td><a href="../examples/07-types-match-map"><code>examples/07-types-match-map</code></a></td><td>Types &amp; Match</td><td>Algebraic <code>enum</code> sum types (<code>std::variant</code>), exhaustive <code>match</code>, <code>collections.Map[K, V]</code>, <code>interface</code> C++20 concepts</td><td><code>cfire run examples/07-types-match-map/main.cf</code></td></tr>
       <tr><td><a href="../examples/08-multi-pkg-cc-build"><code>examples/08-multi-pkg-cc-build</code></a></td><td>Multi-Package Build</td><td>Multi-package <code>build.cf</code> orchestration, static archive compilation (<code>build.CC</code>)</td><td><code>cfire run examples/08-multi-pkg-cc-build</code></td></tr>
       <tr><td><a href="../examples/09-stdlib-test-pointers"><code>examples/09-stdlib-test-pointers</code></a></td><td>Stdlib &amp; Tests</td><td>Smart pointers (<code>own[T]</code>, <code>shared[T]</code>), <code>test &quot;...&quot;</code> blocks, built-in <code>assert</code> / <code>assert_eq</code> assertions</td><td><code>cfire test examples/09-stdlib-test-pointers/main.cf</code></td></tr>
       <tr><td><a href="../examples/10-cmake-and-make-deps"><code>examples/10-cmake-and-make-deps</code></a></td><td>Multi-Build Deps</td><td>Simultaneous <code>build.CMake</code> and <code>build.Make</code> external dependency orchestration in a single <code>build.cf</code></td><td><code>cfire run examples/10-cmake-and-make-deps</code></td></tr>

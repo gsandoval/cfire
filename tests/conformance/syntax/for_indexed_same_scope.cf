@@ -5,6 +5,7 @@
 // | c:3,d:4
 // | nested:0:x,1:y
 package main
+import "core:collections"
 
 fn main() {
     xs := ["a", "b"]
@@ -27,9 +28,9 @@ fn main() {
     }
     println("{}", s2)
 
-    mut m1: map[str]i64 = {}
+    mut m1 := make(collections.Map[str, i64])
     m1["a"] = 1
-    mut m2: map[str]i64 = {}
+    mut m2 := make(collections.Map[str, i64])
     m2["c"] = 3
     for k, v in m1 {
         println("{}:{},b:{}", k, v, 2)

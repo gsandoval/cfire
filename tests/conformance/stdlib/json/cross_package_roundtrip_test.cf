@@ -21,6 +21,7 @@ pub type Settings struct {
 // --- file: ad/ad.cf
 package ad
 
+import "core:collections"
 import "core:json"
 import "../dom"
 
@@ -35,7 +36,7 @@ pub type File struct {
     port: u16 `json:"port"`
     temp: i16 `json:"temp"`
     count: u32 `json:"count"`
-    scratch: map[str]i64 `json:"-"`
+    scratch: collections.Map[str, i64] `json:"-"`
 }
 
 pub fn dump(f: File) -> str {
@@ -53,6 +54,7 @@ pub fn schema_text() -> str {
 // --- file: app/app_test.cf (entry)
 package app
 
+import "core:collections"
 import "../dom"
 import "../ad"
 
@@ -65,7 +67,7 @@ test "cross package json roundtrip" {
         small_u16: 512,
         flag: byte(7),
     }
-    mut scratch: map[str]i64 = make(map[str]i64)
+    mut scratch := make(collections.Map[str, i64])
     scratch["skip"] = 99
     f := ad.File{
         version: 3,

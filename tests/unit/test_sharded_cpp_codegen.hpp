@@ -781,6 +781,8 @@ test "b_basic" {
 
         test_sharded_codegen_detail::write_text(dom_types_cf, R"CF(package domain
 
+import "core:collections"
+
 pub type Status enum {
     Active,
     Paused,
@@ -793,7 +795,7 @@ pub type PublicRecord struct {
 }
 
 pub type InternalScratch struct {
-    cache: map[str]i64
+    cache: collections.Map[str, i64]
     notes: []str
 }
 )CF");
@@ -825,11 +827,12 @@ pub fn app_score(x: i64) -> i64 {
 
         test_sharded_codegen_detail::write_text(app_a_test_cf, R"CF(package app
 
+import "core:collections"
 import "../domain"
 
 test "a_service" {
     assert_eq(app_score(5), i64(11))
-    mut rec := domain.InternalScratch{ cache: make(map[str]i64), notes: ["ok"] }
+    mut rec := domain.InternalScratch{ cache: make(collections.Map[str, i64]), notes: ["ok"] }
     assert_eq(rec.notes.length(), 1)
 }
 )CF");
@@ -1514,6 +1517,7 @@ pub type Item struct {
 )CF");
         test_sharded_codegen_detail::write_text(ws / "ad" / "ad.cf", R"CF(package ad
 
+import "core:collections"
 import "core:json"
 import "../dom"
 
@@ -1523,7 +1527,7 @@ type Item struct {
     offset: i16 `json:"offset"`
     primary: dom.Item `json:"primary"`
     extras: []dom.Item `json:"extras"`
-    internal_cache: map[str]i64 `json:"-"`
+    internal_cache: collections.Map[str, i64] `json:"-"`
 }
 
 fn roundtrip(it: Item) -> Item! {
@@ -1533,11 +1537,12 @@ fn roundtrip(it: Item) -> Item! {
 )CF");
         test_sharded_codegen_detail::write_text(ws / "ad" / "ad_test.cf", R"CF(package ad
 
+import "core:collections"
 import "../dom"
 
 test "colliding cross-pkg struct and enum" {
     d := dom.Item{ label: "core", mode: dom.Mode::Safe(), prio: u8(9), delta: i8(-5) }
-    mut cache: map[str]i64 = make(map[str]i64)
+    mut cache := make(collections.Map[str, i64])
     cache["k"] = 77
     in_it := Item{
         id: u32(42000),
@@ -1575,12 +1580,15 @@ test "colliding cross-pkg struct and enum" {
         auto ws = root.dir / "unsupported_cross_pkg";
         test_sharded_codegen_detail::write_text(ws / "dom" / "dom.cf", R"CF(package dom
 
+import "core:collections"
+
 pub type BadInner struct {
-    meta: map[str]i64 `json:"meta"`
+    meta: collections.Map[str, i64] `json:"meta"`
 }
 )CF");
         test_sharded_codegen_detail::write_text(ws / "app" / "main.cf", R"CF(package main
 
+import "core:collections"
 import "core:json"
 import "../dom"
 
@@ -1589,7 +1597,7 @@ type BadOuter struct {
 }
 
 fn main() {
-    b := BadOuter{ inner: dom.BadInner{ meta: make(map[str]i64) } }
+    b := BadOuter{ inner: dom.BadInner{ meta: make(collections.Map[str, i64]) } }
     println("{}", json.stringify(b))
 }
 )CF");

@@ -41,7 +41,7 @@
 [[nodiscard]] CFIRE_SEMA_INLINE auto bare_type_name_problem(std::string_view name, const std::unordered_set<std::string>& declared,
                                                  const std::unordered_set<std::string>& type_params) -> std::string {
     static const std::unordered_set<std::string_view> kBuiltin = {
-        "void", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize", "int", "uint",
+        "void", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize",
         "f32", "f64", "str", "byte", "path", "char", "c_char", "own", "shared", "Self", "MapEntry", "SeqView",
         // Bare stdlib names codegen has always accepted (`lower_owning_type`); qualified spellings are preferred.
         "Request", "Response", "Router", "HttpServer", "SseEvent", "Conn", "WebSocket", "Context", "Url",
@@ -50,6 +50,15 @@
         kBuiltin.contains(name) || declared.contains(std::string(name)) || type_params.contains(std::string(name))) {
         return "";
     }
+    if (name == "int") return "unknown type 'int'; cfire uses explicit-width integers: use 'i64' (default integer) or 'i32'";
+    if (name == "uint") return "unknown type 'uint'; cfire uses explicit-width unsigned integers: use 'u64' or 'u32'";
+    if (name == "string" || name == "String") return std::format("unknown type '{}'; use 'str'", name);
+    if (name == "rune") return "unknown type 'rune'; use 'char' (Unicode scalar value)";
+    if (name == "float") return "unknown type 'float'; use 'f32' or 'f64'";
+    if (name == "double") return "unknown type 'double'; use 'f64'";
+    if (name == "list" || name == "List" || name == "vec" || name == "Vec") return std::format("unknown type '{}'; use a slice '[]T'", name);
+    if (name == "set" || name == "Set") return std::format("unknown type '{}'; import \"core:collections\" and use 'collections.Set[T]' or 'collections.SortedSet[T]'", name);
+    if (name == "map" || name == "Map" || name == "dict" || name == "Dict") return std::format("unknown type '{}'; import \"core:collections\" and use 'collections.Map[K, V]' or 'collections.SortedMap[K, V]'", name);
     std::string best;
     std::size_t best_d = 3;
     auto lower = [](std::string_view v) {
@@ -1266,9 +1275,9 @@
                     return type_id_of("sync.Atomic[i64]");
                 }
                 if (cid->name == "[]byte" || cid->name == "[]u8" || cid->name == "str" ||
-                    cid->name == "i8" || cid->name == "i16" || cid->name == "i32" || cid->name == "i64" || cid->name == "int" ||
+                    cid->name == "i8" || cid->name == "i16" || cid->name == "i32" || cid->name == "i64" ||
                     cid->name == "u8" || cid->name == "byte" || cid->name == "u16" || cid->name == "u32" ||
-                    cid->name == "u64" || cid->name == "usize" || cid->name == "isize" || cid->name == "uint" ||
+                    cid->name == "u64" || cid->name == "usize" || cid->name == "isize" ||
                     cid->name == "f32" || cid->name == "f64" || cid->name == "bool" || cid->name == "char") {
                     if (cid->name == "char") return TypeId::Char();
                     return type_id_of(cid->name);
@@ -2480,7 +2489,7 @@
         }
         std::string t = type_name_of(e);
         return t == "i8" || t == "i16" || t == "i32" || t == "i64" ||
-               t == "u16" || t == "u32" || t == "u64" || t == "usize" || t == "isize" || t == "int";
+               t == "u16" || t == "u32" || t == "u64" || t == "usize" || t == "isize";
     }
 
 
@@ -3322,9 +3331,9 @@
         struct Range { __int128 lo; __int128 hi; };
         static const std::unordered_map<std::string_view, Range> ranges = {
             {"i8", {INT8_MIN, INT8_MAX}}, {"i16", {INT16_MIN, INT16_MAX}}, {"i32", {INT32_MIN, INT32_MAX}},
-            {"int", {INT64_MIN, INT64_MAX}}, {"i64", {INT64_MIN, INT64_MAX}}, {"isize", {INT64_MIN, INT64_MAX}},
+            {"i64", {INT64_MIN, INT64_MAX}}, {"isize", {INT64_MIN, INT64_MAX}},
             {"u8", {0, UINT8_MAX}}, {"byte", {0, UINT8_MAX}}, {"u16", {0, UINT16_MAX}}, {"u32", {0, UINT32_MAX}},
-            {"u64", {0, UINT64_MAX}}, {"usize", {0, UINT64_MAX}}, {"uint", {0, UINT64_MAX}}};
+            {"u64", {0, UINT64_MAX}}, {"usize", {0, UINT64_MAX}}};
         auto rit = ranges.find(tname);
         if (rit == ranges.end() || !e) return {};
         bool negative = false;

@@ -173,6 +173,7 @@ fn main() {
     // 4. Wave 2 (CF-258): Fully Typed C++23 Codegen & selective auto retention
     {
         const std::string src = R"CF(package main
+import "core:collections"
 import "core:sync"
 type Pair struct {
     a: i32
@@ -218,7 +219,7 @@ fn main() {
     ok := true
     p := Pair{a: 1, b: "ok"}
     xs := [1, 2, 3]
-    mut m := make(map[str]i32)
+    mut m := make(collections.Map[str, i32])
     m["k"] = 5
     opt := maybe_num(true)
 
@@ -306,7 +307,7 @@ fn main() {
                 require(cpp.contains("bool ok = true;"), "typed bool local");
                 require(cpp.contains("Pair p = Pair{"), "typed struct local");
                 require(cpp.contains("std::vector<std::int64_t> xs = {1, 2, 3};"), "typed slice local");
-                require(cpp.contains("cfire::Map<std::string, std::int32_t> m = "), "typed map local");
+                require(cpp.contains("cfire::collections::Map<std::string, std::int32_t> m = "), "typed map local");
                 require(cpp.contains("std::optional<std::int32_t> opt = maybe_num(true);"), "typed optional local");
                 require(cpp.contains("std::int64_t g = identity(99);"), "typed generic call result local");
                 require(cpp.contains("std::vector<std::int32_t> workers = run_workers();"), "typed slice result local");

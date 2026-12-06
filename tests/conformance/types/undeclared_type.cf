@@ -1,5 +1,6 @@
 // a type name that does not resolve is a cfire diagnostic (with a suggestion), not a clang error.
 package main
+import "core:collections"
 type Point struct {
     x: i32
 }
@@ -11,7 +12,7 @@ type Shape enum {
 }
 fn take(p: Pont) {} //~ error cfire/UNDECLARED-TYPE
 fn give() -> []Nope { return [] } //~ error cfire/UNDECLARED-TYPE
-fn lookup(m: map[str]Strng) {} //~ error cfire/UNDECLARED-TYPE
+fn lookup(m: collections.Map[str, Strng]) {} //~ error cfire/UNDECLARED-TYPE
 fn handle(r: Request2) {} //~ error cfire/UNDECLARED-TYPE
 fn first[T](xs: []T) -> T { return xs[0] }
 fn (w: Wrap[T]) get() -> T { return w.inner }

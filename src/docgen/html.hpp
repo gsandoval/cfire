@@ -840,6 +840,8 @@ fn main() {
                     extra += std::format("{}<code>{}: {}</code>", i ? ", " : "<br/>Fields: ", detail::html_escape(td.fields[i].name), detail::html_escape(td.fields[i].type));
                 for (std::size_t i = 0; i < td.variants.size(); ++i)
                     extra += std::format("{}<code>{}</code>", i ? ", " : "<br/>Variants: ", detail::html_escape(td.variants[i]));
+                if (!td.guarantees.empty())
+                    extra += std::format("<br/><strong>Guarantees:</strong> {}", detail::render_inline_md(td.guarantees));
                 out += std::format("            <tr><td><code>{}.{}</code></td><td>{}</td><td>{}{}</td></tr>\n", mod.ns_alias, detail::html_escape(td.name),
                                    td.kind, detail::render_inline_md(td.summary), extra);
             }
@@ -847,10 +849,14 @@ fn main() {
         }
         out += "        <div class=\"table-wrap api-table-wrap\"><table>\n          <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>\n          <tbody>\n";
         for (const auto& fn : mod.functions) {
+            std::string desc = detail::render_inline_md(fn.summary);
+            if (!fn.guarantees.empty()) {
+                desc += std::format("<br/><strong>Guarantees:</strong> {}", detail::render_inline_md(fn.guarantees));
+            }
             out += std::format("            <tr><td><code>{}</code></td><td><code>{}</code></td><td>{}<br/><code>{}</code></td></tr>\n",
                 detail::html_escape(fn.cf_sig),
                 detail::html_escape(fn.cpp_lowering),
-                detail::render_inline_md(fn.summary),
+                desc,
                 detail::html_escape(fn.example));
         }
         out += "          </tbody>\n        </table></div>\n";

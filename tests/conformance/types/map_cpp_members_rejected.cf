@@ -1,6 +1,7 @@
 package main
+import "core:collections"
 fn main() {
-    mut m: map[str]i32
+    mut m := make(collections.Map[str, i32])
     m["k"] = 1
     m.erase("k") //~ error cfire/UNKNOWN-METHOD
     println("{}", m.count("k")) //~ error cfire/UNKNOWN-METHOD

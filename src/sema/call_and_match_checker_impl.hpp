@@ -13,8 +13,8 @@
         const TypeRef& t = call.type_args[0];
         record_typeref_use_and_check_visibility(t, line, col);
         if (t.is_map) {
-            emit_warning_once(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
-                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
+            return emit_error(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
+                "raw 'map[K]V' type syntax is not valid in cfire; import \"core:collections\" and use 'collections.Map[K, V]' instead",
                 {{"rewrite", "map_to_collections"}}));
         }
         const std::size_t n = call.args.size();
@@ -704,10 +704,10 @@
             };
             auto is_builtin_scalar = [](std::string_view id) {
                 return id == "void" || id == "bool" || id == "str" || id == "cstr" ||
-                       id == "int" || id == "uint" || id == "i8" || id == "i16" || id == "i32" || id == "i64" || id == "isize" ||
+                       id == "i8" || id == "i16" || id == "i32" || id == "i64" || id == "isize" ||
                        id == "u8" || id == "u16" || id == "u32" || id == "u64" || id == "usize" ||
-                       id == "byte" || id == "rune" || id == "char" || id == "f32" || id == "f64" ||
-                       id == "Error" || id == "fn" || id == "map" || id == "mut" ||
+                       id == "byte" || id == "char" || id == "f32" || id == "f64" ||
+                       id == "Error" || id == "fn" || id == "mut" ||
                        id == "own" || id == "shared" || id == "sync";
             };
             auto is_tpl_param = [](std::string_view id) {
@@ -1218,7 +1218,7 @@
                     if (!is_ident_in_scope_sema(cid->name) &&
                         (cid->name == "print" || cid->name == "println" || cid->name == "assert" ||
                          cid->name == "len" || cid->name == "cap" || cid->name == "str" ||
-                         cid->name == "int" || cid->name == "i8" || cid->name == "i16" ||
+                         cid->name == "i8" || cid->name == "i16" ||
                          cid->name == "i32" || cid->name == "i64" || cid->name == "isize" ||
                          cid->name == "u8" || cid->name == "u16" || cid->name == "u32" ||
                          cid->name == "u64" || cid->name == "usize" || cid->name == "byte" || cid->name == "char" ||

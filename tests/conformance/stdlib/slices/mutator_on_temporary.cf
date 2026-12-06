@@ -1,6 +1,7 @@
 package main
+import "core:collections"
 fn main() {
-    mut m := make(map[i64]i64)
+    mut m := make(collections.Map[i64, i64])
     m[1] = 10
     m.values().sort_by(|a, b| a > b) //~ error cfire/MUT-RECEIVER
     mut xs: []i64 = [3, 1, 2]

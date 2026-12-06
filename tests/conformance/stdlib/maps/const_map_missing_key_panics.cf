@@ -1,11 +1,12 @@
 package main
+import "core:collections"
 
-fn read_port(m: map[str]i64, k: str) -> i64 {
+fn read_port(m: collections.Map[str, i64], k: str) -> i64 {
     return m[k] //~ panic "map key not found"
 }
 
 fn main() {
-    mut ports: map[str]i64
+    mut ports := make(collections.Map[str, i64])
     ports["http"] = 8080
     println("{}", read_port(ports, "missing"))
 }

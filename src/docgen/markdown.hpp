@@ -1509,6 +1509,9 @@ window.addEventListener('hashchange', updateChapterFromHash);
                     for (std::size_t i = 0; i < td.variants.size(); ++i) desc += std::format("{} `{}`", i ? "," : "", td.variants[i]);
                     desc += ".";
                 }
+                if (!td.guarantees.empty()) {
+                    desc += " Guarantees: " + td.guarantees;
+                }
                 out += std::format("| `{}.{}` | {} | {} |\n", mod.ns_alias, td.name, td.kind, desc);
             }
             out += "\n";
@@ -1516,8 +1519,10 @@ window.addEventListener('hashchange', updateChapterFromHash);
         out += "| `.cf` Signature | Lowered C++23 | Description | Example |\n";
         out += "|---|---|---|---|\n";
         for (const auto& fn : mod.functions) {
+            std::string desc = fn.summary;
+            if (!fn.guarantees.empty()) desc += " Guarantees: " + fn.guarantees;
             out += std::format("| `{}` | `{}` | {} | `{}` |\n",
-                fn.cf_sig, fn.cpp_lowering, fn.summary, fn.example);
+                fn.cf_sig, fn.cpp_lowering, desc, fn.example);
         }
         out += "\n";
     }
@@ -1637,7 +1642,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
 - Imports:
   - Foundational Core: `import "core:<module>"` (e.g. `import "core:fs"`, `import "core:json"`, `import "core:net/http"`, `import "core:keychain"`)
   - Domain Extensions: `import "ext:<module>"` (e.g. `import "ext:ai"`, `import "ext:audio"`, `import "ext:compress/zstd"`, `import "ext:crypto/sodium"`, `import "ext:db/sqlite"`, `import "ext:net/ssh"`, `import "ext:tako"`, `import "ext:webui"`)
-  - Note on Builtin Operations: Methods and associated items on `str`, numeric types, slices (`[]T`), arrays (`[N]T`), and maps (`map[K]V`) live directly on values/types (`s.trim()`, `s.split(",")`, `xs.sort()`, `m.keys()`, `i32.parse(s)`, `i32.MAX`). Legacy `import "core:str"` and `import "core:sort"` are retired (`cfire/RETIRED-API`).
+  - Note on Builtin Operations: Methods and associated items on `str`, numeric types, slices (`[]T`), and arrays (`[N]T`) live directly on values/types (`s.trim()`, `s.split(",")`, `xs.sort()`, `i32.parse(s)`, `i32.MAX`). Hash/sorted sets and maps live in `core:collections` (`collections.Set`, `collections.Map`, `collections.SortedSet`, `collections.SortedMap`). Legacy `import "core:str"` and `import "core:sort"` are retired (`cfire/RETIRED-API`).
   - Local package: `import "./path/to/pkg"`
   - Foreign C/C++: `import cpp "header.h"` or `import cpp "header.h" as alias` (preprocessor defines and native linkage — `Defines`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `UrlSchemes`, and `SignIdentity` — belong declaratively in `build.cf` via `build.Executable`/`build.Package`/`build.Define`, or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`. Legacy `@pkg` and `@define` import attributes are retired via `cfire/RETIRED-API`).
 - Variable Declarations & Naming Conventions:
@@ -1652,7 +1657,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - Canonical Construction (`make(...)` & Type Constructors `T(x)`, no `as` keyword):
     - Scalar conversions: `i8(x)`, `i16(x)`, `i32(x)`, `i64(x)`, `isize(x)`, `u8(x)`, `byte(x)`, `u16(x)`, `u32(x)`, `u64(x)`, `usize(x)`, `f32(x)`, `f64(x)`, `bool(x)`
     - Byte/u8 slice & string conversions: `[]byte(s_or_slice)`, `[]u8(s_or_slice)`, `str(bytes_or_scalar)`
-    - Value/Heap/Collection constructors: `make(T, args...)`, `make(own[T], v)`, `make(shared[T], v)`, `make([]T, len[, cap])`, `make(map[K]V)`
+    - Value/Heap/Collection constructors: `make(T, args...)`, `make(own[T], v)`, `make(shared[T], v)`, `make([]T, len[, cap])`, `make(collections.Map[K, V])`, `make(collections.Set[T])`
 - Strings & Arbitrary Expression Interpolation:
   - Double-quoted strings interpolate arbitrary expressions and optional format specifiers: `"sum={a + b} first={items[0]} hex={mask:04x}"` (lowers to `std::format("sum={} first={} hex={:04x}", a + b, items[0], mask)`)
   - Raw multi-line strings: `` `SELECT * FROM users` ``
@@ -1672,7 +1677,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - Characters & Bytes: `'a'` / `'é'` / `'🦀'` / `'\u{1F980}'` are 32-bit Unicode scalars (`char`); `b'a'` / `b'\n'` / `b'\x41'` are ASCII byte literals (`byte` = `u8`); `char.from_u32(n) -> char?`, `char(b) -> char`, `byte(ch) -> byte`, `u32(ch) -> u32`, `str(ch) -> str`
   - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
   - Slices & Arrays: `[]T`, `[N]T`
-  - Maps: `map[Key]Val`
+  - Sets & Maps (`core:collections`): `collections.Set[T]`, `collections.Map[K, V]`, `collections.SortedSet[T]`, `collections.SortedMap[K, V]`, `collections.Deque[T]`, `collections.PriorityQueue[T]`, `collections.MinQueue[T]`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
   - Foreign Interop Raw Pointers (restricted to `import cpp` FFI boundaries; rejected in pure `.cf` via `cfire/RAW-POINTER`): `*T`, `*mut T`
   - Struct: `type User struct { id: i64, name: str `json:"name"` }`
@@ -1738,16 +1743,18 @@ window.addEventListener('hashchange', updateChapterFromHash);
         if (!mod.type_docs.empty()) {
             md += "Types:\n";
             for (const auto& td : mod.type_docs) {
-                md += std::format("- `{}`: {}\n", td.name, td.summary);
+                std::string extra = td.guarantees.empty() ? std::string{} : std::format(" Guarantees: {}", td.guarantees);
+                md += std::format("- `{}`: {}{}\n", td.name, td.summary, extra);
             }
         }
         if (!mod.functions.empty()) {
             md += "Functions & Methods:\n";
             for (const auto& fn : mod.functions) {
+                std::string g = fn.guarantees.empty() ? std::string{} : std::format(" Guarantees: {}", fn.guarantees);
                 if (mod.import_path == "builtin" || fn.name.contains('.')) {
-                    md += std::format("- `{}`: {}\n", fn.cf_sig, fn.summary);
+                    md += std::format("- `{}`: {}{}\n", fn.cf_sig, fn.summary, g);
                 } else {
-                    md += std::format("- `{}` (call: `{}.{}`): {}\n", fn.cf_sig, mod.ns_alias, fn.name, fn.summary);
+                    md += std::format("- `{}` (call: `{}.{}`): {}{}\n", fn.cf_sig, mod.ns_alias, fn.name, fn.summary, g);
                 }
             }
         }

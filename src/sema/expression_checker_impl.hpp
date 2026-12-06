@@ -5,7 +5,7 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::classify_builtin_receiver(std::string_view t) -> BuiltinReceiver {
         while (t.starts_with("&mut ") || t.starts_with("*mut ")) t.remove_prefix(5);
         while (t.starts_with("&") || t.starts_with("*")) t.remove_prefix(1);
-        if (t == "str" || t == "string") return BuiltinReceiver::Str;
+        if (t == "str") return BuiltinReceiver::Str;
         if (t.starts_with("[]")) return BuiltinReceiver::Slice;
         if (t.starts_with("[") && t.size() > 1 && std::isdigit(static_cast<unsigned char>(t[1]))) return BuiltinReceiver::Array;
         if (t.starts_with("map[")) return BuiltinReceiver::Map;
@@ -40,6 +40,9 @@
                 case TypeKind::SeqView: return BmSeqView;
                 case TypeKind::Array: return BmArray;
                 case TypeKind::Map: return BmMap;
+                case TypeKind::GenericInst:
+                    if (is_map_like_tid(t)) return BmMap;
+                    break;
                 case TypeKind::Optional: return BmOptional;
                 case TypeKind::Fallible: return BmFallible;
                 default: break;
@@ -94,9 +97,9 @@
             return (elem.is_valid() && !elem.is_unknown()) ? cf_.type_table.make_seq_view(elem) : TypeId::Unknown();
         }
         if (spec == "MapEntry[K, V]") {
-            const auto& sd = cf_.type_table.get(self);
-            return (sd.kind == TypeKind::Map && sd.key_type.is_valid() && sd.elem_type.is_valid())
-                ? cf_.type_table.make_generic_inst("MapEntry", {sd.key_type, sd.elem_type})
+            TypeId mk, mv;
+            return is_map_like_tid(self, &mk, &mv)
+                ? cf_.type_table.make_generic_inst("MapEntry", {mk, mv})
                 : TypeId::Unknown();
         }
         if (spec.ends_with('?')) {
@@ -121,8 +124,14 @@
                 sd.kind == TypeKind::Optional || sd.kind == TypeKind::Fallible) return sd.elem_type;
             return TypeId::Unknown();
         }
-        if (spec == "K") return sd.kind == TypeKind::Map ? sd.key_type : TypeId::Unknown();
-        if (spec == "V") return sd.kind == TypeKind::Map ? sd.elem_type : TypeId::Unknown();
+        if (spec == "K") {
+            TypeId mk;
+            return is_map_like_tid(self, &mk, nullptr) ? mk : TypeId::Unknown();
+        }
+        if (spec == "V") {
+            TypeId mv;
+            return is_map_like_tid(self, nullptr, &mv) ? mv : TypeId::Unknown();
+        }
         if (spec == "*T") {
             if (self == TypeId::Str()) return type_id_of("*c_char");
             if ((sd.kind == TypeKind::Slice || sd.kind == TypeKind::Array) && sd.elem_type.is_valid()) return cf_.type_table.make_raw_ptr(sd.elem_type);
@@ -544,6 +553,17 @@
             return {};
         }
         if (find_builtin_method(bits, mem.field)) return {};
+        if ((bits & BmMap) != 0) {
+            TypeId recv_t = builtin_self_type(mem.object);
+            bool is_sorted = false;
+            if (is_map_like_tid(recv_t, nullptr, nullptr, &is_sorted)) {
+                const auto& rd = cf_.type_table.get(recv_t);
+                if (rd.kind == TypeKind::GenericInst) {
+                    if (mem.field == "upsert" || mem.field == "empty") return {};
+                    if (is_sorted && (mem.field == "first" || mem.field == "last")) return {};
+                }
+            }
+        }
         std::string_view type_name = bm_kind_name(bits);
         for (const auto& r : kRetiredBuiltinMethods) {
             if ((r.recv & bits) && r.name == mem.field) {
@@ -659,8 +679,8 @@
             }
         }
         if (tr.is_map) {
-            emit_warning_once(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
-                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
+            return emit_error(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
+                "raw 'map[K]V' type syntax is not valid in cfire; import \"core:collections\" and use 'collections.Map[K, V]' instead",
                 {{"rewrite", "map_to_collections"}}));
         }
         if (tr.elem_type) {
@@ -704,10 +724,10 @@
                name == "len" || name == "cap" || name == "append" || name == "copy" || name == "delete" ||
                name == "close" || name == "exit" || name == "some" || name == "none" || name == "ok" ||
                name == "err" || name == "own" || name == "shared" || name == "async" ||
-               name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "isize" || name == "int" ||
-               name == "u8" || name == "u16" || name == "u32" || name == "u64" || name == "usize" || name == "uint" ||
+               name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "isize" ||
+               name == "u8" || name == "u16" || name == "u32" || name == "u64" || name == "usize" ||
                name == "byte" || name == "f32" || name == "f64" || name == "bool" || name == "str" ||
-               name == "char" || name == "rune" || name == "void" || name == "any" ||
+               name == "char" || name == "void" || name == "any" ||
                name == "c_int" || name == "c_char" || name == "c_void" || name == "c_long" ||
                name == "c_ulong" || name == "c_float" || name == "c_double" ||
                name.starts_with("[]") || name.starts_with("[") || name.starts_with("map[") ||

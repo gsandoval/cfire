@@ -1,18 +1,19 @@
 // expect: stdout
 // | beta:2,alpha:1|4|4|true|99|11
 package main
+import "core:collections"
 
 type Bucket struct {
     count: i64
     items: []i64
 }
 
-fn read_mut_copy(mut m: map[str]i64, k: str) -> i64 {
+fn read_mut_copy(mut m: collections.Map[str, i64], k: str) -> i64 {
     return m[k]
 }
 
 fn main() {
-    mut m: map[str]i64 = {}
+    mut m := make(collections.Map[str, i64])
     m["alpha"] = 1
     m["beta"] += 2
     assert_eq(m.length(), 2)
@@ -23,7 +24,7 @@ fn main() {
     assert_eq(m.length(), 2)
 
     // Field/slice mutation through map[k] still auto-inserts, while reads check key presence.
-    mut buckets: map[str]Bucket = {}
+    mut buckets := make(collections.Map[str, Bucket])
     buckets["k"].count = 4
     buckets["k"].items.push(11)
     n := buckets["k"].count

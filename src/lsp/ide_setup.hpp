@@ -452,7 +452,7 @@ inline void write_cfire_vscode_extension_bundle(const std::filesystem::path& ext
       "patterns": [
         {
           "name": "storage.type.cfire",
-          "match": "\\b(i8|i16|i32|i64|isize|int|u8|u16|u32|u64|usize|uint|byte|f32|f64|bool|str|char|rune|void|any|own|shared|map)\\b"
+          "match": "\\b(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|byte|f32|f64|bool|str|char|void|any|own|shared)\\b"
         }
       ]
     },
@@ -1389,7 +1389,8 @@ inline void register_vscode_extension_manifest(
   "[cfire]": {{
     "editor.defaultFormatter": "cfire.cfire-lang",
     "editor.formatOnSave": true,
-    "editor.autoIndent": "full"
+    "editor.autoIndent": "full",
+    "editor.wordBasedSuggestions": "off"
   }},
   "cfire.lsp.path": "{}",
   "cfire.lsp.arguments": ["lsp"],

@@ -120,7 +120,7 @@ docker run --rm cfire:latest run examples/01-hello-core/main.cf
 
 ### Understanding the Two Stdlib Namespaces (`core:*`, `ext:*`)
 One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. `cfire` keeps dependency boundaries honest by organizing its 37 built-in modules into two explicit namespaces based on external link requirements:
-- **`core:*` (Foundational & Platform Core — 28 Modules)**: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`) with zero external C library setup required. (String and sort helpers live directly as built-in methods on `str`, `[]T`, `[N]T`, and `map[K]V`.)
+- **`core:*` (Foundational & Platform Core — 28 Modules)**: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`) with zero external C library setup required. (String and sort helpers live directly as built-in methods on `str`, `[]T`, and `[N]T`, while hash/sorted sets and maps live in `core:collections`.)
 - **`ext:*` (Native C Libraries, Audio, Haptics, Cloud, WebUI & AI Extensions — 9 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:haptics`, `ext:net/ssh`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:haptics`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
 - **Any other C or C++ library** (raylib, SDL, your own code) is used through `import cpp "<header.h>"` and, when it needs building, `build.CC` / `build.CMake` in `build.cf` (see Chapter 11). `cfire` no longer bundles raylib.
 
@@ -609,6 +609,8 @@ excl=10 incl=12 items=alpha,beta,gamma countdown=1
 ```cfire
 package main
 
+import "core:collections"
+
 fn main() {
     temps: []i64 = [12, -3, 25]
     mut labels: []str = []
@@ -617,12 +619,12 @@ fn main() {
         labels.push("{i}:{kind}")
     }
 
-    mut stock: map[str]i64 = {}
-    stock["apples"] = 3
-    stock["pears"] = 5
+    mut stock := make(collections.Map[str, i64])
+    stock.insert("apples", 3)
+    stock.insert("pears", 5)
     mut total: i64 = 0
-    for name, count in stock {
-        total += if name.starts_with("a") { count * 2 } else { count }
+    for entry in stock.entries() {
+        total += if entry.key.starts_with("a") { entry.value * 2 } else { entry.value }
     }
     println("{} total={}", labels.join(" "), total)
 }
@@ -2077,7 +2079,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/DEPRECATED-DISCARD` | Migration | `_ := expr` is not a discard form; write `_ = expr`. |
 | `cfire/DEPRECATED-IN-PARAM` | Migration | Explicit `in` intent; parameters are read-only by default. |
 | `cfire/DEPRECATED-INTENT-POS` | Migration | `x: mut T` intent placement; write `mut x: T`. |
-| `cfire/DEPRECATED-MAP-TYPE` | Migration | Raw `map[K]V` type syntax is deprecated; use `make(collections.Map[K, V])` (warning; fixed by `cfire fix`). |
+| `cfire/DEPRECATED-MAP-TYPE` | Migration | Raw `map[K]V` type syntax is rejected outside `cpp { ... }` blocks; use `make(collections.Map[K, V])` (`cfire fix` migrates automatically). |
 | `cfire/DEPRECATED-SEPARATOR` | Syntax | `::` used where `.` is required (only enum variants use `::`). |
 | `cfire/DIVIDE-BY-ZERO` | Detailed rule | Compile-Time Division or Modulo by Constant Zero |
 | `cfire/DUPLICATE-DECLARATION` | Declarations | Two declarations of the same type, function, method, parameter, or local variable in the same scope. |
@@ -2199,10 +2201,10 @@ Let's build an HTTP service with pre-dispatch middleware, parameterized routes (
 | :--- | :--- | :--- |
 | `http.get` | `fn(url: str, headers = {}, verify_peer: bool = true, timeout_ms: i64 = 30000) -> Response!` | Sends an `HTTP GET` request over `http://` or `https://` with an end-to-end deadline (`0` disables; `verify_peer: false` accepts self-signed certificates). |
 | `http.post` / `http.request` | `fn(url: str, body: str, ..., timeout_ms: i64 = 30000) -> Response!` | Sends an `HTTP POST` or custom HTTP verb (`PUT`, `PATCH`, `DELETE`) with headers and an end-to-end `timeout_ms` deadline. |
-| `http.post_sse` | `fn(url: str, body: str, headers: map[str]str = {}, on_event: fn(SseEvent) -> bool, ..., timeout_ms: i64 = 30000) -> Response!` | Streams `text/event-stream` chunks in real time, invoking `on_event` for each frame until the stream ends or `on_event` returns `false`. |
+| `http.post_sse` | `fn(url: str, body: str, headers: collections.Map[str, str] = ..., on_event: fn(SseEvent) -> bool, ..., timeout_ms: i64 = 30000) -> Response!` | Streams `text/event-stream` chunks in real time, invoking `on_event` for each frame until the stream ends or `on_event` returns `false`. |
 | `make(http.Router)` | `-> Router` | Constructs a pattern-matching router supporting static paths, `:param` segments, and `*` wildcards. |
 | `router.get` / `post` / `put` / `delete_` | `fn(pattern: str, handler: fn(Request) -> Response)` | Registers a route handler for the specified HTTP method and path pattern. |
-| `router.use` | `fn(middleware: fn(Request) -> int)` | Runs before route dispatch (`0` continues; non-zero HTTP status code short-circuits). |
+| `router.use` | `fn(middleware: fn(Request) -> i32)` | Runs before route dispatch (`0` continues; non-zero HTTP status code short-circuits). |
 | `router.dispatch` | `fn(req: Request) -> Response` | Executes middleware and route matching in memory without opening a network socket. |
 | `make(http.Server, port, host: "0.0.0.0")` / `http.serve_in_background` | `-> HttpServer!` | Binds a multi-threaded HTTP/1.1 or HTTPS (TLS 1.3) server (`0` picks an ephemeral port via `server.port()`, `host: "127.0.0.1"` binds loopback only); move-safe even after starting background serving. |
 | `ipc.listen` / `ipc.connect` / `conn.peer_credentials` | `-> ipc.Listener!` / `ipc.Conn!` / `ipc.PeerCred!` | Same-machine private IPC (`core:net/ipc`) using `0600` `AF_UNIX` sockets on POSIX and owner-only Named Pipes on Windows with OS-verified peer PID/UID/same-user credentials (`PeerCred{pid, same_user, uid}`). |
@@ -2216,9 +2218,9 @@ fn main() -> void! {
     mut router := make(http.Router)
 
     // Middleware: return 0 to continue or an HTTP status code to halt dispatch
-    router.use(|req: http.Request| -> int {
-        if req.path == "/forbidden" { return 403 }
-        return 0
+    router.use(|req: http.Request| -> i32 {
+        if req.path == "/forbidden" { return i32(403) }
+        return i32(0)
     })
 
     // Parameterized GET route: /users/:id?format=compact
@@ -2381,7 +2383,7 @@ Dynamic lookup: name=cpu.load, tag[0]=prod
 | Function / Method | Signature | Description |
 | :--- | :--- | :--- |
 | `sqlite.open(path)` | `fn(path: str) -> DB!` | Opens a SQLite 3 database at `path` (or `":memory:"`), enables `WAL`, and registers `vec_cosine_similarity` & `vec_l2_distance`. |
-| `db.exec(sql, ...args)` | `fn(sql: str, ...args) -> int!` | Binds variadic arguments (`int`, `i64`, `f64`, `bool`, `str`, `[]byte`, `[]f32`) to `?1`, `?2`, ... and returns affected rows. |
+| `db.exec(sql, ...args)` | `fn(sql: str, ...args) -> i64!` | Binds variadic arguments (`i32`, `i64`, `f64`, `bool`, `str`, `[]byte`, `[]f32`) to `?1`, `?2`, ... and returns affected rows. |
 | `db.query[T](sql, ...args)` | `fn[T](sql: str, ...args) -> []T!` | Executes a `SELECT` query and maps each row into struct `T` via `` `sql:"..."` `` / `` `json:"..."` `` tags. |
 | `db.query_one[T](sql, ...args)` | `fn[T](sql: str, ...args) -> T?!` | Returns the first matching row as `T?` (`none` if the result set is empty). |
 | `db.tx(fn_body)` | `fn(body: fn() -> void!) -> void!` | Wraps `body()` in `BEGIN IMMEDIATE` ... `COMMIT`, automatically issuing `ROLLBACK` on error. |
@@ -2436,7 +2438,7 @@ When you need to compress telemetry frames, verify webhook signatures in constan
 
 | Module | Function | Signature | Description |
 | :--- | :--- | :--- | :--- |
-| `ext:compress/zstd` | `zstd.compress_str` / `decompress_str` | `fn(data: str, level: int = 3) -> []byte!` / `fn(frame: []byte) -> str!` | Compresses/decompresses RFC 8878 Zstandard frames with XXH64 checksum verification. |
+| `ext:compress/zstd` | `zstd.compress_str` / `decompress_str` | `fn(data: str, level: i32 = 3) -> []byte!` / `fn(frame: []byte) -> str!` | Compresses/decompresses RFC 8878 Zstandard frames with XXH64 checksum verification. |
 | `core:crypto/sha256` | `sha256.hash` / `sha256.hash_hex` | `fn(data: str) -> [32]byte` / `str` | FIPS 180-4 SHA-256 digest as a 32-byte array or 64-char hex string. |
 | `core:crypto/blake3` | `blake3.hash` / `blake3.hash_hex` | `fn(data: str) -> [32]byte` / `str` | Cryptographic BLAKE3 hash (plus `keyed_hash_hex` for 32-byte keyed MACs). |
 | `core:crypto/hmac` | `hmac.sha256_hex` / `hmac.verify` | `fn(key: str, msg: str) -> str` / `bool` | RFC 2104 `HMAC-SHA256` with constant-time `O(N)` tag comparison. |
@@ -3068,7 +3070,7 @@ Every project in [`examples/`](../examples) is continuously verified by `make ch
 | [`examples/03-pkg-cache`](../examples/03-pkg-cache) | Package Cache | SQLite3 WAL transactions (`ext:db/sqlite`), compile-time JSON struct mapping (`core:json`), SHA-256 (`core:crypto/sha256`) | `cfire run examples/03-pkg-cache/main.cf` |
 | [`examples/04-async-workers`](../examples/04-async-workers) | Async Workers | Scoped thread pool concurrency (`async.scope`), disjoint slice writes, MPMC `Channel[T]` (`core:sync`) | `cfire run examples/04-async-workers/main.cf` |
 | [`examples/05-cmake-interop`](../examples/05-cmake-interop) | CMake Interop | Clang JSON AST ingestion (`import cpp "<zstd.h>"`), `build.CMake` native library orchestration | `cfire run examples/05-cmake-interop/main.cf` |
-| [`examples/07-types-match-map`](../examples/07-types-match-map) | Types & Match | Algebraic `enum` sum types (`std::variant`), exhaustive `match`, `map[K]V`, `interface` C++20 concepts | `cfire run examples/07-types-match-map/main.cf` |
+| [`examples/07-types-match-map`](../examples/07-types-match-map) | Types & Match | Algebraic `enum` sum types (`std::variant`), exhaustive `match`, `collections.Map[K, V]`, `interface` C++20 concepts | `cfire run examples/07-types-match-map/main.cf` |
 | [`examples/08-multi-pkg-cc-build`](../examples/08-multi-pkg-cc-build) | Multi-Package Build | Multi-package `build.cf` orchestration, static archive compilation (`build.CC`) | `cfire run examples/08-multi-pkg-cc-build` |
 | [`examples/09-stdlib-test-pointers`](../examples/09-stdlib-test-pointers) | Stdlib & Tests | Smart pointers (`own[T]`, `shared[T]`), `test "..."` blocks, built-in `assert` / `assert_eq` assertions | `cfire test examples/09-stdlib-test-pointers/main.cf` |
 | [`examples/10-cmake-and-make-deps`](../examples/10-cmake-and-make-deps) | Multi-Build Deps | Simultaneous `build.CMake` and `build.Make` external dependency orchestration in a single `build.cf` | `cfire run examples/10-cmake-and-make-deps` |

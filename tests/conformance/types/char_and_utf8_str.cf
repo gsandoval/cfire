@@ -2,6 +2,8 @@
 // | 4|é|🦀|🦀|café|ab🦀d|1|4|true|true|6|4|hi🦀|true|97|A|a|1|4|true
 package main
 
+import "core:collections"
+
 fn decode_ok(raw: []byte) -> bool {
     _ = str.from_utf8(raw) or _err {
         return false
@@ -82,7 +84,7 @@ fn main() {
     }
     assert_eq(bcls, "digit")
 
-    mut cmap: map[char]i64 = {}
+    mut cmap := make(collections.Map[char, i64])
     cmap['é'] = 10
     cmap['🦀'] = 20
     assert_eq(cmap['é'] + cmap['🦀'], 30)

@@ -49,8 +49,8 @@ public:
     };
 
     [[nodiscard]] static auto is_scalar_primitive_type_name(std::string_view t) -> bool {
-        return t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "isize" || t == "int" ||
-               t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" || t == "uint" ||
+        return t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "isize" ||
+               t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" ||
                t == "byte" || t == "char" || t == "f32" || t == "f64" || t == "bool";
     }
 

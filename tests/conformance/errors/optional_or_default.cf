@@ -1,8 +1,9 @@
 // expect: stdout
 // | 8080 25
 package main
+import "core:collections"
 fn main() {
-    mut ports: map[str]i32
+    mut ports := make(collections.Map[str, i32])
     ports["http"] = 8080
     http_port := ports.get("http") or 80
     smtp_port := ports.get("smtp") or 25

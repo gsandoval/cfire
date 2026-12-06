@@ -202,6 +202,8 @@ void test_ide_configuration_setup([[maybe_unused]] const std::filesystem::path& 
     auto vs_txt = cfire::fs::read_text(tmp_ide_ws.path / ".vscode" / "settings.json");
     require(vs_txt.has_value() && vs_txt->contains("\"editor.defaultFormatter\": \"cfire.cfire-lang\""), "vs settings formatter (IDE-01)");
     require(vs_txt->contains("\"cfire.inlayHints.enable\": true"), "vs settings inlay hints (IDE-01)");
+    require(vs_txt->contains("\"[cfire]\"") && vs_txt->contains("\"editor.wordBasedSuggestions\": \"off\""),
+        "vs settings disables wordBasedSuggestions for [cfire]");
     auto zed_txt = cfire::fs::read_text(tmp_ide_ws.path / ".zed" / "settings.json");
     require(zed_txt.has_value() && zed_txt->contains("\"context_servers\""), "zed settings includes context_servers MCP");
 

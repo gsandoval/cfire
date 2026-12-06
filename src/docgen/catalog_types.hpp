@@ -17,6 +17,7 @@ struct StdFnDoc {
     std::string summary;
     std::string example;
     std::vector<std::size_t> escaping_param_indices{};
+    std::string guarantees{};
 };
 
 struct StdModuleDoc {

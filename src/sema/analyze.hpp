@@ -493,11 +493,11 @@ namespace cfire::frontend {
                 }
             }
             if (tr.is_map) {
-            cf.add_warning_once(cfire::diag::diag(
-                src_path, line, col, "cfire/DEPRECATED-MAP-TYPE",
-                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
-                {{"rewrite", "map_to_collections"}}));
-        }
+                cf.add_error(cfire::diag::diag(
+                    src_path, line, col, "cfire/DEPRECATED-MAP-TYPE",
+                    "raw 'map[K]V' type syntax is not valid in cfire; import \"core:collections\" and use 'collections.Map[K, V]' instead",
+                    {{"rewrite", "map_to_collections"}}));
+            }
         // a bare type name resolves (builtin, package type, type parameter), or it is a cfire error.
             if (dot == std::string::npos && dcol == std::string::npos && !tr.is_fn && !tr.is_tuple) {
                 if (std::string why = bare_type_name_problem(tr.raw_name, cf.declared_type_names, scope_type_params); !why.empty()) {
@@ -811,7 +811,7 @@ namespace cfire::frontend {
                 } else if (key == "default") {
                     std::string dval = trim_str(val);
                     const std::string& tname = fld.type.name;
-                    if (tname == "i8" || tname == "i16" || tname == "i32" || tname == "i64" || tname == "int") {
+                    if (tname == "i8" || tname == "i16" || tname == "i32" || tname == "i64" || tname == "isize") {
                         if (!parse_int_literal<std::int64_t>(dval)) {
                             cf.add_error(cfire::diag::diag(st_path, fld.line, 0, "cfire/INVALID-STRUCT-TAG", std::format("invalid default tag value '{}' for integer field '{}.{}' of type '{}'", dval, st.name, fld.name, tname)));
                         }
@@ -832,7 +832,7 @@ namespace cfire::frontend {
                     }
                 } else if (key == "validate") {
                     const std::string& tname = fld.type.name;
-                    bool is_int_type = (tname == "i8" || tname == "i16" || tname == "i32" || tname == "i64" || tname == "isize" || tname == "int");
+                    bool is_int_type = (tname == "i8" || tname == "i16" || tname == "i32" || tname == "i64" || tname == "isize");
                     bool is_uint_type = (tname == "u8" || tname == "u16" || tname == "u32" || tname == "u64" || tname == "usize" || tname == "byte");
                     bool is_float_type = (tname == "f32" || tname == "f64");
                     bool is_num_type = is_int_type || is_uint_type || is_float_type;

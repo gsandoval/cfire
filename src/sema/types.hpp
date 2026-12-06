@@ -164,8 +164,6 @@ public:
             name_to_id_[types_[i].name] = TypeId{i};
         }
         name_to_id_["byte"] = TypeId::Uint8();
-        name_to_id_["int"] = TypeId::Int64();
-        name_to_id_["uint"] = TypeId::Uint64();
         name_to_id_["bool_"] = TypeId::Bool();
     }
 
@@ -974,6 +972,12 @@ public:
                 if (!is_assignable(dest_d.param_types[i], src_d.param_types[i])) return false;
             }
             return true;
+        }
+        if (dest_d.kind == TypeKind::Map && src_d.kind == TypeKind::GenericInst &&
+            (src_d.base_name == "collections.Map" || src_d.base_name == "collections::Map" || src_d.base_name == "Map") &&
+            src_d.type_args.size() == 2) {
+            return (dest_d.key_type == src_d.type_args[0] || dest_d.key_type.is_unknown() || src_d.type_args[0].is_unknown()) &&
+                   (dest_d.elem_type == src_d.type_args[1] || dest_d.elem_type.is_unknown() || src_d.type_args[1].is_unknown());
         }
         if (dest_d.kind == TypeKind::GenericInst && src_d.kind == TypeKind::GenericInst &&
             dest_d.base_name == src_d.base_name && dest_d.type_args.size() == src_d.type_args.size()) {

@@ -37,7 +37,7 @@ namespace cfire::doc {
             {cfire::frontend::BmInt, "i64", "x"}, {cfire::frontend::BmFloat, "f64", "f"},
             {cfire::frontend::BmChar, "char", "ch"}, {cfire::frontend::BmStr, "str", "s"},
             {cfire::frontend::BmSlice, "[]T", "xs"}, {cfire::frontend::BmArray, "[N]T", "arr"},
-            {cfire::frontend::BmSeqView, "SeqView[T]", "view"}, {cfire::frontend::BmMap, "map[K]V", "m"},
+            {cfire::frontend::BmSeqView, "SeqView[T]", "view"},
             {cfire::frontend::BmOptional, "T?", "opt"}, {cfire::frontend::BmFallible, "T!", "res"},
         };
         for (const auto& k : kinds) {
@@ -49,7 +49,7 @@ namespace cfire::doc {
                     : (bm.name == "or_error" ? std::string("cfire::bm::or_error(opt, ...)")
                     : (bm.name == "ignore_error" ? std::string("cfire::bm::ignore_error(res)")
                     : std::string("(dedicated lowering)")));
-                m.functions.push_back({std::format("{}.{}", k.recv, bm.name), sig, lowered, std::string(bm.summary), std::string(bm.example)});
+                m.functions.push_back({std::format("{}.{}", k.recv, bm.name), sig, lowered, std::string(bm.summary), std::string(bm.example), {}, std::string(bm.guarantees)});
             }
         }
         for (const auto& c : cfire::frontend::kBuiltinAssocConsts) {
@@ -72,8 +72,9 @@ namespace cfire::doc {
         m.functions.push_back({"make([]T)", "make([]T, len) / make([]T, len, cap)", "cfire::make_slice<T>(len[, cap])",
                                "`len` zero-filled elements, optionally with `cap` reserved; a negative size or `cap < len` panics.",
                                "buf := make([]byte, 0, 4096)"});
-        m.functions.push_back({"make(map[K]V)", "make(map[K]V)", "cfire::Map<K, V>{}", "An empty map (iteration order is unspecified).",
-                               "counts := make(map[str]i32)"});
+        m.functions.push_back({"make(collections.Map[K, V])", "make(collections.Map[K, V][, unique_by: ..., eq: ..., hash: ...])", "cfire::collections::make_map<K, V>(...)",
+                               "Constructs a hash map (`core:collections`) with optional custom uniqueness hooks (iteration order is unspecified; use `collections.SortedMap[K, V]` for ordered keys).",
+                               "mut counts := make(collections.Map[str, i32])"});
         m.functions.push_back({"own.release", "fn (o: own[T]) release() -> *mut T", "o.release()",
                                "Gives up ownership for C interop: returns the raw pointer and moves `o`, so any later use is `cfire/USE-AFTER-MOVE`. Not available on `shared[T]`.",
                                "c_api_take(buf.release())"});

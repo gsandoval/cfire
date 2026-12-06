@@ -140,7 +140,7 @@ import "core:collections"
 fn main() {
     s := "abc"
     xs := [1, 2, 3]
-    mut m := make(map[str]i64)
+    mut m := make(collections.Map[str, i64])
     m["a"] = 1
     mut set := make(collections.Set[i64])
     set.insert(1)
@@ -165,7 +165,7 @@ import "core:collections"
 fn main() {
     s := "abc"
     xs := [1, 2, 3]
-    mut m := make(map[str]i64)
+    mut m := make(collections.Map[str, i64])
     m["a"] = 1
     mut set := make(collections.Set[i64])
     set.insert(1)
@@ -415,6 +415,7 @@ void test_expr_closures_and_sequence_guards(const std::filesystem::path& rt_dir)
 
     // 2. End-to-end execution of sorted(), sorted_by(), reversed(), and expression-bodied closures.
     std::string_view src = R"CF(package main
+import "core:collections"
 type Pair struct {
     a i64
     b i64
@@ -423,7 +424,7 @@ fn apply[T, U](x: T, f: fn(T) -> U) -> U {
     return f(x)
 }
 fn main() {
-    mut freq := make(map[i64]Pair)
+    mut freq := make(collections.Map[i64, Pair])
     freq[10] = Pair{a: 10, b: 1}
     freq[20] = Pair{a: 20, b: 5}
     freq[30] = Pair{a: 30, b: 3}

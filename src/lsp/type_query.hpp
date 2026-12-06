@@ -77,7 +77,8 @@ struct StrippedTypeInfo {
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto match_stdlib_handle_type(
     std::string_view rtype,
     const cfire::doc::StdModuleDoc& mod,
-    std::string_view htype
+    std::string_view htype,
+    const cfire::frontend::FileAST* ast = nullptr
 ) -> bool;
 
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto extract_generic_arg(std::string_view rtype) -> std::string;
@@ -89,7 +90,8 @@ struct StrippedTypeInfo {
     const cfire::frontend::FileAST& ast,
     const WorkspaceContext& ws,
     const std::unordered_map<std::string, LocalBindingInfo>& env,
-    bool preserve_wrappers = false
+    bool preserve_wrappers = false,
+    const cfire::frontend::TypeTable* sema_types = nullptr
 ) -> std::string;
 
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto format_sema_type_id(
@@ -130,7 +132,7 @@ struct StrippedTypeInfo {
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto map_cf_named_type_to_cpp(std::string_view n, bool param_borrow) -> std::string {
     if (n == "i8") return "std::int8_t";
     if (n == "i16") return "std::int16_t";
-    if (n == "i32" || n == "int") return "std::int32_t";
+    if (n == "i32") return "std::int32_t";
     if (n == "i64") return "std::int64_t";
     if (n == "u8") return "std::uint8_t";
     if (n == "byte") return "std::uint8_t";
@@ -520,16 +522,25 @@ struct StrippedTypeInfo {
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto match_stdlib_handle_type(
     std::string_view rtype,
     const cfire::doc::StdModuleDoc& mod,
-    std::string_view htype
+    std::string_view htype,
+    const cfire::frontend::FileAST* ast
 ) -> bool {
     std::string_view base = rtype;
     if (auto br = base.find('['); br != std::string_view::npos) {
         base = base.substr(0, br);
     }
+    std::string norm;
+    if (auto dcol = base.find("::"); dcol != std::string_view::npos) {
+        norm = std::string(base.substr(0, dcol)) + "." + std::string(base.substr(dcol + 2));
+        base = norm;
+    }
     if (auto dot = base.find('.'); dot != std::string_view::npos) {
         std::string_view rns = base.substr(0, dot);
         std::string_view rname = base.substr(dot + 1);
-        if (rns != mod.ns_alias) return false;
+        if (rns != mod.ns_alias) {
+            const auto* resolved = resolve_stdlib_module_by_alias(rns, ast);
+            if (!resolved || resolved->ns_alias != mod.ns_alias) return false;
+        }
         if (rname == htype) return true;
         if (mod.ns_alias == "http" &&
             ((rname == "Server" && htype == "HttpServer") || (rname == "HttpServer" && htype == "Server"))) {
@@ -540,6 +551,33 @@ struct StrippedTypeInfo {
     if (base == htype) return true;
     if (mod.ns_alias == "http" && base == "Server" && htype == "HttpServer") return true;
     return false;
+}
+
+[[nodiscard]] inline auto split_top_level_generic_args(std::string_view raw) -> std::vector<std::string> {
+    std::vector<std::string> out;
+    if (raw.empty()) return out;
+    int depth_br = 0;
+    int depth_par = 0;
+    std::size_t start = 0;
+    auto push_slice = [&](std::size_t end) {
+        std::string_view sv = raw.substr(start, end - start);
+        while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t')) sv.remove_prefix(1);
+        while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t')) sv.remove_suffix(1);
+        if (!sv.empty()) out.emplace_back(sv);
+    };
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        if (c == '[') ++depth_br;
+        else if (c == ']' && depth_br > 0) --depth_br;
+        else if (c == '(') ++depth_par;
+        else if (c == ')' && depth_par > 0) --depth_par;
+        else if (c == ',' && depth_br == 0 && depth_par == 0) {
+            push_slice(i);
+            start = i + 1;
+        }
+    }
+    push_slice(raw.size());
+    return out;
 }
 
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto extract_generic_arg(std::string_view rtype) -> std::string {
@@ -575,7 +613,8 @@ struct StrippedTypeInfo {
     const cfire::frontend::FileAST& ast,
     const WorkspaceContext& ws,
     const std::unordered_map<std::string, LocalBindingInfo>& env,
-    bool preserve_wrappers
+    bool preserve_wrappers,
+    const cfire::frontend::TypeTable* sema_types
 ) -> std::string {
     while (!qualifier.empty() && (qualifier.front() == ' ' || qualifier.front() == '\t')) qualifier.remove_prefix(1);
     while (!qualifier.empty() && (qualifier.back() == ' ' || qualifier.back() == '\t')) qualifier.remove_suffix(1);
@@ -638,7 +677,7 @@ struct StrippedTypeInfo {
             if (!q_ast->functions.empty() && !q_ast->functions[0].body.empty()) {
                 if (const auto* vd = std::get_if<cfire::frontend::VarDeclStmt>(&q_ast->functions[0].body[0]->node)) {
                     if (vd->init) {
-                        std::string inferred = infer_expr_cf_type(vd->init, ast, ws, env);
+                        std::string inferred = infer_expr_cf_type(vd->init, ast, ws, env, sema_types);
                         if (!preserve_wrappers) inferred = strip_wrappers(inferred);
                         if (!inferred.empty() && inferred != "auto") {
                             return inferred;
@@ -698,6 +737,9 @@ struct StrippedTypeInfo {
             if (auto dot = base_cur.find('.'); dot != std::string::npos) {
                 std::string_view ns = std::string_view(base_cur).substr(0, dot);
                 std::string_view tn = std::string_view(base_cur).substr(dot + 1);
+                if (const auto* rmod = resolve_stdlib_module_by_alias(ns, &ast)) {
+                    ns = rmod->ns_alias;
+                }
                 if (auto [m, td] = find_stdlib_type_doc(ns, tn); m != nullptr && td != nullptr) {
                     for (const auto& f : td->fields) {
                         if (f.name == fld) {
@@ -842,6 +884,15 @@ struct StrippedTypeInfo {
                     --bdepth;
                     if (bdepth == 0) return obj_t.substr(k + 1);
                 }
+            }
+        }
+        if (auto lb = obj_t.find('['); lb != std::string::npos && obj_t.ends_with(']')) {
+            std::string_view base = std::string_view(obj_t).substr(0, lb);
+            if (base == "collections.Map" || base == "collections.SortedMap" ||
+                base == "Map" || base == "SortedMap") {
+                auto gargs = split_top_level_generic_args(
+                    std::string_view(obj_t).substr(lb + 1, obj_t.size() - lb - 2));
+                if (gargs.size() >= 2) return gargs[1];
             }
         }
         return "auto";
@@ -1081,19 +1132,32 @@ struct StrippedTypeInfo {
                 if (mem->field == "empty") return "bool";
                 if (mem->field == "clone") return rtype;
                 std::string generic_arg = extract_generic_arg(rtype);
+                std::vector<std::string> generic_args = split_top_level_generic_args(generic_arg);
                 for (const auto& mod : cfire::doc::stdlib_catalog()) {
                     for (const auto& sfn : mod.functions) {
                         if (auto dot = sfn.name.find('.'); dot != std::string::npos) {
                             std::string htype = sfn.name.substr(0, dot);
                             std::string mname = sfn.name.substr(dot + 1);
-                            if (match_stdlib_handle_type(rtype, mod, htype) && mname == mem->field) {
+                            if (match_stdlib_handle_type(rtype, mod, htype, &ast) && mname == mem->field) {
                                 if (auto arrow = sfn.cf_sig.find("-> "); arrow != std::string::npos) {
                                     std::string ret = sfn.cf_sig.substr(arrow + 3);
-                                    if (!generic_arg.empty()) {
-                                        if (ret == "T") return generic_arg;
-                                        if (ret == "T?") return generic_arg + "?";
-                                        if (ret == "T!") return generic_arg + "!";
-                                        if (ret == "[]T") return "[]" + generic_arg;
+                                    if (!generic_args.empty()) {
+                                        auto subst_tok = [](std::string& s, std::string_view ph, std::string_view rep) {
+                                            std::string out;
+                                            for (std::size_t idx = 0; idx < s.size();) {
+                                                const bool ok = s.compare(idx, ph.size(), ph) == 0 &&
+                                                    (idx == 0 || !std::isalnum(static_cast<unsigned char>(s[idx - 1]))) &&
+                                                    (idx + ph.size() >= s.size() || !std::isalnum(static_cast<unsigned char>(s[idx + ph.size()])));
+                                                if (ok) { out += rep; idx += ph.size(); }
+                                                else out.push_back(s[idx++]);
+                                            }
+                                            s = std::move(out);
+                                        };
+                                        if (generic_args.size() >= 2) {
+                                            subst_tok(ret, "K", generic_args[0]);
+                                            subst_tok(ret, "V", generic_args[1]);
+                                        }
+                                        subst_tok(ret, "T", generic_args[0]);
                                     }
                                     if (ret == "File") return "fs.File";
                                     if (ret == "File!") return "fs.File!";

@@ -1,6 +1,7 @@
 // expect: stdout
 // | 20:5 1:2:4:9 2:9:1 9:2
 package main
+import "core:collections"
 
 type Pair struct {
     a i64
@@ -12,7 +13,7 @@ fn by_b_desc(x: Pair, y: Pair) -> bool {
 }
 
 fn main() {
-    mut freq := make(map[i64]Pair)
+    mut freq := make(collections.Map[i64, Pair])
     freq[10] = Pair{a: 10, b: 1}
     freq[20] = Pair{a: 20, b: 5}
     freq[30] = Pair{a: 30, b: 3}

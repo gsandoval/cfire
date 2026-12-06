@@ -1467,11 +1467,25 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                         } else if (col_t == "str") {
                             fallback_item = "u8";
                         } else if (auto lb = col_t.find('[');
-                                   lb != std::string::npos && col_t.ends_with(']') &&
-                                   (col_t.starts_with("collections.Set[") || col_t.starts_with("Set[") ||
-                                    col_t.starts_with("collections.Deque[") || col_t.starts_with("Deque[") ||
-                                    col_t.starts_with("sync.Channel[") || col_t.starts_with("Channel["))) {
-                            fallback_item = col_t.substr(lb + 1, col_t.size() - lb - 2);
+                                   lb != std::string::npos && col_t.ends_with(']')) {
+                            std::string_view base = std::string_view(col_t).substr(0, lb);
+                            if (base == "collections.Map" || base == "collections.SortedMap" ||
+                                base == "Map" || base == "SortedMap") {
+                                auto gargs = split_top_level_generic_args(
+                                    std::string_view(col_t).substr(lb + 1, col_t.size() - lb - 2));
+                                if (gargs.size() >= 2) {
+                                    if (!has_idx) {
+                                        idx_cf = gargs[0];
+                                        idx_cpp = cf_type_string_to_cpp(idx_cf);
+                                    }
+                                    fallback_item = gargs[1];
+                                }
+                            } else if (base == "collections.Set" || base == "Set" ||
+                                       base == "collections.SortedSet" || base == "SortedSet" ||
+                                       base == "collections.Deque" || base == "Deque" ||
+                                       base == "sync.Channel" || base == "Channel") {
+                                fallback_item = col_t.substr(lb + 1, col_t.size() - lb - 2);
+                            }
                         }
                         if (!has_item) item_cf = fallback_item;
                     }

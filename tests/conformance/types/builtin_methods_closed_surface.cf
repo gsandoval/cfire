@@ -1,11 +1,12 @@
 // expect: stdout
 // | 3 false b 2 true
 package main
+import "core:collections"
 fn main() {
     mut s := "abc"
     mut xs: []i32 = [1, 2]
     xs.push(3)
-    mut m: map[str]i32
+    mut m := make(collections.Map[str, i32])
     m["k"] = 1
     n := xs.length()
     s.pop()

@@ -110,6 +110,9 @@ struct TestInput {
     if (!kind_label.empty()) kind_label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(kind_label[0])));
     oss << "### " << kind_label << " `" << mod.ns_alias << "." << td.name << "` (`" << mod.import_path << "`)\n\n"
         << td.summary << "\n";
+    if (!td.guarantees.empty()) {
+        oss << "\n**Guarantees:** " << td.guarantees << "\n";
+    }
     if (!td.fields.empty()) {
         oss << "\n**Fields:**\n";
         for (const auto& f : td.fields) {
@@ -142,8 +145,9 @@ struct TestInput {
     std::string recvs = format_builtin_receivers(bm.recv);
     std::string sig = std::format("fn ({}{}) {}({}) -> {}",
         bm.mutates ? "mut self: " : "self: ", recvs, bm.name, bm.params, bm.ret);
-    return std::format("### `{}`\n\n{}\n\n**Example:**\n```cf\n{}\n```",
-        sig, bm.summary, bm.example);
+    std::string extra = bm.guarantees.empty() ? std::string{} : std::format("\n\n**Guarantees:** {}", bm.guarantees);
+    return std::format("### `{}`\n\n{}{}\n\n**Example:**\n```cf\n{}\n```",
+        sig, bm.summary, extra, bm.example);
 }
 
 [[nodiscard]] inline auto is_ignored_mcp_dir(std::string_view name) -> bool {
@@ -956,8 +960,9 @@ struct McpOptions {
                 }
                 for (const auto& fn : mod.functions) {
                     if (fn.name == target_str || (mod.ns_alias + "." + fn.name) == target_str) {
-                        return std::format("### {}\n\n{}\n\n**Example:**\n```cf\n{}\n```",
-                            fn.cf_sig, fn.summary, fn.example);
+                        std::string extra = fn.guarantees.empty() ? std::string{} : std::format("\n\n**Guarantees:** {}", fn.guarantees);
+                        return std::format("### {}\n\n{}{}\n\n**Example:**\n```cf\n{}\n```",
+                            fn.cf_sig, fn.summary, extra, fn.example);
                     }
                 }
             }

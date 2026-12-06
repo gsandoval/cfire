@@ -38,7 +38,7 @@ fn main() {
     pq.push(5)
     pn: i64 = pq.length()
 
-    mut m := make(map[str]i64)
+    mut m := make(collections.Map[str, i64])
     m["a"] = 1
     m["b"] = 2
     ok_map := m.length() == 2

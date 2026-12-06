@@ -1,9 +1,10 @@
 // expect: stdout
 // | a=1 b=2 total=3
 package main
+import "core:collections"
 // `for k, v in m` visits each entry once.
 fn main() {
-    mut m: map[str]i64 = {}
+    mut m := make(collections.Map[str, i64])
     m["b"] = 2
     m["a"] = 1
     mut keys: []str = []

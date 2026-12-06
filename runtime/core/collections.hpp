@@ -254,6 +254,7 @@ public:
     auto begin() const { return set_.begin(); }
     auto end() const { return set_.end(); }
     [[nodiscard]] auto empty() const -> bool { return set_.empty(); }
+    [[nodiscard]] auto is_empty() const -> bool { return set_.empty(); }
     void clear() { set_.clear(); }
 
     [[nodiscard]] auto to_slice() const -> std::vector<T> {
@@ -393,7 +394,15 @@ public:
     [[nodiscard]] auto size() const noexcept -> std::size_t { return map_.size(); }
     [[nodiscard]] auto length() const noexcept -> std::int64_t { return static_cast<std::int64_t>(map_.size()); }
     [[nodiscard]] auto empty() const noexcept -> bool { return map_.empty(); }
+    [[nodiscard]] auto is_empty() const noexcept -> bool { return map_.empty(); }
     void clear() noexcept { map_.clear(); }
+    operator std::unordered_map<K, V>() const
+        requires std::is_default_constructible_v<std::hash<K>>
+              && std::is_copy_constructible_v<std::hash<K>>
+              && std::is_invocable_r_v<std::size_t, const std::hash<K>&, const K&>
+    {
+        return std::unordered_map<K, V>(map_.begin(), map_.end());
+    }
     auto begin() noexcept { return map_.begin(); }
     auto end() noexcept { return map_.end(); }
     auto begin() const noexcept { return map_.begin(); }
@@ -662,6 +671,7 @@ public:
         return static_cast<std::int64_t>(size());
     }
     [[nodiscard]] auto empty() const -> bool { return size() == 0; }
+    [[nodiscard]] auto is_empty() const -> bool { return size() == 0; }
 
     void clear() {
         if (!dual_mode_) fast_.clear();
@@ -1006,6 +1016,7 @@ public:
         return static_cast<std::int64_t>(size());
     }
     [[nodiscard]] auto empty() const noexcept -> bool { return size() == 0; }
+    [[nodiscard]] auto is_empty() const noexcept -> bool { return size() == 0; }
 
     void clear() noexcept {
         if (!dual_mode_) fast_.clear();
@@ -1060,6 +1071,7 @@ public:
     [[nodiscard]] auto length() const -> std::int64_t { return static_cast<std::int64_t>(pq_.size()); }
     [[nodiscard]] auto len() const -> std::size_t { return pq_.size(); }
     [[nodiscard]] auto empty() const -> bool { return pq_.empty(); }
+    [[nodiscard]] auto is_empty() const -> bool { return pq_.empty(); }
 
 private:
     std::priority_queue<T, std::vector<T>, Compare> pq_{};
@@ -1106,6 +1118,7 @@ public:
     auto begin() const { return deq_.begin(); }
     auto end() const { return deq_.end(); }
     [[nodiscard]] auto empty() const -> bool { return deq_.empty(); }
+    [[nodiscard]] auto is_empty() const -> bool { return deq_.empty(); }
     void clear() { deq_.clear(); }
 
 private:

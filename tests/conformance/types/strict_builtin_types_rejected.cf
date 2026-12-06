@@ -1,0 +1,19 @@
+package main
+
+fn take_int(x: int) {} //~ error cfire/UNDECLARED-TYPE
+fn take_uint(x: uint) {} //~ error cfire/UNDECLARED-TYPE
+fn take_string(s: string) {} //~ error cfire/UNDECLARED-TYPE
+fn take_rune(r: rune) {} //~ error cfire/UNDECLARED-TYPE
+fn take_float(x: float) {} //~ error cfire/UNDECLARED-TYPE
+fn take_double(x: double) {} //~ error cfire/UNDECLARED-TYPE
+fn take_list(xs: list) {} //~ error cfire/UNDECLARED-TYPE
+fn take_set(s: set) {} //~ error cfire/UNDECLARED-TYPE
+fn take_vec(v: vec) {} //~ error cfire/UNDECLARED-TYPE
+fn take_dict(d: dict) {} //~ error cfire/UNDECLARED-TYPE
+fn take_map_bare(m: map) {} //~ error cfire/SYNTAX
+fn take_map_cap(m: Map) {} //~ error cfire/UNDECLARED-TYPE
+fn take_map_syntax(m: map[str]i64) {} //~ error cfire/DEPRECATED-MAP-TYPE
+
+fn main() {
+    _ = make(map[str]i32) //~ error cfire/DEPRECATED-MAP-TYPE
+}

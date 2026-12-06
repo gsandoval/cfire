@@ -5,6 +5,7 @@
 
 package main
 
+import "core:collections"
 import "core:json"
 
 // Untagged structs in a package importing `core:json` must compile even with `[]bool` or non-JSON fields.
@@ -14,7 +15,7 @@ type UntappedBool struct {
 }
 
 type UntappedNonJson struct {
-    m:  map[str]i64
+    m:  collections.Map[str, i64]
     cb: fn(i64) -> i64
 }
 
@@ -31,7 +32,7 @@ type R struct {
 test "bool slice and json.Value struct fields" {
     mut d := UntappedBool{ n: 1, flags: [] }
     d.flags.push(true)
-    _ = UntappedNonJson{ m: make(map[str]i64), cb: |x: i64| -> i64 { return x } }
+    _ = UntappedNonJson{ m: make(collections.Map[str, i64]), cb: |x: i64| -> i64 { return x } }
     println("OUT {} {}", d.flags.length(), json.stringify(R{ name: "x" }))
 
     bf := BoolFlags{

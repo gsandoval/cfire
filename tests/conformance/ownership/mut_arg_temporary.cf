@@ -1,9 +1,10 @@
 package main
+import "core:collections"
 fn take_mut(mut xs: []i64) {
     xs.sort()
 }
 fn main() {
-    mut m := make(map[i64]i64)
+    mut m := make(collections.Map[i64, i64])
     m[1] = 10
     take_mut(mut m.values()) //~ error cfire/IMMUTABLE-MUT-ARG
 }

@@ -897,15 +897,37 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     }
                 }
             }
-            for (const char* ptype : {"str", "i8", "i16", "i32", "i64", "isize", "int",
-                                      "u8", "u16", "u32", "u64", "usize", "uint", "byte", "char",
-                                      "f32", "f64", "bool", "void", "any", "own", "shared", "map"}) {
-                append_item(ptype, 25 /* TypeParameter */, "builtin type", std::format("Built-in type `{}`", ptype),
-                    ptype, 1, std::format("1_{}", ptype));
+            struct BuiltinTypeDoc { const char* name; const char* detail; const char* doc; };
+            static constexpr std::array<BuiltinTypeDoc, 21> kBuiltinTypeDocs = {{
+                {"str", "UTF-8 string", "Owned UTF-8 string (`std::string`). Methods count Unicode scalars (`.length()`, `.chars()`); use `.bytes()` for O(1) raw UTF-8 bytes."},
+                {"i8", "signed 8-bit integer", "Explicit-width signed 8-bit integer (`-128..=127`)."},
+                {"i16", "signed 16-bit integer", "Explicit-width signed 16-bit integer."},
+                {"i32", "signed 32-bit integer", "Explicit-width signed 32-bit integer (also C ABI `int` in FFI)."},
+                {"i64", "signed 64-bit integer", "Default signed integer type in cfire (`.length()`, indices, integer literals)."},
+                {"isize", "pointer-sized signed integer", "Pointer-width signed integer (`std::ptrdiff_t`)."},
+                {"u8", "unsigned 8-bit integer", "Explicit-width unsigned 8-bit integer (`0..=255`)."},
+                {"u16", "unsigned 16-bit integer", "Explicit-width unsigned 16-bit integer (`0..=65535`)."},
+                {"u32", "unsigned 32-bit integer", "Explicit-width unsigned 32-bit integer."},
+                {"u64", "unsigned 64-bit integer", "Explicit-width unsigned 64-bit integer."},
+                {"usize", "pointer-sized unsigned integer", "Pointer-width unsigned integer (`std::size_t`)."},
+                {"byte", "unsigned byte (alias of u8)", "Raw byte (`0..=255`). Literals use `b'a'`, `b'\\n'`; `[]byte` is a raw binary buffer."},
+                {"char", "Unicode scalar value", "Valid Unicode code point (U+0000..=U+10FFFF excluding surrogates). Construct from integer via `char.from_u32(n) -> char?`."},
+                {"f32", "32-bit IEEE-754 float", "Single-precision floating-point number."},
+                {"f64", "64-bit IEEE-754 float", "Double-precision floating-point number (default float literal type)."},
+                {"bool", "boolean (`true` | `false`)", "Logical boolean type (`true` or `false`; never implicitly converts from integers)."},
+                {"void", "empty unit type", "Indicates no return value."},
+                {"any", "type-erased dynamic value", "Type-erased value (primarily `core:build` manifests and dynamic interfaces)."},
+                {"own", "own[T] unique heap box", "Single-owner heap allocation (`std::unique_ptr<T>`), moved on transfer. Construct with `make(own[T], ...)`."},
+                {"shared", "shared[T] ref-counted handle", "Reference-counted shared ownership (`std::shared_ptr<T>`). Construct with `make(shared[T], ...)`."},
+                {"Error", "builtin error value", "Structured error carried by `T!` fallible returns (`.message()`, `.code()`)."},
+            }};
+            for (const auto& bt : kBuiltinTypeDocs) {
+                append_item(bt.name, 25 /* TypeParameter */, bt.detail, bt.doc,
+                    bt.name, 1, std::format("1_{}", bt.name));
             }
-            append_item("[]byte", 25, "builtin byte slice", "Owning byte slice type `[]byte`",
+            append_item("[]byte", 25, "builtin byte slice", "Owning raw byte slice type `[]byte` (O(1) indexing, UTF-8 agnostic).",
                 "[]byte", 1, "1_[]byte", "[]byte", "", "", slice_rep_start, default_rep_end_u8);
-            append_item("[]u8", 25, "builtin u8 slice", "Owning u8 slice type `[]u8`",
+            append_item("[]u8", 25, "builtin u8 slice", "Owning u8 slice type `[]u8`.",
                 "[]u8", 1, "1_[]u8", "[]u8", "", "", slice_rep_start, default_rep_end_u8);
 
             for (const auto& mod : cfire::doc::stdlib_catalog()) {
@@ -930,7 +952,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 }
             }
             out += "]";
-            return {out, true};
+            return {out, false};
         }
     }
 
@@ -1018,6 +1040,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                         if (fn.cf_sig.starts_with("const ")) {
                             std::string c_detail = imported ? fn.cf_sig : std::format("{} (auto-import)", fn.cf_sig);
                             std::string c_doc = std::format("{} (C++23: {})", fn.summary, fn.cpp_lowering);
+                            if (!fn.guarantees.empty()) c_doc += "\n\nGuarantees: " + fn.guarantees;
                             if (!imported) {
                                 c_doc += std::format("\n\n*Selecting this will automatically insert `import \"{}\"`.*", mod->import_path);
                             }
@@ -1027,6 +1050,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                         }
                         if (fn.cf_sig.starts_with("type ")) {
                             std::string t_doc = std::format("{} (C++23: {})", fn.summary, fn.cpp_lowering);
+                            if (!fn.guarantees.empty()) t_doc += "\n\nGuarantees: " + fn.guarantees;
                             if (!imported) {
                                 t_doc += std::format("\n\n*Selecting this will automatically insert `import \"{}\"`.*", mod->import_path);
                             }
@@ -1036,6 +1060,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                         }
                         std::string fn_detail = imported ? fn.cf_sig : std::format("{} (auto-import)", fn.cf_sig);
                         std::string fn_doc = std::format("{} (C++23: {})", fn.summary, fn.cpp_lowering);
+                        if (!fn.guarantees.empty()) fn_doc += "\n\nGuarantees: " + fn.guarantees;
                         if (!imported) {
                             fn_doc += std::format("\n\n*Selecting this will automatically insert `import \"{}\"`.*", mod->import_path);
                         }
@@ -1047,6 +1072,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                         std::string_view bname = td.bare_name();
                         int tk = (td.kind == "enum") ? 13 : 22;
                         std::string t_doc = td.summary;
+                        if (!td.guarantees.empty()) t_doc += "\n\nGuarantees: " + td.guarantees;
                         if (!imported) {
                             t_doc += std::format("\n\n*Selecting this will automatically insert `import \"{}\"`.*", mod->import_path);
                         }
@@ -1146,7 +1172,9 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                             (sym.qualifier == htype && is_module_imported(mod.import_path, mod.ns_alias))) {
                             known_non_fallback_target = true;
                             auto [ins, fmt] = make_sig_snippet(mname, fn.cf_sig);
-                            append_item(mname, 3, fn.cf_sig, fn.summary, ins, fmt, std::format("0_{}", mname));
+                            std::string f_doc = fn.summary;
+                            if (!fn.guarantees.empty()) f_doc += "\n\nGuarantees: " + fn.guarantees;
+                            append_item(mname, 3, fn.cf_sig, f_doc, ins, fmt, std::format("0_{}", mname));
                         }
                     }
                 }
@@ -1187,7 +1215,9 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     if (bm.name == "ignore_error" && is_void_fallible) continue;
                     std::string sig = cfire::frontend::builtin_method_signature(bm);
                     auto [ins, fmt] = make_sig_snippet(bm.name, sig);
-                    append_item(bm.name, 2, sig, bm.summary, ins, fmt, std::format("0_{}", bm.name));
+                    std::string b_doc = std::string(bm.summary);
+                    if (!bm.guarantees.empty()) b_doc += "\n\nGuarantees: " + std::string(bm.guarantees);
+                    append_item(bm.name, 2, sig, b_doc, ins, fmt, std::format("0_{}", bm.name));
                 }
             }
 
@@ -1245,7 +1275,9 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     auto [ins, fmt] = make_sig_snippet(bm.name, sig);
                     auto [sp, note] = rank_and_note(bm.mutates);
                     std::string det = note.empty() ? sig : std::format("{} ({})", sig, note);
-                    append_item(bm.name, 2, det, bm.summary, ins, fmt, sp + std::string(bm.name), bm.name, note);
+                    std::string b_doc = std::string(bm.summary);
+                    if (!bm.guarantees.empty()) b_doc += "\n\nGuarantees: " + std::string(bm.guarantees);
+                    append_item(bm.name, 2, det, b_doc, ins, fmt, sp + std::string(bm.name), bm.name, note);
                 }
             }
             auto add_struct_fields = [&](const std::vector<cfire::frontend::StructDecl>& structs) {
@@ -1296,13 +1328,15 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                         std::string mname = fn.name.substr(dot + 1);
                         if (mname == "make") continue;
                         if (!fn.cf_sig.starts_with("fn (")) continue; // static Type.fn does not belong on instance values
-                        if (detail::match_stdlib_handle_type(rtype, mod, htype)) {
+                        if (detail::match_stdlib_handle_type(rtype, mod, htype, ast_ptr)) {
                             known_non_fallback_target = true;
                             auto [ins, fmt] = make_sig_snippet(mname, fn.cf_sig);
                             bool mutates = fn.cf_sig.starts_with("fn (mut ");
                             auto [sp, note] = rank_and_note(mutates);
                             std::string det = note.empty() ? fn.cf_sig : std::format("{} ({})", fn.cf_sig, note);
-                            append_item(mname, 2, det, fn.summary, ins, fmt, sp + mname, mname, note);
+                            std::string m_doc = fn.summary;
+                            if (!fn.guarantees.empty()) m_doc += "\n\nGuarantees: " + fn.guarantees;
+                            append_item(mname, 2, det, m_doc, ins, fmt, sp + mname, mname, note);
                         }
                     }
                 }
@@ -1321,7 +1355,9 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     if (bm.name != mname) continue;
                     std::string sig = cfire::frontend::builtin_method_signature(bm);
                     auto [ins, fmt] = make_sig_snippet(bm.name, sig);
-                    append_item(bm.name, 2, std::format("{} (type unresolved)", sig), bm.summary,
+                    std::string b_doc = std::string(bm.summary);
+                    if (!bm.guarantees.empty()) b_doc += "\n\nGuarantees: " + std::string(bm.guarantees);
+                    append_item(bm.name, 2, std::format("{} (type unresolved)", sig), b_doc,
                         ins, fmt, "9_" + std::string(bm.name), bm.name, "type unresolved");
                     break;
                 }
@@ -1430,7 +1466,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
         add_builtin_fn("assert_eq", "fn assert_eq(left: T, right: T, msg: str = \"\")", "assert_eq(left: T, right: T, msg: str = \"\")", "Verifies left == right with single evaluation and [left, right] value diff reporting.");
         add_builtin_fn("assert_ne", "fn assert_ne(left: T, right: T, msg: str = \"\")", "assert_ne(left: T, right: T, msg: str = \"\")", "Verifies left != right with single evaluation and [left, right] value diff reporting.");
         add_builtin_fn("black_box", "fn black_box(val: T)", "black_box(val: T) -> T", "Compiler optimization barrier for benchmarks inside bench \"...\" blocks.");
-        add_builtin_fn("make", "fn make(type_or_args: T)", "make([]T, len, cap) / make(map[K]V) / make(T, args...)", "Allocates and initializes slices, maps, handles, or values.");
+        add_builtin_fn("make", "fn make(type_or_args: T)", "make([]T, len, cap) / make(collections.Map[K, V]) / make(T, args...)", "Allocates and initializes values, `own[T]`/`shared[T]`, slices, or `core:collections` containers (`Set`, `Map`, `SortedSet`, `SortedMap`, `Deque`, `PriorityQueue`).");
 
         if (!is_stmt_start) {
             const bool has_bracket_prefix = default_rep_start_u8 >= 2 &&
@@ -1533,6 +1569,9 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 : std::format("{} (auto-import): {}", mod.import_path, fn.cf_sig);
             std::string fn_doc = std::format("{}\n\nSignature: `{}`\nC++23: `{}`\nExample: `{}`",
                 fn.summary, fn.cf_sig, fn.cpp_lowering, fn.example);
+            if (!fn.guarantees.empty()) {
+                fn_doc += "\n\nGuarantees: " + fn.guarantees;
+            }
             if (!imported) {
                 fn_doc += std::format("\n\n*Selecting this will automatically insert `import \"{}\"`.*", mod.import_path);
             }

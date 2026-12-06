@@ -486,6 +486,10 @@ inline void test_sync_and_brace_config(const std::filesystem::path& rt_dir) {
         require(ext_js.contains("registerCompletionItemProvider") &&
                     ext_js.contains("textDocument/completion"),
             "generated extension.js must wire VS Code CompletionItemProvider to textDocument/completion");
+        std::string tm_json = read_file_text_local(tmp.path / "syntaxes" / "cfire.tmLanguage.json");
+        require(!tm_json.contains("|int|") && !tm_json.contains("|uint|") &&
+                    !tm_json.contains("|rune|") && !tm_json.contains("|map|"),
+            "TextMate grammar must not highlight rejected legacy types (int|uint|rune|map)");
 
         ScopedTempDir ext_root("cfire_vs_manifest");
         {
@@ -563,20 +567,20 @@ inline void test_method_discoverability() {
         }
     }
 
-    // 3. map[K]V + loop binding propagation
+    // 3. collections.Map[K, V] + loop binding propagation
     {
         auto run_map = complete_at_cursor(
-            "package main\nfn main() {\n    m := make(map[str]i64)\n    m.@CURSOR@\n}\n");
-        require(!find_item_by_label(run_map.items, "length").empty(), "map[str]i64 must include .length()");
-        require(!find_item_by_label(run_map.items, "contains").empty(), "map[str]i64 must include .contains()");
+            "package main\nimport \"core:collections\"\nfn main() {\n    mut m := make(collections.Map[str, i64])\n    m.@CURSOR@\n}\n");
+        require(!find_item_by_label(run_map.items, "length").empty(), "collections.Map[str, i64] must include .length()");
+        require(!find_item_by_label(run_map.items, "contains").empty(), "collections.Map[str, i64] must include .contains()");
 
         auto run_k = complete_at_cursor(
-            "package main\nfn main() {\n    m := make(map[str]i64)\n    for k, v in m {\n        k.@CURSOR@\n    }\n}\n");
+            "package main\nimport \"core:collections\"\nfn main() {\n    mut m := make(collections.Map[str, i64])\n    for k, v in m {\n        k.@CURSOR@\n    }\n}\n");
         require(!find_item_by_label(run_k.items, "split").empty(),
             "map loop key k must resolve as str with .split()");
 
         auto run_v = complete_at_cursor(
-            "package main\nfn main() {\n    m := make(map[str]i64)\n    for k, v in m {\n        v.@CURSOR@\n    }\n}\n");
+            "package main\nimport \"core:collections\"\nfn main() {\n    mut m := make(collections.Map[str, i64])\n    for k, v in m {\n        v.@CURSOR@\n    }\n}\n");
         require(!find_item_by_label(run_v.items, "wrapping_add").empty() ||
                     !find_item_by_label(run_v.items, "wrapping_as").empty(),
             "map loop value v must resolve as i64 with numeric methods");
@@ -617,10 +621,16 @@ inline void test_method_discoverability() {
                     !find_item_by_label(byte_run.items, "is_digit").empty(),
             "byte receiver must offer numeric/byte methods");
 
-        auto int_run = complete_at_cursor(
+        auto i64_run = complete_at_cursor(
+            "package main\nfn f(n: i64) {\n    n.@CURSOR@\n}\n");
+        require(!find_item_by_label(i64_run.items, "wrapping_add").empty(),
+            "i64 receiver must offer numeric methods");
+
+        // Invalid legacy type names must NOT resolve builtin methods
+        auto legacy_int_run = complete_at_cursor(
             "package main\nfn f(n: int) {\n    n.@CURSOR@\n}\n");
-        require(!find_item_by_label(int_run.items, "wrapping_add").empty(),
-            "int receiver must offer numeric methods");
+        require(find_item_by_label(legacy_int_run.items, "wrapping_add").empty(),
+            "rejected 'int' receiver must not offer builtin integer methods");
 
         auto i32_run = complete_at_cursor(
             "package main\nfn main() {\n    _ = i32.@CURSOR@\n}\n");
@@ -629,9 +639,21 @@ inline void test_method_discoverability() {
             "i32 static receiver must include MAX and parse");
 
         auto own_run = complete_at_cursor(
-            "package main\ntype Node struct { v: int }\nfn main() {\n    _ = own[Node].@CURSOR@\n}\n");
+            "package main\ntype Node struct { v: i64 }\nfn main() {\n    _ = own[Node].@CURSOR@\n}\n");
         require(!find_item_by_label(own_run.items, "from_raw").empty(),
             "own[Node]. must include from_raw");
+
+        // Strict type-slot completions omit invalid types and set isIncomplete=false
+        auto type_slot = complete_at_cursor("package main\nfn f(x: @CURSOR@)\n");
+        require(!type_slot.list.is_incomplete,
+            "type-slot completion must set isIncomplete=false to block fallback word suggestions");
+        for (const char* bad_ty : {"int", "uint", "string", "rune", "map", "list", "set"}) {
+            require(find_item_by_label(type_slot.items, bad_ty).empty(),
+                std::string("type-slot completion must omit invalid type '") + bad_ty + "'");
+        }
+        require(!find_item_by_label(type_slot.items, "i64").empty() &&
+                    !find_item_by_label(type_slot.items, "str").empty(),
+            "type-slot completion must include canonical types like i64 and str");
 
         auto alias_run = complete_at_cursor(
             "package main\nimport \"core:fs\" as myfs\nfn main() {\n    _ = myfs.@CURSOR@\n}\n");
@@ -838,7 +860,7 @@ inline void test_zero_invalid_tokens_and_context_gating() {
     // 6. Receiver method omission, core:build gating, sortText tiers, snippetSupport:false, isIncomplete
     {
         auto rec_run = complete_at_cursor(
-            "package main\ntype Foo struct { v: int }\nfn (self: Foo) secret_method() int { return self.v }\nfn main() {\n    secr@CURSOR@\n}\n");
+            "package main\ntype Foo struct { v: i64 }\nfn (self: Foo) secret_method() -> i64 { return self.v }\nfn main() {\n    secr@CURSOR@\n}\n");
         require(find_item_by_label(rec_run.items, "secret_method").empty(),
             "receiver methods must be omitted from unqualified top-level completions");
 
@@ -1096,6 +1118,93 @@ inline void test_typed_ast_hover_and_inlay_hints() {
         const std::string hover_y = srv.compute_hover(main_uri, 4, 8);
         require(hover_y.contains("y: i32") && hover_y.contains("std::int32_t"),
             "Multi-file Typed-AST hover on y resolves imported return type i32 / std::int32_t, got: " + hover_y);
+
+        srv.stop_worker();
+    }
+
+    // 4. Aliased stdlib hover, chained generic inference, receiver-aware .length(), guarantees & no raw LaTeX
+    {
+        const std::string doc =
+            "package main\n"                                           // 0
+            "import \"core:collections\" as c\n"                        // 1
+            "fn f() -> i64! {\n"                                        // 2
+            "    mut unique_nums := make(c.Map[i64, str])\n"            // 3
+            "    unique_nums.insert(2, \"b\")\n"                        // 4
+            "    sorted_keys := unique_nums.keys().sorted()\n"          // 5
+            "    s := \"hello\"\n"                                      // 6
+            "    sl := s.length()\n"                                    // 7
+            "    kl := sorted_keys.length()\n"                          // 8
+            "    ml := unique_nums.length()\n"                          // 9
+            "    parsed := try i64.parse(\"42\")\n"                     // 10
+            "    ch := char.from_u32(65) or 'A'\n"                      // 11
+            "    _ = i32.MAX\n"                                         // 12
+            "    _ = parsed\n"                                          // 13
+            "    _ = sl + kl + ml + i64(byte(ch))\n"                    // 14
+            "    if false { return error(\"bad\") }\n"                  // 15
+            "    return some(parsed) or 0\n"                            // 16
+            "}\n"                                                       // 17
+            "fn doc_arrow(x: i32) -> i32 { return x }\n"                // 18
+            "fn main() {\n"                                             // 19
+            "    _ = doc_arrow(1)\n"                                    // 20
+            "    mut st := make(c.SortedSet[i64])\n"                    // 21
+            "    st.insert(1)\n"                                        // 22
+            "}\n";                                                      // 23
+        cfire::lsp::Server srv;
+        std::ostringstream dummy;
+        const std::string uri = "file:///tmp/lsp_hover_guarantees.cf";
+        srv.handle_message(make_did_open_rpc(uri, doc), dummy);
+
+        const std::string h_alias_mod = srv.compute_hover(uri, 3, 28); // c in c.Map
+        require(h_alias_mod.contains("core:collections"),
+            "alias c hover must resolve core:collections, got: " + h_alias_mod);
+
+        const std::string h_alias_type = srv.compute_hover(uri, 21, 21); // SortedSet in c.SortedSet
+        require(h_alias_type.contains("collections.SortedSet") && h_alias_type.contains("**Guarantees:**"),
+            "aliased c.SortedSet hover must include Guarantees, got: " + h_alias_type);
+
+        const std::string h_chained_sorted = srv.compute_hover(uri, 5, 42); // sorted in unique_nums.keys().sorted()
+        require(h_chained_sorted.contains("sorted") && h_chained_sorted.contains("**Guarantees:**"),
+            "chained unique_nums.keys().sorted() hover must resolve slice sorted() with Guarantees, got: " + h_chained_sorted);
+
+        const std::string h_str_len = srv.compute_hover(uri, 7, 13); // length on s
+        require(h_str_len.contains("UTF-8") && h_str_len.contains("**Guarantees:**"),
+            "str.length() hover must explain UTF-8 scalar scan guarantees, got: " + h_str_len);
+
+        const std::string h_slice_len = srv.compute_hover(uri, 8, 25); // length on sorted_keys
+        require(h_slice_len.contains("O(1)") && h_slice_len.contains("**Guarantees:**"),
+            "slice.length() hover must show O(1) Guarantees, got: " + h_slice_len);
+
+        const std::string h_map_len = srv.compute_hover(uri, 9, 25); // length on unique_nums (collections.Map)
+        require(h_map_len.contains("Map.length") && h_map_len.contains("**Guarantees:**"),
+            "aliased c.Map.length() hover must resolve collections.Map.length with Guarantees, got: " + h_map_len);
+
+        const std::string h_parse = srv.compute_hover(uri, 10, 24); // parse in i64.parse
+        require(h_parse.contains("i64.parse") && h_parse.contains("**Guarantees:**"),
+            "i64.parse hover must resolve with Guarantees, got: " + h_parse);
+
+        const std::string h_from_u32 = srv.compute_hover(uri, 11, 17); // from_u32 in char.from_u32
+        require(h_from_u32.contains("char.from_u32") && h_from_u32.contains("**Guarantees:**"),
+            "char.from_u32 hover must resolve with Guarantees, got: " + h_from_u32);
+
+        const std::string h_const = srv.compute_hover(uri, 12, 13); // MAX in i32.MAX
+        require(h_const.contains("i32.MAX") && h_const.contains("**Guarantees:**"),
+            "i32.MAX hover must resolve with Guarantees, got: " + h_const);
+
+        const std::string h_err = srv.compute_hover(uri, 15, 23); // error(...)
+        require(h_err.contains("error(msg[, code])") && h_err.contains("**Guarantees:**"),
+            "error() hover must resolve with Guarantees, got: " + h_err);
+
+        const std::string h_some = srv.compute_hover(uri, 16, 13); // some(...)
+        require(h_some.contains("some(val)") && h_some.contains("**Guarantees:**"),
+            "some() hover must resolve with Guarantees, got: " + h_some);
+
+        const std::string h_fn = srv.compute_hover(uri, 20, 10); // doc_arrow
+        require(h_fn.contains("→") && !h_fn.contains("$\\rightarrow$"),
+            "function hover must use Unicode arrow without raw LaTeX: " + h_fn);
+
+        const std::string sig_help = srv.compute_signature_help(uri, 4, 24); // inside unique_nums.insert(2, ...
+        require(sig_help.contains("Guarantees:"),
+            "signatureHelp on c.Map.insert must include Guarantees: " + sig_help);
 
         srv.stop_worker();
     }

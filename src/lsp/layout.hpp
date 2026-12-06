@@ -108,9 +108,9 @@ inline auto compute_type_layout(
     }
 
     std::string_view name = tr.name;
-    if (name == "bool" || name == "char" || name == "i8" || name == "u8" || name == "byte") return TypeLayout{1, 1};
+    if (name == "bool" || name == "i8" || name == "u8" || name == "byte") return TypeLayout{1, 1};
     if (name == "i16" || name == "u16") return TypeLayout{2, 2};
-    if (name == "i32" || name == "u32" || name == "f32" || name == "int") return TypeLayout{4, 4};
+    if (name == "i32" || name == "u32" || name == "f32" || name == "char") return TypeLayout{4, 4};
     if (name == "i64" || name == "u64" || name == "f64" || name == "usize" || name == "isize" || name == "rawptr") return TypeLayout{8, 8};
     if (name == "str") return TypeLayout{24, 8};
     if (name == "net.TcpListener" || name == "net.TcpConn" || name == "sqlite.Conn") return TypeLayout{8, 8};

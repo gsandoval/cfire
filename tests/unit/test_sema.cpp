@@ -204,10 +204,11 @@ fn main() {
 
     {
         auto bounds_ast = cfire::frontend::parse_source("bounds_codegen.cf", R"(package main
+import "core:collections"
 fn check_codegen(idx: i32) -> i32 {
     arr: [4]i32 = [10, 20, 30, 40]
     nums: []i32 = [1, 2, 3]
-    mut m: map[str]i32 = {}
+    mut m := make(collections.Map[str, i32])
     m["k"] = 5
     mut sum := arr[2] + nums[idx] + m["k"]
     for i, v in nums {
@@ -2112,11 +2113,11 @@ fn main() {
     run_cfire_source(R"CF(package main
 
 type Point struct {
-    x: int
-    y: int
+    x: i64
+    y: i64
 }
 
-fn try_parse(s: str) -> int! {
+fn try_parse(s: str) -> i64! {
     if s == "bad" {
         return error("parse error")
     }
@@ -2129,23 +2130,23 @@ fn try_parse(s: str) -> int! {
     return error("unknown number")
 }
 
-fn test_chained_fallback() -> int {
+fn test_chained_fallback() -> i64 {
     // Left-associative: (try_parse("bad") or try_parse("bad2")) or 77
     val := try_parse("bad") or try_parse("bad2") or 77
     return val
 }
 
-fn test_chained_first_hit() -> int {
+fn test_chained_first_hit() -> i64 {
     val := try_parse("42") or try_parse("100") or 999
     return val
 }
 
-fn test_chained_second_hit() -> int {
+fn test_chained_second_hit() -> i64 {
     val := try_parse("bad") or try_parse("100") or 999
     return val
 }
 
-fn test_chained_block_handler() -> int {
+fn test_chained_block_handler() -> i64 {
     val := try_parse("bad") or try_parse("bad2") or err {
         return -1
     }
@@ -2165,7 +2166,7 @@ fn test_struct_lit_fallback() -> Point {
     return p
 }
 
-fn test_if_or_err_handler(fail: bool) -> int {
+fn test_if_or_err_handler(fail: bool) -> i64 {
     mut result := 0
     mut arg := "42"
     if fail {
@@ -2247,7 +2248,7 @@ fn test_scientific_floats() -> bool {
     return true
 }
 
-fn test_break_and_continue() -> int {
+fn test_break_and_continue() -> i64 {
     mut sum := 0
     for i in 0..10 {
         if i == 2 {
@@ -2781,7 +2782,7 @@ fn main() {}
     // 2.: Or-patterns in match execution and exhaustiveness
     run_cfire_source(R"CF(package main
 
-fn check_code(code: int) -> str {
+fn check_code(code: i64) -> str {
     return match code {
         200 | 201 | 204 => "ok",
         400 | 401 | 404 => "client_err",
@@ -3052,7 +3053,7 @@ fn main() {
     run_cfire_source(R"(package main
 import "core:collections"
 fn main() {
-    mut m: map[str]i32 = {}
+    mut m := make(collections.Map[str, i32])
     m["apple"] = 10
     mut sum := 0
     for k, v in m {
@@ -3231,8 +3232,9 @@ fn main() {
 
     // 3. Mutating methods & mut arguments on temporaries and immutable-rooted paths.
     require_sema_error(R"CF(package main
+import "core:collections"
 fn main() {
-    mut m := make(map[i64]i64)
+    mut m := make(collections.Map[i64, i64])
     m[1] = 10
     m.values().sort_by(|a, b| a > b)
 }
@@ -3247,9 +3249,10 @@ fn main() {
 )CF", "cfire/MUT-RECEIVER", "sort_immut_struct_field.cf");
 
     require_sema_error(R"CF(package main
+import "core:collections"
 fn take_mut(mut xs: []i64) { xs.sort() }
 fn main() {
-    mut m := make(map[i64]i64)
+    mut m := make(collections.Map[i64, i64])
     m[1] = 10
     take_mut(mut m.values())
 }

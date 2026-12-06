@@ -351,7 +351,7 @@ CFIRE_LSP_NAV_INLINE auto Server::compute_type_definition(const std::string& uri
     // Filter out primitive types (per user clarification decision: return null)
     static const std::unordered_set<std::string_view> primitives = {
         "void", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
-        "f32", "f64", "str", "string", "usize", "isize", "any"
+        "f32", "f64", "str", "byte", "char", "usize", "isize", "any"
     };
     if (primitives.contains(type_name)) return "null";
 

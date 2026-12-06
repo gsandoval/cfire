@@ -1,7 +1,8 @@
 package main
+import "core:collections"
 
 fn main() {
-    mut ports: map[str]i64 = {}
+    mut ports := make(collections.Map[str, i64])
     ports["http"] = 8080
     // Reading a missing key from a `mut` map must panic instead of silently inserting 0.
     println("{}", ports["missing"]) //~ panic "map key not found"

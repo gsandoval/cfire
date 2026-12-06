@@ -21,6 +21,7 @@ struct StdTypeDoc {
     std::string summary;
     std::vector<StdFieldDoc> fields{};
     std::vector<std::string> variants{};
+    std::string guarantees{};
 
     // The bare name (`Channel` for `Channel[T]`), which is what the `types` list and code use.
     [[nodiscard]] auto bare_name() const -> std::string_view {
@@ -72,13 +73,20 @@ namespace detail {
         {"PackageTarget", "manifest", "In `build.cf`: what `build.Package` returns."},
     };
     if (mod == "core:collections") return {
-        {"Set[T]", "handle", "An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`)."},
-        {"Map[K, V]", "handle", "An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`)."},
-        {"SortedSet[T]", "handle", "An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`)."},
-        {"SortedMap[K, V]", "handle", "An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`)."},
-        {"Deque[T]", "handle", "A double-ended queue: push and pop at both ends in constant time."},
-        {"PriorityQueue[T]", "handle", "A max-heap: `pop()` returns the largest value first, or `none` when empty."},
-        {"MinQueue[T]", "handle", "A min-heap: `pop()` returns the smallest value first, or `none` when empty."},
+        {"Set[T]", "handle", "An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`).", {}, {},
+            "Expected O(1) insert/contains/remove. Elements stay in unspecified hash order; `unique_by:` computes equivalence/hash once per item, or supply matching `eq:` + `hash:` hooks."},
+        {"Map[K, V]", "handle", "An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`).", {}, {},
+            "Expected O(1) insert/get/contains/remove. Indexing an immutable map `m[k]` panics if `k` is absent; use `m.get(k) -> V?` for safe lookup or `collections.SortedMap[K, V]` for ordered iteration."},
+        {"SortedSet[T]", "handle", "An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`).", {}, {},
+            "Maintains unique elements sorted ascending (`<`, `less:`, or `by:`) via a balanced tree (`std::set`); O(log n) `insert`/`contains`/`remove` and O(log n) `.first()` / `.last()`. Equality defaults to comparator equivalence unless `unique_by:`/`eq:`/`hash:` is provided (dual mode: O(1) uniqueness check + O(log n) order maintenance)."},
+        {"SortedMap[K, V]", "handle", "An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`).", {}, {},
+            "Maintains keys sorted ascending (`<`, `less:`, or `by:`) at all times; O(log n) `insert`/`get`/`contains`/`remove` and deterministic iteration order for `.keys()`, `.values()`, `.entries()`, `.first()`, `.last()`."},
+        {"Deque[T]", "handle", "A double-ended queue: push and pop at both ends in constant time.", {}, {},
+            "Amortized O(1) `push_front`/`push_back` and O(1) `pop_front`/`pop_back`/`at`. `pop_front()`/`pop_back()` panic when empty; check `.is_empty()` first or use `.at(idx)`."},
+        {"PriorityQueue[T]", "handle", "A max-heap: `pop()` returns the largest value first, or `none` when empty.", {}, {},
+            "O(log n) `push`/`pop`, O(1) `peek`/`top`. `.peek()` and `.pop()` return `T?` safely (`none` when empty); `.top()` panics if empty."},
+        {"MinQueue[T]", "handle", "A min-heap: `pop()` returns the smallest value first, or `none` when empty.", {}, {},
+            "O(log n) `push`/`pop`, O(1) `peek`/`top`. `.peek()` and `.pop()` return `T?` safely (`none` when empty); `.top()` panics if empty."},
     };
     if (mod == "core:crypto/aes") return {
         {"GcmResult", "struct", "The output of AES-256-GCM encryption.", {
@@ -88,7 +96,8 @@ namespace detail {
     if (mod == "core:fs") return {
         {"OpenMode", "enum", "How `fs.open` opens a file.", {}, {"Read", "Write", "Append", "ReadWrite"}},
         {"SeekWhence", "enum", "The origin for `file.seek`.", {}, {"Start", "Current", "End"}},
-        {"File", "handle", "An unbuffered OS file handle, closed automatically when it goes out of scope."},
+        {"File", "handle", "An unbuffered OS file handle, closed automatically when it goes out of scope.", {}, {},
+            "RAII wrapper around a POSIX/Win32 OS file handle; automatically closed on scope exit unless wrapping `stdin`/`stdout`/`stderr`. All multi-byte reads/writes handle partial transfers and `EINTR`."},
         {"FileInfo", "struct", "File, directory, or symbolic link metadata returned by `fs.stat`.", {
             {"size", "u64", "Size of the entry in bytes."},
             {"mtime_ms", "i64", "Last modification time in milliseconds since the Unix epoch."},
@@ -123,9 +132,12 @@ namespace detail {
             {"status_text", "str", "The reason phrase (default `OK`)."},
             {"headers", "map[str]str", "Headers with lower-case names."},
             {"body", "str", "The response body."}}},
-        {"Router", "handle", "Maps method and path patterns to handlers; registering a route returns the router, so calls chain."},
-        {"HttpServer", "handle", "An HTTP server bound to a port (`make(http.Server, port)`); `serve_in_background` runs it and `stop` ends it."},
-        {"Server", "handle", "The name `make(http.Server, port)` constructs; the same type as `http.HttpServer`."},
+        {"Router", "handle", "Maps method and path patterns to handlers; registering a route returns the router, so calls chain.", {}, {},
+            "Fluent builder registering HTTP routes and WebSocket upgrade endpoints; exact/parametric matching (`:id`, `*path`) without heap allocation per route dispatch."},
+        {"HttpServer", "handle", "An HTTP server bound to a port (`make(http.Server, port)`); `serve_in_background` runs it and `stop` ends it.", {}, {},
+            "Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); worker handlers execute concurrently across connections, so shared mutable state must use `core:sync`."},
+        {"Server", "handle", "The name `make(http.Server, port)` constructs; the same type as `http.HttpServer`.", {}, {},
+            "Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); call `stop()` before exit or let scope drop shut workers down cleanly."},
         {"SseEvent", "struct", "One server-sent event.", {
             {"event", "str", "The event name (empty for the default `message`)."},
             {"data", "str", "The payload."},
@@ -174,21 +186,30 @@ namespace detail {
         {"RawTerminal", "handle", "The terminal in raw mode (no echo, no line buffering); restored when it goes out of scope."},
     };
     if (mod == "core:regex") return {
-        {"Regex", "handle", "A compiled regular expression, from `regex.compile`."},
+        {"Regex", "handle", "A compiled regular expression, from `regex.compile`.", {}, {},
+            "Pre-compiled immutable ECMAScript regex value (`std::regex`); safe to reuse repeatedly without recompiling the pattern."},
     };
     if (mod == "core:sync") return {
-        {"Mutex[T]", "handle", "A value of type `T` behind a lock; `lock()` returns a guard, or use `with_lock`."},
-        {"MutexGuard[T]", "handle", "Holds a `Mutex[T]` locked and gives access to its value; the lock is released when the guard goes out of scope."},
-        {"Channel[T]", "handle", "A thread-safe queue between tasks: `send`, `recv`, `try_recv`; `close()` wakes every waiting receiver."},
-        {"Atomic[T]", "handle", "A value shared between threads and read or changed atomically: `load`, `store`, `add`, `sub`."},
-        {"Context", "handle", "Carries cancellation and a deadline across tasks; see `core:sync/context`."},
+        {"Mutex[T]", "handle", "A value of type `T` behind a lock; `lock()` returns a guard, or use `with_lock`.", {}, {},
+            "Reference-shared handle (`std::shared_ptr`): copying passes a handle to the SAME mutex. Guards release automatically at scope exit (RAII), preventing leaked locks on early returns or `try`."},
+        {"MutexGuard[T]", "handle", "Holds a `Mutex[T]` locked and gives access to its value; the lock is released when the guard goes out of scope.", {}, {},
+            "Non-copyable RAII lock guard; unlocks deterministically when dropped."},
+        {"Channel[T]", "handle", "A thread-safe queue between tasks: `send`, `recv`, `try_recv`; `close()` wakes every waiting receiver.", {}, {},
+            "Thread-safe MPMC shared handle (`std::shared_ptr`). FIFO delivery; once `close()`d, buffered items drain first before `.recv()` returns `none`."},
+        {"Atomic[T]", "handle", "A value shared between threads and read or changed atomically: `load`, `store`, `add`, `sub`.", {}, {},
+            "Sequential-consistency (`std::memory_order_seq_cst`) lock-free atomic handle shared across copies."},
+        {"Context", "handle", "Carries cancellation and a deadline across tasks; see `core:sync/context`.", {}, {},
+            "Thread-safe cancellation token handle shared across child contexts; cancelling a parent propagates immediately to all descendants."},
     };
     if (mod == "core:sync/context") return {
-        {"Context", "handle", "Carries cancellation and a deadline across tasks; cancelling a parent cancels its children."},
+        {"Context", "handle", "Carries cancellation and a deadline across tasks; cancelling a parent cancels its children.", {}, {},
+            "Thread-safe immutable handle; cancellation is monotonic (idempotent, cannot be un-cancelled) and propagates down the context tree."},
     };
     if (mod == "core:time") return {
-        {"Duration", "handle", "A span of time with nanosecond precision, made with `time.duration_millis(ms)` and friends and passed to `time.sleep`."},
-        {"Time", "handle", "A point in wall-clock time, from `time.now()`, `time.unix(sec)` or `time.from_unix_seconds(sec)`."},
+        {"Duration", "handle", "A span of time with nanosecond precision, made with `time.duration_millis(ms)` and friends and passed to `time.sleep`.", {}, {},
+            "Signed 64-bit nanosecond span; cheap value type, never allocates."},
+        {"Time", "handle", "A point in wall-clock time, from `time.now()`, `time.unix(sec)` or `time.from_unix_seconds(sec)`.", {}, {},
+            "Wall-clock instant (nanosecond epoch timestamp + UTC/local formatting tag); use `time.now_ms()` for monotonic intervals."},
     };
     if (mod == "ext:ai") return {
         {"Provider", "enum", "Which model API a `Client` talks to.", {}, {"OpenAI", "Anthropic", "Gemini", "Ollama", "OpenAICompatible", "Local", "Apple", "Mock"}},
@@ -235,7 +256,8 @@ namespace detail {
             {"content", "str", "The file's contents."}}},
     };
     if (mod == "ext:db/sqlite") return {
-        {"Conn", "handle", "An open SQLite database; `exec` runs statements and `query[T]` maps rows to structs."},
+        {"Conn", "handle", "An open SQLite database; `exec` runs statements and `query[T]` maps rows to structs.", {}, {},
+            "RAII connection with `WAL` mode enabled on `sqlite.open`; closed automatically when dropped and rolls back active `tx` closures on error."},
     };
     if (mod == "ext:net/ssh") return {
         {"Session", "handle", "An authenticated SSH connection; run commands or open channels on it."},

@@ -2,7 +2,7 @@ CXX      := clang++
 JOBS     ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 MAKE_J   := $(if $(filter -j% --jobserver%,$(MAKEFLAGS)),,-j$(JOBS))
 MEM_GB       := $(shell sh -c 'b=$$(sysctl -n hw.memsize 2>/dev/null) && [ -n "$$b" ] && { echo $$(( b / 1073741824 )); exit 0; }; kb=$$(awk "/^MemTotal:/ {print \$$2}" /proc/meminfo 2>/dev/null) && [ -n "$$kb" ] && { echo $$(( kb / 1048576 )); exit 0; }; echo 8')
-SAN_JOBS     ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m / 3 )); [ "$$s" -lt 1 ] && s=1; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
+SAN_JOBS     ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m / 5 )); [ "$$s" -lt 1 ] && s=1; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
 SAN_RUN_JOBS ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m - 2 )); [ "$$s" -lt 2 ] && s=2; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
 CFIRE_VER := $(shell tr -d '[:space:]' < VERSION 2>/dev/null || sed -n 's/.*kVersion = "\([^"]*\)".*/\1/p' src/version.hpp 2>/dev/null || echo 0.0.0-dev)
 GIT_SHA  ?= $(shell sh -c 'sha=$$(git rev-parse --short=7 HEAD 2>/dev/null) || { echo dev; exit 0; }; git diff --quiet --ignore-submodules HEAD 2>/dev/null && printf "%s" "$$sha" || printf "%s-dirty" "$$sha"')

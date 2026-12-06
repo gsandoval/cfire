@@ -1,6 +1,7 @@
 package main
+import "core:collections"
 fn g() -> i32! {
-    mut m: map[str]i32
+    mut m := make(collections.Map[str, i32])
     v := try m.get("a") //~ error cfire/TRY-ON-OPTIONAL
     return v
 }
