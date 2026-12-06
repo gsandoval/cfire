@@ -1,0 +1,125 @@
+// expect: stdout
+// | set_algebra ok
+// | sorted_policy ok
+// | deque_opt ok
+// | pq_clear ok
+package main
+
+import "core:collections"
+
+type ScoreItem struct {
+    id: i64
+    score: i64
+}
+
+fn main() {
+    // 1. Unordered Set[i64] set algebra
+    mut a := make(collections.Set[i64])
+    a.insert(1)
+    a.insert(2)
+    a.insert(3)
+
+    mut b := make(collections.Set[i64])
+    b.insert(2)
+    b.insert(3)
+    b.insert(4)
+
+    u := a.union(b)
+    assert_eq(u.length(), 4)
+    assert(u.contains(1) && u.contains(4))
+
+    inter := a.intersection(b)
+    assert_eq(inter.length(), 2)
+    assert(inter.contains(2) && inter.contains(3) && !inter.contains(1))
+
+    diff := a.difference(b)
+    assert_eq(diff.length(), 1)
+    assert(diff.contains(1))
+
+    sym := a.symmetric_difference(b)
+    assert_eq(sym.length(), 2)
+    assert(sym.contains(1) && sym.contains(4))
+
+    assert(inter.is_subset(a))
+    assert(a.is_superset(inter))
+    assert(diff.is_disjoint(b))
+    assert(!a.is_disjoint(b))
+
+    mut c := make(collections.Set[i64])
+    c.insert(1)
+    c.extend(b)
+    assert_eq(c.length(), 4)
+    println("set_algebra ok")
+
+    // 2. SortedSet[T] preserves custom less: and unique_by: across set algebra
+    mut sa := make(
+        collections.SortedSet[ScoreItem],
+        less: |x, y| x.score > y.score,
+        unique_by: |x| x.id,
+    )
+    sa.insert(ScoreItem{id: 1, score: 10})
+    sa.insert(ScoreItem{id: 2, score: 30})
+
+    mut sb := make(
+        collections.SortedSet[ScoreItem],
+        less: |x, y| x.score > y.score,
+        unique_by: |x| x.id,
+    )
+    sb.insert(ScoreItem{id: 2, score: 99})
+    sb.insert(ScoreItem{id: 3, score: 20})
+
+    su := sa.union(sb)
+    assert_eq(su.length(), 3)
+    su_slice := su.to_slice()
+    // Descending order by score: 30 (id 2), 20 (id 3), 10 (id 1)
+    assert_eq(su_slice[0].id, 2)
+    assert_eq(su_slice[1].id, 3)
+    assert_eq(su_slice[2].id, 1)
+
+    si := sa.intersection(sb)
+    assert_eq(si.length(), 1)
+    assert(si.contains(ScoreItem{id: 2, score: 0}))
+    assert(!sa.difference(sb).is_empty())
+    assert(sa.symmetric_difference(sb).length() == 2)
+    assert(si.is_subset(sa))
+    assert(sa.is_superset(si))
+    assert(!sa.is_disjoint(sb))
+    println("sorted_policy ok")
+
+    // 3. Deque uniform T? pop/peek/get API
+    mut dq := make(collections.Deque[i64])
+    assert(dq.pop_front() == none)
+    assert(dq.pop_back() == none)
+    assert(dq.front() == none)
+    assert(dq.back() == none)
+    assert(dq.get(0) == none)
+
+    dq.push_back(20)
+    dq.push_front(10)
+    dq.push_back(30)
+    assert_eq(dq.length(), 3)
+    assert_eq(dq.front() or -1, 10)
+    assert_eq(dq.back() or -1, 30)
+    assert_eq(dq.get(1) or -1, 20)
+    assert(dq.get(-1) == none)
+    assert(dq.get(3) == none)
+    assert_eq(dq.pop_front() or -1, 10)
+    assert_eq(dq.pop_back() or -1, 30)
+    assert_eq(dq.pop_back() or -1, 20)
+    assert(dq.is_empty())
+    println("deque_opt ok")
+
+    // 4. PriorityQueue & MinQueue clear()
+    mut pq := make(collections.PriorityQueue[i64])
+    pq.push(10)
+    pq.push(20)
+    pq.clear()
+    assert(pq.is_empty())
+    assert(pq.pop() == none)
+
+    mut mq := make(collections.MinQueue[i64])
+    mq.push(5)
+    mq.clear()
+    assert(mq.is_empty())
+    println("pq_clear ok")
+}

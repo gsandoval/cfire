@@ -514,14 +514,19 @@
             if (!target_sig) {
                 iface_sig = resolve_interface_method_sig_sema(*mem);
             }
+            bool deprecated_call_reported = false;
             if (!target_sig && !iface_sig && (!obj_id || !catalog_idx.has_namespace(obj_id->name) || is_ident_in_scope_sema(obj_id->name))) {
                 if (mem->field == "read_str") {
+                    deprecated_call_reported = true;
                     if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.read_str' has been renamed to '.read_text'"), {{"from", ".read_str"}, {"to", ".read_text"}})); !r) return r;
                 } else if (mem->field == "write_str") {
+                    deprecated_call_reported = true;
                     if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.write_str' has been renamed to '.write_text'"), {{"from", ".write_str"}, {"to", ".write_text"}})); !r) return r;
                 } else if (mem->field == "sftp_read_all") {
+                    deprecated_call_reported = true;
                     if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.sftp_read_all' has been renamed to '.sftp_read_text' or '.sftp_read_bytes'"))); !r) return r;
                 } else if (mem->field == "sftp_write_all") {
+                    deprecated_call_reported = true;
                     if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.sftp_write_all' has been renamed to '.sftp_write_text' or '.sftp_write_bytes'"))); !r) return r;
                 }
                 std::string recv_t = mem->object ? type_name_of(mem->object) : "";
@@ -532,10 +537,13 @@
                                          (recv_t == "Channel" && is_stdlib_ns_imported("ssh")));
                 if (is_stream_handle) {
                     if (mem->field == "read_all") {
+                        deprecated_call_reported = true;
                         if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.read_all' on File has been replaced by '.read_bytes()' or '.read_text()'"))); !r) return r;
                     } else if (mem->field == "read") {
+                        deprecated_call_reported = true;
                         if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.read' has been replaced by explicit '.read_bytes', '.read_text', or '.read_into'"))); !r) return r;
                     } else if (mem->field == "write") {
+                        deprecated_call_reported = true;
                         if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.write' has been replaced by explicit '.write_bytes' or '.write_text'"))); !r) return r;
                     }
                 }
@@ -574,16 +582,79 @@
                         canon_recv = cns + canon_recv.substr(dot);
                     }
                 }
-                std::string key;
-                if (recv_t == "File" || canon_recv == "fs.File") key = "fs.File." + mem->field;
-                else if (recv_t == "TcpConn" || canon_recv == "net.TcpConn") key = "net.TcpConn." + mem->field;
-                else if (canon_recv == "ipc.Conn") key = "ipc.Conn." + mem->field;
-                else if (canon_recv == "ipc.Listener") key = "ipc.Listener." + mem->field;
-                else if (canon_recv == "time.Time") key = "time.Time." + mem->field;
-                else if (canon_recv == "time.Duration") key = "time.Duration." + mem->field;
-                if (!key.empty()) {
-                    if (auto mit = catalog_idx.receiver_methods.find(key); mit != catalog_idx.receiver_methods.end()) {
+                std::string canon_base = canon_recv;
+                if (auto br = canon_base.find('['); br != std::string::npos) {
+                    canon_base.erase(br);
+                }
+                if (!canon_base.empty() && canon_base.find('.') == std::string::npos) {
+                    for (const auto& [ns, _] : catalog_idx.ns_to_import) {
+                        if (is_stdlib_ns_imported(ns) && catalog_idx.has_closed_methods(ns + "." + canon_base)) {
+                            canon_base = ns + "." + canon_base;
+                            break;
+                        }
+                    }
+                    if (canon_base.find('.') == std::string::npos) {
+                        if (canon_base == "File") canon_base = "fs.File";
+                        else if (canon_base == "TcpConn") canon_base = "net.TcpConn";
+                        else if (canon_base == "Database" || canon_base == "Db") canon_base = "sqlite.Db";
+                    }
+                }
+                const StdContainerKind sc_kind = classify_std_container(canon_base);
+                const bool is_std_value_container = (sc_kind != StdContainerKind::None && sc_kind != StdContainerKind::Channel);
+                if (is_std_value_container) {
+                    if (mem->field == "len") {
+                        if (auto r = emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.len()' has been retired; use '.length()' instead", {{"from", ".len("}, {"to", ".length("}})); !r) return r;
+                        retired_call_reported = true;
+                    } else if (mem->field == "size") {
+                        if (auto r = emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.size()' has been retired; use '.length()' instead", {{"from", ".size("}, {"to", ".length("}})); !r) return r;
+                        retired_call_reported = true;
+                    } else if (mem->field == "empty") {
+                        if (auto r = emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.empty()' has been retired; use '.is_empty()' instead", {{"from", ".empty("}, {"to", ".is_empty("}})); !r) return r;
+                        retired_call_reported = true;
+                    } else if (sc_kind == StdContainerKind::Deque && mem->field == "at") {
+                        std::string at_tok = std::string(".") + "at(";
+                        if (auto r = emit_error(diag_at(line, col, "cfire/RETIRED-API", "'Deque' method 'at()' has been retired; use 'Deque.get()' instead (returns 'T?')", {{"from", std::move(at_tok)}, {"to", ".get("}})); !r) return r;
+                        retired_call_reported = true;
+                    }
+                }
+                std_sig = catalog_idx.find_type_method(canon_base, mem->field);
+                if (!std_sig) {
+                    if (auto mit = catalog_idx.receiver_methods.find(canon_base + "." + mem->field); mit != catalog_idx.receiver_methods.end()) {
                         std_sig = &mit->second;
+                    }
+                }
+                if (!target_sig && !iface_sig && !std_sig && !retired_call_reported && !deprecated_call_reported &&
+                    !find_builtin_method(builtin_recv_bits(mem->object), mem->field) &&
+                    !((builtin_recv_bits(mem->object) & BmMap) != 0 &&
+                      (mem->field == "upsert" || ((sc_kind == StdContainerKind::SortedMap) && (mem->field == "first" || mem->field == "last")))) &&
+                    catalog_idx.has_closed_methods(canon_base)) {
+                    std::string repl = catalog_idx.suggest_closest_method(canon_base, mem->field);
+                    std::string hint;
+                    if (canon_base == "collections.Deque" && repl == "push_back") {
+                        hint = "; use '.push_back()' or '.push_front()' instead";
+                    } else if (canon_base == "collections.Deque" && repl == "pop_front") {
+                        hint = "; use '.pop_front()' or '.pop_back()' instead";
+                    } else if (!repl.empty()) {
+                        hint = std::format("; use '.{}()' instead", repl);
+                    }
+                    if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD",
+                            std::format("unknown {} method '{}'{}", canon_base, mem->field, hint),
+                            {{"method", mem->field}, {"replacement", repl}})); !r) return r;
+                }
+                if (is_std_value_container && std_sig && std_sig->has_receiver && std_sig->receiver_intent == "mut") {
+                    if (auto r = check_mutable_place(mem->object, "cfire/MUT-RECEIVER", std::format("call mutating method '{}'", mem->field), line, col); !r) return r;
+                }
+                if (is_std_value_container && std_sig && std_sig->has_receiver && std_sig->receiver_intent == "mut") {
+                    if (auto pi = extract_path_info(mem->object)) {
+                        if (slot_captured_vars_.contains(pi->root) && !active_slot_captures_.contains(pi->root)) {
+                            if (auto r = emit_error(diag_at(line, col, "cfire/SLOT-CAPTURE", std::format(
+                                    "'{}' cannot change while tasks write its elements; call '.{}()' after the 'async.scope' ends", pi->root, mem->field))); !r) return r;
+                        }
+                        if (auto r = check_not_iterated_collection(pi->root, line, col); !r) return r;
+                        invalidate_loans_for_owner(
+                            pi->root,
+                            std::format("underlying container '{}' was mutated at line {}", pi->root, line),
+                            line);
                     }
                 }
             }
@@ -617,7 +688,8 @@
                 }
             }
             const BuiltinMethod* mut_bm = lookup_builtin_method(*mem);
-            if ((mut_bm && mut_bm->mutates) || mem->field == "push" || mem->field == "pop" || mem->field == "clear" ||
+            if ((mut_bm && mut_bm->mutates) ||
+                mem->field == "push" || mem->field == "pop" || mem->field == "clear" ||
                 mem->field == "erase" || mem->field == "remove") {
                 if (auto pi = extract_path_info(mem->object); pi && slot_captured_vars_.contains(pi->root) && !active_slot_captures_.contains(pi->root)) {
                     if (auto r = emit_error(diag_at(line, col, "cfire/SLOT-CAPTURE", std::format(
@@ -943,6 +1015,15 @@
         }
 
         std::vector<const StdParamInfo*> matched_std_params(call.args.size(), nullptr);
+        const std::size_t std_total_args = call.args.size() + (call.block_arg ? 1 : 0);
+        const bool ai_leading_model_overload = std_sig && std_sig->ns_alias == "ai" &&
+            (std_sig->name == "Client.ask" || std_sig->name == "Client.ask_with_file" ||
+             std_sig->name == "Client.chat" || std_sig->name == "Client.chat_with_tools" ||
+             std_sig->name == "Client.generate_struct" ||
+             std_sig->name == "Client.generate_struct_from_file" ||
+             std_sig->name == "Client.embed" || std_sig->name == "Client.embed_image" ||
+             std_sig->name == "Client.stream") &&
+            std_total_args > std_sig->params.size();
         if (std_sig) {
             std::size_t next_pos = 0;
             for (std::size_t i = 0; i < call.args.size(); ++i) {
@@ -952,6 +1033,9 @@
                         if (sp.name == arg.label) { matched_std_params[i] = &sp; break; }
                     }
                 } else {
+                    if (ai_leading_model_overload && i == 0) {
+                        continue;
+                    }
                     const bool arg_is_fn = arg.value && (std::holds_alternative<ClosureExpr>(arg.value->node) ||
                         cf_.type_table.get(infer_expr_type_id_sema(arg.value)).kind == TypeKind::Function);
                     if (arg_is_fn && next_pos < std_sig->params.size() &&
@@ -1078,6 +1162,9 @@
             } else if (std_sig) {
                 if (is_block_arg && block_std_param) {
                     return resolve_std_param_type(*std_sig, block_std_param->type_str);
+                }
+                if (ai_leading_model_overload && idx == 0) {
+                    return TypeId::Str();
                 }
                 if (idx < matched_std_params.size() && matched_std_params[idx]) {
                     return resolve_std_param_type(*std_sig, matched_std_params[idx]->type_str);
@@ -1325,16 +1412,44 @@
                        matched_std_params[i]->name == "file" || matched_std_params[i]->name == "dir")))) {
                     continue;
                 }
+                if (std_sig->ns_alias == "ai" && std_sig->name == "Client.stream" &&
+                    i < matched_std_params.size() && matched_std_params[i] &&
+                    matched_std_params[i]->name == "messages" &&
+                    (got == TypeId::Str() || cf_.type_table.to_string(got) == "&str")) {
+                    continue;
+                }
                 std::string ctx = std::format("argument {} of '{}.{}'", i + 1, std_sig->ns_alias, std_sig->name);
                 if (wd.kind == TypeKind::Function) {
                     const auto* cl = call.args[i].value ? std::get_if<ClosureExpr>(&call.args[i].value->node) : nullptr;
-                    if (auto r = check_fn_arg_compatible(want, got, call.args[i].value, cl, ctx, call.args[i].line, call.args[i].col); !r) return r;
+                    TypeId effective_want = want;
+                    const auto& gd_fn = cf_.type_table.get(got);
+                    if (gd_fn.kind == TypeKind::Function) {
+                        if (std_sig->ns_alias == "http" && std_sig->name == "Router.use" &&
+                            cf_.type_table.is_integer(gd_fn.ret_type)) {
+                            effective_want = cf_.type_table.make_function(wd.param_types, gd_fn.ret_type);
+                        } else if (std_sig->ns_alias == "sqlite" &&
+                                   (std_sig->name == "Conn.tx" || std_sig->name == "Db.tx" || std_sig->name == "Database.tx") &&
+                                   gd_fn.param_types.empty()) {
+                            effective_want = cf_.type_table.make_function({}, wd.ret_type);
+                        }
+                    }
+                    if (auto r = check_fn_arg_compatible(effective_want, got, call.args[i].value, cl, ctx, call.args[i].line, call.args[i].col); !r) return r;
                 } else if (auto r = check_type_compatible(want, got, call.args[i].value, ctx, call.args[i].line, call.args[i].col); !r) return r;
             }
             if (call.block_arg && !is_spawn_call && block_std_param) {
                 TypeId want = resolve_std_param_type(*std_sig, block_std_param->type_str);
                 if (want.is_valid() && cf_.type_table.get(want).kind == TypeKind::Function) {
                     TypeId got = infer_closure_type_id_sema(*call.block_arg);
+                    const auto& wd_fn = cf_.type_table.get(want);
+                    const auto& gd_fn = cf_.type_table.get(got);
+                    if (std_sig->ns_alias == "http" && std_sig->name == "Router.use" &&
+                        gd_fn.kind == TypeKind::Function && cf_.type_table.is_integer(gd_fn.ret_type)) {
+                        want = cf_.type_table.make_function(wd_fn.param_types, gd_fn.ret_type);
+                    } else if (std_sig->ns_alias == "sqlite" &&
+                               (std_sig->name == "Conn.tx" || std_sig->name == "Db.tx" || std_sig->name == "Database.tx") &&
+                               call.block_arg->params.empty()) {
+                        want = cf_.type_table.make_function({}, wd_fn.ret_type);
+                    }
                     std::string ctx = std::format("argument {} of '{}.{}'", call.args.size() + 1, std_sig->ns_alias, std_sig->name);
                     if (auto r = check_fn_arg_compatible(want, got, nullptr, &*call.block_arg, ctx, line, col); !r) return r;
                 }

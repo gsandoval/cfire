@@ -9,7 +9,7 @@ fn main() {
     async.scope(workers: 2) |scope| {
         scope.spawn || {
             for i in [10, 20, 30] {
-                ch.send(i)
+                ch.send(i32(i))
             }
             ch.close()
         }

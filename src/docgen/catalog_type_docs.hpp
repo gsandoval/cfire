@@ -82,7 +82,7 @@ namespace detail {
         {"SortedMap[K, V]", "handle", "An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`).", {}, {},
             "Maintains keys sorted ascending (`<`, `less:`, or `by:`) at all times; O(log n) `insert`/`get`/`contains`/`remove` and deterministic iteration order for `.keys()`, `.values()`, `.entries()`, `.first()`, `.last()`."},
         {"Deque[T]", "handle", "A double-ended queue: push and pop at both ends in constant time.", {}, {},
-            "Amortized O(1) `push_front`/`push_back` and O(1) `pop_front`/`pop_back`/`at`. `pop_front()`/`pop_back()` panic when empty; check `.is_empty()` first or use `.at(idx)`."},
+            "Amortized O(1) `push_front`/`push_back` and O(1) `pop_front`/`pop_back`/`front`/`back`/`get`. `pop_front()`, `pop_back()`, `front()`, `back()`, and `get(i)` return `T?` (`none` when empty or out of bounds) — never panicking."},
         {"PriorityQueue[T]", "handle", "A max-heap: `pop()` returns the largest value first, or `none` when empty.", {}, {},
             "O(log n) `push`/`pop`, O(1) `peek`/`top`. `.peek()` and `.pop()` return `T?` safely (`none` when empty); `.top()` panics if empty."},
         {"MinQueue[T]", "handle", "A min-heap: `pop()` returns the smallest value first, or `none` when empty.", {}, {},

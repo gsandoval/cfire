@@ -819,7 +819,7 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     if (t.starts_with("[]")) return BmSlice;
     if (t.starts_with("SeqView[")) return BmSeqView;
     if (t.starts_with("[") && t.size() > 1 && t[1] >= '0' && t[1] <= '9') return BmArray;
-    if (t.starts_with("map[")) return BmMap;
+    if (t.starts_with("map[") || t.starts_with("collections.Map[") || t.starts_with("collections.SortedMap[")) return BmMap;
     if (t == "bool") return BmBool;
     if (t == "char") return BmChar;
     if (t == "f32" || t == "f64") return BmFloat;

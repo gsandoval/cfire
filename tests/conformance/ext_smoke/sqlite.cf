@@ -30,5 +30,7 @@ fn main() {
     if os.args().length() > 999999 {
         _ = compile_all_sqlite_surface(mut db) or {}
     }
+    _ = db.has_cipher_support()
+    db.close()
     println("ext:db/sqlite ok")
 }

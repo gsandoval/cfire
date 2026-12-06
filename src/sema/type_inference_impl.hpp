@@ -1499,6 +1499,9 @@
                         auto find_ret_id = [&](const std::string& key) -> TypeId {
                             if (auto mit = idx.receiver_methods.find(key); mit != idx.receiver_methods.end()) {
                                 const std::string& uret = mit->second.unwrapped_return_type;
+                                if (uret == "Self") {
+                                    return wrap_stdlib_ret(mit->second, un_recv);
+                                }
                                 if (!call->type_args.empty() && (uret == "T" || uret == "[]T" || uret == "T?")) {
                                     TypeId ta = resolve_typeref(call->type_args[0]);
                                     TypeId base = (uret == "[]T") ? cf_.type_table.make_slice(ta)
@@ -1565,11 +1568,12 @@
                         if ((unqual_recv == "PriorityQueue" || unqual_recv == "MinQueue") && !generic_arg.empty()) {
                             if (mem->field == "pop" || mem->field == "peek") return type_id_of(generic_arg + "?");
                             if (mem->field == "top") return type_id_of(generic_arg);
-                            if (mem->field == "empty") return TypeId::Bool();
+                            if (mem->field == "is_empty" || mem->field == "empty") return TypeId::Bool();
+                            if (mem->field == "clear") return TypeId::Void();
                         }
                         if (TypeId mk, mv; is_map_like_tid(un_recv, &mk, &mv)) {
                             const bool is_sorted = (unqual_recv == "SortedMap");
-                            if (mem->field == "contains" || mem->field == "empty") return TypeId::Bool();
+                            if (mem->field == "contains" || mem->field == "is_empty" || mem->field == "empty") return TypeId::Bool();
                             if (mem->field == "get" || mem->field == "insert" || mem->field == "remove") return cf_.type_table.make_optional(mv);
                             if (is_sorted && (mem->field == "first" || mem->field == "last")) {
                                 return cf_.type_table.make_optional(cf_.type_table.make_generic_inst("MapEntry", {mk, mv}));
@@ -1585,13 +1589,31 @@
                             if (rd_set.kind == TypeKind::GenericInst && !rd_set.type_args.empty()) {
                                 TypeId elem = rd_set.type_args[0];
                                 if (mem->field == "insert" || mem->field == "upsert" || mem->field == "contains" ||
-                                    mem->field == "remove" || mem->field == "empty") return TypeId::Bool();
+                                    mem->field == "remove" || mem->field == "is_subset" || mem->field == "is_superset" ||
+                                    mem->field == "is_disjoint" || mem->field == "is_empty" || mem->field == "empty") {
+                                    return TypeId::Bool();
+                                }
+                                if (mem->field == "union" || mem->field == "intersection" ||
+                                    mem->field == "difference" || mem->field == "symmetric_difference") {
+                                    return un_recv;
+                                }
                                 if (unqual_recv == "SortedSet" && (mem->field == "first" || mem->field == "last")) {
                                     return cf_.type_table.make_optional(elem);
                                 }
                                 if (mem->field == "to_slice") return cf_.type_table.make_slice(elem);
                                 if (mem->field == "length") return TypeId::Int64();
-                                if (mem->field == "clear") return TypeId::Void();
+                                if (mem->field == "extend" || mem->field == "clear") return TypeId::Void();
+                            }
+                        }
+                        if (unqual_recv == "Deque" && !generic_arg.empty()) {
+                            if (mem->field == "pop_front" || mem->field == "pop_back" ||
+                                mem->field == "front" || mem->field == "back" || mem->field == "get") {
+                                return cf_.type_table.make_optional(type_id_of(generic_arg));
+                            }
+                            if (mem->field == "is_empty") return TypeId::Bool();
+                            if (mem->field == "length") return TypeId::Int64();
+                            if (mem->field == "push_front" || mem->field == "push_back" || mem->field == "clear") {
+                                return TypeId::Void();
                             }
                         }
                         if (base_recv == "sync.Atomic") {
@@ -2451,6 +2473,16 @@
         }
         if (!is_concrete_checkable_type(want) || !is_concrete_checkable_type(got)) return {};
         if (!cf_.type_table.is_assignable(want, got)) {
+            auto normalize_std_type_alias = [](std::string s) -> std::string {
+                if (s == "websocket.WebSocket" || s == "WebSocket") return "websocket.Conn";
+                if (s == "http.HttpServer") return "http.Server";
+                if (s == "sqlite.Db" || s == "sqlite.Database") return "sqlite.Conn";
+                return s;
+            };
+            if (normalize_std_type_alias(cf_.type_table.to_string(want)) ==
+                normalize_std_type_alias(cf_.type_table.to_string(got))) {
+                return {};
+            }
             if ((want == TypeId::Byte() || want == TypeId::Uint8()) && got == TypeId::Char() && expr) {
                 if (const auto* lit = std::get_if<LiteralExpr>(&expr->node);
                     lit && lit->kind == TokenKind::Char && decode_byte_literal("b" + lit->value).has_value()) {

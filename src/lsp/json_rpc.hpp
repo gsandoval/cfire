@@ -193,6 +193,82 @@ CFIRE_LSP_RPC_INLINE void walk_stmts_calls(const std::vector<cfire::frontend::St
 
 CFIRE_LSP_RPC_INLINE void write_rpc_message(std::ostream& out, std::string_view body);
 
+[[nodiscard]] inline auto is_lsp_ident_char(char c) -> bool {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+[[nodiscard]] inline auto params_conflict(std::string_view a, std::string_view b) -> bool {
+    if (a.empty() || b.empty()) return false;
+    auto ca = a.find(':');
+    auto cb = b.find(':');
+    if (ca != std::string_view::npos && cb != std::string_view::npos) {
+        return a.substr(0, ca) == b.substr(0, cb) && a.substr(ca + 1) != b.substr(cb + 1);
+    }
+    return a == b;
+}
+
+struct EnclosingDelim {
+    char ch = '\0';
+    int line = -1;
+    int col = -1;
+};
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto find_enclosing_delim(
+    const std::vector<std::string>& lines,
+    int line,
+    int u8_col
+) -> EnclosingDelim;
+
+struct StructLitFieldContext {
+    bool active = false;
+    std::string type_name;
+    std::unordered_set<std::string> used_fields;
+};
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto detect_struct_lit_field_context(
+    const std::vector<std::string>& lines,
+    int line,
+    int slot_col
+) -> StructLitFieldContext;
+
+struct CallArgsContext {
+    bool active = false;
+    std::string qualifier;
+    std::string callee;
+    int open_line = -1;
+    int open_col = -1;
+    int active_param = 0;
+    std::string first_arg_text;
+    std::unordered_set<std::string> used_labels;
+    bool at_arg_start = false;
+};
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto find_call_args_context(
+    const std::vector<std::string>& lines,
+    int line,
+    int u8_char
+) -> CallArgsContext;
+
+struct ResolvedStdCallTarget {
+    const cfire::doc::StdModuleDoc* mod = nullptr;
+    const cfire::doc::StdFnDoc* fn = nullptr;
+    std::string owner_label;
+};
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto resolve_make_std_target(
+    std::string_view first_arg,
+    const cfire::frontend::FileAST* ast_ptr
+) -> ResolvedStdCallTarget;
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto resolve_std_call_target(
+    std::string_view qualifier,
+    std::string_view callee,
+    std::string_view first_arg,
+    const cfire::frontend::FileAST* ast_ptr,
+    const WorkspaceContext* ws_ptr = nullptr,
+    const std::unordered_map<std::string, LocalBindingInfo>* env_ptr = nullptr
+) -> ResolvedStdCallTarget;
+
 } // namespace detail
 
 
@@ -988,6 +1064,404 @@ CFIRE_LSP_RPC_INLINE void apply_incremental_edit(std::string& doc, int start_lin
     return std::nullopt;
 }
 
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto find_enclosing_delim(
+    const std::vector<std::string>& lines,
+    int line,
+    int u8_col
+) -> EnclosingDelim {
+    if (line < 0 || static_cast<std::size_t>(line) >= lines.size()) return {};
+    int min_line = std::max(0, line - 40);
+    std::vector<EnclosingDelim> stack;
+    bool in_block_comment = false;
+    bool in_raw_string = false;
+    for (int li = min_line; li <= line; ++li) {
+        const std::string& ln = lines[static_cast<std::size_t>(li)];
+        int limit = (li == line) ? std::clamp(u8_col, 0, static_cast<int>(ln.size())) : static_cast<int>(ln.size());
+        bool in_str = false;
+        for (int i = 0; i < limit; ++i) {
+            char c = ln[static_cast<std::size_t>(i)];
+            if (in_block_comment) {
+                if (c == '*' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '/') {
+                    in_block_comment = false;
+                    ++i;
+                }
+                continue;
+            }
+            if (in_raw_string) {
+                if (c == '`') in_raw_string = false;
+                continue;
+            }
+            if (in_str) {
+                if (c == '\\' && i + 1 < limit) {
+                    ++i;
+                    continue;
+                }
+                if (c == '"') in_str = false;
+                continue;
+            }
+            if (c == '/' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '/') break;
+            if (c == '/' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '*') {
+                in_block_comment = true;
+                ++i;
+                continue;
+            }
+            if (c == '"') { in_str = true; continue; }
+            if (c == '`') { in_raw_string = true; continue; }
+            if (c == '(' || c == '{') {
+                stack.push_back(EnclosingDelim{c, li, i});
+            } else if (c == ')' && !stack.empty()) {
+                for (int si = static_cast<int>(stack.size()) - 1; si >= 0; --si) {
+                    if (stack[static_cast<std::size_t>(si)].ch == '(') {
+                        stack.resize(static_cast<std::size_t>(si));
+                        break;
+                    }
+                }
+            } else if (c == '}' && !stack.empty()) {
+                for (int si = static_cast<int>(stack.size()) - 1; si >= 0; --si) {
+                    if (stack[static_cast<std::size_t>(si)].ch == '{') {
+                        stack.resize(static_cast<std::size_t>(si));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (stack.empty()) return {};
+    return stack.back();
+}
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto detect_struct_lit_field_context(
+    const std::vector<std::string>& lines,
+    int line,
+    int slot_col
+) -> StructLitFieldContext {
+    StructLitFieldContext res;
+    if (line < 0 || static_cast<std::size_t>(line) >= lines.size()) return res;
+
+    EnclosingDelim enc = find_enclosing_delim(lines, line, slot_col);
+    if (enc.ch != '{' || enc.line < 0) return res;
+
+    const std::string& open_ln = lines[static_cast<std::size_t>(enc.line)];
+    int p = enc.col;
+    while (p > 0 && (open_ln[static_cast<std::size_t>(p - 1)] == ' ' || open_ln[static_cast<std::size_t>(p - 1)] == '\t')) --p;
+    if (p > 0 && open_ln[static_cast<std::size_t>(p - 1)] == ']') {
+        int bd = 1;
+        p -= 2;
+        while (p >= 0 && bd > 0) {
+            if (open_ln[static_cast<std::size_t>(p)] == ']') ++bd;
+            else if (open_ln[static_cast<std::size_t>(p)] == '[') --bd;
+            --p;
+        }
+        ++p;
+    }
+    int tend = p;
+    while (p > 0 && (is_lsp_ident_char(open_ln[static_cast<std::size_t>(p - 1)]) || open_ln[static_cast<std::size_t>(p - 1)] == '.')) {
+        --p;
+    }
+    if (tend <= p) return res;
+    std::string tname = open_ln.substr(static_cast<std::size_t>(p), static_cast<std::size_t>(tend - p));
+    std::string_view leaf = tname;
+    if (auto dot = leaf.rfind('.'); dot != std::string_view::npos) leaf = leaf.substr(dot + 1);
+    if (leaf.empty()) return res;
+    if (tname == "if" || tname == "else" || tname == "for" || tname == "match" ||
+        tname == "fn" || tname == "test" || tname == "bench" || tname == "fuzz" ||
+        tname == "cpp" || tname == "defer" || tname == "type" || tname == "struct" ||
+        tname == "enum" || tname == "interface" || tname == "or" || tname == "try" ||
+        tname == "return") {
+        return res;
+    }
+
+    std::string pre_t = cfire::fmt::detail::trim_ws(std::string_view(open_ln).substr(0, static_cast<std::size_t>(p)));
+    if (pre_t == "type" || pre_t.ends_with(" struct") || pre_t.ends_with(" enum") || pre_t.ends_with(" interface")) {
+        return res;
+    }
+
+    bool expecting_key = true;
+    std::string cur_ident;
+    int depth = 0;
+    bool in_str = false;
+    for (int li = enc.line; li <= line; ++li) {
+        const std::string& ln = lines[static_cast<std::size_t>(li)];
+        int start_c = (li == enc.line) ? (enc.col + 1) : 0;
+        int end_c = (li == line) ? std::clamp(slot_col, 0, static_cast<int>(ln.size())) : static_cast<int>(ln.size());
+        for (int i = start_c; i < end_c; ++i) {
+            char c = ln[static_cast<std::size_t>(i)];
+            if (in_str) {
+                if (c == '\\' && i + 1 < end_c) { ++i; continue; }
+                if (c == '"') in_str = false;
+                continue;
+            }
+            if (c == '/' && i + 1 < end_c && ln[static_cast<std::size_t>(i + 1)] == '/') break;
+            if (c == '"') { in_str = true; continue; }
+            if (c == '{' || c == '(' || c == '[') { ++depth; continue; }
+            if (c == '}' || c == ')' || c == ']') { if (depth > 0) --depth; continue; }
+            if (depth > 0) continue;
+
+            if (is_lsp_ident_char(c)) {
+                cur_ident += c;
+            } else if (c == ':') {
+                if (i + 1 < end_c && ln[static_cast<std::size_t>(i + 1)] == '=') {
+                    return res;
+                }
+                if (!cur_ident.empty()) {
+                    res.used_fields.insert(cur_ident);
+                    cur_ident.clear();
+                }
+                expecting_key = false;
+            } else if (c == ',') {
+                cur_ident.clear();
+                expecting_key = true;
+            } else if (c != ' ' && c != '\t') {
+                cur_ident.clear();
+            }
+        }
+    }
+    if (!expecting_key) return res;
+    res.active = true;
+    res.type_name = std::move(tname);
+    return res;
+}
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto find_call_args_context(
+    const std::vector<std::string>& lines,
+    int line,
+    int u8_char
+) -> CallArgsContext {
+    CallArgsContext out;
+    if (line < 0 || static_cast<std::size_t>(line) >= lines.size()) return out;
+    EnclosingDelim enc = find_enclosing_delim(lines, line, u8_char);
+    if (enc.ch != '(' || enc.line < 0) return out;
+
+    const std::string& open_ln = lines[static_cast<std::size_t>(enc.line)];
+    int cend = enc.col;
+    while (cend > 0 && (open_ln[static_cast<std::size_t>(cend - 1)] == ' ' || open_ln[static_cast<std::size_t>(cend - 1)] == '\t')) --cend;
+    if (cend > 0 && open_ln[static_cast<std::size_t>(cend - 1)] == ']') {
+        int bdepth = 1;
+        cend -= 2;
+        while (cend >= 0 && bdepth > 0) {
+            if (open_ln[static_cast<std::size_t>(cend)] == ']') ++bdepth;
+            else if (open_ln[static_cast<std::size_t>(cend)] == '[') --bdepth;
+            --cend;
+        }
+        ++cend;
+    }
+    auto sym = symbol_at_position(lines, enc.line, cend);
+    if (sym.name.empty() || sym.name == "if" || sym.name == "for" || sym.name == "fn" || sym.name == "match") {
+        return out;
+    }
+
+    out.active = true;
+    out.qualifier = sym.qualifier;
+    out.callee = sym.name;
+    out.open_line = enc.line;
+    out.open_col = enc.col;
+
+    int max_scan = std::min<int>(static_cast<int>(lines.size()) - 1, enc.line + 40);
+    int depth = 0;
+    bool in_block_comment = false;
+    bool in_raw_string = false;
+    bool in_pipe_params = false;
+    bool passed_cursor = false;
+    bool expecting_label = true;
+    std::string cur_ident;
+    std::string seg_before_cursor;
+    bool finished_call = false;
+
+    for (int li = enc.line; li <= max_scan && !finished_call; ++li) {
+        const std::string& ln = lines[static_cast<std::size_t>(li)];
+        int start_c = (li == enc.line) ? (enc.col + 1) : 0;
+        bool in_str = false;
+        for (int i = start_c; i <= static_cast<int>(ln.size()) && !finished_call; ++i) {
+            if (li == line && i == u8_char) {
+                passed_cursor = true;
+            }
+            if (i == static_cast<int>(ln.size())) {
+                in_pipe_params = false;
+                if (!passed_cursor && out.active_param == 0 && !out.first_arg_text.empty()) {
+                    out.first_arg_text.push_back(' ');
+                }
+                if (!passed_cursor && !seg_before_cursor.empty()) {
+                    seg_before_cursor.push_back(' ');
+                }
+                break;
+            }
+            char c = ln[static_cast<std::size_t>(i)];
+            if (!passed_cursor) {
+                seg_before_cursor.push_back(c);
+            }
+            if (in_block_comment) {
+                if (c == '*' && i + 1 < static_cast<int>(ln.size()) && ln[static_cast<std::size_t>(i + 1)] == '/') {
+                    in_block_comment = false;
+                    ++i;
+                }
+                continue;
+            }
+            if (in_raw_string) {
+                if (!passed_cursor && out.active_param == 0 && depth == 0) out.first_arg_text.push_back(c);
+                if (c == '`') in_raw_string = false;
+                continue;
+            }
+            if (in_str) {
+                if (!passed_cursor && out.active_param == 0 && depth == 0) out.first_arg_text.push_back(c);
+                if (c == '\\' && i + 1 < static_cast<int>(ln.size())) {
+                    if (!passed_cursor && out.active_param == 0 && depth == 0) out.first_arg_text.push_back(ln[static_cast<std::size_t>(i + 1)]);
+                    ++i;
+                    continue;
+                }
+                if (c == '"') in_str = false;
+                continue;
+            }
+            if (c == '/' && i + 1 < static_cast<int>(ln.size()) && ln[static_cast<std::size_t>(i + 1)] == '/') break;
+            if (c == '/' && i + 1 < static_cast<int>(ln.size()) && ln[static_cast<std::size_t>(i + 1)] == '*') {
+                in_block_comment = true;
+                ++i;
+                continue;
+            }
+            if (c == '"') {
+                in_str = true;
+                expecting_label = false;
+                if (!passed_cursor && out.active_param == 0) out.first_arg_text.push_back(c);
+                continue;
+            }
+            if (c == '`') {
+                in_raw_string = true;
+                expecting_label = false;
+                if (!passed_cursor && out.active_param == 0) out.first_arg_text.push_back(c);
+                continue;
+            }
+            if (c == '|' && depth == 0) {
+                char prev = (i > 0) ? ln[static_cast<std::size_t>(i - 1)] : '\0';
+                char next = (i + 1 < static_cast<int>(ln.size())) ? ln[static_cast<std::size_t>(i + 1)] : '\0';
+                if (prev != '|' && next != '|' && next != '=') {
+                    in_pipe_params = !in_pipe_params;
+                    expecting_label = false;
+                }
+                continue;
+            }
+            if (c == ')' || c == ']' || c == '}') {
+                if (depth == 0) {
+                    finished_call = true;
+                    break;
+                }
+                --depth;
+                if (!passed_cursor && out.active_param == 0) out.first_arg_text.push_back(c);
+                continue;
+            }
+            if (c == '(' || c == '[' || c == '{') {
+                ++depth;
+                expecting_label = false;
+                cur_ident.clear();
+                if (!passed_cursor && out.active_param == 0) out.first_arg_text.push_back(c);
+                continue;
+            }
+            if (depth > 0 || in_pipe_params) {
+                if (!passed_cursor && out.active_param == 0) out.first_arg_text.push_back(c);
+                continue;
+            }
+            if (c == ',') {
+                if (!passed_cursor) {
+                    ++out.active_param;
+                    seg_before_cursor.clear();
+                }
+                expecting_label = true;
+                cur_ident.clear();
+                continue;
+            }
+            if (!passed_cursor && out.active_param == 0) {
+                out.first_arg_text.push_back(c);
+            }
+            if (expecting_label && is_lsp_ident_char(c)) {
+                cur_ident.push_back(c);
+            } else if (expecting_label && c == ':') {
+                char next = (i + 1 < static_cast<int>(ln.size())) ? ln[static_cast<std::size_t>(i + 1)] : '\0';
+                if (next != ':' && next != '=' && !cur_ident.empty()) {
+                    out.used_labels.insert(cur_ident);
+                }
+                expecting_label = false;
+                cur_ident.clear();
+            } else if (c != ' ' && c != '\t') {
+                expecting_label = false;
+                cur_ident.clear();
+            }
+        }
+    }
+
+    out.first_arg_text = cfire::fmt::detail::trim_ws(out.first_arg_text);
+    std::string trimmed_seg = cfire::fmt::detail::trim_ws(seg_before_cursor);
+    bool only_ident_or_empty = true;
+    for (char c : trimmed_seg) {
+        if (!is_lsp_ident_char(c)) {
+            only_ident_or_empty = false;
+            break;
+        }
+    }
+    out.at_arg_start = only_ident_or_empty;
+    return out;
+}
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto resolve_make_std_target(
+    std::string_view first_arg,
+    const cfire::frontend::FileAST* ast_ptr
+) -> ResolvedStdCallTarget {
+    std::string trimmed = cfire::fmt::detail::trim_ws(first_arg);
+    if (trimmed.empty()) return {};
+    if (auto lb = trimmed.find('['); lb != std::string::npos) {
+        trimmed.erase(lb);
+        trimmed = cfire::fmt::detail::trim_ws(trimmed);
+    }
+    for (std::size_t c; (c = trimmed.find("::")) != std::string::npos;) trimmed.replace(c, 2, ".");
+    auto dot = trimmed.rfind('.');
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= trimmed.size()) return {};
+    std::string ns = trimmed.substr(0, dot);
+    std::string tname = trimmed.substr(dot + 1);
+    const auto* mod = resolve_stdlib_module_by_alias(ns, ast_ptr);
+    if (!mod) return {};
+    std::string mkey = tname + ".make";
+    for (const auto& fn : mod->functions) {
+        if (fn.name == mkey) {
+            return ResolvedStdCallTarget{mod, &fn, std::format("{}.{}", mod->ns_alias, mkey)};
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto resolve_std_call_target(
+    std::string_view qualifier,
+    std::string_view callee,
+    std::string_view first_arg,
+    const cfire::frontend::FileAST* ast_ptr,
+    const WorkspaceContext* ws_ptr,
+    const std::unordered_map<std::string, LocalBindingInfo>* env_ptr
+) -> ResolvedStdCallTarget {
+    if (qualifier.empty() && callee == "make") {
+        return resolve_make_std_target(first_arg, ast_ptr);
+    }
+    if (!qualifier.empty()) {
+        if (const auto* mod = resolve_stdlib_module_by_alias(qualifier, ast_ptr)) {
+            for (const auto& fn : mod->functions) {
+                if (fn.name == callee) {
+                    return ResolvedStdCallTarget{mod, &fn, std::format("{}.{}", mod->ns_alias, fn.name)};
+                }
+            }
+        }
+        if (ast_ptr && ws_ptr && env_ptr) {
+            std::string recv_type = strip_wrappers(resolve_qualifier_type(std::string(qualifier), *ast_ptr, *ws_ptr, *env_ptr, false));
+            for (const auto& mod : cfire::doc::stdlib_catalog()) {
+                for (const auto& fn : mod.functions) {
+                    if (auto dot = fn.name.find('.'); dot != std::string::npos) {
+                        std::string htype = fn.name.substr(0, dot);
+                        std::string mname = fn.name.substr(dot + 1);
+                        if (mname == callee && match_stdlib_handle_type(recv_type, mod, htype, ast_ptr)) {
+                            return ResolvedStdCallTarget{&mod, &fn, std::format("{}.{}", mod.ns_alias, fn.name)};
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return {};
+}
+
 CFIRE_LSP_RPC_INLINE auto expr_to_string(const cfire::frontend::ExprPtr& e) -> std::string {
     using namespace cfire::frontend;
     if (!e) return "";
@@ -1256,6 +1730,94 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
         cpp_out = !cpp_t.empty() ? std::move(cpp_t) : cf_type_string_to_cpp(cf_out);
         return true;
     };
+    std::function<void(const ExprPtr&, int)> visit_call_closures;
+    visit_call_closures = [&](const ExprPtr& root_expr, int stmt_line) {
+        if (!root_expr) return;
+        walk_exprs(root_expr, [&](const ExprPtr& node_expr) {
+            const auto* call = node_expr ? std::get_if<CallExpr>(&node_expr->node) : nullptr;
+            if (!call) return;
+            std::string fallback_p1;
+            std::string fallback_p2;
+            if (call->callee) {
+                if (const auto* cid = std::get_if<IdentExpr>(&call->callee->node); cid && cid->name == "make" && !call->type_args.empty()) {
+                    std::string mt = canonicalize_alias_type(cfire::fmt::format_type_ref(call->type_args[0]), &ast);
+                    if (auto lb = mt.find('['); lb != std::string::npos && mt.ends_with(']')) {
+                        const auto sc = cfire::frontend::classify_std_container(mt);
+                        if (sc == cfire::frontend::StdContainerKind::Set || sc == cfire::frontend::StdContainerKind::SortedSet ||
+                            sc == cfire::frontend::StdContainerKind::Map || sc == cfire::frontend::StdContainerKind::SortedMap) {
+                            auto gargs = split_top_level_generic_args(
+                                std::string_view(mt).substr(lb + 1, mt.size() - lb - 2));
+                            if (!gargs.empty()) {
+                                fallback_p1 = gargs[0];
+                                fallback_p2 = gargs[0];
+                            }
+                        }
+                    }
+                } else if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node); mem && mem->object) {
+                    std::string recv_t = canonicalize_alias_type(
+                        strip_wrappers(infer_expr_cf_type(mem->object, ast, ws, env, sema_types)), &ast);
+                    std::string elem_t;
+                    if (recv_t.starts_with("[]")) elem_t = recv_t.substr(2);
+                    else if (recv_t.starts_with("[")) {
+                        if (auto rb = recv_t.find(']'); rb != std::string::npos) elem_t = recv_t.substr(rb + 1);
+                    } else if (recv_t.starts_with("SeqView[") && recv_t.ends_with(']')) {
+                        elem_t = recv_t.substr(8, recv_t.size() - 9);
+                    } else if (auto lb = recv_t.find('['); lb != std::string::npos && recv_t.ends_with(']')) {
+                        const auto sc = cfire::frontend::classify_std_container(recv_t);
+                        if (sc == cfire::frontend::StdContainerKind::Set || sc == cfire::frontend::StdContainerKind::SortedSet ||
+                            sc == cfire::frontend::StdContainerKind::Deque) {
+                            elem_t = recv_t.substr(lb + 1, recv_t.size() - lb - 2);
+                        }
+                    }
+                    if (!elem_t.empty()) {
+                        if (mem->field == "fold" && !call->args.empty() && call->args[0].value) {
+                            fallback_p1 = infer_expr_cf_type(call->args[0].value, ast, ws, env, sema_types);
+                            fallback_p2 = elem_t;
+                        } else if (mem->field == "sort_by" || mem->field == "sorted_by" ||
+                                   mem->field == "sort_by_key" || mem->field == "sorted_by_key" ||
+                                   mem->field == "filter" || mem->field == "map" ||
+                                   mem->field == "any" || mem->field == "all") {
+                            fallback_p1 = elem_t;
+                            fallback_p2 = elem_t;
+                        }
+                    }
+                }
+            }
+            for (const auto& arg : call->args) {
+                if (!arg.value) continue;
+                const auto* cl = std::get_if<ClosureExpr>(&arg.value->node);
+                if (!cl) continue;
+                int cl_start = arg.value->line > 0 ? arg.value->line : (arg.line > 0 ? arg.line : stmt_line);
+                bool has_brace = cl_start >= 1 && static_cast<std::size_t>(cl_start) <= lines.size() &&
+                    lines[static_cast<std::size_t>(cl_start - 1)].find('{') != std::string::npos;
+                int cl_end = (has_brace || !cl->body.empty()) ? get_block_end_line(cl->body, lines, cl_start) : cl_start;
+                if (max_line > 0 && (max_line < cl_start || max_line > cl_end)) continue;
+                auto cl_env = env;
+                for (std::size_t pi = 0; pi < cl->params.size(); ++pi) {
+                    const auto& pname = cl->params[pi];
+                    if (pname.empty() || pname == "_") continue;
+                    LocalBindingInfo pinfo;
+                    pinfo.name = pname;
+                    pinfo.is_param = true;
+                    pinfo.intent = (pi < cl->param_intents.size() && !cl->param_intents[pi].empty()) ? cl->param_intents[pi] : "in";
+                    pinfo.is_mut = (pinfo.intent == "mut" || pinfo.intent == "out");
+                    pinfo.decl_line = cl_start;
+                    if (pi < cl->param_types.size() && cl->param_types[pi]) {
+                        pinfo.cf_type = cfire::fmt::format_type_ref(*cl->param_types[pi]);
+                        pinfo.cpp_type = lower_type_preview(*cl->param_types[pi], true, pinfo.intent);
+                    } else if (!(pi < cl->resolved_param_types.size() &&
+                                 resolve_tid(cl->resolved_param_types[pi], pinfo.cf_type, pinfo.cpp_type))) {
+                        const std::string& fb = (pi == 0) ? fallback_p1 : fallback_p2;
+                        pinfo.cf_type = !fb.empty() ? fb : "auto";
+                        pinfo.cpp_type = cf_type_string_to_cpp(pinfo.cf_type);
+                    }
+                    cl_env[pname] = std::move(pinfo);
+                }
+                collect_stmt_bindings(cl->body, ast, ws, lines, max_line, cl_env, ordered_out, sema_types);
+                if (max_line > 0) env = std::move(cl_env);
+            }
+        });
+    };
     for (const auto& s : stmts) {
         if (!s) continue;
         if (const auto* vd = std::get_if<VarDeclStmt>(&s->node)) {
@@ -1326,6 +1888,8 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                         collect_stmt_bindings(cl->body, ast, ws, lines, max_line, cl_env, ordered_out, sema_types);
                         if (max_line > 0) env = std::move(cl_env);
                     }
+                } else {
+                    visit_call_closures(vd->init, vd->line);
                 }
             }
         } else if (const auto* dvs = std::get_if<DestructureVarDeclStmt>(&s->node)) {
@@ -1436,7 +2000,7 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                     bool has_item = resolve_tid(fs->resolved_item_type_id, item_cf, item_cpp);
                     if ((!has_idx || !has_item) && fs->iter_expr) {
                         std::string raw_iter = infer_expr_cf_type(fs->iter_expr, ast, ws, env, sema_types);
-                        std::string col_t = strip_wrappers(raw_iter);
+                        std::string col_t = canonicalize_alias_type(strip_wrappers(raw_iter), &ast);
                         std::string fallback_item = "auto";
                         if (col_t.starts_with("[]")) {
                             fallback_item = col_t.substr(2);
@@ -1468,9 +2032,8 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                             fallback_item = "u8";
                         } else if (auto lb = col_t.find('[');
                                    lb != std::string::npos && col_t.ends_with(']')) {
-                            std::string_view base = std::string_view(col_t).substr(0, lb);
-                            if (base == "collections.Map" || base == "collections.SortedMap" ||
-                                base == "Map" || base == "SortedMap") {
+                            const auto sc = cfire::frontend::classify_std_container(col_t);
+                            if (sc == cfire::frontend::StdContainerKind::Map || sc == cfire::frontend::StdContainerKind::SortedMap) {
                                 auto gargs = split_top_level_generic_args(
                                     std::string_view(col_t).substr(lb + 1, col_t.size() - lb - 2));
                                 if (gargs.size() >= 2) {
@@ -1480,10 +2043,10 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                                     }
                                     fallback_item = gargs[1];
                                 }
-                            } else if (base == "collections.Set" || base == "Set" ||
-                                       base == "collections.SortedSet" || base == "SortedSet" ||
-                                       base == "collections.Deque" || base == "Deque" ||
-                                       base == "sync.Channel" || base == "Channel") {
+                            } else if (sc == cfire::frontend::StdContainerKind::Set ||
+                                       sc == cfire::frontend::StdContainerKind::SortedSet ||
+                                       sc == cfire::frontend::StdContainerKind::Deque ||
+                                       sc == cfire::frontend::StdContainerKind::Channel) {
                                 fallback_item = col_t.substr(lb + 1, col_t.size() - lb - 2);
                             }
                         }
@@ -1699,7 +2262,12 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                         if (max_line > 0) env = std::move(or_env);
                     }
                 }
+                visit_call_closures(es->expr, es->line);
             }
+        } else if (const auto* rs = std::get_if<ReturnStmt>(&s->node)) {
+            if (rs->value) visit_call_closures(rs->value, rs->line);
+        } else if (const auto* asg = std::get_if<AssignStmt>(&s->node)) {
+            if (asg->value) visit_call_closures(asg->value, asg->line);
         }
     }
 }

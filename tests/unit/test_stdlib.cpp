@@ -1038,12 +1038,15 @@ void test_collections_and_in_place_sort([[maybe_unused]] const std::filesystem::
     dq.push_back(20);
     dq.push_front(10);
     dq.push_back(30);
-    require(dq.size() == 3, "deque size is 3");
-    require(dq.at(0) == 10 && dq.at(1) == 20 && dq.at(2) == 30, "deque indexing order");
+    require(dq.length() == 3, "deque length is 3");
+    require(dq.get(0) == 10 && dq.get(1) == 20 && dq.get(2) == 30, "deque indexing order");
+    require(dq.get(-1) == std::nullopt && dq.get(99) == std::nullopt, "deque get out of bounds returns nullopt");
+    require(dq.front() == 10 && dq.back() == 30, "deque front and back");
     require(dq.pop_front() == 10, "pop_front yields 10");
     require(dq.pop_back() == 30, "pop_back yields 30");
     require(dq.pop_back() == 20, "pop_back yields 20");
-    require(dq.empty(), "deque empty after draining");
+    require(dq.pop_front() == std::nullopt && dq.front() == std::nullopt && dq.back() == std::nullopt, "empty deque returns nullopt");
+    require(dq.is_empty(), "deque is_empty after draining");
 
     // 4. In-Place Sorting & Binary Search
     std::vector<int> vals = {42, 12, 88, 3, 55, 19};

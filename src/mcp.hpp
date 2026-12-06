@@ -128,6 +128,18 @@ struct TestInput {
         }
     }
     std::string mprefix = std::string(td.bare_name()) + ".";
+    for (const auto& fn : mod.functions) {
+        if (fn.name == std::string(td.bare_name()) + ".make" && !fn.params.empty()) {
+            oss << "\n**Construction Options (`make(...)`):**\n";
+            for (const auto& p : fn.params) {
+                oss << "- `" << p.name << ": " << p.type << "`";
+                if (!p.default_val.empty()) oss << " *(default `" << p.default_val << "`)*";
+                if (!p.summary.empty()) oss << " — " << p.summary;
+                oss << "\n";
+            }
+            break;
+        }
+    }
     bool header_emitted = false;
     for (const auto& fn : mod.functions) {
         if (fn.name.starts_with(mprefix)) {
@@ -961,6 +973,14 @@ struct McpOptions {
                 for (const auto& fn : mod.functions) {
                     if (fn.name == target_str || (mod.ns_alias + "." + fn.name) == target_str) {
                         std::string extra = fn.guarantees.empty() ? std::string{} : std::format("\n\n**Guarantees:** {}", fn.guarantees);
+                        if (!fn.params.empty()) {
+                            extra += "\n\n**Parameters / Options:**\n";
+                            for (const auto& p : fn.params) {
+                                extra += std::format("- `{}: {}`{}{}\n", p.name, p.type,
+                                    p.default_val.empty() ? std::string{} : std::format(" *(default `{}`)*", p.default_val),
+                                    p.summary.empty() ? std::string{} : std::format(" — {}", p.summary));
+                            }
+                        }
                         return std::format("### {}\n\n{}{}\n\n**Example:**\n```cf\n{}\n```",
                             fn.cf_sig, fn.summary, extra, fn.example);
                     }

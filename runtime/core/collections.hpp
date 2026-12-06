@@ -257,6 +257,64 @@ public:
     [[nodiscard]] auto is_empty() const -> bool { return set_.empty(); }
     void clear() { set_.clear(); }
 
+    void extend(const Set& other) {
+        for (const auto& item : other.set_) set_.insert(item);
+    }
+
+    [[nodiscard]] auto union_cf_(const Set& other) const -> Set {
+        Set out = *this;
+        out.extend(other);
+        return out;
+    }
+
+    [[nodiscard]] auto intersection(const Set& other) const -> Set {
+        Set out(set_.hash_function(), set_.key_eq());
+        for (const auto& item : set_) {
+            if (other.contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto difference(const Set& other) const -> Set {
+        Set out(set_.hash_function(), set_.key_eq());
+        for (const auto& item : set_) {
+            if (!other.contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto symmetric_difference(const Set& other) const -> Set {
+        Set out = difference(other);
+        for (const auto& item : other.set_) {
+            if (!contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto is_subset(const Set& other) const -> bool {
+        for (const auto& item : set_) {
+            if (!other.contains(item)) return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] auto is_superset(const Set& other) const -> bool {
+        return other.is_subset(*this);
+    }
+
+    [[nodiscard]] auto is_disjoint(const Set& other) const -> bool {
+        if (set_.size() <= other.set_.size()) {
+            for (const auto& item : set_) {
+                if (other.contains(item)) return false;
+            }
+        } else {
+            for (const auto& item : other.set_) {
+                if (contains(item)) return false;
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] auto to_slice() const -> std::vector<T> {
         std::vector<T> out;
         out.reserve(set_.size());
@@ -265,6 +323,9 @@ public:
     }
 
 private:
+    Set(detail::SafeHash<T> h, detail::SafeEq<T> eq)
+        : set_(0, std::move(h), std::move(eq)) {}
+
     storage_t set_{};
 };
 
@@ -682,6 +743,64 @@ public:
         }
     }
 
+    void extend(const SortedSet& other) {
+        for (const auto& item : other) insert(item);
+    }
+
+    [[nodiscard]] auto union_cf_(const SortedSet& other) const -> SortedSet {
+        SortedSet out = *this;
+        out.extend(other);
+        return out;
+    }
+
+    [[nodiscard]] auto intersection(const SortedSet& other) const -> SortedSet {
+        SortedSet out = make_empty_like();
+        for (const auto& item : *this) {
+            if (other.contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto difference(const SortedSet& other) const -> SortedSet {
+        SortedSet out = make_empty_like();
+        for (const auto& item : *this) {
+            if (!other.contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto symmetric_difference(const SortedSet& other) const -> SortedSet {
+        SortedSet out = difference(other);
+        for (const auto& item : other) {
+            if (!contains(item)) out.insert(item);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto is_subset(const SortedSet& other) const -> bool {
+        for (const auto& item : *this) {
+            if (!other.contains(item)) return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] auto is_superset(const SortedSet& other) const -> bool {
+        return other.is_subset(*this);
+    }
+
+    [[nodiscard]] auto is_disjoint(const SortedSet& other) const -> bool {
+        if (size() <= other.size()) {
+            for (const auto& item : *this) {
+                if (other.contains(item)) return false;
+            }
+        } else {
+            for (const auto& item : other) {
+                if (contains(item)) return false;
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] auto to_slice() const -> std::vector<T> {
         std::vector<T> out;
         out.reserve(size());
@@ -694,6 +813,18 @@ public:
     }
     [[nodiscard]] auto end() const -> const_iterator {
         return dual_mode_ ? const_iterator(dual_->ord_idx.end()) : const_iterator(fast_.end());
+    }
+
+private:
+    [[nodiscard]] auto make_empty_like() const -> SortedSet {
+        SortedSet out;
+        out.dual_mode_ = dual_mode_;
+        if (dual_mode_) {
+            out.dual_ = std::make_unique<DualStore>(dual_->h, dual_->eq, dual_->less);
+        } else {
+            out.fast_ = std::set<T, detail::SafeLess<T>>(fast_.key_comp());
+        }
+        return out;
     }
 };
 
@@ -1072,6 +1203,7 @@ public:
     [[nodiscard]] auto len() const -> std::size_t { return pq_.size(); }
     [[nodiscard]] auto empty() const -> bool { return pq_.empty(); }
     [[nodiscard]] auto is_empty() const -> bool { return pq_.empty(); }
+    void clear() { pq_ = {}; }
 
 private:
     std::priority_queue<T, std::vector<T>, Compare> pq_{};
@@ -1091,23 +1223,33 @@ public:
     void push_front(const T& val) { deq_.push_front(val); }
     void push_front(T&& val) { deq_.push_front(std::move(val)); }
 
-    auto pop_back() -> T {
-        if (deq_.empty()) return T{};
+    auto pop_back() -> std::optional<T> {
+        if (deq_.empty()) return std::nullopt;
         T val = std::move(deq_.back());
         deq_.pop_back();
         return val;
     }
 
-    auto pop_front() -> T {
-        if (deq_.empty()) return T{};
+    auto pop_front() -> std::optional<T> {
+        if (deq_.empty()) return std::nullopt;
         T val = std::move(deq_.front());
         deq_.pop_front();
         return val;
     }
 
-    [[nodiscard]] auto at(std::size_t idx) const -> std::optional<T> {
-        if (idx >= deq_.size()) return std::nullopt;
-        return deq_[idx];
+    [[nodiscard]] auto front() const -> std::optional<T> {
+        if (deq_.empty()) return std::nullopt;
+        return deq_.front();
+    }
+
+    [[nodiscard]] auto back() const -> std::optional<T> {
+        if (deq_.empty()) return std::nullopt;
+        return deq_.back();
+    }
+
+    [[nodiscard]] auto get(std::int64_t idx) const -> std::optional<T> {
+        if (idx < 0 || static_cast<std::size_t>(idx) >= deq_.size()) return std::nullopt;
+        return deq_[static_cast<std::size_t>(idx)];
     }
 
     [[nodiscard]] auto size() const -> std::size_t { return deq_.size(); }

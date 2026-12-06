@@ -136,20 +136,22 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
             std::string vname = sanitize_cpp_ident(st.name);
             if (st.init) {
                 if (const auto* try_ex = std::get_if<TryExpr>(&st.init->node)) {
+                    int id = ++try_count_;
+                    std::string tmp = std::format("_try_{}", id);
+                    std::string tmp_t = lower_type_id(try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value).value_or("auto");
+                    writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(try_ex->inner)));
                     if (in_main || in_test_) {
-                        int id = ++try_count_;
-                        std::string tmp = std::format("_try_{}", id);
-                        std::string tmp_t = lower_type_id(try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value).value_or("auto");
-                        writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(try_ex->inner)));
                         emit_try_unwrap_check(tmp, s->line, in_main);
-                        std::string cpp_type = lower_var_decl_cpp_type(st);
-                        writeln(std::format("{} {} = std::move(*{});", cpp_type, vname, tmp));
-                        return;
+                    } else {
+                        writeln(std::format("if (!{}.has_value()) {{", tmp));
+                        ++indent_;
+                        writeln(std::format("return cfire::detail::push_error_frame_unexp(std::unexpected(std::move({}.error())), \"{}\", {}, \"{}\");",
+                            tmp, escape_line_path(display_source_path()), s->line, escape_line_path(cur_fn_display_name_)));
+                        --indent_;
+                        writeln("}");
                     }
                     std::string cpp_type = lower_var_decl_cpp_type(st);
-                    writeln(std::format("CFIRE_TRY_ASSIGN_AT({} {}, {}, \"{}\", {}, \"{}\");",
-                        cpp_type, vname, emit_expr(try_ex->inner),
-                        escape_line_path(display_source_path()), s->line, escape_line_path(cur_fn_display_name_)));
+                    writeln(std::format("{} {} = std::move(*{});", cpp_type, vname, tmp));
                     return;
                 }
                 if (const auto* or_ex = std::get_if<OrExpr>(&st.init->node); or_ex && !or_ex->handler_body.empty()) {

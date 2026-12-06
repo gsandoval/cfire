@@ -1,0 +1,6 @@
+package main
+
+fn main() {
+    xs := make([]i64)
+    xs.push(1) //~ error cfire/MUT-RECEIVER
+}

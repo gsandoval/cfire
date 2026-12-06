@@ -334,6 +334,7 @@ inline void emit_auto_json_and_main_harness(
 
     em.writeln("auto main(int argc, char** argv) -> int {");
     ++em.indent_;
+    em.writeln("std::setvbuf(stdout, nullptr, _IONBF, 0);");
     em.writeln("cfire::testing_detail::TestCliState cli_state;");
     em.writeln("bool json_mode = false;");
     em.writeln("bool bench_mode = false;");

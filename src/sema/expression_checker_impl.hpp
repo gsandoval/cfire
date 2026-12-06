@@ -162,7 +162,15 @@
     // arity, argument types and `mut` receivers of builtin method calls, all read from the table.
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_builtin_method_call(const CallExpr& call, const MemberExpr& mem, int line, int col) -> std::expected<void, std::string> {
         const BuiltinMethod* bm = lookup_builtin_method(mem);
-        if (!bm || (!bm->lowered && (bm->recv & (BmOptional | BmFallible)) == 0)) return {};
+        if (!bm) return {};
+        if (!bm->lowered && (bm->recv & (BmOptional | BmFallible)) == 0) {
+            if (bm->mutates) {
+                if (auto r = check_mutable_place(mem.object, "cfire/MUT-RECEIVER", std::format("call mutating method '{}'", bm->name), line, col); !r) {
+                    return r;
+                }
+            }
+            return {};
+        }
         TypeId self = builtin_self_type(mem.object);
         if (bm->name == "ignore_error" && (bm->recv & BmFallible) != 0 &&
             self.is_valid() && cf_.type_table.get(self).kind == TypeKind::Fallible &&
@@ -381,12 +389,29 @@
         }
         const TypeId str_view = type_id_of("&str");
         auto is_str_like = [&](TypeId t) { return t == TypeId::Str() || (str_view.is_valid() && t == str_view); };
+        auto normalize_std_type_alias = [](std::string s) -> std::string {
+            auto rep = [&](std::string_view from, std::string_view to) {
+                if (s == from) s = std::string(to);
+                else if (s.starts_with("&mut ") && s.substr(5) == from) s = "&mut " + std::string(to);
+                else if (s.starts_with("&") && !s.starts_with("&mut ") && s.substr(1) == from) s = "&" + std::string(to);
+            };
+            rep("websocket.WebSocket", "websocket.Conn");
+            rep("WebSocket", "websocket.Conn");
+            rep("http.HttpServer", "http.Server");
+            rep("sqlite.Db", "sqlite.Conn");
+            rep("sqlite.Database", "sqlite.Conn");
+            return s;
+        };
         for (std::size_t i = 0; i < wd.param_types.size(); ++i) {
             TypeId wp = wd.param_types[i];
             TypeId gp = gd.param_types[i];
             if (!wp.is_valid() || wp.is_unknown() || wp.is_foreign() || wp.is_error() || cf_.type_table.contains_type_param(wp)) continue;
             if (!gp.is_valid() || gp.is_unknown() || gp.is_foreign() || gp.is_error() || cf_.type_table.contains_type_param(gp)) continue;
             if (wp == gp || (is_str_like(wp) && is_str_like(gp))) continue;
+            if (normalize_std_type_alias(cf_.type_table.to_string(wp)) ==
+                normalize_std_type_alias(cf_.type_table.to_string(gp))) {
+                continue;
+            }
             return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                 std::format("type mismatch for {}: parameter {} expects '{}', got '{}'",
                     context, i + 1, cf_.type_table.to_string(wp), cf_.type_table.to_string(gp))));
@@ -543,10 +568,7 @@
             if (mem.field == "len") {
                 TypeId recv_t = unwrap_receiver_type(infer_expr_type_id_sema(mem.object), /*unwrap_opt=*/true);
                 const auto& rd = cf_.type_table.get(recv_t);
-                if (rd.kind == TypeKind::GenericInst &&
-                    (rd.base_name.ends_with("Set") || rd.base_name.ends_with("Map") ||
-                     rd.base_name.ends_with("PriorityQueue") || rd.base_name.ends_with("MinQueue") ||
-                     rd.base_name.ends_with("Deque") || rd.base_name.ends_with("Channel"))) {
+                if (rd.kind == TypeKind::GenericInst && classify_std_container(rd.base_name) != StdContainerKind::None) {
                     return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.len()' has been renamed; use '.length()' instead", {{"from", ".len("}, {"to", ".length("}}));
                 }
             }
@@ -559,8 +581,11 @@
             if (is_map_like_tid(recv_t, nullptr, nullptr, &is_sorted)) {
                 const auto& rd = cf_.type_table.get(recv_t);
                 if (rd.kind == TypeKind::GenericInst) {
-                    if (mem.field == "upsert" || mem.field == "empty") return {};
+                    if (mem.field == "upsert") return {};
                     if (is_sorted && (mem.field == "first" || mem.field == "last")) return {};
+                    if (mem.field == "size") {
+                        return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.size()' has been retired; use '.length()' instead", {{"from", ".size("}, {"to", ".length("}}));
+                    }
                 }
             }
         }

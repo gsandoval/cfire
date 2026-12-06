@@ -2442,6 +2442,14 @@ private:
                             else if (auto d_pos = last_segment.rfind('.'); d_pos != std::string::npos) last_segment = last_segment.substr(d_pos + 1);
                             if (!last_segment.empty() && (last_segment[0] >= 'A' && last_segment[0] <= 'Z')) {
                                 is_struct_lit = true;
+                            } else if (!last_segment.empty() && look + 1 < tokens_.size()) {
+                                if (tokens_[look + 1].kind == TokenKind::RBrace) {
+                                    is_struct_lit = true;
+                                } else if ((tokens_[look + 1].kind == TokenKind::Ident ||
+                                            (tokens_[look + 1].kind >= TokenKind::KwPackage && tokens_[look + 1].kind <= TokenKind::KwNone)) &&
+                                           look + 2 < tokens_.size() && tokens_[look + 2].kind == TokenKind::Colon) {
+                                    is_struct_lit = true;
+                                }
                             }
                         } else if (tokens_[look].kind == TokenKind::LBracket) {
                             int depth = 0;

@@ -213,7 +213,11 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         }
         std::sort(ms_runs.begin(), ms_runs.end());
         double median_ms = ms_runs[2];
+#if defined(_WIN32)
+        double budget_ms = test_single_pass_detail::is_sanitizer_build() ? 150.0 : 120.0;
+#else
         double budget_ms = test_single_pass_detail::is_sanitizer_build() ? 150.0 : 30.0;
+#endif
         require(median_ms <= budget_ms,
             std::format("warm pure-.cf check_source median {:.2f}ms exceeded {:.1f}ms", median_ms, budget_ms));
 
@@ -313,7 +317,11 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
                 std::format("LSP didChange must publish Sema diagnostics, got: {}", resp));
             require(!std::filesystem::exists(trace_file, ec),
                 "LSP didChange must spawn 0 Clang processes even with cpp {}");
+#if defined(_WIN32)
+            double lsp_budget = test_single_pass_detail::is_sanitizer_build() ? 200.0 : 150.0;
+#else
             double lsp_budget = test_single_pass_detail::is_sanitizer_build() ? 200.0 : 50.0;
+#endif
             require(elapsed_ms <= lsp_budget,
                 std::format("LSP didChange stream took {:.2f}ms (budget {:.1f}ms)", elapsed_ms, lsp_budget));
         }

@@ -1595,6 +1595,37 @@ fn main() {}
                                     "GUARD-04: internal frame filter");
                         }
 
+                        // GUARD-05: Unbuffered stdout flushes short partial output immediately in `cfire test` and supervised `cfire run` even on timeout
+                        {
+                            auto live_cf = cf_tmp.file("guard_live_flush/main.cf", R"CF(package main
+
+fn spin() -> i64 {
+    mut x: i64 = 0
+    for {
+        x += 1
+        black_box(x)
+    }
+    return x
+}
+
+test "live_flush" {
+    print("LIVE_FLUSH_TEST_PING")
+    assert(spin() > 0)
+}
+
+fn main() {
+    print("LIVE_FLUSH_RUN_PING")
+    _ = spin()
+}
+)CF");
+                            auto r_test = run_cfire(std::format("test --no-cache --timeout 1 \"{}\"", live_cf.string()));
+                            require(r_test.exit_code == 124 && r_test.output.contains("LIVE_FLUSH_TEST_PING"),
+                                    std::format("GUARD-05 test: expected unbuffered partial stdout before timeout (rc={}), got:\n{}", r_test.exit_code, r_test.output));
+                            auto r_run = run_cfire(std::format("run --timeout 1 \"{}\"", live_cf.string()));
+                            require(r_run.exit_code == 124 && r_run.output.contains("LIVE_FLUSH_RUN_PING"),
+                                    std::format("GUARD-05 run: expected unbuffered partial stdout before timeout (rc={}), got:\n{}", r_run.exit_code, r_run.output));
+                        }
+
                         // ERRTRACE-01: Error propagation prints collapsed relative `.cf` origin + `try` stack trace without full temp prefix
                         {
                             auto trace_cf = cf_tmp.file("err_trace/main.cf", R"CF(package main
@@ -1765,6 +1796,31 @@ fn main() {
                             r_dm.assert_ok("DEMANGLE-01 --bin resolution");
                             require(r_dm.output.contains("crash.cf:") && r_dm.output.contains("inner_boom"),
                                     std::format("DEMANGLE-01 --bin should resolve inner_boom (crash.cf:line) from [+0x...] offset, got:\n{}", r_dm.output));
+                        }
+
+                        // COLLECTIONS-FIX-01: `cfire fix --only cfire/RETIRED-API` rewrites legacy collections methods cleanly
+                        {
+                            auto col_legacy = cf_tmp.file("col_legacy_fix.cf", R"CF(package main
+
+import "core:collections"
+
+fn main() {
+    mut s := make(collections.Set[i64])
+    _ = s.len()
+    _ = s.size()
+    _ = s.empty()
+
+    mut dq := make(collections.Deque[i64])
+    dq.push_back(7)
+    _ = dq.at(0)
+    _ = dq.size()
+    _ = dq.empty()
+}
+)CF");
+                            run_cfire(std::format("fix --only cfire/RETIRED-API \"{}\"", col_legacy.string()))
+                                .assert_ok("COLLECTIONS-FIX-01: cfire fix --only cfire/RETIRED-API succeeds");
+                            run_cfire(std::format("check \"{}\"", col_legacy.string()))
+                                .assert_ok("COLLECTIONS-FIX-01: fixed file passes cfire check cleanly");
                         }
                     }
                 }

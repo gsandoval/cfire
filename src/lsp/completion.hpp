@@ -15,10 +15,6 @@ namespace cfire::lsp {
 
 namespace detail {
 
-[[nodiscard]] inline auto is_lsp_ident_char(char c) -> bool {
-    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
-}
-
 [[nodiscard]] inline auto contains_ident_word(std::string_view hay, std::string_view word) -> bool {
     if (word.empty() || hay.size() < word.size()) return false;
     std::size_t pos = 0;
@@ -105,79 +101,6 @@ namespace detail {
         }
     }
     return false;
-}
-
-// Finds nearest enclosing unmatched '(' or '{' across lines up to (line, u8_col), skipping strings/comments.
-struct EnclosingDelim {
-    char ch = '\0';
-    int line = -1;
-    int col = -1;
-};
-
-[[nodiscard]] inline auto find_enclosing_delim(
-    const std::vector<std::string>& lines,
-    int line,
-    int u8_col
-) -> EnclosingDelim {
-    if (line < 0 || static_cast<std::size_t>(line) >= lines.size()) return {};
-    int min_line = std::max(0, line - 40);
-    std::vector<EnclosingDelim> stack;
-    bool in_block_comment = false;
-    bool in_raw_string = false;
-    for (int li = min_line; li <= line; ++li) {
-        const std::string& ln = lines[static_cast<std::size_t>(li)];
-        int limit = (li == line) ? std::clamp(u8_col, 0, static_cast<int>(ln.size())) : static_cast<int>(ln.size());
-        bool in_str = false;
-        for (int i = 0; i < limit; ++i) {
-            char c = ln[static_cast<std::size_t>(i)];
-            if (in_block_comment) {
-                if (c == '*' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '/') {
-                    in_block_comment = false;
-                    ++i;
-                }
-                continue;
-            }
-            if (in_raw_string) {
-                if (c == '`') in_raw_string = false;
-                continue;
-            }
-            if (in_str) {
-                if (c == '\\' && i + 1 < limit) {
-                    ++i;
-                    continue;
-                }
-                if (c == '"') in_str = false;
-                continue;
-            }
-            if (c == '/' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '/') break;
-            if (c == '/' && i + 1 < limit && ln[static_cast<std::size_t>(i + 1)] == '*') {
-                in_block_comment = true;
-                ++i;
-                continue;
-            }
-            if (c == '"') { in_str = true; continue; }
-            if (c == '`') { in_raw_string = true; continue; }
-            if (c == '(' || c == '{') {
-                stack.push_back(EnclosingDelim{c, li, i});
-            } else if (c == ')' && !stack.empty()) {
-                for (int si = static_cast<int>(stack.size()) - 1; si >= 0; --si) {
-                    if (stack[static_cast<std::size_t>(si)].ch == '(') {
-                        stack.resize(static_cast<std::size_t>(si));
-                        break;
-                    }
-                }
-            } else if (c == '}' && !stack.empty()) {
-                for (int si = static_cast<int>(stack.size()) - 1; si >= 0; --si) {
-                    if (stack[static_cast<std::size_t>(si)].ch == '{') {
-                        stack.resize(static_cast<std::size_t>(si));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if (stack.empty()) return {};
-    return stack.back();
 }
 
 [[nodiscard]] inline auto is_type_slot_before(
@@ -352,100 +275,6 @@ struct EnclosingDelim {
     }
 
     return false;
-}
-
-struct StructLitFieldContext {
-    bool active = false;
-    std::string type_name;
-    std::unordered_set<std::string> used_fields;
-};
-
-[[nodiscard]] inline auto detect_struct_lit_field_context(
-    const std::vector<std::string>& lines,
-    int line,
-    int slot_col
-) -> StructLitFieldContext {
-    StructLitFieldContext res;
-    if (line < 0 || static_cast<std::size_t>(line) >= lines.size()) return res;
-
-    EnclosingDelim enc = find_enclosing_delim(lines, line, slot_col);
-    if (enc.ch != '{' || enc.line < 0) return res;
-
-    // Extract identifier before `{` (skipping optional `[...]`)
-    const std::string& open_ln = lines[static_cast<std::size_t>(enc.line)];
-    int p = enc.col;
-    while (p > 0 && (open_ln[static_cast<std::size_t>(p - 1)] == ' ' || open_ln[static_cast<std::size_t>(p - 1)] == '\t')) --p;
-    if (p > 0 && open_ln[static_cast<std::size_t>(p - 1)] == ']') {
-        int bd = 1;
-        p -= 2;
-        while (p >= 0 && bd > 0) {
-            if (open_ln[static_cast<std::size_t>(p)] == ']') ++bd;
-            else if (open_ln[static_cast<std::size_t>(p)] == '[') --bd;
-            --p;
-        }
-        ++p;
-    }
-    int tend = p;
-    while (p > 0 && (is_lsp_ident_char(open_ln[static_cast<std::size_t>(p - 1)]) || open_ln[static_cast<std::size_t>(p - 1)] == '.')) {
-        --p;
-    }
-    if (tend <= p) return res;
-    std::string tname = open_ln.substr(static_cast<std::size_t>(p), static_cast<std::size_t>(tend - p));
-    std::string_view leaf = tname;
-    if (auto dot = leaf.rfind('.'); dot != std::string_view::npos) leaf = leaf.substr(dot + 1);
-    if (leaf.empty() || std::isupper(static_cast<unsigned char>(leaf[0])) == 0) return res;
-
-    // Make sure `{` isn't a block header like `struct {` or `enum {`
-    std::string pre_t = cfire::fmt::detail::trim_ws(std::string_view(open_ln).substr(0, static_cast<std::size_t>(p)));
-    if (pre_t == "type" || pre_t.ends_with(" struct") || pre_t.ends_with(" enum") || pre_t.ends_with(" interface")) {
-        return res;
-    }
-
-    // Collect used fields & ensure cursor isn't after `:` for the current field value
-    bool expecting_key = true;
-    std::string cur_ident;
-    int depth = 0;
-    bool in_str = false;
-    for (int li = enc.line; li <= line; ++li) {
-        const std::string& ln = lines[static_cast<std::size_t>(li)];
-        int start_c = (li == enc.line) ? (enc.col + 1) : 0;
-        int end_c = (li == line) ? std::clamp(slot_col, 0, static_cast<int>(ln.size())) : static_cast<int>(ln.size());
-        for (int i = start_c; i < end_c; ++i) {
-            char c = ln[static_cast<std::size_t>(i)];
-            if (in_str) {
-                if (c == '\\' && i + 1 < end_c) { ++i; continue; }
-                if (c == '"') in_str = false;
-                continue;
-            }
-            if (c == '/' && i + 1 < end_c && ln[static_cast<std::size_t>(i + 1)] == '/') break;
-            if (c == '"') { in_str = true; continue; }
-            if (c == '{' || c == '(' || c == '[') { ++depth; continue; }
-            if (c == '}' || c == ')' || c == ']') { if (depth > 0) --depth; continue; }
-            if (depth > 0) continue;
-
-            if (is_lsp_ident_char(c)) {
-                cur_ident += c;
-            } else if (c == ':') {
-                if (i + 1 < end_c && ln[static_cast<std::size_t>(i + 1)] == '=') {
-                    return res; // `:=` inside `{` means a statement block, not a struct literal!
-                }
-                if (!cur_ident.empty()) {
-                    res.used_fields.insert(cur_ident);
-                    cur_ident.clear();
-                }
-                expecting_key = false;
-            } else if (c == ',') {
-                cur_ident.clear();
-                expecting_key = true;
-            } else if (c != ' ' && c != '\t') {
-                cur_ident.clear();
-            }
-        }
-    }
-    if (!expecting_key) return res;
-    res.active = true;
-    res.type_name = std::move(tname);
-    return res;
 }
 
 } // namespace detail
@@ -1022,6 +851,60 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
         }
     }
 
+    // 7b. Named option completion inside stdlib / `make(...)` calls (`make(c.SortedSet[T], |)`)
+    if (sym.qualifier.empty() && !interp_span.in_interp_expr) {
+        auto ca = detail::find_call_args_context(lines, line, default_rep_start_u8);
+        if (ca.active && ca.at_arg_start && (ca.callee != "make" || ca.active_param >= 1)) {
+            auto tgt = detail::resolve_std_call_target(ca.qualifier, ca.callee, ca.first_arg_text, ast_ptr, &ws, &env);
+            if (tgt.fn && !tgt.fn->params.empty()) {
+                std::vector<std::string> used_groups;
+                for (const auto& p : tgt.fn->params) {
+                    if (!p.conflict_group.empty() && ca.used_labels.contains(p.name)) {
+                        used_groups.push_back(p.conflict_group);
+                    }
+                }
+                for (const auto& p : tgt.fn->params) {
+                    if (ca.used_labels.contains(p.name)) continue;
+                    bool conflicts = false;
+                    for (const auto& ug : used_groups) {
+                        if (detail::params_conflict(p.conflict_group, ug)) {
+                            conflicts = true;
+                            break;
+                        }
+                    }
+                    if (conflicts) continue;
+                    std::string ins;
+                    int fmt = 1;
+                    if (has_following_colon) {
+                        ins = p.name;
+                    } else if (client_snippet_support_) {
+                        fmt = 2;
+                        if (p.type.starts_with("fn(")) {
+                            auto rp = p.type.find(')');
+                            std::string_view fn_params = (rp != std::string::npos && rp > 3)
+                                ? std::string_view(p.type).substr(3, rp - 3)
+                                : std::string_view{};
+                            int nfn = fn_params.empty() ? 0 : 1;
+                            for (char ch : fn_params) if (ch == ',') ++nfn;
+                            if (nfn >= 2) ins = std::format("{}: |${{1:a}}, ${{2:b}}| $0", p.name);
+                            else if (nfn == 1) ins = std::format("{}: |${{1:x}}| $0", p.name);
+                            else ins = std::format("{}: || $0", p.name);
+                        } else {
+                            ins = std::format("{}: $0", p.name);
+                        }
+                    } else {
+                        ins = std::format("{}: ", p.name);
+                    }
+                    std::string det = p.default_val.empty()
+                        ? p.type
+                        : std::format("{} = {}", p.type, p.default_val);
+                    append_item(p.name + ":", 5 /* Field */, det, p.summary, ins, fmt,
+                        std::format("0_opt_{}", p.name), p.name, tgt.owner_label);
+                }
+            }
+        }
+    }
+
     // 8. Member / Qualifier completions (`expr.`, `mod.`, `pkg.`, `i32.`, `Shape.`)
     if (!sym.qualifier.empty()) {
         const bool qual_is_local = env.contains(sym.qualifier);
@@ -1198,7 +1081,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 }
             }
             auto tinfo = detail::strip_wrappers_with_info(raw_type);
-            rtype = tinfo.base;
+            rtype = detail::canonicalize_alias_type(tinfo.base, ast_ptr);
             std::string_view base_rtype = strip_generic_suffix(rtype);
             std::string unwrap_note = tinfo.was_optional ? "unwrap ? first"
                                     : (tinfo.was_fallible ? "unwrap ! first" : "");
@@ -1243,10 +1126,18 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
             }
             if (base_rtype == "MapEntry") {
                 known_non_fallback_target = true;
-                append_item("key", 5, "K", "Key of the map entry.", "key", 1, "0_key");
-                append_item("value", 5, "V", "Value of the map entry.", "value", 1, "0_value");
+                std::string k_type = "K";
+                std::string v_type = "V";
+                if (rtype.starts_with("MapEntry[") && rtype.ends_with(']')) {
+                    auto gargs = detail::split_top_level_generic_args(
+                        std::string_view(rtype).substr(9, rtype.size() - 10));
+                    if (gargs.size() >= 1) k_type = gargs[0];
+                    if (gargs.size() >= 2) v_type = gargs[1];
+                }
+                append_item("key", 5, k_type, "Key of the map entry.", "key", 1, "0_key");
+                append_item("value", 5, v_type, "Value of the map entry.", "value", 1, "0_value");
             }
-            if (auto dot = rtype.find('.'); dot != std::string::npos) {
+            if (auto dot = base_rtype.find('.'); dot != std::string_view::npos) {
                 std::string_view rns = std::string_view(base_rtype).substr(0, dot);
                 std::string_view rtn = std::string_view(base_rtype).substr(dot + 1);
                 if (auto [m, td] = detail::find_stdlib_type_doc(rns, rtn); td != nullptr) {

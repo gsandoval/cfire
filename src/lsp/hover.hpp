@@ -30,13 +30,63 @@ namespace detail {
     if (!td.guarantees.empty()) {
         out += "\n**Guarantees:** " + td.guarantees + "\n";
     }
-    std::string methods;
     const std::string prefix = std::string(td.bare_name()) + ".";
+    for (const auto& fn : mod.functions) {
+        if (fn.name == prefix + "make" && !fn.params.empty()) {
+            out += "\n**Construction Options (`make(...)`):**\n";
+            for (const auto& p : fn.params) {
+                std::string def_txt = p.default_val.empty() ? std::string{} : std::format(" *(default `{}`)*", p.default_val);
+                out += std::format("- `{}: {}`{}{}\n", p.name, p.type, def_txt,
+                    p.summary.empty() ? std::string{} : (" — " + p.summary));
+            }
+            break;
+        }
+    }
+    std::string methods;
     for (const auto& fn : mod.functions) {
         if (fn.name.starts_with(prefix)) methods += std::format("- `{}` — {}\n", fn.cf_sig, fn.summary);
     }
     if (!methods.empty()) out += "\n**Methods:**\n" + methods;
     return out;
+}
+
+[[nodiscard]] inline auto is_on_label_colon(const std::string& ln, const CursorSymbol& sym) -> bool {
+    if (!sym.qualifier.empty() || sym.name.empty()) return false;
+    std::size_t p = static_cast<std::size_t>(std::max(0, sym.end_col));
+    while (p < ln.size() && (ln[p] == ' ' || ln[p] == '\t')) ++p;
+    if (p >= ln.size() || ln[p] != ':') return false;
+    char next = (p + 1 < ln.size()) ? ln[p + 1] : '\0';
+    return next != ':' && next != '=';
+}
+
+[[nodiscard]] inline auto is_in_closure_param_decl(const std::string& ln, const CursorSymbol& sym) -> bool {
+    if (!sym.qualifier.empty() || sym.name.empty()) return false;
+    int open_bar = -1;
+    bool in_str = false;
+    for (int i = sym.start_col - 1; i >= 0; --i) {
+        char c = ln[static_cast<std::size_t>(i)];
+        if (c == '"' && (i == 0 || ln[static_cast<std::size_t>(i - 1)] != '\\')) { in_str = !in_str; continue; }
+        if (in_str) continue;
+        if (c == '|') {
+            if ((i > 0 && ln[static_cast<std::size_t>(i - 1)] == '|') ||
+                (i + 1 < static_cast<int>(ln.size()) && ln[static_cast<std::size_t>(i + 1)] == '|')) {
+                return false;
+            }
+            open_bar = i;
+            break;
+        }
+        if (c == '{' || c == '}' || c == '(' || c == ')' || c == ';') return false;
+    }
+    if (open_bar < 0) return false;
+    for (int i = sym.end_col; i < static_cast<int>(ln.size()); ++i) {
+        char c = ln[static_cast<std::size_t>(i)];
+        if (c == '|') {
+            if (i + 1 < static_cast<int>(ln.size()) && ln[static_cast<std::size_t>(i + 1)] == '|') return false;
+            return true;
+        }
+        if (c == '{' || c == '}' || c == ';') return false;
+    }
+    return false;
 }
 } // namespace detail
 
@@ -230,8 +280,123 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
         }
     };
 
+    const bool cursor_on_label = (line >= 0 && static_cast<std::size_t>(line) < lines.size()) &&
+        detail::is_on_label_colon(lines[static_cast<std::size_t>(line)], sym);
+    const bool cursor_on_closure_param = (line >= 0 && static_cast<std::size_t>(line) < lines.size()) &&
+        detail::is_in_closure_param_decl(lines[static_cast<std::size_t>(line)], sym);
+
+    // 0D. Contextual Hover: labeled call arguments (`less:`), struct literal field keys (`vertex:`)
+    if (cursor_on_label) {
+        auto [ast_opt, ws_opt] = get_or_parse_ast(uri, text, line, sym.start_col);
+        const cfire::frontend::FileAST* ast_ptr = ast_opt ? &(*ast_opt) : nullptr;
+        auto sl_ctx = detail::detect_struct_lit_field_context(lines, line, sym.start_col);
+        if (sl_ctx.active) {
+            auto format_user_field_hover = [&](const std::vector<cfire::frontend::StructDecl>& structs,
+                                               const std::vector<std::string>& doc_lines) -> std::string {
+                for (const auto& st : structs) {
+                    if (st.name != sl_ctx.type_name) continue;
+                    for (const auto& f : st.fields) {
+                        if (f.name != sym.name) continue;
+                        std::string f_doc = detail::extract_leading_doc_comments(doc_lines, f.line);
+                        if (f.line >= 1 && static_cast<std::size_t>(f.line) <= doc_lines.size()) {
+                            const std::string& fln = doc_lines[static_cast<std::size_t>(f.line - 1)];
+                            if (auto cpos = fln.find("//"); cpos != std::string::npos) {
+                                std::string ic = cfire::fmt::detail::trim_ws(std::string_view(fln).substr(cpos + 2));
+                                if (!ic.empty()) {
+                                    if (!f_doc.empty()) f_doc += "\n";
+                                    f_doc += ic;
+                                }
+                            }
+                        }
+                        std::string f_cf = cfire::fmt::format_type_ref(f.type);
+                        std::string f_cpp = detail::lower_type_preview(f.type);
+                        std::string doc_sec = f_doc.empty() ? std::string{} : ("\n\n**Documentation:**\n" + f_doc);
+                        return std::format("### Field `{}.{}`\n```cf\n{}: {}\n```\n**Lowered C++23:** `{} {}{{}};`{}",
+                            st.name, f.name, f.name, f_cf, f_cpp, f.name, doc_sec);
+                    }
+                }
+                return "";
+            };
+            if (ast_opt) {
+                if (std::string s = format_user_field_hover(ast_opt->structs, lines); !s.empty()) return s;
+                for (const auto& pkg : ws_opt.local_packages) {
+                    auto pkg_lines = detail::split_lines(get_doc_text(pkg.uri));
+                    if (std::string s = format_user_field_hover(pkg.ast.structs, pkg_lines); !s.empty()) return s;
+                }
+            }
+            if (auto dot = sl_ctx.type_name.find('.'); dot != std::string::npos) {
+                std::string_view ns = std::string_view(sl_ctx.type_name).substr(0, dot);
+                std::string_view tn = std::string_view(sl_ctx.type_name).substr(dot + 1);
+                if (const auto* mod = detail::resolve_stdlib_module_by_alias(ns, ast_ptr)) {
+                    if (auto [m, td] = detail::find_stdlib_type_doc(mod->ns_alias, tn); m != nullptr && td != nullptr) {
+                        for (const auto& f : td->fields) {
+                            if (f.name == sym.name) {
+                                return std::format("### Field `{}.{}.{}` (`{}`)\n```cf\n{}: {}\n```\n{}",
+                                    m->ns_alias, td->bare_name(), f.name, m->import_path,
+                                    f.name, f.type, f.summary.empty() ? td->summary : f.summary);
+                            }
+                        }
+                    }
+                    if (const auto* sst = cfire::frontend::find_stdlib_struct(mod->ns_alias, tn)) {
+                        for (const auto& sf : cfire::frontend::stdlib_struct_fields(*sst)) {
+                            if (sf.name == sym.name) {
+                                return std::format("### Field `{}.{}.{}` (`{}`)\n```cf\n{}: {}\n```\n{}",
+                                    mod->ns_alias, tn, sf.name, mod->import_path, sf.name, sf.type, sst->summary);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        auto ca = detail::find_call_args_context(lines, line, sym.start_col);
+        if (ca.active) {
+            std::unordered_map<std::string, detail::LocalBindingInfo> opt_env;
+            if (ast_opt && !ca.qualifier.empty()) {
+                opt_env = detail::build_scope_bindings(*ast_opt, ws_opt, lines, line);
+            }
+            auto tgt = detail::resolve_std_call_target(ca.qualifier, ca.callee, ca.first_arg_text, ast_ptr, &ws_opt, &opt_env);
+            if (tgt.fn) {
+                for (const auto& p : tgt.fn->params) {
+                    if (p.name == sym.name) {
+                        std::string out = std::format("### Option `{}` (`{}`)\n```cf\n{}: {}\n```",
+                            p.name, tgt.owner_label, p.name, p.type);
+                        if (!p.default_val.empty()) out += std::format("\n**Default:** `{}`", p.default_val);
+                        if (!p.summary.empty()) out += "\n\n" + p.summary;
+                        append_guarantees(out, tgt.fn->guarantees);
+                        return out;
+                    }
+                }
+                return std::format("### Parameter `{}` (`{}`)\n```cf\n{}\n```\n{}",
+                    sym.name, tgt.owner_label, tgt.fn->cf_sig, tgt.fn->summary);
+            }
+            if (ast_opt) {
+                auto check_user_fn_param = [&](const std::vector<cfire::frontend::FnDecl>& fns,
+                                               const std::vector<std::string>& doc_lines) -> std::string {
+                    for (const auto& fn : fns) {
+                        if (fn.name != ca.callee) continue;
+                        for (const auto& p : fn.params) {
+                            if (p.name == sym.name) {
+                                std::string doc_str = detail::extract_leading_doc_comments(doc_lines, fn.line);
+                                std::string doc_sec = doc_str.empty() ? std::string{} : ("\n\n**Documentation:**\n" + doc_str);
+                                return std::format("### Parameter `{}.{}`\n```cf\n{}{}: {}\n```\nSignature: `{}`{}",
+                                    fn.name, p.name, (p.intent != "in" && !p.intent.empty()) ? (p.intent + " ") : "",
+                                    p.name, cfire::fmt::format_type_ref(p.type), cfire::fmt::format_fn_signature(fn), doc_sec);
+                            }
+                        }
+                    }
+                    return "";
+                };
+                if (std::string s = check_user_fn_param(ast_opt->functions, lines); !s.empty()) return s;
+                for (const auto& pkg : ws_opt.local_packages) {
+                    auto pkg_lines = detail::split_lines(get_doc_text(pkg.uri));
+                    if (std::string s = check_user_fn_param(pkg.ast.functions, pkg_lines); !s.empty()) return s;
+                }
+            }
+        }
+    }
+
     // 1. Check `core:*` / `ext:*` stdlib catalog & associated primitive items (`i64.parse`, `i32.MAX`, `c.SortedSet`)
-    if (!sym.name.empty() || !sym.qualifier.empty()) {
+    if (!cursor_on_closure_param && (!sym.name.empty() || !sym.qualifier.empty())) {
         auto [ast_opt, ws_opt] = get_or_parse_ast(uri, text, line, character);
         const cfire::frontend::FileAST* ast_ptr = ast_opt ? &(*ast_opt) : nullptr;
 
@@ -242,6 +407,26 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                         std::string out = std::format("### `{}.{}` (`{}`)\n```cf\n{}\n```\n**Lowered C++23:** `{}`\n\n{}",
                             mod->ns_alias, fn.name, mod->import_path, fn.cf_sig, fn.cpp_lowering, fn.summary);
                         append_guarantees(out, fn.guarantees);
+                        const std::vector<cfire::doc::StdParamDoc>* opt_params = !fn.params.empty() ? &fn.params : nullptr;
+                        if (!opt_params && fn.cf_sig.starts_with("type ")) {
+                            std::string make_name = fn.name + ".make";
+                            for (const auto& mfn : mod->functions) {
+                                if (mfn.name == make_name && !mfn.params.empty()) {
+                                    opt_params = &mfn.params;
+                                    break;
+                                }
+                            }
+                        }
+                        if (opt_params && !opt_params->empty()) {
+                            out += fn.cf_sig.starts_with("type ")
+                                ? "\n\n**Construction Options (`make(...)`):**\n"
+                                : "\n\n**Parameters / Options:**\n";
+                            for (const auto& p : *opt_params) {
+                                std::string def_txt = p.default_val.empty() ? std::string{} : std::format(" *(default `{}`)*", p.default_val);
+                                out += std::format("- `{}: {}`{}{}\n", p.name, p.type, def_txt,
+                                    p.summary.empty() ? std::string{} : (" — " + p.summary));
+                            }
+                        }
                         out += std::format("\n\n**Example:**\n```cf\n{}\n```", fn.example);
                         return out;
                     }
@@ -647,10 +832,15 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
         }
     }
 
-    // 4. Check if hovering over a local variable or function parameter!
+    // 4. Check if hovering over a local variable, closure parameter, or function parameter!
     if (sym.qualifier.empty()) {
         if (auto it = env.find(sym.name); it != env.end()) {
             const auto& b = it->second;
+            if (cursor_on_closure_param) {
+                return std::format("### Closure Parameter `{}`\n```cf\n{}{}: {}\n```\n**Lowered C++23 Type:** `{}`\n\nDeclared at line {}",
+                    b.name, (b.intent != "in" && !b.intent.empty()) ? (b.intent + " ") : "",
+                    b.name, b.cf_type, b.cpp_type, b.decl_line);
+            }
             std::string kind_label = b.is_param
                 ? std::format("Parameter (`{}` intent)", b.intent)
                 : (b.is_mut ? "Local Variable (`mut`)" : "Local Binding (`const` by default)");
@@ -865,21 +1055,61 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
     int u8_char = (line >= 0 && static_cast<std::size_t>(line) < lines.size())
         ? detail::utf16_col_to_utf8_col(lines[static_cast<std::size_t>(line)], character)
         : character;
-    auto ctx_opt = detail::find_call_context(lines, line, u8_char);
+    auto ca = detail::find_call_args_context(lines, line, u8_char);
+    std::optional<detail::CallContext> ctx_opt;
+    if (ca.active) {
+        ctx_opt = detail::CallContext{ca.qualifier, ca.callee, ca.active_param};
+    } else {
+        ctx_opt = detail::find_call_context(lines, line, u8_char);
+    }
     if (!ctx_opt) return "null";
     const auto& ctx = *ctx_opt;
 
-    auto format_sig_resp = [&](std::string_view label, std::string_view doc_str, const std::vector<std::string>& param_labels) -> std::string {
+    auto format_sig_resp = [&](std::string_view label, std::string_view doc_str,
+                               const std::vector<std::string>& param_labels,
+                               const std::vector<std::string>& param_docs = {}) -> std::string {
         std::string params_json = "[";
         for (std::size_t i = 0; i < param_labels.size(); ++i) {
             if (i > 0) params_json += ",";
-            params_json += std::format(R"({{"label":"{}"}})", detail::json_escape(param_labels[i]));
+            if (i < param_docs.size() && !param_docs[i].empty()) {
+                params_json += std::format(R"({{"label":"{}","documentation":{{"kind":"markdown","value":"{}"}}}})",
+                    detail::json_escape(param_labels[i]), detail::json_escape(param_docs[i]));
+            } else {
+                params_json += std::format(R"({{"label":"{}"}})", detail::json_escape(param_labels[i]));
+            }
         }
         params_json += "]";
         int active_p = param_labels.empty() ? 0 : std::clamp(ctx.active_param, 0, static_cast<int>(param_labels.size()) - 1);
         return std::format(
             R"({{"signatures":[{{"label":"{}","documentation":{{"kind":"markdown","value":"{}"}},"parameters":{}}}],"activeSignature":0,"activeParameter":{}}})",
             detail::json_escape(label), detail::json_escape(doc_str), params_json, active_p);
+    };
+
+    auto build_std_param_docs = [](const cfire::doc::StdFnDoc& fn,
+                                   const std::vector<std::string>& plabels,
+                                   bool first_is_make_type = false) -> std::vector<std::string> {
+        std::vector<std::string> docs(plabels.size());
+        if (fn.params.empty()) return docs;
+        for (std::size_t i = 0; i < plabels.size(); ++i) {
+            if (first_is_make_type && i == 0) {
+                docs[i] = "Type to construct.";
+                continue;
+            }
+            std::string_view p = plabels[i];
+            if (p.starts_with("mut ")) p.remove_prefix(4);
+            if (p.starts_with("...")) p.remove_prefix(3);
+            if (auto col = p.find(':'); col != std::string_view::npos) p = p.substr(0, col);
+            std::string pname = cfire::fmt::detail::trim_ws(p);
+            for (const auto& pd : fn.params) {
+                if (pd.name == pname) {
+                    docs[i] = pd.default_val.empty()
+                        ? pd.summary
+                        : std::format("{}\n\n*(Default: `{}`)*", pd.summary, pd.default_val);
+                    break;
+                }
+            }
+        }
+        return docs;
     };
 
     auto extract_params_from_sig = [](std::string_view sig) -> std::vector<std::string> {
@@ -945,15 +1175,34 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
         return d;
     };
 
+    // 0. Check `make(T, ...)` constructor options
+    if (ctx.qualifier.empty() && ctx.callee == "make" && ca.active && !ca.first_arg_text.empty()) {
+        auto tgt = detail::resolve_make_std_target(ca.first_arg_text, ast_res ? &(*ast_res) : nullptr);
+        if (tgt.fn) {
+            std::vector<std::string> plabels = {"T: Type"};
+            auto extra_params = extract_params_from_sig(tgt.fn->cf_sig);
+            plabels.insert(plabels.end(), extra_params.begin(), extra_params.end());
+            std::string sig_label = std::format("make({}) ({})",
+                tgt.owner_label, tgt.fn->cf_sig);
+            return format_sig_resp(
+                sig_label,
+                append_sig_guarantees(tgt.fn->summary, tgt.fn->guarantees, std::format("(C++23: `{}`)", tgt.fn->cpp_lowering)),
+                plabels,
+                build_std_param_docs(*tgt.fn, plabels, true));
+        }
+    }
+
     // 1. Check `core:*` / `ext:*` stdlib catalog (supports custom import aliases)
     if (!ctx.qualifier.empty()) {
         if (const auto* mod = detail::resolve_stdlib_module_by_alias(ctx.qualifier, ast_res ? &(*ast_res) : nullptr)) {
             for (const auto& fn : mod->functions) {
                 if (fn.name == ctx.callee && fn.cf_sig.starts_with("fn ")) {
+                    auto plabels = extract_params_from_sig(fn.cf_sig);
                     return format_sig_resp(
                         fn.cf_sig,
                         append_sig_guarantees(fn.summary, fn.guarantees, std::format("(C++23: `{}`)", fn.cpp_lowering)),
-                        extract_params_from_sig(fn.cf_sig));
+                        plabels,
+                        build_std_param_docs(fn, plabels));
                 }
             }
         }
@@ -1060,7 +1309,12 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_signature_help(const std::string& uri
                         std::string htype = fn.name.substr(0, dot);
                         std::string mname = fn.name.substr(dot + 1);
                         if (detail::match_stdlib_handle_type(recv_type, mod, htype, &(*ast_res)) && mname == ctx.callee) {
-                            return format_sig_resp(fn.cf_sig, append_sig_guarantees(fn.summary, fn.guarantees), extract_params_from_sig(fn.cf_sig));
+                            auto plabels = extract_params_from_sig(fn.cf_sig);
+                            return format_sig_resp(
+                                fn.cf_sig,
+                                append_sig_guarantees(fn.summary, fn.guarantees),
+                                plabels,
+                                build_std_param_docs(fn, plabels));
                         }
                     }
                 }

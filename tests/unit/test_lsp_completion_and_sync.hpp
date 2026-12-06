@@ -1208,6 +1208,165 @@ inline void test_typed_ast_hover_and_inlay_hints() {
 
         srv.stop_worker();
     }
+
+    // 5. Lowercase struct literal autocomplete, aliased c.Map index loop inference, and MapEntry completions
+    {
+        const std::string doc =
+            "package main\n"                      // 0
+            "import \"core:collections\" as c\n" // 1
+            "type pair struct {\n"                // 2
+            "    vertex: i64\n"                   // 3
+            "    distance: i64\n"                 // 4
+            "}\n"                                 // 5
+            "fn bfs(conn: c.Map[i64, []i64]) {\n" // 6
+            "    mut q := make(c.Deque[pair])\n"  // 7
+            "    q.push_back(pair { })\n"         // 8
+            "    for dest in conn[1] {\n"         // 9
+            "        _ = dest\n"                  // 10
+            "    }\n"                             // 11
+            "    for entry in conn.entries() {\n" // 12
+            "        _ = entry\n"                 // 13
+            "    }\n"                             // 14
+            "}\n";                                // 15
+        cfire::lsp::Server srv;
+        std::ostringstream dummy;
+        const std::string uri = "file:///tmp/lsp_day6_regressions.cf";
+        srv.handle_message(make_did_open_rpc(uri, doc), dummy);
+
+        // Lowercase struct literal field completion inside `q.push_back(pair { |})`
+        auto st_list = srv.compute_completions_list(uri, 8, 23);
+        auto st_items = split_json_array_objects(st_list.items_json);
+        require(!find_item_by_label(st_items, "vertex").empty() &&
+                !find_item_by_label(st_items, "distance").empty(),
+            "lowercase struct literal autocomplete must include vertex and distance fields");
+
+        // `dest` from `for dest in conn[1]` with aliased `c.Map[i64, []i64]` must not be `auto`
+        const std::string h_dest = srv.compute_hover(uri, 10, 13);
+        require(h_dest.contains("i64") && !h_dest.contains("auto"),
+            "hover on dest in aliased c.Map index loop must resolve i64, got: " + h_dest);
+
+        // Completion on `entry.` inside `for entry in conn.entries()` must expose key (i64) and value ([]i64)
+        const std::string doc_entry_dot =
+            "package main\n"
+            "import \"core:collections\" as c\n"
+            "fn bfs(conn: c.Map[i64, []i64]) {\n"
+            "    for entry in conn.entries() {\n"
+            "        entry.\n"
+            "        entry.value.\n"
+            "    }\n"
+            "}\n";
+        const std::string uri2 = "file:///tmp/lsp_day6_entries.cf";
+        srv.handle_message(make_did_open_rpc(uri2, doc_entry_dot), dummy);
+        auto e_list = srv.compute_completions_list(uri2, 4, 14);
+        auto e_items = split_json_array_objects(e_list.items_json);
+        const std::string key_item = find_item_by_label(e_items, "key");
+        const std::string val_item = find_item_by_label(e_items, "value");
+        require(key_item.contains("i64") && val_item.contains("[]i64"),
+            "entry. completion must resolve key: i64 and value: []i64, got key=" + key_item + " val=" + val_item);
+
+        // Chained `entry.value.` must expose slice methods like `length`
+        auto ev_list = srv.compute_completions_list(uri2, 5, 20);
+        auto ev_items = split_json_array_objects(ev_list.items_json);
+        require(!find_item_by_label(ev_items, "length").empty(),
+            "entry.value. completion must resolve slice methods such as length");
+
+        // Lambda comparator inside `make(c.SortedSet[Tracing], less: |a, b| { ... })` must autocomplete `Tracing` fields
+        const std::string doc_sorted_lambda =
+            "package main\n"
+            "import \"core:collections\" as c\n"
+            "type Tracing struct {\n"
+            "    vertex: i64\n"
+            "    distance: i64\n"
+            "    trail: []i64\n"
+            "}\n"
+            "fn f() {\n"
+            "    mut q := make(c.SortedSet[Tracing], less: |a, b| {\n"
+            "        a.\n"
+            "        return a.distance < b.distance\n"
+            "    })\n"
+            "    _ = q\n"
+            "}\n";
+        const std::string uri3 = "file:///tmp/lsp_sorted_lambda.cf";
+        srv.handle_message(make_did_open_rpc(uri3, doc_sorted_lambda), dummy);
+        auto lam_list = srv.compute_completions_list(uri3, 9, 10);
+        auto lam_items = split_json_array_objects(lam_list.items_json);
+        require(!find_item_by_label(lam_items, "vertex").empty() &&
+                !find_item_by_label(lam_items, "distance").empty() &&
+                !find_item_by_label(lam_items, "trail").empty(),
+            "SortedSet comparator lambda param `a.` must autocomplete Tracing fields");
+
+        // Contextual hover: option label (`less:`), closure param decl (`|a, b|`), struct lit key (`vertex:`), and type hover options
+        const std::string doc_ctx =
+            "package main\n"                                                              // 0
+            "import \"core:collections\" as c\n"                                          // 1
+            "type pair struct {\n"                                                        // 2
+            "    vertex: i64\n"                                                           // 3
+            "    distance: i64\n"                                                         // 4
+            "}\n"                                                                         // 5
+            "fn f() {\n"                                                                  // 6
+            "    mut s := make(c.SortedSet[pair], less: |a, b| a.distance < b.distance)\n"// 7
+            "    p := pair { vertex: 1, distance: 2 }\n"                                  // 8
+            "    mut open := make(c.SortedSet[pair], )\n"                                 // 9
+            "    mut half := make(c.SortedSet[pair], less: |x, y| x.distance < y.distance, )\n" // 10
+            "    mut uniq := make(c.SortedSet[pair], unique_by: |x| x.vertex, )\n"        // 11
+            "    _ = s\n"                                                                 // 12
+            "    _ = p\n"                                                                 // 13
+            "    _ = open\n"                                                              // 14
+            "    _ = half\n"                                                              // 15
+            "    _ = uniq\n"                                                              // 16
+            "}\n";                                                                        // 17
+        const std::string uri4 = "file:///tmp/lsp_contextual_docs.cf";
+        srv.handle_message(make_did_open_rpc(uri4, doc_ctx), dummy);
+
+        // (a) SortedSet type hover shows Construction Options
+        const std::string h_ss_type = srv.compute_hover(uri4, 7, 22);
+        require(h_ss_type.contains("Construction Options") && h_ss_type.contains("less") && h_ss_type.contains("unique_by"),
+            "SortedSet type hover must show Construction Options, got: " + h_ss_type);
+
+        // (b) Hover on `less:` option inside make(c.SortedSet[pair], less: ...)
+        const std::string h_less = srv.compute_hover(uri4, 7, 39);
+        require(h_less.contains("Option `less`") && h_less.contains("Strict weak ordering"),
+            "hover on `less:` option must explain comparator contract, got: " + h_less);
+
+        // (c) Hover on `a` inside `|a, b|` closure declaration
+        const std::string h_cparam = srv.compute_hover(uri4, 7, 44);
+        require(h_cparam.contains("Closure Parameter `a`") && h_cparam.contains("pair"),
+            "hover on closure param decl `a` must resolve type pair, got: " + h_cparam);
+
+        // (d) Hover on `vertex:` struct literal key
+        const std::string h_vkey = srv.compute_hover(uri4, 8, 17);
+        require(h_vkey.contains("Field `pair.vertex`") && h_vkey.contains("i64"),
+            "hover on struct literal field key `vertex:` must show pair.vertex: i64, got: " + h_vkey);
+
+        // (e) SignatureHelp inside `make(c.SortedSet[pair], less: ...)` includes param documentation
+        const std::string sig_make = srv.compute_signature_help(uri4, 7, 41);
+        require(sig_make.contains("SortedSet.make") && sig_make.contains("documentation") && sig_make.contains("Strict weak ordering"),
+            "signatureHelp for make(c.SortedSet[...]) must include parameter documentation, got: " + sig_make);
+
+        // (f) Named option completion inside make(c.SortedSet[pair], |) offers all 5 options and filters conflict groups
+        auto opt_all = split_json_array_objects(srv.compute_completions_list(uri4, 9, 40).items_json);
+        require(!find_item_by_label(opt_all, "less:").empty() &&
+                !find_item_by_label(opt_all, "by:").empty() &&
+                !find_item_by_label(opt_all, "unique_by:").empty() &&
+                !find_item_by_label(opt_all, "eq:").empty() &&
+                !find_item_by_label(opt_all, "hash:").empty(),
+            "named option completion on make(c.SortedSet) must offer less/by/unique_by/eq/hash");
+
+        auto opt_after_less = split_json_array_objects(srv.compute_completions_list(uri4, 10, 78).items_json);
+        require(find_item_by_label(opt_after_less, "less:").empty() &&
+                find_item_by_label(opt_after_less, "by:").empty() &&
+                !find_item_by_label(opt_after_less, "unique_by:").empty(),
+            "named option completion after less: must hide less: and conflicting by:, keeping unique_by:");
+
+        auto opt_after_ub = split_json_array_objects(srv.compute_completions_list(uri4, 11, 65).items_json);
+        require(find_item_by_label(opt_after_ub, "unique_by:").empty() &&
+                find_item_by_label(opt_after_ub, "eq:").empty() &&
+                find_item_by_label(opt_after_ub, "hash:").empty() &&
+                !find_item_by_label(opt_after_ub, "less:").empty(),
+            "named option completion after unique_by: must hide eq:/hash: and keep less:");
+
+        srv.stop_worker();
+    }
 }
 
 }  // namespace

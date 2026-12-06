@@ -853,6 +853,15 @@ fn main() {
             if (!fn.guarantees.empty()) {
                 desc += std::format("<br/><strong>Guarantees:</strong> {}", detail::render_inline_md(fn.guarantees));
             }
+            if (!fn.params.empty()) {
+                desc += "<br/><strong>Parameters / Options:</strong><ul class=\"param-docs\">";
+                for (const auto& p : fn.params) {
+                    std::string def_txt = p.default_val.empty() ? std::string{} : std::format(" <em>(default: <code>{}</code>)</em>", detail::html_escape(p.default_val));
+                    desc += std::format("<li><code>{}: {}</code>{} — {}</li>",
+                        detail::html_escape(p.name), detail::html_escape(p.type), def_txt, detail::render_inline_md(p.summary));
+                }
+                desc += "</ul>";
+            }
             out += std::format("            <tr><td><code>{}</code></td><td><code>{}</code></td><td>{}<br/><code>{}</code></td></tr>\n",
                 detail::html_escape(fn.cf_sig),
                 detail::html_escape(fn.cpp_lowering),

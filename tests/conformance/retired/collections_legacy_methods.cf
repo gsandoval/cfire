@@ -1,0 +1,32 @@
+package main
+
+import "core:collections"
+
+fn main() {
+    mut s := make(collections.Set[i64])
+    _ = s.len() //~ error cfire/RETIRED-API
+    _ = s.size() //~ error cfire/RETIRED-API
+    _ = s.empty() //~ error cfire/RETIRED-API
+
+    mut ss := make(collections.SortedSet[i64])
+    _ = ss.size() //~ error cfire/RETIRED-API
+    _ = ss.empty() //~ error cfire/RETIRED-API
+
+    mut m := make(collections.Map[str, i64])
+    _ = m.size() //~ error cfire/RETIRED-API
+    _ = m.empty() //~ error cfire/RETIRED-API
+
+    mut sm := make(collections.SortedMap[str, i64])
+    _ = sm.size() //~ error cfire/RETIRED-API
+    _ = sm.empty() //~ error cfire/RETIRED-API
+
+    mut dq := make(collections.Deque[i64])
+    dq.push_back(1)
+    _ = dq.at(0) //~ error cfire/RETIRED-API
+    _ = dq.size() //~ error cfire/RETIRED-API
+    _ = dq.empty() //~ error cfire/RETIRED-API
+
+    mut pq := make(collections.PriorityQueue[i64])
+    _ = pq.size() //~ error cfire/RETIRED-API
+    _ = pq.empty() //~ error cfire/RETIRED-API
+}

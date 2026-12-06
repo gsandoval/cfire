@@ -1521,6 +1521,14 @@ window.addEventListener('hashchange', updateChapterFromHash);
         for (const auto& fn : mod.functions) {
             std::string desc = fn.summary;
             if (!fn.guarantees.empty()) desc += " Guarantees: " + fn.guarantees;
+            if (!fn.params.empty()) {
+                desc += " Options:";
+                for (const auto& p : fn.params) {
+                    desc += std::format(" `{}: {}` ({}){}",
+                        p.name, p.type, p.default_val.empty() ? "required" : std::format("default `{}`", p.default_val),
+                        p.summary.empty() ? "" : (": " + p.summary));
+                }
+            }
             out += std::format("| `{}` | `{}` | {} | `{}` |\n",
                 fn.cf_sig, fn.cpp_lowering, desc, fn.example);
         }
@@ -1751,10 +1759,17 @@ window.addEventListener('hashchange', updateChapterFromHash);
             md += "Functions & Methods:\n";
             for (const auto& fn : mod.functions) {
                 std::string g = fn.guarantees.empty() ? std::string{} : std::format(" Guarantees: {}", fn.guarantees);
+                std::string pnote;
+                if (!fn.params.empty()) {
+                    pnote = " Parameters:";
+                    for (const auto& p : fn.params) {
+                        pnote += std::format(" `{}: {}` ({})", p.name, p.type, p.summary);
+                    }
+                }
                 if (mod.import_path == "builtin" || fn.name.contains('.')) {
-                    md += std::format("- `{}`: {}{}\n", fn.cf_sig, fn.summary, g);
+                    md += std::format("- `{}`: {}{}{}\n", fn.cf_sig, fn.summary, g, pnote);
                 } else {
-                    md += std::format("- `{}` (call: `{}.{}`): {}{}\n", fn.cf_sig, mod.ns_alias, fn.name, fn.summary, g);
+                    md += std::format("- `{}` (call: `{}.{}`): {}{}{}\n", fn.cf_sig, mod.ns_alias, fn.name, fn.summary, g, pnote);
                 }
             }
         }

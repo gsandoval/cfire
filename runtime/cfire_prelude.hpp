@@ -3157,6 +3157,9 @@ template <typename Fn>
 inline auto run_main_guarded(int argc, char** argv, Fn&& body) -> int {
     set_process_args(argc, argv);
     install_main_crash_guards();
+    if (const char* sup = std::getenv("CFIRE_SUPERVISED"); sup && sup[0] == '1') {
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+    }
 
     auto read_env_u64 = [](const char* name) noexcept -> std::uint64_t {
         const char* val = std::getenv(name);

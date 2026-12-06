@@ -1,0 +1,17 @@
+package main
+
+import "core:collections" as c
+
+fn main() {
+    mut s := make(c.Set[i64])
+    s.push(1) //~ error cfire/UNKNOWN-METHOD
+
+    mut ss := make(c.SortedSet[i64])
+    ss.push_back(1) //~ error cfire/UNKNOWN-METHOD
+
+    mut q := make(c.Deque[i64])
+    q.insert(1) //~ error cfire/UNKNOWN-METHOD
+
+    mut pq := make(c.PriorityQueue[i64])
+    pq.push_back(1) //~ error cfire/UNKNOWN-METHOD
+}

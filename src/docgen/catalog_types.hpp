@@ -10,6 +10,14 @@
 
 namespace cfire::doc {
 
+struct StdParamDoc {
+    std::string name;
+    std::string type;
+    std::string default_val{};
+    std::string summary;
+    std::string conflict_group{}; // e.g. "order:less"/"order:by", "uniqueness:key"/"uniqueness:pair"
+};
+
 struct StdFnDoc {
     std::string name;
     std::string cf_sig;
@@ -18,6 +26,7 @@ struct StdFnDoc {
     std::string example;
     std::vector<std::size_t> escaping_param_indices{};
     std::string guarantees{};
+    std::vector<StdParamDoc> params{};
 };
 
 struct StdModuleDoc {

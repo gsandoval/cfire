@@ -24,7 +24,7 @@ fn main() {
     mq.push(9)
     mq.push(1)
     mut out: []i64 = []
-    for !mq.empty() {
+    for !mq.is_empty() {
         x := mq.pop() or { break }
         out.push(x)
     }

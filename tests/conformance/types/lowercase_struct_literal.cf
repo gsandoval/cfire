@@ -1,0 +1,44 @@
+// expect: stdout
+// | 2 (7, 9) (0, 0)
+package main
+
+import "core:collections" as c
+
+type pair struct {
+    vertex: i64
+    distance: i64
+}
+
+fn make_pair(v: i64, d: i64) -> pair {
+    return pair { vertex: v, distance: d }
+}
+
+fn calculate_distance(conn: c.Map[i64, []i64], a: i64, b: i64) -> i64! {
+    mut visited := make(c.Set[i64])
+    mut queue := make(c.Deque[pair])
+    visited.insert(a)
+    queue.push_back(pair { vertex: a, distance: 0 })
+    for !queue.is_empty() {
+        current := queue.pop_front() or { break }
+        for dest in conn[current.vertex] {
+            if dest == b {
+                return current.distance + 1
+            }
+            if !visited.contains(dest) {
+                visited.insert(dest)
+                queue.push_back(pair { vertex: dest, distance: current.distance + 1 })
+            }
+        }
+    }
+    return error("could not connect {a} to {b}")
+}
+
+fn main() {
+    mut conn := make(c.Map[i64, []i64])
+    conn[1].push(2)
+    conn[2].push(3)
+    d := try calculate_distance(conn, 1, 3)
+    p := make_pair(7, 9)
+    z := pair {}
+    println("{} ({}, {}) ({}, {})", d, p.vertex, p.distance, z.vertex, z.distance)
+}

@@ -1,0 +1,27 @@
+package main
+
+import "core:collections" as c
+import "core:fs"
+
+fn check_immut(ro_set: c.Set[i64], ro_dq: c.Deque[i64]) {
+    ro_set.insert(9) //~ error cfire/MUT-RECEIVER
+    ro_dq.push_back(9) //~ error cfire/MUT-RECEIVER
+}
+
+fn main() {
+    mut s := make(c.Set[i64])
+    s.push(1) //~ error cfire/UNKNOWN-METHOD
+
+    mut ss := make(c.SortedSet[i64])
+    ss.append(1) //~ error cfire/UNKNOWN-METHOD
+
+    mut dq := make(c.Deque[i64])
+    dq.bogus() //~ error cfire/UNKNOWN-METHOD
+
+    mut pq := make(c.PriorityQueue[i64])
+    pq.enqueue(1) //~ error cfire/UNKNOWN-METHOD
+
+    f := try fs.open("/tmp/nonexistent_handle_test.txt")
+    f.bogus_handle_method() //~ error cfire/UNKNOWN-METHOD
+    _ = f
+}

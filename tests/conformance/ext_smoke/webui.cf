@@ -105,6 +105,7 @@ fn main() {
     app.emit_bytes("bin", []byte("ab"))
     assert_eq(app.emitted_events_count("ping"), 1)
     assert(app.last_emitted_payload("ping").contains("v1"))
+    _ = app.last_emitted_topic()
     app.clear_history()
 
     rpc := try app.call_rpc("echo", "{\"msg\":\"hi\"}")

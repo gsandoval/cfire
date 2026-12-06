@@ -74,6 +74,13 @@ struct StrippedTypeInfo {
     const cfire::frontend::FileAST* ast = nullptr
 ) -> const cfire::doc::StdModuleDoc*;
 
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto canonicalize_alias_type(
+    std::string_view t,
+    const cfire::frontend::FileAST* ast = nullptr
+) -> std::string;
+
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto split_top_level_generic_args(std::string_view raw) -> std::vector<std::string>;
+
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto match_stdlib_handle_type(
     std::string_view rtype,
     const cfire::doc::StdModuleDoc& mod,
@@ -519,6 +526,42 @@ struct StrippedTypeInfo {
     return nullptr;
 }
 
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto canonicalize_alias_type(
+    std::string_view t,
+    const cfire::frontend::FileAST* ast
+) -> std::string {
+    while (!t.empty() && (t.front() == ' ' || t.front() == '\t')) t.remove_prefix(1);
+    while (!t.empty() && (t.back() == ' ' || t.back() == '\t')) t.remove_suffix(1);
+    if (t.empty()) return "";
+    std::string prefix;
+    while (true) {
+        if (t.starts_with("mut ")) { prefix += "mut "; t.remove_prefix(4); }
+        else if (t.starts_with("&mut ")) { prefix += "&mut "; t.remove_prefix(5); }
+        else if (t.starts_with("*mut ")) { prefix += "*mut "; t.remove_prefix(5); }
+        else if (t.starts_with("&")) { prefix += "&"; t.remove_prefix(1); }
+        else if (t.starts_with("*")) { prefix += "*"; t.remove_prefix(1); }
+        else if (t.starts_with("[]")) { prefix += "[]"; t.remove_prefix(2); }
+        else break;
+    }
+    std::string suffix;
+    while (t.size() > 1 && (t.back() == '?' || t.back() == '!')) {
+        suffix.insert(suffix.begin(), t.back());
+        t.remove_suffix(1);
+    }
+    std::string body(t);
+    std::size_t lb = body.find('[');
+    std::string_view head = (lb == std::string::npos) ? std::string_view(body) : std::string_view(body).substr(0, lb);
+    if (auto dot = head.find('.'); dot != std::string_view::npos) {
+        std::string_view al = head.substr(0, dot);
+        if (const auto* mod = resolve_stdlib_module_by_alias(al, ast)) {
+            if (mod->ns_alias != al) {
+                body = std::string(mod->ns_alias) + body.substr(dot);
+            }
+        }
+    }
+    return prefix + body + suffix;
+}
+
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto match_stdlib_handle_type(
     std::string_view rtype,
     const cfire::doc::StdModuleDoc& mod,
@@ -553,7 +596,7 @@ struct StrippedTypeInfo {
     return false;
 }
 
-[[nodiscard]] inline auto split_top_level_generic_args(std::string_view raw) -> std::vector<std::string> {
+[[nodiscard]] CFIRE_LSP_RPC_INLINE auto split_top_level_generic_args(std::string_view raw) -> std::vector<std::string> {
     std::vector<std::string> out;
     if (raw.empty()) return out;
     int depth_br = 0;
@@ -712,7 +755,21 @@ struct StrippedTypeInfo {
         cur_type = strip_wrappers(cur_type);
         const std::string& fld = parts[i];
         bool found = false;
-        std::string base_cur = cur_type;
+        std::string canonical_cur = canonicalize_alias_type(cur_type, &ast);
+        if (canonical_cur.starts_with("MapEntry[") && canonical_cur.ends_with(']')) {
+            auto gargs = split_top_level_generic_args(
+                std::string_view(canonical_cur).substr(9, canonical_cur.size() - 10));
+            if (fld == "key" && gargs.size() >= 1) {
+                cur_type = gargs[0];
+                if (!preserve_wrappers) cur_type = strip_wrappers(cur_type);
+                found = true;
+            } else if (fld == "value" && gargs.size() >= 2) {
+                cur_type = gargs[1];
+                if (!preserve_wrappers) cur_type = strip_wrappers(cur_type);
+                found = true;
+            }
+        }
+        std::string base_cur = canonical_cur;
         if (auto br = base_cur.find('['); br != std::string::npos) base_cur.erase(br);
         auto find_in_structs = [&](const std::vector<cfire::frontend::StructDecl>& structs) {
             for (const auto& st : structs) {
@@ -728,7 +785,7 @@ struct StrippedTypeInfo {
                 }
             }
         };
-        find_in_structs(ast.structs);
+        if (!found) find_in_structs(ast.structs);
         for (const auto& pkg : ws.local_packages) {
             if (found) break;
             find_in_structs(pkg.ast.structs);
@@ -870,7 +927,8 @@ struct StrippedTypeInfo {
         return infer_expr_cf_type(bin->left, ast, ws, env, sema_types);
     }
     if (const auto* idx = std::get_if<IndexExpr>(&e->node)) {
-        std::string obj_t = strip_wrappers(infer_expr_cf_type(idx->object, ast, ws, env, sema_types));
+        std::string obj_t = canonicalize_alias_type(
+            strip_wrappers(infer_expr_cf_type(idx->object, ast, ws, env, sema_types)), &ast);
         if (obj_t == "str") return "char";
         if (obj_t.starts_with("[]")) return obj_t.substr(2);
         if (obj_t.starts_with("[")) {
@@ -887,9 +945,8 @@ struct StrippedTypeInfo {
             }
         }
         if (auto lb = obj_t.find('['); lb != std::string::npos && obj_t.ends_with(']')) {
-            std::string_view base = std::string_view(obj_t).substr(0, lb);
-            if (base == "collections.Map" || base == "collections.SortedMap" ||
-                base == "Map" || base == "SortedMap") {
+            const auto sc = cfire::frontend::classify_std_container(obj_t);
+            if (sc == cfire::frontend::StdContainerKind::Map || sc == cfire::frontend::StdContainerKind::SortedMap) {
                 auto gargs = split_top_level_generic_args(
                     std::string_view(obj_t).substr(lb + 1, obj_t.size() - lb - 2));
                 if (gargs.size() >= 2) return gargs[1];
@@ -1016,7 +1073,7 @@ struct StrippedTypeInfo {
                 std::string inner = raw_rtype.substr(0, raw_rtype.size() - 1);
                 if (inner != "void") return inner + "?";
             }
-            std::string rtype = strip_wrappers(raw_rtype);
+            std::string rtype = canonicalize_alias_type(strip_wrappers(raw_rtype), &ast);
             if (!rtype.empty() && rtype != "auto") {
                 // builtin method return types come from the single table; `T`/`K`/`V`/`Self` resolve here.
                 if (std::uint16_t bits = cfire::frontend::builtin_recv_bits_for_type_name(rtype); bits != 0) {
@@ -1027,6 +1084,7 @@ struct StrippedTypeInfo {
                         std::string key;
                         std::string val;
                         if (self == "str") elem = "char";
+                        else if (self.starts_with("[]")) elem = self.substr(2);
                         else if (self.starts_with("SeqView[") && self.ends_with("]")) {
                             elem = self.substr(8, self.size() - 9);
                         } else if (self.starts_with("map[")) {
@@ -1034,6 +1092,14 @@ struct StrippedTypeInfo {
                                 key = self.substr(4, rb - 4);
                                 val = self.substr(rb + 1);
                             }
+                        } else if (const auto sc = cfire::frontend::classify_std_container(self);
+                                   (sc == cfire::frontend::StdContainerKind::Map || sc == cfire::frontend::StdContainerKind::SortedMap) &&
+                                   self.ends_with(']')) {
+                            auto lb = self.find('[');
+                            auto gargs = split_top_level_generic_args(
+                                std::string_view(self).substr(lb + 1, self.size() - lb - 2));
+                            if (gargs.size() >= 1) key = gargs[0];
+                            if (gargs.size() >= 2) val = gargs[1];
                         } else if (auto rb = self.find(']'); self.starts_with("[") && rb != std::string::npos) {
                             elem = self.substr(rb + 1);
                         }
@@ -1141,18 +1207,19 @@ struct StrippedTypeInfo {
                             if (match_stdlib_handle_type(rtype, mod, htype, &ast) && mname == mem->field) {
                                 if (auto arrow = sfn.cf_sig.find("-> "); arrow != std::string::npos) {
                                     std::string ret = sfn.cf_sig.substr(arrow + 3);
+                                    auto subst_tok = [](std::string& s, std::string_view ph, std::string_view rep) {
+                                        std::string out;
+                                        for (std::size_t idx = 0; idx < s.size();) {
+                                            const bool ok = s.compare(idx, ph.size(), ph) == 0 &&
+                                                (idx == 0 || !std::isalnum(static_cast<unsigned char>(s[idx - 1]))) &&
+                                                (idx + ph.size() >= s.size() || !std::isalnum(static_cast<unsigned char>(s[idx + ph.size()])));
+                                            if (ok) { out += rep; idx += ph.size(); }
+                                            else out.push_back(s[idx++]);
+                                        }
+                                        s = std::move(out);
+                                    };
+                                    subst_tok(ret, "Self", rtype);
                                     if (!generic_args.empty()) {
-                                        auto subst_tok = [](std::string& s, std::string_view ph, std::string_view rep) {
-                                            std::string out;
-                                            for (std::size_t idx = 0; idx < s.size();) {
-                                                const bool ok = s.compare(idx, ph.size(), ph) == 0 &&
-                                                    (idx == 0 || !std::isalnum(static_cast<unsigned char>(s[idx - 1]))) &&
-                                                    (idx + ph.size() >= s.size() || !std::isalnum(static_cast<unsigned char>(s[idx + ph.size()])));
-                                                if (ok) { out += rep; idx += ph.size(); }
-                                                else out.push_back(s[idx++]);
-                                            }
-                                            s = std::move(out);
-                                        };
                                         if (generic_args.size() >= 2) {
                                             subst_tok(ret, "K", generic_args[0]);
                                             subst_tok(ret, "V", generic_args[1]);
@@ -1199,7 +1266,14 @@ struct StrippedTypeInfo {
                 }
             }
         }
-        std::string obj_t = strip_wrappers(infer_expr_cf_type(mem->object, ast, ws, env, sema_types));
+        std::string obj_t = canonicalize_alias_type(
+            strip_wrappers(infer_expr_cf_type(mem->object, ast, ws, env, sema_types)), &ast);
+        if (obj_t.starts_with("MapEntry[") && obj_t.ends_with(']')) {
+            auto gargs = split_top_level_generic_args(
+                std::string_view(obj_t).substr(9, obj_t.size() - 10));
+            if (mem->field == "key" && gargs.size() >= 1) return gargs[0];
+            if (mem->field == "value" && gargs.size() >= 2) return gargs[1];
+        }
         if (auto dot = obj_t.find('.'); dot != std::string::npos) {
             std::string_view ns = std::string_view(obj_t).substr(0, dot);
             std::string_view tn = std::string_view(obj_t).substr(dot + 1);

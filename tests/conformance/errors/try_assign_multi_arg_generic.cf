@@ -1,0 +1,44 @@
+// expect: stdout
+// | 1 1 ok
+package main
+
+import "core:collections" as c
+
+fn read_connections(lines: []str) -> c.Map[i64, []i64]! {
+    mut connections := make(c.Map[i64, []i64])
+    for line in lines {
+        parts := line.split("-")
+        assert(parts.length() == 2)
+        src := try i64.parse(parts[0])
+        for dest_str in parts[1].split(",") {
+            dest := try i64.parse(dest_str)
+            connections[src].push(dest)
+            connections[dest].push(src)
+        }
+    }
+    return connections
+}
+
+fn make_pair(ok: bool) -> (i64, str)! {
+    if !ok {
+        return error("bad")
+    }
+    return (1, "ok")
+}
+
+fn problem1(lines: []str) -> str! {
+    mut connections := try read_connections(lines)
+    mut corners := make([]i64)
+    for entry in connections.entries() {
+        if entry.value.length() == 2 {
+            corners.push(entry.key)
+        }
+    }
+    pair := try make_pair(true)
+    (n, tag) := pair
+    return "{corners.length()} {n} {tag}"
+}
+
+fn main() {
+    println("{}", try problem1(["1-2,3"]))
+}

@@ -1650,8 +1650,8 @@ fn make_pair(a: i32, b: str) -> cpp.std::pair[i32, str] {
     return make(cpp.std::pair[i32, str], a, b)
 }
 
-fn inspect_set(s: collections.Set[str]) -> usize {
-    return s.size()
+fn inspect_set(s: collections.Set[str]) -> i64 {
+    return s.length()
 }
 
 fn main() {
@@ -1661,26 +1661,26 @@ fn main() {
     s.insert("banana")
     assert(s.contains("apple"), "set contains apple")
     assert(!s.contains("cherry"), "set does not contain cherry")
-    assert(s.size() == usize(2), "set size is 2")
-    assert(inspect_set(s) == usize(2), "function takes Set[str] parameter")
+    assert(s.length() == 2, "set length is 2")
+    assert(inspect_set(s) == 2, "function takes Set[str] parameter")
 
     // 2. Generic Deque
     mut dq := collections.Deque[i64]{}
     dq.push_back(100)
     dq.push_front(50)
-    assert(dq.size() == usize(2), "deque size is 2")
-    v1 := dq.pop_front()
+    assert(dq.length() == 2, "deque length is 2")
+    v1 := dq.pop_front() or -1
     assert(v1 == 50, "deque pop_front is 50")
-    v2 := dq.pop_back()
+    v2 := dq.pop_back() or -1
     assert(v2 == 100, "deque pop_back is 100")
-    assert(dq.empty(), "deque is empty")
+    assert(dq.is_empty(), "deque is empty")
 
     // 3. Generic PriorityQueue
     mut pq := collections.PriorityQueue[i32]{}
     pq.push(10)
     pq.push(30)
     pq.push(20)
-    assert(pq.size() == usize(3), "pq size is 3")
+    assert(pq.length() == 3, "pq length is 3")
     assert(pq.top() == 30, "pq top is 30")
 
     // 4. Multi-argument generic C++ type application
@@ -2662,6 +2662,38 @@ void test_unified_stdlib_metadata_table(const std::filesystem::path& rt_dir) {
     require(fn_getenv != nullptr, "cat_idx has os.getenv");
     if (fn_getenv) {
         require(fn_getenv->return_type == "str?", "os.getenv returns str?");
+    }
+
+    // Verify single-source type_methods / has_closed_methods / classify_std_container / StdParamDoc
+    require(cat_idx.has_closed_methods("fs.File"), "cat_idx closes fs.File methods");
+    require(cat_idx.has_closed_methods("collections.Set"), "cat_idx closes collections.Set methods");
+    require(cat_idx.has_closed_methods("collections.SortedSet"), "cat_idx closes collections.SortedSet methods");
+    require(cat_idx.find_type_method("collections.SortedSet", "union") != nullptr, "SortedSet has union in type_methods");
+    require(cat_idx.find_type_method("collections.Deque", "pop_front") != nullptr, "Deque has pop_front in type_methods");
+    require(cat_idx.find_type_method("collections.Deque", "pop_front")->return_type == "T?", "Deque.pop_front returns T?");
+    require(cat_idx.find_type_method("collections.Deque", "at") == nullptr, "retired Deque.at is absent from type_methods");
+    require(cat_idx.find_type_method("collections.Set", "empty") == nullptr, "retired Set.empty is absent from type_methods");
+    require(cat_idx.find_type_method("collections.PriorityQueue", "clear") != nullptr, "PriorityQueue has clear in type_methods");
+    require(cat_idx.find_ns_fn("tls", "ServerContext.from_files") != nullptr, "static tls.ServerContext.from_files stays in ns_fns");
+    require(cfire::frontend::classify_std_container("collections.SortedSet[i64]") == cfire::frontend::StdContainerKind::SortedSet,
+        "classify_std_container handles generic collections.SortedSet");
+    require(cfire::frontend::classify_std_container("sync.Channel[str]") == cfire::frontend::StdContainerKind::Channel,
+        "classify_std_container handles sync.Channel");
+
+    {
+        bool checked_sorted_set_params = false;
+        for (const auto& mod : cfire::doc::stdlib_catalog()) {
+            if (mod.ns_alias != "collections") continue;
+            for (const auto& fn : mod.functions) {
+                if (fn.name == "SortedSet.make") {
+                    checked_sorted_set_params = true;
+                    require(fn.params.size() == 5, "SortedSet.make documents all 5 option parameters");
+                    require(fn.params[0].name == "less" && !fn.params[0].summary.empty() && fn.params[0].conflict_group == "order:less",
+                        "SortedSet.make less param has summary and order:less conflict group");
+                }
+            }
+        }
+        require(checked_sorted_set_params, "found SortedSet.make in stdlib_catalog");
     }
 
     // Verify end-to-end execution with multiple stdlib modules derived from catalog

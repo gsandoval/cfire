@@ -50,13 +50,84 @@ template <typename Map>
     return lookup_or(m, key, "");
 }
 
+enum class StdContainerKind {
+    None = 0,
+    Set,
+    SortedSet,
+    Map,
+    SortedMap,
+    Deque,
+    PriorityQueue,
+    MinQueue,
+    Channel,
+};
+
+[[nodiscard]] inline auto classify_std_container(std::string_view type_name) -> StdContainerKind {
+    while (!type_name.empty() && std::isspace(static_cast<unsigned char>(type_name.front()))) type_name.remove_prefix(1);
+    while (!type_name.empty() && std::isspace(static_cast<unsigned char>(type_name.back()))) type_name.remove_suffix(1);
+    if (auto br = type_name.find('['); br != std::string_view::npos) {
+        type_name = type_name.substr(0, br);
+    }
+    std::string normalized;
+    normalized.reserve(type_name.size());
+    for (std::size_t i = 0; i < type_name.size(); ++i) {
+        if (i + 1 < type_name.size() && type_name[i] == ':' && type_name[i + 1] == ':') {
+            normalized.push_back('.');
+            ++i;
+        } else {
+            normalized.push_back(type_name[i]);
+        }
+    }
+    std::string_view leaf = normalized;
+    if (auto dot = leaf.rfind('.'); dot != std::string_view::npos) {
+        std::string_view ns = leaf.substr(0, dot);
+        leaf = leaf.substr(dot + 1);
+        if (ns == "sync" && leaf == "Channel") return StdContainerKind::Channel;
+        if (ns == "collections" || ns == "c") {
+            if (leaf == "Set") return StdContainerKind::Set;
+            if (leaf == "SortedSet") return StdContainerKind::SortedSet;
+            if (leaf == "Map") return StdContainerKind::Map;
+            if (leaf == "SortedMap") return StdContainerKind::SortedMap;
+            if (leaf == "Deque") return StdContainerKind::Deque;
+            if (leaf == "PriorityQueue") return StdContainerKind::PriorityQueue;
+            if (leaf == "MinQueue") return StdContainerKind::MinQueue;
+        }
+        return StdContainerKind::None;
+    }
+    if (leaf == "Set") return StdContainerKind::Set;
+    if (leaf == "SortedSet") return StdContainerKind::SortedSet;
+    if (leaf == "Map") return StdContainerKind::Map;
+    if (leaf == "SortedMap") return StdContainerKind::SortedMap;
+    if (leaf == "Deque") return StdContainerKind::Deque;
+    if (leaf == "PriorityQueue") return StdContainerKind::PriorityQueue;
+    if (leaf == "MinQueue") return StdContainerKind::MinQueue;
+    if (leaf == "Channel") return StdContainerKind::Channel;
+    return StdContainerKind::None;
+}
+
+[[nodiscard]] inline auto std_container_canonical_base(StdContainerKind k) -> std::string_view {
+    switch (k) {
+        case StdContainerKind::Set: return "collections.Set";
+        case StdContainerKind::SortedSet: return "collections.SortedSet";
+        case StdContainerKind::Map: return "collections.Map";
+        case StdContainerKind::SortedMap: return "collections.SortedMap";
+        case StdContainerKind::Deque: return "collections.Deque";
+        case StdContainerKind::PriorityQueue: return "collections.PriorityQueue";
+        case StdContainerKind::MinQueue: return "collections.MinQueue";
+        case StdContainerKind::Channel: return "sync.Channel";
+        case StdContainerKind::None: return "";
+    }
+    return "";
+}
+
 struct StdlibCatalogIndex {
     std::unordered_map<std::string, std::string> ns_to_import{}; // "os" -> "core:os"
     std::unordered_map<std::string, std::unordered_map<std::string, StdFnSigInfo>> ns_fns{}; // "os" -> ("read_stdin_lines" -> sig)
     std::unordered_map<std::string, std::unordered_set<std::string>> ns_types_and_consts{}; // "os" -> {"ExecResult", "STDIN", ...}
     std::unordered_map<std::string, std::unordered_map<std::string, std::string>> ns_const_types{}; // "fs" -> ("ERR_EXISTS" -> "i32")
-    std::unordered_map<std::string, StdFnSigInfo> receiver_methods{}; // "fs.File.read_str" or "File.read_str" -> sig
-    std::unordered_map<std::string, StdFnSigInfo> unambiguous_methods{}; // "read_str" -> sig
+    std::unordered_map<std::string, std::unordered_map<std::string, StdFnSigInfo>> type_methods{}; // "fs.File" -> ("read_text" -> sig)
+    std::unordered_map<std::string, StdFnSigInfo> receiver_methods{}; // "fs.File.read_text" or "File.read_text" -> sig
+    std::unordered_map<std::string, StdFnSigInfo> unambiguous_methods{}; // "read_text" -> sig
 
     [[nodiscard]] static auto parse_cf_sig(
         std::string_view mod_import,
@@ -137,6 +208,43 @@ struct StdlibCatalogIndex {
         }
         return best;
     }
+
+    [[nodiscard]] auto has_closed_methods(std::string_view canon_base) const -> bool {
+        return type_methods.contains(std::string(canon_base));
+    }
+
+    [[nodiscard]] auto find_type_method(std::string_view canon_base, std::string_view method) const -> const StdFnSigInfo* {
+        if (auto it = type_methods.find(std::string(canon_base)); it != type_methods.end()) {
+            if (auto mit = it->second.find(std::string(method)); mit != it->second.end()) {
+                return &mit->second;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] auto suggest_closest_method(std::string_view canon_base, std::string_view typo) const -> std::string {
+        if (canon_base == "collections.Set" || canon_base == "collections.SortedSet") {
+            if (typo == "push" || typo == "push_back" || typo == "push_front" || typo == "add" || typo == "append") return "insert";
+            if (typo == "erase" || typo == "delete" || typo == "pop") return "remove";
+        } else if (canon_base == "collections.Deque") {
+            if (typo == "push" || typo == "append" || typo == "insert") return "push_back";
+            if (typo == "pop") return "pop_front";
+        } else if (canon_base == "collections.PriorityQueue" || canon_base == "collections.MinQueue") {
+            if (typo == "insert" || typo == "push_back" || typo == "add" || typo == "append") return "push";
+        }
+        auto it = type_methods.find(std::string(canon_base));
+        if (it == type_methods.end()) return "";
+        std::string best;
+        std::size_t best_dist = 4;
+        for (const auto& [mname, _] : it->second) {
+            std::size_t d = edit_distance(typo, mname);
+            if (d < best_dist) {
+                best_dist = d;
+                best = mname;
+            }
+        }
+        return best;
+    }
 };
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_STDLIB_INDEX_IMPL)
@@ -182,8 +290,9 @@ struct StdlibCatalogIndex {
     }
     if (auto dot = fn_name.find('.'); dot != std::string_view::npos) {
         std::string_view prefix = fn_name.substr(0, dot);
-        // `Type.make` is a constructor (`make(ns.Type, args...)`), not a method.
-        if (prefix != "Response" && prefix != "Duration" && fn_name.substr(dot + 1) != "make") {
+        std::string_view suffix = fn_name.substr(dot + 1);
+        // `Type.make`, `Response.*`, `Duration.from_*`, `ServerContext.from_*` are static/associated fns, not receiver methods.
+        if (prefix != "Response" && prefix != "Duration" && suffix != "make" && !suffix.starts_with("from_")) {
             info.has_receiver = true;
             if (info.receiver_type.empty()) info.receiver_type = std::string(prefix);
         }
@@ -311,9 +420,37 @@ struct StdlibCatalogIndex {
         info.min_args = 1;
         info.max_args = 3;
     }
+    if (ns == "ai" && fn_name == "Client.ask_with_file") {
+        info.min_args = 2;
+        info.max_args = 4;
+    }
+    if (ns == "ai" && fn_name == "Client.chat") {
+        info.min_args = 1;
+        info.max_args = 3;
+    }
+    if (ns == "ai" && fn_name == "Client.chat_with_tools") {
+        info.min_args = 2;
+        info.max_args = 4;
+    }
+    if (ns == "ai" && fn_name == "Client.generate_struct") {
+        info.min_args = 1;
+        info.max_args = 4;
+    }
+    if (ns == "ai" && fn_name == "Client.generate_struct_from_file") {
+        info.min_args = 2;
+        info.max_args = 5;
+    }
     if (ns == "ai" && fn_name == "Client.embed") {
         info.min_args = 1;
         info.max_args = 2;
+    }
+    if (ns == "ai" && fn_name == "Client.embed_image") {
+        info.min_args = 1;
+        info.max_args = 2;
+    }
+    if (ns == "ai" && fn_name == "Client.stream") {
+        info.min_args = 2;
+        info.max_args = 3;
     }
     return info;
 }
@@ -338,12 +475,32 @@ CFIRE_STDLIB_IDX_INLINE void StdlibCatalogIndex::register_fn(
     }
     if (parsed->has_receiver) {
         auto dot = fn_name.find('.');
+        std::string type_part = (dot != std::string_view::npos) ? std::string(fn_name.substr(0, dot)) : parsed->receiver_type;
+        if (auto br = type_part.find('['); br != std::string::npos) type_part.erase(br);
         std::string short_m = (dot != std::string_view::npos) ? std::string(fn_name.substr(dot + 1)) : std::string(fn_name);
+        if (!type_part.empty()) {
+            type_methods[std::string(ns) + "." + type_part][short_m] = *parsed;
+            if (ns == "http" && type_part == "HttpServer") {
+                type_methods["http.Server"][short_m] = *parsed;
+            } else if (ns == "websocket" && type_part == "Conn") {
+                type_methods["websocket.WebSocket"][short_m] = *parsed;
+            } else if (ns == "sqlite" && (type_part == "Db" || type_part == "Conn")) {
+                type_methods["sqlite.Database"][short_m] = *parsed;
+                type_methods["sqlite.Db"][short_m] = *parsed;
+                type_methods["sqlite.Conn"][short_m] = *parsed;
+            }
+        }
         receiver_methods[std::string(ns) + "." + std::string(fn_name)] = *parsed;
         receiver_methods[std::string(fn_name)] = *parsed;
-        if (parsed->receiver_type == "Db") {
-            receiver_methods["sqlite.Database." + short_m] = *parsed;
-            receiver_methods["Database." + short_m] = *parsed;
+        if (ns == "websocket" && type_part == "Conn") {
+            receiver_methods["websocket.WebSocket." + short_m] = *parsed;
+            receiver_methods["WebSocket." + short_m] = *parsed;
+        }
+        if (parsed->receiver_type == "Db" || type_part == "Conn") {
+            if (ns == "sqlite") {
+                receiver_methods["sqlite.Database." + short_m] = *parsed;
+                receiver_methods["Database." + short_m] = *parsed;
+            }
         }
         unambiguous_methods.try_emplace(short_m, *parsed);
         if (!parsed->receiver_type.empty()) {

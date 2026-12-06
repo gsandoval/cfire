@@ -1399,11 +1399,11 @@ bytes=9 first_payload_byte=49 first_sample=0.25
 
 | Module | Type / Function | Operations / Signature | C++23 Backing |
 | :--- | :--- | :--- | :--- |
-| `core:collections` | `collections.Set[T]` / `Map[K, V]` | `make(collections.Set[T], unique_by:/eq:/hash:)`, `.insert`/`.upsert`, `.contains`, `.remove`, `.length()`, `.to_slice()` | `std::unordered_set` / `unordered_map` |
-| `core:collections` | `collections.SortedSet[T]` / `SortedMap[K, V]` | `make(..., less:/by:, unique_by:/eq:/hash:)`, `.first()`, `.last()`, `.upsert()`, `.to_slice()` | `std::set` / `std::map` (dual-index when `unique_by:`/`eq:` combined with sort) |
-| `core:collections` | `collections.PriorityQueue[T]` | `.push(v)`, `.pop() -> T?`, `.peek() -> T?`, `.top() -> T`, `.empty() -> bool`, `.length() -> i64` | `std::priority_queue<T>` (largest first) |
+| `core:collections` | `collections.Set[T]` / `Map[K, V]` | `make(collections.Set[T], unique_by:/eq:/hash:)`, `.insert`/`.upsert`, `.union`/`.intersection`/`.difference`/`.symmetric_difference`, `.is_subset`/`.is_superset`/`.is_disjoint`, `.extend`, `.contains`, `.remove`, `.length()`, `.is_empty()`, `.to_slice()` | `std::unordered_set` / `unordered_map` |
+| `core:collections` | `collections.SortedSet[T]` / `SortedMap[K, V]` | `make(..., less:/by:, unique_by:/eq:/hash:)`, set algebra (`Set` methods) + `.first()`, `.last()`, `.upsert()`, `.is_empty()`, `.to_slice()` | `std::set` / `std::map` (dual-index when `unique_by:`/`eq:` combined with sort) |
+| `core:collections` | `collections.PriorityQueue[T]` | `.push(v)`, `.pop() -> T?`, `.peek() -> T?`, `.top() -> T`, `.is_empty() -> bool`, `.length() -> i64`, `.clear()` | `std::priority_queue<T>` (largest first) |
 | `core:collections` | `collections.MinQueue[T]` | same as `PriorityQueue[T]`, smallest first (`MinQueue[(i64, i64)]` for Dijkstra `(cost, node)` states) | `std::priority_queue<T, std::vector<T>, std::greater<T>>` |
-| `core:collections` | `collections.Deque[T]` | `.push_front(v)`, `.push_back(v)`, `.pop_front() -> T`, `.pop_back() -> T`, `.length() -> i64` | `std::deque<T>` |
+| `core:collections` | `collections.Deque[T]` | `.push_front(v)`, `.push_back(v)`, `.pop_front() -> T?`, `.pop_back() -> T?`, `.front() -> T?`, `.back() -> T?`, `.get(i) -> T?`, `.is_empty() -> bool`, `.length() -> i64`, `.clear()` | `std::deque<T>` |
 | builtin | `xs.sort()` / `xs.reverse()` | sorts `xs` ascending or reverses it in place (needs a `mut` binding) | `std::sort` / `std::reverse` |
 | builtin | `xs.sort_by(less)` / `xs.sort_by_key(key)` | `fn(less: fn(T, T) -> bool)` / `fn(key: fn(T) -> K)` — custom or keyed sort in place (needs a `mut` binding) | `std::sort` |
 | builtin | `xs.sorted()` / `xs.sorted_by(less)` / `xs.sorted_by_key(key)` / `xs.reversed()` | non-mutating copies returning `[]T` (moves rvalue temporaries in place with zero extra copy) | `cfire::bm::sorted*` / `reversed` |
@@ -1446,8 +1446,9 @@ fn main() {
     seen.insert("us-east")
     seen.insert("eu-west")
 
+    front := dq.pop_front() or ""
     println("min={} oob={} top2x={} tag={}:{} idx_of_19={} max_pq={} nearest={}:{} front={} regions={}",
-        latencies[0], safe_oob, top_fast_ms, top_tag.key, top_tag.value, idx, pq.top(), name, cost, dq.pop_front(), seen.length())
+        latencies[0], safe_oob, top_fast_ms, top_tag.key, top_tag.value, idx, pq.top(), name, cost, front, seen.length())
 }
 ```
 ```text
