@@ -9,6 +9,6 @@ fn main() {
     ls := "one\r\ntwo\nthree".lines()
     parts := ",a,b".split(",")
     word := "é9"
-    runes := word.runes()
-    println("{}|{}|{}={}|{}|{}|{}{}|{}|{}|{}|{}", ext.trim_start(), stem, kv[0], kv[1], ls.len(), parts[1] + "," + parts[2], word, "", runes.len(), "xy".repeat(3), "a.b.c".replace(".", "-"), "a.b.c".replace_all(".", "-"))
+    chars := word.chars()
+    println("{}|{}|{}={}|{}|{}|{}{}|{}|{}|{}|{}", ext.trim_start(), stem, kv[0], kv[1], ls.length(), parts[1] + "," + parts[2], word, "", chars.length(), "xy".repeat(3), "a.b.c".replace(".", "-"), "a.b.c".replace_all(".", "-"))
 }

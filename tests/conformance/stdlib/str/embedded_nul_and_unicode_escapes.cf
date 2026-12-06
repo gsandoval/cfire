@@ -1,5 +1,5 @@
 // expect: stdout
-// | 3 0 true true 1 true 5 A
+// | 3 0 true true 1 true 2 5 A
 package main
 
 fn main() {
@@ -8,5 +8,5 @@ fn main() {
     nul := "\x00"
     u := "\u{0041}\u{1F600}"
     a := "\u{0041}"
-    println("{} {} {} {} {} {} {} {}", s.len(), bs[1], s != "a\x00c", s == "a\x00b", nul.len(), nul == "\x00", u.len(), a)
+    println("{} {} {} {} {} {} {} {} {}", s.length(), bs[1], s != "a\x00c", s == "a\x00b", nul.length(), nul == "\x00", u.length(), u.bytes().length(), a)
 }

@@ -83,7 +83,7 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
             .expected_cpp = {
                 "concept Renderable = true;",
                 "std::get_if<Shape::",
-                "cfire::Map<std::string, double>",
+                "cfire::collections::Map<std::string, double>",
                 "cfire::slice(",
                 "template <Renderable T>",
             },
@@ -97,7 +97,7 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
             },
             .expected_cpp = {
                 "#include <fastcrc.h>",
-                "fastcrc_compute(cfire::c_str(label), label.size())",
+                "fastcrc_compute(cfire::c_str(label), cfire::bm::length(label))",
             },
         },
         {
@@ -379,7 +379,7 @@ fn main() {
     app.center()
     app.fullscreen()
     app.emit("ping", "pong")
-    println("{tag}:{pid}:{cwd.len()}:{key.len()}")
+    println("{tag}:{pid}:{cwd.length()}:{key.length()}")
 }
 )");
 

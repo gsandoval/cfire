@@ -181,6 +181,62 @@ struct TestSuiteDeps {
     return deps;
 }
 
+struct TestCacheInputs {
+    std::vector<std::string> user_args{};
+    std::vector<std::pair<std::string, std::string>> named_args{};
+    std::vector<std::pair<std::string, std::string>> env{};
+    std::vector<std::string> inputs_patterns{};
+    std::filesystem::path inputs_base_dir{};
+    std::string fuzz_runs{};
+    std::string fuzz_seed{};
+    bool bench_mode = false;
+    std::string bench_time_ms{};
+};
+
+[[nodiscard]] inline auto wildcard_match(std::string_view pat, std::string_view text) -> bool {
+    std::size_t pi = 0;
+    std::size_t ti = 0;
+    std::size_t star_pi = std::string_view::npos;
+    std::size_t star_ti = 0;
+    while (ti < text.size()) {
+        if (pi < pat.size() && (pat[pi] == '?' || pat[pi] == text[ti])) {
+            ++pi;
+            ++ti;
+        } else if (pi < pat.size() && pat[pi] == '*') {
+            star_pi = pi++;
+            star_ti = ti;
+        } else if (star_pi != std::string_view::npos) {
+            pi = star_pi + 1;
+            ti = ++star_ti;
+        } else {
+            return false;
+        }
+    }
+    while (pi < pat.size() && pat[pi] == '*') ++pi;
+    return pi == pat.size();
+}
+
+[[nodiscard]] inline auto looks_like_file_path(std::string_view val, const std::filesystem::path& base_dir) -> bool {
+    if (val.empty() || val.size() > 512) return false;
+    if (val.contains('/') || val.contains('\\')) return true;
+    auto dot = val.find('.');
+    if (dot != std::string_view::npos && val.size() > 1) {
+        bool all_num = true;
+        for (char c : val) {
+            if (!((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+')) {
+                all_num = false;
+                break;
+            }
+        }
+        if (!all_num) return true;
+    }
+    std::error_code ec;
+    std::filesystem::path p(val);
+    if (std::filesystem::exists(p, ec)) return true;
+    if (!base_dir.empty() && std::filesystem::exists(base_dir / p, ec)) return true;
+    return false;
+}
+
 [[nodiscard]] inline auto compute_test_cache_key(
     TestSuiteDeps& deps,
     const std::filesystem::path& runtime_dir,
@@ -192,7 +248,8 @@ struct TestSuiteDeps {
     const std::vector<std::string>& extra_pkg_configs,
     const std::vector<std::string>& extra_defines,
     const std::string& filter_pattern,
-    bool json_mode
+    bool json_mode,
+    const TestCacheInputs& extra_inputs = {}
 ) -> std::string {
     const std::string compiler = resolve_cxx_compiler(target_triple);
     const std::string compiler_fp = compiler_binary_fingerprint(compiler);
@@ -212,7 +269,7 @@ struct TestSuiteDeps {
         st.update(reinterpret_cast<const uint8_t*>(&sep2), 1);
     };
 
-    feed("schema", "test-cache-v1");
+    feed("schema", "test-cache-v2");
     feed("compiler", compiler_fp);
     feed("rt", rt_fp);
     feed("opt", opt_flags);
@@ -224,10 +281,111 @@ struct TestSuiteDeps {
     feed("sysroot", sysroot);
     feed("filter", filter_pattern);
     feed("json", json_mode ? "1" : "0");
+    feed("fuzz_runs", extra_inputs.fuzz_runs);
+    feed("fuzz_seed", extra_inputs.fuzz_seed);
+    feed("bench_mode", extra_inputs.bench_mode ? "1" : "0");
+    feed("bench_time", extra_inputs.bench_time_ms);
     for (const auto& v : extra_link_libs) feed("ll", v);
     for (const auto& v : extra_includes) feed("inc", v);
     for (const auto& v : extra_pkg_configs) feed("pc", v);
     for (const auto& v : extra_defines) feed("def", v);
+
+    std::error_code ec;
+    const std::filesystem::path base_dir = !extra_inputs.inputs_base_dir.empty()
+        ? extra_inputs.inputs_base_dir
+        : (!deps.entry_file.empty() ? deps.entry_file.parent_path() : std::filesystem::current_path(ec));
+
+    auto feed_maybe_path_arg = [&](std::string_view val) {
+        if (!looks_like_file_path(val, base_dir)) return;
+        std::filesystem::path p(val);
+        std::filesystem::path resolved = p;
+        if (p.is_relative()) {
+            std::error_code pec;
+            auto cwd_p = std::filesystem::current_path(pec) / p;
+            auto base_p = base_dir / p;
+            if (!pec && std::filesystem::exists(cwd_p, pec)) resolved = cwd_p;
+            else if (std::filesystem::exists(base_p, pec)) resolved = base_p;
+            else resolved = base_p;
+        }
+        auto canon = canonical_or_abs_path(resolved);
+        bool ok = false;
+        std::string h = sha256_file_hex(canon, &ok);
+        if (!ok) h = "MISSING";
+        feed("arg_path", canon.generic_string());
+        feed("arg_sha", h);
+    };
+
+    for (const auto& ua : extra_inputs.user_args) {
+        feed("uarg", ua);
+        feed_maybe_path_arg(ua);
+    }
+    for (const auto& [k, v] : extra_inputs.named_args) {
+        feed("narg_k", k);
+        feed("narg_v", v);
+        feed_maybe_path_arg(v);
+    }
+    for (const auto& [k, v] : extra_inputs.env) {
+        feed("env_k", k);
+        feed("env_v", v);
+    }
+
+    for (const auto& raw_pat : extra_inputs.inputs_patterns) {
+        feed("in_pat", raw_pat);
+        std::string norm_pat = raw_pat;
+        std::replace(norm_pat.begin(), norm_pat.end(), '\\', '/');
+        if (norm_pat.starts_with("./")) norm_pat.erase(0, 2);
+        const bool is_glob = (norm_pat.find('*') != std::string::npos || norm_pat.find('?') != std::string::npos);
+        if (!is_glob) {
+            std::filesystem::path p(raw_pat);
+            if (p.is_relative()) p = base_dir / p;
+            auto canon = canonical_or_abs_path(p);
+            bool ok = false;
+            std::string h = sha256_file_hex(canon, &ok);
+            if (!ok) h = "MISSING";
+            feed("in_file", canon.generic_string());
+            feed("in_sha", h);
+            continue;
+        }
+        std::vector<std::filesystem::path> matched;
+        std::error_code dec;
+        const bool recursive = (norm_pat.find("**") != std::string::npos);
+        if (recursive) {
+            for (const auto& de : std::filesystem::recursive_directory_iterator(base_dir, dec)) {
+                if (dec) break;
+                if (!de.is_regular_file(dec) || dec) continue;
+                auto rel = std::filesystem::relative(de.path(), base_dir, dec).generic_string();
+                if (!dec && wildcard_match(norm_pat, rel)) matched.push_back(canonical_or_abs_path(de.path()));
+            }
+        } else {
+            std::filesystem::path search_dir = base_dir;
+            std::string file_pat = norm_pat;
+            if (auto slash = norm_pat.rfind('/'); slash != std::string::npos) {
+                std::string sub = norm_pat.substr(0, slash);
+                if (!sub.contains('*') && !sub.contains('?')) {
+                    search_dir = base_dir / sub;
+                    file_pat = norm_pat.substr(slash + 1);
+                }
+            }
+            for (const auto& de : std::filesystem::directory_iterator(search_dir, dec)) {
+                if (dec) break;
+                if (!de.is_regular_file(dec) || dec) continue;
+                std::string rel = (search_dir == base_dir && file_pat == norm_pat)
+                    ? de.path().filename().generic_string()
+                    : de.path().filename().generic_string();
+                if (wildcard_match(file_pat, rel)) matched.push_back(canonical_or_abs_path(de.path()));
+            }
+        }
+        std::sort(matched.begin(), matched.end());
+        matched.erase(std::unique(matched.begin(), matched.end()), matched.end());
+        feed("in_count", std::to_string(matched.size()));
+        for (const auto& mp : matched) {
+            bool ok = false;
+            std::string h = sha256_file_hex(mp, &ok);
+            if (!ok) h = "MISSING";
+            feed("in_file", mp.generic_string());
+            feed("in_sha", h);
+        }
+    }
 
     auto feed_files = [&](std::string_view tag, const std::vector<std::filesystem::path>& files) {
         for (const auto& f : files) {

@@ -31,5 +31,5 @@ fn main() -> void! {
     pkg := try ingest_manifest(mut db, sample)
 
     rows := try db.query[PackageMeta]("SELECT name, version, size FROM pkgs")
-    println("Indexed {}@{} (rows={}, size={})", pkg.name, pkg.version, rows.len(), rows[0].size)
+    println("Indexed {}@{} (rows={}, size={})", pkg.name, pkg.version, rows.length(), rows[0].size)
 }

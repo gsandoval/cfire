@@ -17,7 +17,7 @@ fn classify_enum(r: Reading) -> str {
 
 fn classify_slice(xs: []i64) -> str {
     return match xs {
-        [h,..rest, t] if h < t && rest.len() == usize(2) => format("slice:{}+{}+{}", h, rest.len(), t),
+        [h,..rest, t] if h < t && rest.length() == 2 => format("slice:{}+{}+{}", h, rest.length(), t),
         _ => "other",
     }
 }

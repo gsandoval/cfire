@@ -9,15 +9,15 @@ type Options struct {
     level: i32 = 3 `cli:"--level, -l" help:"Zstd level (1-22)"`
 }
 
-fn compress_roundtrip(opts: Options) -> usize! {
+fn compress_roundtrip(opts: Options) -> i64! {
     raw := try fs.read_bytes(opts.input)
     compressed := try zstd.compress(raw, level: opts.level)
     decompressed := try zstd.decompress(compressed)
 
-    if decompressed.len() != raw.len() {
+    if decompressed.length() != raw.length() {
         return error("zstd roundtrip size mismatch")
     }
-    return compressed.len()
+    return compressed.length()
 }
 
 fn main() {

@@ -16,5 +16,5 @@ fn main() {
     db.exec("INSERT INTO items (id, name) VALUES (?1, ?2)", 1, name) or {
         return
     }
-    println("{}", table.len() - 4)
+    println("{}", table.length() - 4)
 }

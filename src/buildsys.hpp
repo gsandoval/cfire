@@ -309,6 +309,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (!test_mode && !is_dev_debug) {
         plan.cflags.push_back("-DCFIRE_RELEASE_BUILD=1");
     }
+#if defined(__linux__)
+    if (!is_wasm && !is_windows_target(plan.target_triple) && !plan.static_link &&
+        (test_mode || is_dev_debug || g_profile_mode)) {
+        plan.ldflags.push_back("-rdynamic");
+    }
+#endif
     bool is_win_target = is_windows_target(plan.target_triple);
     if (is_win_target) {
         plan.ldflags.push_back("-lws2_32");
@@ -3022,6 +3028,11 @@ inline void prune_unpinned_shard_objects(
     if (std::filesystem::exists(runtime_dir / "vendor")) {
         std::error_code ec;
         std::filesystem::copy(runtime_dir / "vendor", out_dir / "vendor",
+            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    if (std::filesystem::exists(runtime_dir / "detail")) {
+        std::error_code ec;
+        std::filesystem::copy(runtime_dir / "detail", out_dir / "detail",
             std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
     }
 

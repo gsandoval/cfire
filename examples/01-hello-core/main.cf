@@ -8,15 +8,15 @@ type AuditLog struct {
 // `prefix` is a read-only view (`str` parameters are views; std::string_view)
 // `log` is `mut` (AuditLog&)
 // `msg` is `move` (std::string&& with automatic std::move on definite last use)
-fn record(prefix: str, mut log: AuditLog, move msg: str) -> usize {
+fn record(prefix: str, mut log: AuditLog, move msg: str) -> i64 {
     formatted := "[{prefix}] {msg}"
     log.entries.push(move formatted)
-    return log.entries.len()
+    return log.entries.length()
 }
 
 fn main() {
     mut audit := AuditLog{}
-    defer println("Audit session closed ({} entries).", audit.entries.len())
+    defer println("Audit session closed ({} entries).", audit.entries.length())
 
     own_msg := "boot sequence complete"
     count := record("INFO", mut audit, move own_msg)

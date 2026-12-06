@@ -467,14 +467,14 @@ fn main() {
     // 2. RAG text chunking & language detection via stateful on-device Client
     local_ai := ai.local()
     chunks := ai.chunk_text("First paragraph about systems programming.\n\nSecond paragraph about vector search and embeddings in SQLite.", 60, 12)
-    assert(chunks.len() >= 2, "chunk_text splits into multiple chunks")
+    assert(chunks.length() >= 2, "chunk_text splits into multiple chunks")
     lang := local_ai.detect_language("Hello from the cfire systems language")
     assert(!lang.is_empty(), "detect_language returns non-empty code")
 
     // 3. Unified local embeddings + SQLite vector similarity search + []f32 column mapping
     v_sys := try local_ai.embed("C++23 systems programming memory safety and RAII")
     v_sql := try local_ai.embed("SQLite embedded vector similarity search and cosine distance")
-    assert(v_sys.len() >= 128, "embedding dimension >= 128")
+    assert(v_sys.length() >= 128, "embedding dimension >= 128")
     self_sim := ai.cosine_similarity(v_sql, v_sql)
     assert(self_sim > 0.99, "self cosine similarity ~ 1.0")
 
@@ -489,9 +489,9 @@ fn main() {
         "SELECT title, vec_cosine_similarity(vec, ?1) AS score, vec FROM docs ORDER BY score DESC",
         q_vec
     )
-    assert_eq(rows.len(), 2, "2 rows returned")
+    assert_eq(rows.length(), 2, "2 rows returned")
     assert_eq(rows[0].title, "VectorDB", "VectorDB ranks #1 for vector search query")
-    assert_eq(rows[0].vec.len(), v_sql.len(), "round-tripped []f32 BLOB matches dimension")
+    assert_eq(rows[0].vec.length(), v_sql.length(), "round-tripped []f32 BLOB matches dimension")
 
     // 4. Model Context Protocol (MCP) server registration & JSON-RPC dispatch
     mut mcp := make(ai.McpServer, "demo-mcp", "1.0.0")
@@ -560,14 +560,14 @@ fn main() {
     try fs.write_bytes("deck.pptx", pptx_bytes)
     pptx_doc := try ai.load_document("deck.pptx")
     assert_eq(pptx_doc.format, "pptx", "detected pptx format")
-    assert_eq(pptx_doc.sections.len(), 2, "pptx extracted 2 slide sections")
+    assert_eq(pptx_doc.sections.length(), 2, "pptx extracted 2 slide sections")
     assert_eq(pptx_doc.sections[0].index, 1, "slide 1 index")
     assert_eq(pptx_doc.sections[0].title, "Q3 Performance", "slide 1 title")
     assert_eq(pptx_doc.sections[1].index, 2, "slide 2 index")
     assert_eq(pptx_doc.sections[1].title, "Multimodal Roadmap", "slide 2 title")
 
     slide_chunks := ai.chunk_document(pptx_doc, 120, 16)
-    assert(slide_chunks.len() >= 2, "chunk_document preserves slide sections")
+    assert(slide_chunks.length() >= 2, "chunk_document preserves slide sections")
     assert_eq(slide_chunks[1].index, 2, "chunk_document retains slide 2 provenance index")
 
     xlsx_bytes := ai.create_zip([
@@ -633,7 +633,7 @@ fn main() {
     assert(ocr_txt.contains("Invoice #4200"), "OCR extracted PNG text metadata")
     img_vec := try local_ai.embed_image("invoice.png")
     try fs.remove("invoice.png")
-    assert_eq(img_vec.len(), 384, "embed_image returns 384-dim normalized vector")
+    assert_eq(img_vec.length(), 384, "embed_image returns 384-dim normalized vector")
     assert(ai.cosine_similarity(img_vec, img_vec) > 0.99, "embed_image self similarity ~ 1.0")
 
     // Construct two 2x2 24-bit BMP images (red vs blue) to verify pure C++23 pixel decoding & visual embedding discrimination
@@ -670,7 +670,7 @@ fn main() {
     try fs.write_bytes("green.ppm", ppm_green)
     green_vec := try local_ai.embed_image("green.ppm")
     try fs.remove("green.ppm")
-    assert_eq(green_vec.len(), 384, "PPM image embedded into 384-dim vector")
+    assert_eq(green_vec.length(), 384, "PPM image embedded into 384-dim vector")
 
     assert_eq(local_ai.detect_language("Hello world, the quick brown fox jumps with the dog"), "en", "detect_language English")
     assert_eq(local_ai.detect_language("Hola mundo, el perro corre con la niña por el parque"), "es", "detect_language Spanish")
@@ -689,7 +689,7 @@ fn main() {
     try fs.remove("deck.pptx")
     assert_eq(bug_from_file.component, "audio", "generate_struct_from_file parsed struct")
 
-    println("ai_ok:top={}:bug={}:{}:stream={}:slides={}", rows[0].title, bug.component, bug.severity, full, pptx_doc.sections.len())
+    println("ai_ok:top={}:bug={}:{}:stream={}:slides={}", rows[0].title, bug.component, bug.severity, full, pptx_doc.sections.length())
 }
 )CF");
 

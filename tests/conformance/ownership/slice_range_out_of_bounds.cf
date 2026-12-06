@@ -3,5 +3,5 @@ fn main() {
     xs: []i32 = [1, 2, 3]
     hi := 10
     w := xs[1..hi] //~ panic "out of bounds"
-    println("{}", w.len())
+    println("{}", w.length())
 }

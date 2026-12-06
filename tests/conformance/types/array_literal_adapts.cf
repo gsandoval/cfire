@@ -15,7 +15,7 @@ fn sum(xs: []i32) -> i32 {
     }
     return t
 }
-fn top(bs: []u8) -> u8 { return bs[bs.len() - 1] }
+fn top(bs: []u8) -> u8 { return bs[bs.length() - 1] }
 fn inner(rows: [][]i32) -> i32 { return rows[1][0] }
 fn half(fs: []f32) -> f32 { return fs[0] + fs[1] }
 fn (a: Acc) plus(xs: []i32) -> i32 { return a.base + sum(xs) }

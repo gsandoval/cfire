@@ -1,22 +1,21 @@
 // expect: stdout
 // | 98 7 1 2 195 true 6
 package main
-// `byte` is `u8`. `s[i]`, `'L'` and `byte` are one numeric type: a string element can be returned
-// as `byte`, used as a `map[byte]` key, passed to a `u8` parameter, and `c - '0'` is a digit's value. Iterating
-// a `str` yields bytes (195 is the first byte of "é", whatever the platform's `char` signedness).
+// `byte` is `u8`. `b'0'`, `byte`, and `s.bytes()[i]` share one raw-byte type (`s[i]` is Unicode `char`):
+// a raw byte can be used as a `map[byte]` key, passed to a `u8` parameter, and `b - b'0'` is a digit's value.
 fn at(grid: []str, r: i64, c: i64) -> byte {
-    return grid[r][c]
+    return grid[r].bytes()[c]
 }
 fn bump(x: u8) -> u8 {
     return x + 1
 }
 fn main() {
     line := "7é"
-    digit := line[0] - '0'
+    digit := line.bytes()[0] - b'0'
     mut counts: map[byte]i64 = {}
-    counts[line[0]] += 1
+    counts[line.bytes()[0]] += 1
     mut high: byte = 0
-    for b in line {
+    for b in line.bytes() {
         if b > high {
             high = b
         }
@@ -27,5 +26,5 @@ fn main() {
     for b in us {
         total += i64(b)
     }
-    println("{} {} {} {} {} {} {}", at(["ab"], 0, 1), digit, counts['7'], bump(1), high, high >= 128, total)
+    println("{} {} {} {} {} {} {}", at(["ab"], 0, 1), digit, counts[b'7'], bump(1), high, high >= 128, total)
 }

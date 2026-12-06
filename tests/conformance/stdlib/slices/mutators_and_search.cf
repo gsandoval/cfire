@@ -15,5 +15,5 @@ fn main() {
     mut empty: []i32 = []
     e := empty.first()
     xs.clear()
-    println("{} {}|{}|{}|{}|{} {}|{}|{}|{}", first, xs.len() + 1, tail, idx, 2, gone, xs.len() + 1, e or -1, 2, xs.is_empty())
+    println("{} {}|{}|{}|{}|{} {}|{}|{}|{}", first, xs.length() + 1, tail, idx, 2, gone, xs.length() + 1, e or -1, 2, xs.is_empty())
 }

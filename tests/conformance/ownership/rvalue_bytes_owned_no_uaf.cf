@@ -10,7 +10,7 @@ fn main() {
     body := text().bytes()
     mut parts: []str = []
     mut i: usize = 0
-    for i < 8 && i < body.len() {
+    for i < 8 && i < body.length() {
         parts.push("{u8(body[i])}")
         i += 1
     }

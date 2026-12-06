@@ -8,8 +8,8 @@ fn append_value(mut list: []i32, val: i32) {
     list.push(val)
 }
 
-fn consume_payload(move payload: str) -> usize {
-    return payload.len()
+fn consume_payload(move payload: str) -> i64 {
+    return payload.length()
 }
 
 fn main() {
@@ -18,5 +18,5 @@ fn main() {
     append_value(mut nums, 3)
     msg := "temporary buffer"
     len := consume_payload(move msg)
-    println("q: {}, r: {}, nums_len: {}, len: {}", q, r, nums.len(), len)
+    println("q: {}, r: {}, nums_len: {}, len: {}", q, r, nums.length(), len)
 }

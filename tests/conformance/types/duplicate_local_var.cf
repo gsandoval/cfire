@@ -1,0 +1,30 @@
+package main
+
+fn pair() -> (i64, i64) {
+    return (1, 2)
+}
+
+fn bad_param(x: i64, x: i64) { //~ error cfire/DUPLICATE-DECLARATION
+    _ = x
+}
+
+fn bad_local(p: i64) {
+    x := 1
+    x := 2 //~ error cfire/DUPLICATE-DECLARATION
+    p := 3 //~ error cfire/DUPLICATE-DECLARATION
+    (a, a) := pair() //~ error cfire/DUPLICATE-DECLARATION
+    _ = x
+    _ = p
+    _ = a
+}
+
+test "duplicate local in test block" {
+    sample := 1
+    sample := 2 //~ error cfire/DUPLICATE-DECLARATION
+    _ = sample
+}
+
+fn main() {
+    bad_param(1, 2)
+    bad_local(3)
+}

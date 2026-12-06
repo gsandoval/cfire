@@ -72,9 +72,9 @@ test "ergonomics: range loops, indexed iteration, expression interpolation, and 
 
 fuzz "hex encode/decode round-trip" |data: []byte| {
     encoded := hex.encode(data)
-    assert_eq(encoded.len(), data.len() * 2)
+    assert_eq(encoded.length(), data.length() * 2)
     decoded := hex.decode(encoded) or []
-    assert_eq(decoded.len(), data.len())
+    assert_eq(decoded.length(), data.length())
     for i, b in data {
         assert_eq(u8(decoded[i]), b)
     }
@@ -83,7 +83,7 @@ fuzz "hex encode/decode round-trip" |data: []byte| {
 fuzz "base64 encode/decode round-trip" |data: []byte| {
     encoded := base64.encode(data)
     decoded := base64.decode(encoded) or []
-    assert_eq(decoded.len(), data.len())
+    assert_eq(decoded.length(), data.length())
     for i, b in data {
         assert_eq(u8(decoded[i]), b)
     }
@@ -91,11 +91,11 @@ fuzz "base64 encode/decode round-trip" |data: []byte| {
 
 fuzz "zstd compress/decompress round-trip" |data: []byte| {
     compressed := zstd.compress(data, 1) or []
-    if data.len() > 0 {
-        assert(compressed.len() > 0)
+    if data.length() > 0 {
+        assert(compressed.length() > 0)
     }
     decompressed := zstd.decompress(compressed) or []
-    assert_eq(decompressed.len(), data.len())
+    assert_eq(decompressed.length(), data.length())
     for i, b in data {
         assert_eq(u8(decompressed[i]), b)
     }
@@ -110,12 +110,12 @@ fuzz "url encode/decode round-trip" |s: str| {
 fuzz "csv stringify/parse single-row round-trip" |a: str, b: str| {
     clean_a := a.replace("\r", "")
     clean_b := b.replace("\r", "")
-    if clean_a.len() > 0 || clean_b.len() > 0 {
+    if clean_a.length() > 0 || clean_b.length() > 0 {
         rows: [][] str = [[clean_a, clean_b]]
         serialized := csv.stringify(rows)
         parsed := csv.parse(serialized) or err { panic("unexpected csv.parse failure: " + err.message()) }
-        assert_eq(parsed.len(), 1)
-        assert_eq(parsed[0].len(), 2)
+        assert_eq(parsed.length(), 1)
+        assert_eq(parsed[0].length(), 2)
         assert_eq(parsed[0][0], clean_a)
         assert_eq(parsed[0][1], clean_b)
     }
@@ -123,9 +123,10 @@ fuzz "csv stringify/parse single-row round-trip" |a: str, b: str| {
 
 fuzz "unicode is_valid_utf8 and rune_count consistency" |s: str| {
     if unicode.is_valid_utf8(s) {
-        rc := unicode.rune_count(s)
+        rc := i64(unicode.rune_count(s))
+        assert_eq(rc, s.length())
         assert(rc >= 0)
-        assert(rc <= s.len())
+        assert(rc <= s.bytes().length())
     }
 }
 
@@ -135,7 +136,7 @@ bench "sha256 digest throughput" |size in [64, 1024, 16384]| {
         payload = "{payload}-0123456789abcdef"
     }
     digest := sha256.hash_hex(payload)
-    assert_eq(digest.len(), 64)
+    assert_eq(digest.length(), 64)
 }
 
 bench "zstd round-trip throughput" |size in [128, 2048, 8192]| {
@@ -145,7 +146,7 @@ bench "zstd round-trip throughput" |size in [128, 2048, 8192]| {
     }
     compressed := zstd.compress(buf, 1) or []
     decompressed := zstd.decompress(compressed) or []
-    assert_eq(decompressed.len(), size)
+    assert_eq(decompressed.length(), size)
 }
 
 bench "json struct serialize and parse" |count in [10, 50]| {

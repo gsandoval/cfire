@@ -7,5 +7,5 @@ fn main() {
     view := nums[0..2]
     println("first_in_view={}", view[0])
     nums.push(40)
-    println("new_len={}", nums.len())
+    println("new_len={}", nums.length())
 }

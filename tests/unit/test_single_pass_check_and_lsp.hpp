@@ -71,7 +71,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             "import \"core:fs\"\n"
             "fn main() {\n"
             "    nums := [1, 2, 3]\n"
-            "    println(\"{}\", nums.len())\n"
+            "    println(\"{}\", nums.length())\n"
             "}\n");
         require(pure_ast.has_value(), "parse pure .cf");
         require(!cfire::analysis::needs_cpp_syntax_check(*pure_ast),

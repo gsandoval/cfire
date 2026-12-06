@@ -2,6 +2,6 @@
 package main
 fn main() {
     mut xs: []i32 = [1, 2]
-    i: usize = 5
+    i: i64 = 5
     println("{}", xs.remove(i))
 }

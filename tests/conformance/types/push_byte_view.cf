@@ -7,5 +7,5 @@ fn main() {
     for line in ["ab#", "cd."] {
         grid.push(line.bytes())
     }
-    println("{} {} {}", grid.len(), grid[0].len(), u8(grid[0][1]))
+    println("{} {} {}", grid.length(), grid[0].length(), u8(grid[0][1]))
 }

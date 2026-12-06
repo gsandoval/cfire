@@ -289,6 +289,11 @@ public:
         return val;
     }
 
+    [[nodiscard]] auto length() const -> std::int64_t {
+        std::unique_lock<std::mutex> lk(state_->mu);
+        return static_cast<std::int64_t>(state_->q.size());
+    }
+
     [[nodiscard]] auto len() const -> std::size_t {
         std::unique_lock<std::mutex> lk(state_->mu);
         return state_->q.size();

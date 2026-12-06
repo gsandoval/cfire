@@ -19,12 +19,12 @@ fn main() -> void! {
     mut err_bad := false
     match cli.parse[Flags](["--port", "abc"]) {
         Ok(_) => {}
-        Err(e) => err_bad = e.message().len() > 0 && e.message().contains("--port")
+        Err(e) => err_bad = e.message().length() > 0 && e.message().contains("--port")
     }
     mut err_oob := false
     match cli.parse[Flags](["--port", "70000"]) {
         Ok(_) => {}
-        Err(e) => err_oob = e.message().len() > 0
+        Err(e) => err_oob = e.message().length() > 0
     }
     println("err_bad={}", err_bad)
     println("err_oob={}", err_oob)

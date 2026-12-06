@@ -9,11 +9,11 @@ import cpp "<string>"
 // Even with `<string>` imported (which defines many C++ overloads), `.cf` functions named `to_string` or `greet`
 // must never be coerced via unrelated C/C++ parameter signatures.
 fn to_string(name: str, xs: []str) -> str {
-    return "{name}:{xs.len()}"
+    return "{name}:{xs.length()}"
 }
 
 fn greet(name: str, xs: []str) -> str {
-    return "{name}:{xs.len()}"
+    return "{name}:{xs.length()}"
 }
 
 fn main() {

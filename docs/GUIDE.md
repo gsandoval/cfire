@@ -222,7 +222,7 @@ cfire eval -e "2.0 * math.PI * 10.0"
 # Output: 62.83185307179586
 
 # 2. Statement mode: executes semicolon- or newline-separated statements
-cfire eval 'nums := [10, 20, 30]; println("count={} first={}", nums.len(), nums[0])'
+cfire eval 'nums := [10, 20, 30]; println("count={} first={}", nums.length(), nums[0])'
 # Output: count=3 first=10
 ```
 
@@ -422,6 +422,7 @@ App := build.Executable("service-app", {
 | `PkgConfig`, `Libraries`, `Frameworks` | `str` / `[]str` | `[]` | `pkg-config` packages, `-l` linker libraries, and Apple-only `-framework` flags (`Frameworks` is ignored on Linux and Windows targets). |
 | `Portable`, `Static`, `Universal`, `MacosMin` | `bool` / `str` | `false`, `""` | Prefer static `.a` libs + rpath (`Portable`), strict static link (`Static`), macOS `arm64+x86_64` fat binary (`Universal`), and minimum macOS deployment target (`>= "13.3"`). |
 | `UrlSchemes` & `SignIdentity` | `[]str`, `str` | `[]`, `"-"` | Custom `CFBundleURLSchemes` entries and Apple `codesign` signing identity. |
+| `build.Test(name, cfg)` | Target | `Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `Timeout`, `MemLimit`, `Release` | Configures a parameterized test/benchmark target (`cfire test <name>` / `cfire bench <name>`); `Inputs` tracks data files/globs for result caching. |
 | `build.CC(dir, cfg)` | Builder | `Sources`, `Includes`, `Defines` | Compiles C/C++ sources into a SHA-256-cached static archive (`lib<name>.a`) and feeds `Includes` to the Clang AST bridge. |
 | `build.CMake(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Configures and builds a CMake subproject in `.cfire/cache/deps/` and links the target archive. |
 | `build.Make(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Runs `make -C <dir>` and links `lib<Target>.a`. |
@@ -434,13 +435,13 @@ Every tool in the `cfire` workflow lives inside the single `cfire` binary:
 | Command & Syntax | Supported Flags | Description |
 | :--- | :--- | :--- |
 | `cfire init` / `cfire new <dir>` | `--template <cli\|tako\|gui\|webui>`, `--force` | Scaffolds a new `cfire` project (`build.cf`, `main.cf`, `main_test.cf`, `.gitignore`, plus `ui/index.html` for `webui`). |
-| `cfire run [target\|file.cf] [-- args...]` | `--web`, `--ios`, `--device <name>`, `--port <n>`, `--no-open`, `--sanitize`, `--subsystem <gui\|cli>` | Compiles and executes a native binary, local WebAssembly server (`--web`), or iOS Simulator app (`--ios`). |
+| `cfire run [target\|file.cf] [-- args...]` | `--web`, `--ios`, `--device <name>`, `--port <n>`, `--no-open`, `--timeout <secs>`, `--mem-limit <MB>`, `--sanitize`, `--subsystem <gui\|cli>` | Compiles and executes a native binary, local WebAssembly server (`--web`), or iOS Simulator app (`--ios`), with optional wall-clock/RSS watchdog limits. |
 | `cfire build [target\|file.cf]` | `-o <path>`, `--target <wasm\|ios-sim\|ios\|triple>`, `--web`, `--ios`, `--subsystem <gui\|cli>`, `--name <app>`, `--bundle-id <id>`, `--icon <png>`, `--sanitize` | Compiles an optimized binary, macOS `.app` bundle, WebAssembly `.html`/`.wasm` bundle, or signed iOS `.app` bundle. |
 | `cfire clean [path\|build.cf]` | `--cache`, `--all`, `--dry-run`, `--json` | Removes nested project `.cfire/` directories and manifest outputs (`--cache` safely cleans the marker-guarded OS/XDG user cache and owned legacy caches). |
 | `cfire check [file.cf\|dir]` | `--json`, `--fix` | Workspace-aware lexer, parser, Clang header bridge, and semantic/loan/intent analyzer (with optional auto-fix via `--fix`). |
 | `cfire fix [file.cf\|dir]` | `--dry-run`, `--json` | Automatically inserts missing `core:*` imports, missing call-site `mut` markers, and missing `match` arms. |
-| `cfire test [file.cf\|dir]` | `--release`, `--debug`, `--sanitize`, `--json`, `--filter <pattern>`, `--bench`, `--fuzz-runs <N>`, `--seed <S>`, `--bench-time <ms>` | Compiles and executes `test`, `fuzz` (with counterexample shrinking), `///` doc-tests, and `[auto] json round-trip` checks (defaults to `-O0 -g`; `--release` uses `-O2 -g`). |
-| `cfire bench [file.cf\|dir]` | `--json`, `--filter <pattern>`, `--bench-time <ms>` | Runs parameterized statistical micro-benchmarks (`bench "name" \|size in [...]\| { ... }`). |
+| `cfire test [target\|file.cf\|dir] [-- args...]` | `--release`, `--debug`, `--sanitize`, `--json`, `--timeout <secs>`, `--mem-limit <MB>`, `--filter <pattern>`, `--arg <k=v>`, `--fuzz-runs <N>`, `--seed <S>`, `--bench-time <ms>` | Compiles and executes `test`, `fuzz` (with counterexample shrinking), `///` doc-tests, and `[auto] json round-trip` checks under a live watchdog (default `30s` / `1024 MB`; `0` disables). Defaults to `-O0 -g`; `--release` uses `-O2 -g`. |
+| `cfire bench [target\|file.cf\|dir] [-- args...]` | `--json`, `--timeout <secs>`, `--mem-limit <MB>`, `--filter <pattern>`, `--arg <k=v>`, `--bench-time <ms>` | Runs parameterized statistical micro-benchmarks (`bench "name" \|size in [...]\| { ... }`). |
 | `cfire eval <code\|-e expr>` | `-e <expr>` | Evaluates a one-shot expression or statement block from CLI arguments or `stdin`. |
 | `cfire serve [target\|dir]` | `--port <n>`, `--no-open` | Builds WebAssembly targets and serves static/WASM assets with COOP/COEP headers. |
 | `cfire fmt [path]` | `--check` | Canonically formats `.cf` files in place (or exits non-zero on formatting drift with `--check`). |
@@ -488,7 +489,7 @@ fn main() {
 
     summary := "retries={MAX_RETRIES} acc={accumulator}"
     println("{} scaled={:.2f} px={:.1f} byte={} mask=0x{:x} sql_len={}",
-        summary, scaled, pixel_x, low_byte, mask, raw_sql.len())
+        summary, scaled, pixel_x, low_byte, mask, raw_sql.length())
 }
 ```
 ```text
@@ -509,13 +510,15 @@ All scalar types have explicit bit widths, deterministic zero values (`mut x: i3
 | `bool` | `bool(x)` | Logical boolean (`true` / `false`) | `false` | `bool` |
 | `str` | `"{x}"` / `str(x)` | Owned UTF-8 text buffer; slices `s[a..b]` are zero-copy views | `""` | `std::string` |
 
-An integer converts implicitly only when every value fits: `u8` → `i32`, `i32` → `i64` and `u32` → `i64` widen, but `i64` → `i32`, `u32` → `i32` and `i32` → `u32` need the checked `i32(x)` / `u32(x)`, which panics if the value does not fit (`cfire/TYPE-MISMATCH` otherwise; `cfire fix` inserts the conversion). A literal takes the type it initializes or the other operand's type (`x: u8 = 200`, `100 + n` is `n`'s type) and is range-checked (`cfire/LITERAL-OUT-OF-RANGE`); a value built from literals alone (`x := 0`, `1 << 40`) is `i64`. A range's index has its typed end's type (`for i in 0..xs.len()` is `usize`), and an array literal adapts element by element (`f([1, 2])` for `xs: []i32`).
+An integer converts implicitly only when every value fits: `u8` → `i32`, `i32` → `i64` and `u32` → `i64` widen, but `i64` → `i32`, `u32` → `i32` and `i32` → `u32` need the checked `i32(x)` / `u32(x)`, which panics if the value does not fit (`cfire/TYPE-MISMATCH` otherwise; `cfire fix` inserts the conversion). A literal takes the type it initializes or the other operand's type (`x: u8 = 200`, `100 + n` is `n`'s type) and is range-checked (`cfire/LITERAL-OUT-OF-RANGE`); a value built from literals alone (`x := 0`, `1 << 40`) is `i64`. A range's index has its typed end's type (`for i in 0..xs.length()` is `i64`), and an array literal adapts element by element (`f([1, 2])` for `xs: []i32`).
 
-### Working with Slices (`[]T`), Fixed Arrays (`[N]T`) & Maps (`map[K]V`)
-Three collection types are built directly into the language prelude (with `Set[T]`, `PriorityQueue[T]`, and `Deque[T]` available in `core:collections`):
+### Working with Slices (`[]T`), Fixed Arrays (`[N]T`) & `core:collections` (`Map`, `Set`, `SortedSet`, `SortedMap`)
+Slices (`[]T`) and fixed arrays (`[N]T`) are built directly into the language prelude, while all dynamic associative/ordered containers (`Set[T]`, `Map[K, V]`, `SortedSet[T]`, `SortedMap[K, V]`, `Deque[T]`, `PriorityQueue[T]`, `MinQueue[T]`) live in `core:collections` and construct uniformly via `make(...)`:
 
 ```cfire
 package main
+
+import "core:collections"
 
 fn main() {
     // 1. Dynamic Slice ([]i32 -> std::vector<int32_t>)
@@ -526,8 +529,8 @@ fn main() {
     // 2. Fixed-Size Stack Array ([3]f64 -> std::array<double, 3>)
     weights: [3]f64 = [1.0, 2.5, 0.75]
 
-    // 3. Hash Map (map[str]i32 -> cfire::Map<std::string, int32_t>)
-    mut ports: map[str]i32
+    // 3. Hash Map (collections.Map[str, i32])
+    mut ports := make(collections.Map[str, i32])
     ports["http"] = 8080
     ports["https"] = 8443
 
@@ -535,7 +538,7 @@ fn main() {
     http_port := ports.get("http") or 80
     smtp_port := ports.get("smtp") or 25
     println("top_two={} weight0={} http={} smtp={} has_tls={}",
-        top_two.len(), weights[0], http_port, smtp_port, ports.contains("https"))
+        top_two.length(), weights[0], http_port, smtp_port, ports.contains("https"))
 }
 ```
 ```text
@@ -544,11 +547,11 @@ top_two=2 weight0=1 http=8080 smtp=25 has_tls=true
 ```
 
 > [!TIP]
-> **Why `ports.get(key) or default` Beats C++ `std::map::operator[]`**: In C++, reading `ports["smtp"]` silently mutates the map by inserting a default-constructed entry. In `cfire`, `ports.get("smtp")` is read-only and returns an optional `i32?`, which pairs naturally with `or 25`.
+> **Why `ports.get(key) or default` Beats C++ `std::map::operator[]`**: In C++, reading `ports["smtp"]` silently mutates the map by inserting a default-constructed entry. In `cfire`, reading `ports["smtp"]` panics cleanly on missing keys even on a `mut` map (while `ports["smtp"] = 25` or `ports["hits"] += 1` still inserts or updates on demand), and `ports.get("smtp")` returns an optional `i32?` that pairs naturally with `or 25`. Call `ports.entries()` for a `[]MapEntry[K, V]` slice of `{ key, value }` pairs.
 
-Additionally, all slice and array indexing (`scores[i]`) is checked at compile time for negative or constant out-of-bounds indices (`cfire/INDEX-OUT-OF-BOUNDS`) and verified at runtime via `cfire::index_at`. Any integer type can index (`grid[r][c]` with `r: i64` needs no cast); a negative index panics like an out-of-range one. Comparisons between signed and unsigned integers compare values, so `r < grid.len()` is `true` for `r = -1`.
+Additionally, all slice and array indexing (`scores[i]`) is checked at compile time for negative or constant out-of-bounds indices (`cfire/INDEX-OUT-OF-BOUNDS`) and verified at runtime via `cfire::index_at`. Any integer type can index (`grid[r][c]` with `r: i64` needs no cast); a negative index panics like an out-of-range one. `.length()` and `.index_of()` return signed `i64` (`Q101`) so bounds and offset arithmetic work naturally without `i64(...)` casts or unsigned-subtraction traps, and mixed signed/unsigned arithmetic or tautological unsigned `< 0` comparisons are rejected statically. Comparisons between signed and unsigned integers compare values, so `r < usize(grid.length())` compares without silent promotion.
 
-Tuples and structs can be map keys and `Set`/`MinQueue` elements: tuples compare and hash element by element (`map[(i64, i64)]bool`), and a struct gets `==`, ordering and hashing automatically when every field has them.
+Tuples and structs can be map keys and `Set`/`MinQueue`/`SortedSet` elements: tuples compare and hash element by element (`collections.Map[(i64, i64), bool]`), and a struct gets `==`, ordering and hashing automatically when every field has them.
 
 ### Unified `for` Loops, Ranges & Conditionals
 Rather than juggling `for (;;)`, `while`, `do-while`, and `std::ranges::views::iota`, `cfire` uses a single `for` keyword across ranges, collections, and conditional loops:
@@ -703,21 +706,21 @@ type Buffer struct {
 }
 
 // 1. Immutable reference (default): read-only borrow (const Buffer&)
-fn entry_count(buf: Buffer) -> usize {
-    return buf.Entries.len()
+fn entry_count(buf: Buffer) -> i64 {
+    return buf.Entries.length()
 }
 
 // 2. 'mut' and 'move' intents: mutates 'buf' in place and consumes 'msg'
-fn append_entry(prefix: str, mut buf: Buffer, move msg: str) -> usize {
+fn append_entry(prefix: str, mut buf: Buffer, move msg: str) -> i64 {
     formatted := "[{prefix}] {msg}"
     buf.Entries.push(move formatted)
-    return buf.Entries.len()
+    return buf.Entries.length()
 }
 
 // 3. Multi-return tuple: returns count, success flag, and first entry
-fn summarize(buf: Buffer) -> (usize, bool, str) {
-    if buf.Entries.len() > 0 {
-        return (buf.Entries.len(), true, buf.Entries[0])
+fn summarize(buf: Buffer) -> (i64, bool, str) {
+    if buf.Entries.length() > 0 {
+        return (buf.Entries.length(), true, buf.Entries[0])
     }
     return (0, false, "<empty>")
 }
@@ -794,7 +797,7 @@ fn main() {
     // 2. Because 'view' is never read again after line 9, its loan ends!
     //    Mutating 'nums' here is 100% safe and accepted:
     nums.push(40)
-    println("new_len={}", nums.len())
+    println("new_len={}", nums.length())
 }
 ```
 
@@ -929,7 +932,7 @@ Enums in `cfire` can be simple C-style tags or full algebraic sum types carrying
 2. **Reachability (`cfire/UNREACHABLE-MATCH-ARM`)**: No arm can be shadowed by an earlier duplicate pattern, non-guarded wildcard, or broader slice rest pattern (`[head, ..tail]`).
 3. **Or-Patterns (`|`)**: Match multiple values or variants in one arm (`"GET" | "HEAD" =>`, `Event::Connected | Event::Disconnected =>`).
 4. **Range Patterns (`a..b` / `a..=b`)**: Match half-open (`0..10`) or inclusive (`10..=20`, `-10..=-1`) integer ranges cleanly in one arm.
-5. **Pattern Guards (`Pattern if cond =>`)**: Refine any arm with an arbitrary `bool` condition (`_ if cond =>`, `Some(x) if x > 10 =>`, `Ok(n) if n > 0 =>`, `Event::Resize(w, h) if w == h =>`, `[h, ..rest] if rest.len() > 0 =>`, or bare `n if n < 0 =>` on non-enum scrutinees). Pattern bindings are in scope inside the guard expression; because a guard can evaluate to `false`, guarded arms do not satisfy exhaustiveness on their own, so an unguarded catch-all or full fallback arm is still required.
+5. **Pattern Guards (`Pattern if cond =>`)**: Refine any arm with an arbitrary `bool` condition (`_ if cond =>`, `Some(x) if x > 10 =>`, `Ok(n) if n > 0 =>`, `Event::Resize(w, h) if w == h =>`, `[h, ..rest] if rest.length() > 0 =>`, or bare `n if n < 0 =>` on non-enum scrutinees). Pattern bindings are in scope inside the guard expression; because a guard can evaluate to `false`, guarded arms do not satisfy exhaustiveness on their own, so an unguarded catch-all or full fallback arm is still required.
 
 #### Best Practices: Prefer Enums Over Integer Constants
 A common anti-pattern in systems programming is defining clusters of integer constants for state machines or modes (e.g. `VIEW_LOGIN = 0`, `VIEW_DASHBOARD = 1`, `VIEW_SETTINGS = 2`). This sacrifices compile-time exhaustiveness checking and makes refactoring error-prone.
@@ -976,7 +979,7 @@ fn describe_event(e: Event) -> str {
     return match e {
         Event::Resize(w, h) if w == h => "square:{w}x{h}",
         Event::Connected(addr)        => "connected:" + addr,
-        Event::Data(payload)          => "bytes:{payload.len()}",
+        Event::Data(payload)          => "bytes:{payload.length()}",
         Event::Resize(w, h)           => "resize:{w}x{h}",
         Event::Disconnected(code)     => "closed:{code}",
     }
@@ -986,7 +989,7 @@ fn classify_path(segments: []str) -> str {
     match segments {
         []                   => { return "root" }
         [only]               => { return "single:" + only }
-        [first, ..mid, last] => { return "{first}->..({mid.len()})..->{last}" }
+        [first, ..mid, last] => { return "{first}->..({mid.length()})..->{last}" }
     }
     return "unreachable"
 }
@@ -1095,8 +1098,8 @@ We avoid C++ exceptions (`try`/`catch` stack unwinding) for a straightforward re
 | `void!` | Fallible procedure (succeeds or returns `cfire::Error`) | `std::expected<void, cfire::Error>` | Implicit success at end of fn or `return error("msg")` | `try expr`, `expr or err { ... }` |
 | `T?` | Optional value (either a present `T` or `none` / `nil`) | `std::optional<T>` | Assign `val` or `none` (`nil`) | `expr or default_val`, or guard with `if x != none` |
 
-### Propagating Errors with `try` and Recovering with `or`
-When a function can fail, mark its return type with `!`. Inside any fallible function, `try expr` unwraps the happy path or immediately returns the error to your caller—running any active `defer` blocks in reverse order on the way out.
+### Propagating Errors with `try`, Error Traces & Recovering with `or`
+When a function can fail, mark its return type with `!`. Inside any fallible function, `try expr` unwraps the happy path or immediately records the `.cf` callsite frame (`file`, `line`, `fn`) and returns the error to your caller—running any active `defer` blocks in reverse order on the way out. Unhandled errors in `main()` and `cfire test` print the full propagation trace (`err.trace()`, plus `err.file()` / `err.line()` while keeping `err.message()` clean).
 
 When you want to handle an error or provide a fallback right at the call site, use `or`:
 
@@ -1275,24 +1278,25 @@ Each `defer` lowers to a stack-allocated `cfire::ScopeGuard` lambda whose destru
 
 ## Chapter 8: Strings, Buffers, Unicode, Regex & Containers
 
-### UTF-8 Strings, Unicode Scalars & Regular Expressions
-In `cfire`, `str` is an owned UTF-8 buffer (`std::string`). Slicing (`s[a..b]`, `s.trim()`) gives a zero-copy view of it, and you never name a view type: **views go in, copies come out**. A read-only `str` parameter accepts an owned string, a slice, or a literal without copying, and a view is copied automatically wherever owned text is required (a `move` parameter, a struct field, a `str` variable, a return value). `s[i]` is a `byte`, and `'L'` is a `byte` literal (one ASCII character or an escape such as `'\n'`, `'\''`, `'\x41'`), so `line[0] == 'L'` needs no conversion. Because UTF-8 codepoints vary from 1 to 4 bytes, `s.len()` always reports the exact byte count in $O(1)$ time, while `core:unicode` decodes 32-bit Unicode scalar values (`runes`) when you need character-level inspection:
+### UTF-8 Strings, Unicode `char` Scalars & Regular Expressions
+In `cfire`, `str` is an owned UTF-8 buffer (`std::string`). Indexing and slicing operate on Unicode scalar values (code points): `s.length()` returns the scalar count (`i64`), `s[i]` yields a first-class Unicode `char`, `s[a..b]` gives a zero-copy code-point view (`views go in, copies come out`), `s.push(ch)` / `s.pop()` / `s[i] = ch` / `s.replace_range(a, b, repl)` mutate UTF-8 strings safely, and `for ch in s` streams `char`s with zero heap allocation. Character literals use single quotes (`'L'`, `'é'`, `'🦀'`, `'\u{1F980}'`), while ASCII raw-byte literals use `b'L'` (`byte` = `u8`). When protocols or tight byte loops need raw UTF-8 octets, `s.bytes()` returns an $O(1)$ zero-copy `[]byte` view (`str.from_utf8(bs)` and `str.from_utf8_lossy(bs)` convert back):
 
 | Module | Function / Method | Signature | What It Does |
 | :--- | :--- | :--- | :--- |
 | builtin | `s.split(sep)` / `s.split_n(sep, n)` / `s.lines()` / `parts.join(sep)` | `fn(sep: str) -> []str` / `fn(sep: str) -> str` | Splits `s` on `sep` (or on newlines) or joins a `[]str` with `sep`. |
 | builtin | `s.trim()` / `trim_start()` / `trim_end()` | `fn() -> str` | View without leading and/or trailing ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`); loan-tracked like `s[a..b]`. |
 | builtin | `s.strip_prefix(p)` / `strip_suffix(p)` | `fn(p: str) -> str?` | View after the prefix / before the suffix, or `none` when it is absent. |
-| builtin | `s.replace(from, to)` / `replace_all(from, to)` | `fn(from: str, to: str) -> str` | Copy with the first / every occurrence of `from` replaced. |
-| builtin | `s.starts_with(p)` / `ends_with(p)` / `contains(p)` | `fn(p: str) -> bool` | Prefix, suffix, and substring containment checks. |
-| builtin | `s.index_of(sub)` / `last_index_of(sub)` | `fn(sub: str) -> usize?` | The 0-based byte offset of `sub`, or `none` when it is absent (no `-1` sentinels). |
-| builtin | `s.to_upper()` / `to_lower()` / `repeat(n)` | `fn() -> str` / `fn(n: usize) -> str` | ASCII case conversion and `n`-fold repetition. |
-| builtin | `s.runes()` / `rune_count()` | `fn() -> []u32` / `fn() -> usize` | Unicode code points (invalid UTF-8 decodes as U+FFFD). |
+| builtin | `s.replace(from, to)` / `replace_all(from, to)` / `replace_range(a, b, repl)` | `-> str` / `fn(a: i64, b: i64, repl: str)` | Copy with first / all matches replaced, or in-place code-point range replacement on `mut` `str`. |
+| builtin | `s.starts_with(p)` / `ends_with(p)` / `contains(p)` | `fn(p: str) -> bool` / `contains(str \| char)` | Prefix, suffix, and substring/character containment checks. |
+| builtin | `s.index_of(sub)` / `last_index_of(sub)` | `fn(sub: str \| char) -> i64?` | The 0-based code-point offset of `sub` or `ch`, or `none` when absent (no `-1` sentinels). |
+| builtin | `s.to_upper()` / `to_lower()` / `repeat(n)` | `fn() -> str` / `fn(n: i64) -> str` | ASCII case conversion and `n`-fold repetition. |
+| builtin | `s.chars()` / `s.bytes()` / `str.from_utf8(bs)` | `-> []char` / `-> []byte` / `-> str!` | Unicode scalar slice, $O(1)$ zero-copy raw byte view, and validated byte-slice conversion (`from_utf8_lossy` for lossy). |
+| builtin | `char.from_u32(n)` / `ch.len_utf8()` / `ch.is_digit()` | `fn(n: u32) -> char?` / `-> i64` / `-> bool` | Checked code-point construction, UTF-8 width, and ASCII/whitespace character predicates. |
 | builtin | `i32.parse(s)` / `f64.parse(s)` / `bool.parse(s)` | `fn(s: str) -> T!` | Parses a whole literal of the target type; returns an `Error` on empty, invalid, or out-of-range input. |
-| `core:unicode` | `unicode.is_valid_utf8` / `rune_count` | `fn(s: str) -> bool` / `fn(s: str) -> usize` | Validates RFC 3629 UTF-8 byte sequences and counts Unicode codepoints. |
-| `core:unicode` | `unicode.runes` / `encode_rune` | `fn(s: str) -> []u32` / `fn(r: u32) -> str` | Decodes UTF-8 into 32-bit scalar values (`u32`) or encodes a codepoint to UTF-8. |
+| `core:unicode` | `unicode.is_valid_utf8` / `rune_count` | `fn(s: str) -> bool` / `fn(s: str) -> usize` | Validates RFC 3629 UTF-8 byte sequences (`s.length()` is preferred for everyday scalar counts). |
+| `core:unicode` | `unicode.runes` / `encode_rune` | `fn(s: str) -> []u32` / `fn(r: u32) -> str` | Raw `u32` codepoint helpers (prefer `s.chars()` and `str(ch)`). |
 | `core:unicode` | `unicode.to_lower` / `to_upper` | `fn(s: str) -> str` | Full Unicode case folding across Latin, Greek, and Cyrillic scripts. |
-| `core:unicode` | `unicode.is_letter` / `is_digit` / `is_space` | `fn(r: u32) -> bool` | Unicode general category classification predicates on a 32-bit rune. |
+| `core:unicode` | `unicode.is_letter` / `is_digit` / `is_space` | `fn(r: u32) -> bool` | Unicode general category classification predicates on a 32-bit code point. |
 | `core:regex` | `regex.compile` | `fn(pattern: str) -> Regex!` | Compiles an ECMAScript regular expression (`std::regex`), returning an error on invalid syntax. |
 | `core:regex` | `regex.is_match` / `find` / `find_all` | `fn(pat: str, text: str) -> bool!` / `str?!` / `[]str!` | One-shot forms: tests for a match, or extracts the first or all non-overlapping matches. |
 | `core:regex` | `re.is_match(text)` / `re.find(text)` / `re.find_all(text)` | `-> bool` / `-> str?` / `-> []str` | The same on a compiled `Regex` from `regex.compile`, for patterns used in a loop. |
@@ -1310,22 +1314,22 @@ fn main() -> void! {
     joined := parts.join("|")
 
     banner := "cfire 🔥"
-    runes := unicode.runes(banner)
+    chars := banner.chars()
 
     cleaned := try regex.replace_all(`[0-9]+`, joined, "#")
-    println("joined={} runes={} bytes={} regex={}",
-        joined, unicode.rune_count(banner), banner.len(), cleaned)
-    println("last_rune=U+{:X} valid_utf8={}",
-        runes[runes.len() - 1], unicode.is_valid_utf8(banner))
+    println("joined={} chars={} bytes={} regex={}",
+        joined, banner.length(), banner.bytes().length(), cleaned)
+    println("last={} last_cp=U+{:X} valid_utf8={}",
+        chars[chars.length() - 1], u32(banner[banner.length() - 1]), unicode.is_valid_utf8(banner))
 }
 ```
 ```text
 # Output:
-joined=node_01|node_02|node_03 runes=7 bytes=10 regex=node_#|node_#|node_#
-last_rune=U+1F525 valid_utf8=true
+joined=node_01|node_02|node_03 chars=7 bytes=10 regex=node_#|node_#|node_#
+last=🔥 last_cp=U+1F525 valid_utf8=true
 ```
 
-Here is a small line parser in that style: slices go straight into `parse`, a helper takes `str`, and the byte literal compares with `line[0]`:
+Here is a small line parser in that style: slices go straight into `parse`, a helper takes `str`, and a `char` literal compares with `line[0]`:
 
 ```cfire
 package main
@@ -1358,8 +1362,8 @@ When you pass buffers to C APIs, socket layers, or SIMD loops, copying a `str` i
 
 | Expression | Receiver | Result | Behavior |
 | :--- | :--- | :--- | :--- |
-| `s.bytes()` | `str` | `[]byte` | Copies the UTF-8 bytes of `s` into a `std::vector<uint8_t>` (`[]byte`). |
-| `s[a..b]` | `str` | `str` view | A zero-copy view of bytes `a..b` (a `std::string_view`). |
+| `s.bytes()` | `str` | `[]byte` | $O(1)$ zero-copy byte slice view (`std::span<const uint8_t>`) of `s`'s UTF-8 octets. |
+| `s[a..b]` | `str` | `str` view | A zero-copy view of code points `a..b` (a `cfire::str_ref`). |
 | `xs[a..b]` | `[]T` | `[]T` view | A zero-copy view of elements `a..b` (a `std::span<T>`). |
 | `c_fn(xs)` / `c_fn(s)` | `[]T` / `str` | `T*` / `const char*` | At an `import cpp` call, the buffer pointer the C function expects. |
 
@@ -1380,7 +1384,7 @@ fn main() {
     head := samples[0..2]
 
     println("bytes={} first_payload_byte={} first_sample={:.2f}",
-        raw_bytes.len(), i32(payload.bytes()[0]), head[0])
+        raw_bytes.length(), i32(payload.bytes()[0]), head[0])
 }
 ```
 ```text
@@ -1388,20 +1392,23 @@ fn main() {
 bytes=9 first_payload_byte=49 first_sample=0.25
 ```
 
-### Generic Sets, Priority Queues, Deques & Sorting
-Beyond built-in slices (`[]T`) and hash maps (`map[K]V`), `core:collections` gives you generic hash sets, max-first and min-first priority queues, and double-ended ring queues; sorting and searching are methods on the slice itself:
+### Generic Hash & Sorted Collections, Priority Queues, Deques & Sorting
+`core:collections` gives you hash sets & maps (`Set[T]`, `Map[K, V]`), sorted sets & maps (`SortedSet[T]`, `SortedMap[K, V]`), max-first and min-first priority queues, and double-ended ring queues, all constructed via `make(...)`. Sorted containers accept `less:` or `by:` for custom ordering, and both hash and sorted containers accept `unique_by:` or `eq:` + `hash:` for custom uniqueness:
 
 | Module | Type / Function | Operations / Signature | C++23 Backing |
 | :--- | :--- | :--- | :--- |
-| `core:collections` | `collections.Set[T]` | `.insert(v)`, `.contains(v) -> bool`, `.remove(v)`, `.len() -> usize`, `.clear()` | `std::unordered_set<T>` |
-| `core:collections` | `collections.PriorityQueue[T]` | `.push(v)`, `.pop() -> T?`, `.peek() -> T?`, `.top() -> T`, `.empty() -> bool`, `.len() -> usize` | `std::priority_queue<T>` (largest first) |
+| `core:collections` | `collections.Set[T]` / `Map[K, V]` | `make(collections.Set[T], unique_by:/eq:/hash:)`, `.insert`/`.upsert`, `.contains`, `.remove`, `.length()`, `.to_slice()` | `std::unordered_set` / `unordered_map` |
+| `core:collections` | `collections.SortedSet[T]` / `SortedMap[K, V]` | `make(..., less:/by:, unique_by:/eq:/hash:)`, `.first()`, `.last()`, `.upsert()`, `.to_slice()` | `std::set` / `std::map` (dual-index when `unique_by:`/`eq:` combined with sort) |
+| `core:collections` | `collections.PriorityQueue[T]` | `.push(v)`, `.pop() -> T?`, `.peek() -> T?`, `.top() -> T`, `.empty() -> bool`, `.length() -> i64` | `std::priority_queue<T>` (largest first) |
 | `core:collections` | `collections.MinQueue[T]` | same as `PriorityQueue[T]`, smallest first (`MinQueue[(i64, i64)]` for Dijkstra `(cost, node)` states) | `std::priority_queue<T, std::vector<T>, std::greater<T>>` |
-| `core:collections` | `collections.Deque[T]` | `.push_front(v)`, `.push_back(v)`, `.pop_front() -> T`, `.pop_back() -> T`, `.len() -> usize` | `std::deque<T>` |
+| `core:collections` | `collections.Deque[T]` | `.push_front(v)`, `.push_back(v)`, `.pop_front() -> T`, `.pop_back() -> T`, `.length() -> i64` | `std::deque<T>` |
 | builtin | `xs.sort()` / `xs.reverse()` | sorts `xs` ascending or reverses it in place (needs a `mut` binding) | `std::sort` / `std::reverse` |
-| builtin | `xs.sort_by(less)` | `fn(less: fn(T, T) -> bool)` — custom comparator sort in place (needs a `mut` binding) | `std::sort(xs.begin(), xs.end(), less)` |
-| builtin | `xs.sorted()` / `xs.sorted_by(less)` / `xs.reversed()` | non-mutating copies returning `[]T` (moves rvalue temporaries in place with zero extra copy) | `cfire::bm::sorted` / `sorted_by` / `reversed` |
-| builtin | `xs.is_sorted()` / `xs.binary_search(v)` | `fn() -> bool` / `fn(v: T) -> usize?` | `std::is_sorted` / `std::lower_bound` |
-| builtin | `xs.contains(v)` / `index_of(v)` / `first()` / `last()` | `-> bool` / `-> usize?` / `-> T?` | linear search and safe ends |
+| builtin | `xs.sort_by(less)` / `xs.sort_by_key(key)` | `fn(less: fn(T, T) -> bool)` / `fn(key: fn(T) -> K)` — custom or keyed sort in place (needs a `mut` binding) | `std::sort` |
+| builtin | `xs.sorted()` / `xs.sorted_by(less)` / `xs.sorted_by_key(key)` / `xs.reversed()` | non-mutating copies returning `[]T` (moves rvalue temporaries in place with zero extra copy) | `cfire::bm::sorted*` / `reversed` |
+| builtin | `xs.is_sorted()` / `xs.binary_search(v)` | `fn() -> bool` / `fn(v: T) -> i64?` | `std::is_sorted` / `std::lower_bound` |
+| builtin | `xs.get(i)` / `xs.contains(v)` / `index_of(v)` / `first()` / `last()` | `-> T?` (non-panicking bounds) / `-> bool` / `-> i64?` / `-> T?` | non-panicking access and search |
+| builtin | `xs.filter(pred)` / `xs.map(fn)` / `.collect()` | lazy zero-alloc `SeqView[T]` transforms; materialize on `.collect()`, `: []T`, call arg, or return | `FilterView` / `MapView` / `collect` |
+| builtin | `xs.any(p)` / `all(p)` / `fold(init, f)` / `sum()` / `min()` / `max()` / `count()` | single-pass zero-alloc reducers on sequences and lazy `SeqView[T]` pipelines | `cfire::bm::seq_for_each` |
 | builtin | `xs.insert(i, v)` / `remove(i)` / `swap_remove(i)` / `pop()` / `truncate(n)` / `extend(other)` | mutators; out-of-range indices panic; every one invalidates loans | `std::vector` |
 
 ```cfire
@@ -1413,29 +1420,37 @@ fn main() {
     mut latencies: []i64 = [42, 7, 19, 88, 12]
     latencies.sort()
     idx := latencies.binary_search(19) or { return }
+    safe_oob := latencies.get(99) or -1
 
-    mut pq: collections.PriorityQueue[i64]
+    // Zero-alloc fused filter -> map -> reduce pipeline (no intermediate vector)
+    top_fast_ms := latencies.filter(|x| x < 50).map(|x| x * 2).max() or 0
+    mut counts := make(collections.Map[str, i64])
+    counts["ok"] += 3
+    counts["warn"] += 1
+    top_tag := counts.entries().sorted_by_key(|e| -e.value)[0]
+
+    mut pq := make(collections.PriorityQueue[i64])
     for v in latencies { pq.push(v) }
-    mut open: collections.MinQueue[(i64, str)]
+    mut open := make(collections.MinQueue[(i64, str)])
     open.push((5, "far"))
     open.push((1, "near"))
     (cost, name) := open.pop() or (0, "")
 
-    mut dq: collections.Deque[str]
+    mut dq := make(collections.Deque[str])
     dq.push_back("worker-1")
     dq.push_front("leader-0")
 
-    mut seen: collections.Set[str]
+    mut seen := make(collections.SortedSet[str])
     seen.insert("us-east")
     seen.insert("eu-west")
 
-    println("min={} idx_of_19={} max_pq={} nearest={}:{} front={} regions={}",
-        latencies[0], idx, pq.top(), name, cost, dq.pop_front(), seen.len())
+    println("min={} oob={} top2x={} tag={}:{} idx_of_19={} max_pq={} nearest={}:{} front={} regions={}",
+        latencies[0], safe_oob, top_fast_ms, top_tag.key, top_tag.value, idx, pq.top(), name, cost, dq.pop_front(), seen.length())
 }
 ```
 ```text
 # Output:
-min=7 idx_of_19=2 max_pq=88 nearest=near:1 front=leader-0 regions=2
+min=7 oob=-1 top2x=84 tag=ok:3 idx_of_19=2 max_pq=88 nearest=near:1 front=leader-0 regions=2
 ```
 
 ---
@@ -1480,7 +1495,7 @@ fn main() -> void! {
     token := rand.bytes(16)
     elapsed := time.now_ms() - t0
     println("has_host={} token_bytes={} hypot={:.1f} elapsed>={}",
-        content.contains("host="), token.len(), (9.0 + 16.0).sqrt(), elapsed >= 0)
+        content.contains("host="), token.length(), (9.0 + 16.0).sqrt(), elapsed >= 0)
 }
 ```
 ```text
@@ -1770,7 +1785,7 @@ fn hardware_concurrency_and_arch(multiplier: i32) -> (str, i32) {
 
 fn main() {
     (arch, slots) := hardware_concurrency_and_arch(2)
-    println("arch_detected={} worker_slots>={}", arch.len() > 0, slots >= 2)
+    println("arch_detected={} worker_slots>={}", arch.length() > 0, slots >= 2)
 }
 ```
 ```text
@@ -1935,7 +1950,7 @@ import cpp "vecmath.h"
 
 fn main() {
     payload := "cfire-hybrid"
-    crc := cpp.fastcrc32(payload, u32(payload.len()))
+    crc := cpp.fastcrc32(payload, u32(payload.length()))
     hash := cpp.kv_hash_key(payload)
     dot := cpp.vm_dot2d(2.0, 3.0, 4.0, 5.0)
     println("crc=0x{:x} kv_hash={} dot={:.1f}", crc, hash, dot)
@@ -1995,7 +2010,12 @@ cfire test --filter "base cases"
 cfire test --json
 ```
 
-### Property-Based Fuzzing & Statistical Benchmarks (`fuzz` & `bench`)
+### Parameterized `test`, `fuzz`, `bench` & CLI / `build.cf` Configuration
+All three test declarations (`test`, `bench`, `fuzz`) share one uniform parameter header `|...|`:
+- **Variations (`|param in expr|`)**: Iterate over literal lists (`["a.txt", "b.txt"]`), integer ranges (`1..=5`), or runtime iterable expressions (`|path in try get_input_files()|`). Multiple `in` parameters form a Cartesian product with isolated sub-cases (`--filter` matches sub-case labels too).
+- **Typed Parameters (`|param: T|` or `|param: T = default|`)**: Bind from repeatable `--arg param=val`, positional arguments after `--`, or `Params` in `build.Test(...)` inside `build.cf` (and override `in` variations cleanly with `--arg param=val`). Inside tests, `os.args()` contains only clean user arguments after `--` with internal `--cfire-*` flags stripped.
+- **Input-Aware Caching (`build.Test`)**: Declare `build.Test("day5", { Entry: "day5.cf", Params: { path: ["day5_sample.txt", "day5_input.txt"] }, Inputs: ["day5_*.txt"], Env: { MODE: "ci" } })` in `build.cf` and run `cfire test day5` / `cfire bench day5`. Changes to `Inputs` files, globs, `Env`, or path-like `--arg`/`--` arguments automatically invalidate cached test results.
+
 Hand-written unit tests check the inputs you thought of; property-based `fuzz` blocks find the edge cases you missed. Each `fuzz "name" |...|` block runs 16 deterministic adversarial boundary cases (`0`, `-1`, `INT64_MIN`, `INT64_MAX`, `NaN`, empty/UTF-8/NUL/SQL-quote strings) followed by seeded SplitMix64 PRNG draws across primitives, slices, and user structs, shrinking any failure to a minimal counterexample.
 
 For performance work, `bench "name" |param in [...]|` performs warmup, dynamic batch calibration, and multi-sample statistical timing (`min`, `p50`, `mean ± stddev%`, `p99`, `ops/s`) with `black_box(x)` dead-code-elimination barriers:
@@ -2008,7 +2028,7 @@ import "core:encoding/hex"
 fuzz "hex round-trip invariant" |raw: []byte| {
     encoded := hex.encode(raw)
     decoded := try hex.decode(encoded)
-    assert_eq(decoded.len(), raw.len())
+    assert_eq(decoded.length(), raw.length())
 }
 
 bench "hex encode throughput" |size in [64, 1024, 16384]| {
@@ -2057,9 +2077,10 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/DEPRECATED-DISCARD` | Migration | `_ := expr` is not a discard form; write `_ = expr`. |
 | `cfire/DEPRECATED-IN-PARAM` | Migration | Explicit `in` intent; parameters are read-only by default. |
 | `cfire/DEPRECATED-INTENT-POS` | Migration | `x: mut T` intent placement; write `mut x: T`. |
+| `cfire/DEPRECATED-MAP-TYPE` | Migration | Raw `map[K]V` type syntax is deprecated; use `make(collections.Map[K, V])` (warning; fixed by `cfire fix`). |
 | `cfire/DEPRECATED-SEPARATOR` | Syntax | `::` used where `.` is required (only enum variants use `::`). |
 | `cfire/DIVIDE-BY-ZERO` | Detailed rule | Compile-Time Division or Modulo by Constant Zero |
-| `cfire/DUPLICATE-DECLARATION` | Declarations | Two declarations of the same type, function or method. |
+| `cfire/DUPLICATE-DECLARATION` | Declarations | Two declarations of the same type, function, method, parameter, or local variable in the same scope. |
 | `cfire/DYNAMIC-INTERFACE-UNSUPPORTED` | Types | A slice or array of interface values; interfaces lower to C++ concepts. |
 | `cfire/ERROR` | Tooling | An internal error with no more specific code. |
 | `cfire/ESCAPING-CAPTURE-MUT` | Concurrency | An escaping closure mutates a captured outer variable. |
@@ -2087,6 +2108,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/LITERAL-OUT-OF-RANGE` | Numbers | An integer literal that does not fit its target type. |
 | `cfire/MISSING-IMPORT` | Imports | A stdlib module is used without being imported. |
 | `cfire/MISSING-RETURN` | Control flow | A function with a return type can fall off its end. |
+| `cfire/MIXED-SIGN-ARITH` | Numbers | Binary or compound arithmetic mixing signed and unsigned integers that do not safely widen. |
 | `cfire/MOVE-CALLSITE` | Detailed rule | Missing Call-Site `move` Marker |
 | `cfire/MOVE-REQUIRED` | Ownership | Copying a move-only `own[T]` value or struct containing `own[T]` without `move`. |
 | `cfire/MUT-ALIAS` | Detailed rule | Mutable Aliasing Across Call-Site Arguments (Law of Exclusivity) |
@@ -2100,6 +2122,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/OPTIONAL-OR-ERR` | Detailed rule | Binding Error Variable `or err` on Optional `T?` |
 | `cfire/OUT-CALLSITE` | Migration | A call-site `out` marker (retired with the `out` intent). |
 | `cfire/PREFER-ENUM` | Style | A cluster of related integer constants that should be an enum (warning). |
+| `cfire/PREFER-MAKE` | Migration | Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`). |
 | `cfire/PRIVATE-SYMBOL` | Visibility | Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package. |
 | `cfire/RAW-POINTER` | Ownership | Raw pointer syntax (`*T`, `&x`, `*p`, `.data()`) outside C++ interop. |
 | `cfire/RECURSIVE-TYPE` | Types | A struct contains itself directly or through an optional without heap indirection. |
@@ -2109,7 +2132,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/REDUNDANT-PUB` | Visibility | `pub` on a declaration in `package main`, which cannot be imported (warning). |
 | `cfire/REDUNDANT-TRY` | Detailed rule | Redundant `try` on Non-Fallible Expression |
 | `cfire/REFERENCE-TYPE` | Ownership | A `&T` / `&mut T` type; parameters are views by default and `mut` by intent. |
-| `cfire/RETIRED-API` | Detailed rule | API Retired in the 0.16 Uniform-API Migration |
+| `cfire/RETIRED-API` | Detailed rule | API Retired in Uniform-API Migrations |
 | `cfire/RETURN-IN-DEFER` | Detailed rule | `return` Statement Inside `defer { ... }` Block |
 | `cfire/SCOPE-RESULT` | Concurrency | A value-producing `async.scope` whose spawned tasks return no value or different types. |
 | `cfire/SEMA-ERROR` | Tooling | A semantic error with no more specific code. |
@@ -2138,6 +2161,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/UNREACHABLE-MATCH-ARM` | Detailed rule | Unreachable `match` Arm Shadowed by Earlier Pattern |
 | `cfire/UNRESOLVED-PACKAGE` | Imports | A local package import that cannot be found. |
 | `cfire/UNSATISFIED-CONSTRAINT` | Generics | A type argument that does not satisfy the interface constraint. |
+| `cfire/UNSIGNED-COMPARE` | Numbers | A relational comparison against an unsigned value that is always true or always false (such as `u < 0` or `u >= 0`). |
 | `cfire/UNUSED-IMPORT` | Hygiene | An import that is never referenced in its file (warning; removable with `cfire fix`). |
 | `cfire/UNUSED-PARAM` | Hygiene | A parameter that is never read in its function or closure body; prefix with `_` to silence (warning). |
 | `cfire/UNUSED-SYMBOL` | Hygiene | A private top-level type, function, global, or method that is never referenced; prefix with `_` or remove (warning). |
@@ -2230,7 +2254,7 @@ fn main() -> void! {
         chunks.push(ev.event + ":" + ev.data)
         return ev.data != "[DONE]"
     })
-    println("SSE events ({}): {}", chunks.len(), chunks[0])
+    println("SSE events ({}): {}", chunks.length(), chunks[0])
 }
 ```
 ```text
@@ -2329,7 +2353,7 @@ type Metric struct {
 fn main() -> void! {
     raw := "{\"name\":\"cpu.load\",\"value\":92.5,\"tags\":[\"prod\",\"us-east\"],\"note\":null}"
     m := try json.parse[Metric](raw)
-    println("Parsed: {} = {:.1f} (tags={}, has_note={})", m.Name, m.Value, m.Tags.len(), m.Note != none)
+    println("Parsed: {} = {:.1f} (tags={}, has_note={})", m.Name, m.Value, m.Tags.length(), m.Note != none)
 
     encoded := json.stringify(m)
     schema  := json.schema[Metric]()
@@ -2432,7 +2456,7 @@ fn main() -> void! {
     payload := "ts=1730419200 level=INFO msg=\"request completed\" latency_ms=4.2\n"
     compressed := try zstd.compress_str(payload, 3)
     restored   := try zstd.decompress_str(compressed)
-    println("Zstd round-trip match: {} (frame={} bytes)", restored == payload, compressed.len())
+    println("Zstd round-trip match: {} (frame={} bytes)", restored == payload, compressed.length())
 
     key := sha256.hash_bytes("master-secret-passphrase")
     nonce := try hex.decode("000102030405060708090a0b")
@@ -2524,7 +2548,7 @@ fn main() -> void! {
 
     decoded := try audio.load_wav(wav_path)
     println("WAV bytes: {}, frames: {}, channels: {}, rms>=0: {}",
-        wav_bytes.len(), decoded.frame_count(), decoded.channels, audio.rms_level() >= 0.0)
+        wav_bytes.length(), decoded.frame_count(), decoded.channels, audio.rms_level() >= 0.0)
 }
 ```
 ```text
@@ -3026,7 +3050,7 @@ fn main() -> void! {
     msgs   := try sqs.ReceiveMessages(q_url, 1)
 
     println("s3_etag_ok={} body={} sqs_msg={} received={}",
-        !etag.is_empty(), obj.Body, !msg_id.is_empty(), msgs.len())
+        !etag.is_empty(), obj.Body, !msg_id.is_empty(), msgs.length())
 }
 ```
 ```text

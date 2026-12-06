@@ -110,7 +110,7 @@ fn main() {
     rpc := try app.call_rpc("echo", "{\"msg\":\"hi\"}")
     assert(rpc.contains("hi"))
 
-    if os.args().len() > 999999 {
+    if os.args().length() > 999999 {
         compile_gui_webui_surface(mut app)
     }
     println("ext:webui ok")

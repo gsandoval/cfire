@@ -55,6 +55,7 @@ namespace cfire::frontend {
 #define CFIRE_CG_INLINE inline
 #endif
 
+#include "frontend/display_path.hpp"
 #include "module_registry.hpp"
 #include "sema/types.hpp"
 #include "sema/json_support.hpp"
@@ -79,6 +80,7 @@ class Emitter {
 public:
     explicit Emitter(const CheckedFile& cf, bool test_mode = false)
         : cf_(cf), test_mode_(test_mode), source_path_(cf.ast.path) {
+        init_display_anchors();
         init_imports();
     }
 
@@ -142,10 +144,12 @@ public:
     TypeRef cur_fn_return_typeref_{};
     bool has_cur_fn_return_typeref_ = false;
     std::string source_path_{};
+    DisplayPathAnchors display_anchors_{};
     int last_source_line_ = -1;
     std::ostringstream buf_;
     int indent_ = 0;
     std::string cur_fn_{};
+    std::string cur_fn_display_name_{};
     std::string cur_pkg_{};
     std::unordered_set<std::string> colliding_fn_names_{};
     std::unordered_set<std::string> colliding_gv_names_{};
@@ -178,6 +182,7 @@ public:
     std::unordered_set<std::string> smart_ptr_field_names_{};
     std::unordered_set<std::string> optional_vars_{};
     std::unordered_set<std::string> map_vars_{};
+    bool in_mut_place_{false};
     std::unordered_map<std::string, std::size_t> fixed_array_vars_{};
     std::unordered_map<std::string, std::string> loop_index_to_col_{};
     std::unordered_map<std::string, std::string> var_types_{};
@@ -202,6 +207,141 @@ public:
         return cfire::frontend::sanitize_cpp_ident(id);
     }
 
+    [[nodiscard]] auto emit_in_mut_place(const ExprPtr& expr, bool mut_place) -> std::string {
+        const bool prev = in_mut_place_;
+        in_mut_place_ = mut_place;
+        std::string out = emit_expr(expr);
+        in_mut_place_ = prev;
+        return out;
+    }
+
+    [[nodiscard]] auto is_seq_view_expr(const ExprPtr& e) const -> bool {
+        if (!e || e->resolved_type_id == 0) return false;
+        return cf_.type_table.get(TypeId{e->resolved_type_id}).kind == TypeKind::SeqView;
+    }
+
+    [[nodiscard]] static auto type_ref_unwrapped_is_slice(const TypeRef* tr) -> bool {
+        if (!tr) return false;
+        if (tr->is_slice) return true;
+        if ((tr->is_optional || tr->is_fallible) && tr->elem_type) {
+            return type_ref_unwrapped_is_slice(tr->elem_type.get());
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto maybe_collect_seq_view(const ExprPtr& e, TypeId target_tid, std::string cpp) const -> std::string {
+        if (!is_seq_view_expr(e) || !target_tid.is_valid()) return cpp;
+        TypeId inner = target_tid;
+        for (int g = 0; g < 4 && inner.is_valid(); ++g) {
+            const auto& d = cf_.type_table.get(inner);
+            if (d.kind == TypeKind::Optional || d.kind == TypeKind::Fallible ||
+                d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow) {
+                inner = d.elem_type;
+                continue;
+            }
+            break;
+        }
+        if (inner.is_valid() && cf_.type_table.get(inner).kind == TypeKind::Slice) {
+            return std::format("cfire::bm::collect({})", cpp);
+        }
+        return cpp;
+    }
+
+    [[nodiscard]] auto is_mutating_member_call(const MemberExpr& mem) const -> bool {
+        static const std::unordered_set<std::string_view> kMutBuiltinMethods = {
+            "push", "pop", "insert", "remove", "swap_remove", "clear", "reverse",
+            "sort", "sort_by", "sort_by_key", "extend", "truncate", "replace_range",
+            "push_back", "push_front", "pop_back", "pop_front", "enqueue", "dequeue",
+            "add", "set", "write", "write_bytes", "write_text", "flush", "close",
+        };
+        if (kMutBuiltinMethods.contains(mem.field)) return true;
+        if (mem.object && mem.object->resolved_type_id != 0) {
+            TypeId tid{mem.object->resolved_type_id};
+            for (int g = 0; g < 4 && tid.is_valid(); ++g) {
+                const auto& d = cf_.type_table.get(tid);
+                if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow ||
+                    d.kind == TypeKind::Own || d.kind == TypeKind::Shared ||
+                    d.kind == TypeKind::RawPtr || d.kind == TypeKind::MutPtr ||
+                    d.kind == TypeKind::Optional) {
+                    tid = d.elem_type;
+                    continue;
+                }
+                std::string owner = (d.kind == TypeKind::GenericInst) ? d.base_name : d.name;
+                if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
+                if (!owner.empty()) {
+                    if (auto mit = cf_.methods.find(owner + "::" + mem.field); mit != cf_.methods.end()) {
+                        return mit->second.receiver && mit->second.receiver->intent == "mut";
+                    }
+                    if (auto mit = cf_.methods.find(owner + "." + mem.field); mit != cf_.methods.end()) {
+                        return mit->second.receiver && mit->second.receiver->intent == "mut";
+                    }
+                }
+                break;
+            }
+        }
+        if (auto mit = cf_.methods.find(mem.field); mit != cf_.methods.end()) {
+            return mit->second.receiver && mit->second.receiver->intent == "mut";
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto call_param_expects_slice(const CallExpr& call, std::size_t arg_idx, std::string_view label) const -> bool {
+        auto check_params = [&](const std::vector<ParamDecl>& params) -> bool {
+            const ParamDecl* p = nullptr;
+            if (!label.empty()) {
+                for (const auto& pd : params) {
+                    if (pd.name == label) { p = &pd; break; }
+                }
+            } else if (arg_idx < params.size()) {
+                p = &params[arg_idx];
+            }
+            return p && type_ref_unwrapped_is_slice(&p->type);
+        };
+        if (const auto* id = call.callee ? std::get_if<IdentExpr>(&call.callee->node) : nullptr) {
+            if (!cur_pkg_.empty()) {
+                if (auto it = cf_.fn_sigs.find(cur_pkg_ + "." + id->name); it != cf_.fn_sigs.end()) {
+                    return check_params(it->second.params);
+                }
+            }
+            if (auto it = cf_.fn_sigs.find(id->name); it != cf_.fn_sigs.end()) {
+                return check_params(it->second.params);
+            }
+        } else if (const auto* mem = call.callee ? std::get_if<MemberExpr>(&call.callee->node) : nullptr) {
+            if (const auto* oid = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
+                oid && !local_vars_.contains(oid->name)) {
+                if (auto it = cf_.fn_sigs.find(oid->name + "." + mem->field); it != cf_.fn_sigs.end()) {
+                    return check_params(it->second.params);
+                }
+            }
+            if (mem->object && mem->object->resolved_type_id != 0) {
+                TypeId tid{mem->object->resolved_type_id};
+                for (int g = 0; g < 4 && tid.is_valid(); ++g) {
+                    const auto& d = cf_.type_table.get(tid);
+                    if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow ||
+                        d.kind == TypeKind::Own || d.kind == TypeKind::Shared ||
+                        d.kind == TypeKind::Optional) {
+                        tid = d.elem_type;
+                        continue;
+                    }
+                    std::string owner = (d.kind == TypeKind::GenericInst) ? d.base_name : d.name;
+                    if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
+                    if (!owner.empty()) {
+                        if (auto mit = cf_.methods.find(owner + "::" + mem->field); mit != cf_.methods.end()) {
+                            return check_params(mit->second.params);
+                        }
+                    }
+                    break;
+                }
+            }
+            if (auto oit = cf_.method_owner.find(mem->field); oit != cf_.method_owner.end()) {
+                if (auto mit = cf_.methods.find(oit->second + "::" + mem->field); mit != cf_.methods.end()) {
+                    return check_params(mit->second.params);
+                }
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] static auto escape_line_path(std::string_view p) -> std::string {
         std::string out;
         for (char c : p) {
@@ -210,6 +350,52 @@ public:
             else out += c;
         }
         return out;
+    }
+
+    [[nodiscard]] auto display_source_path(std::string_view p = {}) const -> std::string {
+        std::string_view eff = p.empty() ? std::string_view(source_path_) : p;
+        return collapse_display_path(eff, display_anchors_);
+    }
+
+    void init_display_anchors() {
+        std::vector<std::string> extras;
+        for (const auto& imp : cf_.ast.imports) {
+            if (!imp.source_path.empty()) extras.push_back(imp.source_path);
+        }
+        for (const auto& imp : cf_.ast.file_imports) {
+            if (!imp.source_path.empty()) extras.push_back(imp.source_path);
+        }
+        for (const auto& fn : cf_.ast.functions) {
+            if (!fn.source_path.empty()) extras.push_back(fn.source_path);
+        }
+        for (const auto& td : cf_.ast.tests) {
+            if (!td.source_path.empty()) extras.push_back(td.source_path);
+        }
+        for (const auto& st : cf_.ast.structs) {
+            if (!st.source_path.empty()) extras.push_back(st.source_path);
+        }
+        for (const auto& en : cf_.ast.enums) {
+            if (!en.source_path.empty()) extras.push_back(en.source_path);
+        }
+        display_anchors_ = build_display_path_anchors(cf_.ast.path, extras);
+    }
+
+    void emit_register_display_path_prefixes() {
+        if (!display_anchors_.emit_runtime_prefixes) return;
+        std::vector<DisplayPathPrefix> to_emit = display_anchors_.prefixes;
+        // Also register non-canonical parent path of entry file (e.g. /var/... vs /private/var/... on macOS, or relative dir).
+        if (!cf_.ast.path.empty()) {
+            std::filesystem::path ep(cf_.ast.path);
+            if (auto pd = ep.parent_path(); !pd.empty()) {
+                std::string raw_dir = display_path_detail::ensure_trailing_slash(pd.lexically_normal().generic_string());
+                display_path_detail::add_unique_prefix(to_emit, raw_dir, "");
+            }
+        }
+        const std::size_t n = std::min<std::size_t>(to_emit.size(), 16);
+        for (std::size_t i = 0; i < n; ++i) {
+            writeln(std::format("cfire::detail::register_display_path_prefix(\"{}\", \"{}\");",
+                escape_line_path(to_emit[i].normalized_prefix), escape_line_path(to_emit[i].replacement)));
+        }
     }
 
     void set_source_path(std::string_view p) {
@@ -254,8 +440,10 @@ public:
         Emitter sub(cf_, test_mode_);
         sub.indent_ = indent_;
         sub.cur_fn_ = cur_fn_;
+        sub.cur_fn_display_name_ = cur_fn_display_name_;
         sub.cur_pkg_ = cur_pkg_;
         sub.source_path_ = source_path_;
+        sub.display_anchors_ = display_anchors_;
         sub.last_source_line_ = last_source_line_;
         sub.colliding_fn_names_ = colliding_fn_names_;
         sub.colliding_gv_names_ = colliding_gv_names_;
@@ -519,19 +707,74 @@ public:
     void emit_try_unwrap_check(std::string_view tmp, int stmt_line, bool in_main) {
         writeln(std::format("if (!{}.has_value()) {{", tmp));
         ++indent_;
+        const std::string esc_file = escape_line_path(display_source_path());
+        const std::string esc_fn = escape_line_path(cur_fn_display_name_);
         if (in_main) {
-            writeln(std::format("std::println(stderr, \"Error: {{}}\", {}.error().message());", tmp));
+            writeln(std::format("cfire::detail::push_error_frame({}.error(), \"{}\", {}, \"{}\");",
+                tmp, esc_file, stmt_line, esc_fn));
+            writeln(std::format("cfire::detail::report_error({}.error());", tmp));
             writeln("return 1;");
         } else if (in_test_) {
-            writeln(std::format("cfire::assert_true_at(false, {}.error().message(), \"{}\", {}, \"try\");",
-                tmp, escape_line_path(source_path_), stmt_line));
+            writeln(std::format("cfire::detail::push_error_frame({}.error(), \"{}\", {}, \"{}\");",
+                tmp, esc_file, stmt_line, esc_fn));
+            writeln(std::format("cfire::fail_from_error({}.error(), \"{}\", {}, \"try\");",
+                tmp, esc_file, stmt_line));
             writeln("return;");
         } else {
-            writeln(std::format("return std::unexpected(std::move({}).error());", tmp));
+            writeln(std::format("return cfire::detail::push_error_frame_unexp(std::unexpected(std::move({}).error()), \"{}\", {}, \"{}\");",
+                tmp, esc_file, stmt_line, esc_fn));
         }
         --indent_;
         writeln("}");
         last_source_line_ = -1;
+    }
+
+    [[nodiscard]] auto is_collections_map_type_name(std::string_view n) const -> bool {
+        if (n.empty()) return false;
+        std::string s(n);
+        if (auto p = s.find('['); p != std::string::npos) s.resize(p);
+        for (auto p = s.find("::"); p != std::string::npos; p = s.find("::")) s.replace(p, 2, ".");
+        if (auto dot = s.find('.'); dot != std::string::npos) {
+            std::string ns = s.substr(0, dot);
+            if (auto it = core_aliases_.find(ns); it != core_aliases_.end()) ns = it->second;
+            else if (auto it2 = cf_.core_aliases.find(ns); it2 != cf_.core_aliases.end()) ns = it2->second;
+            std::string_view leaf = std::string_view(s).substr(dot + 1);
+            return ns == "collections" && (leaf == "Map" || leaf == "SortedMap");
+        }
+        return used_core_.contains("collections") && (s == "Map" || s == "SortedMap");
+    }
+
+    [[nodiscard]] auto is_collections_container_name(std::string_view n) const -> bool {
+        if (n.empty()) return false;
+        std::string s(n);
+        if (auto p = s.find('['); p != std::string::npos) s.resize(p);
+        for (auto p = s.find("::"); p != std::string::npos; p = s.find("::")) s.replace(p, 2, ".");
+        if (auto dot = s.find('.'); dot != std::string::npos) {
+            std::string ns = s.substr(0, dot);
+            if (auto it = core_aliases_.find(ns); it != core_aliases_.end()) ns = it->second;
+            else if (auto it2 = cf_.core_aliases.find(ns); it2 != cf_.core_aliases.end()) ns = it2->second;
+            std::string_view leaf = std::string_view(s).substr(dot + 1);
+            return ns == "collections" &&
+                   (leaf == "Set" || leaf == "Map" || leaf == "SortedSet" || leaf == "SortedMap" ||
+                    leaf == "Deque" || leaf == "PriorityQueue" || leaf == "MinQueue");
+        }
+        return used_core_.contains("collections") &&
+               (s == "Set" || s == "Map" || s == "SortedSet" || s == "SortedMap" ||
+                s == "Deque" || s == "PriorityQueue" || s == "MinQueue");
+    }
+
+    [[nodiscard]] auto is_map_like_type_id(TypeId tid) const -> bool {
+        for (int g = 0; g < 4 && tid.is_valid(); ++g) {
+            const auto& td = cf_.type_table.get(tid);
+            if (td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) {
+                tid = td.elem_type;
+                continue;
+            }
+            if (td.kind == TypeKind::Map) return true;
+            if (td.kind == TypeKind::GenericInst) return is_collections_map_type_name(td.base_name);
+            return false;
+        }
+        return false;
     }
 
     void hoist_subexpr_tries(const ExprPtr& e, bool in_main, int stmt_line, bool is_top_handled = false);
@@ -555,7 +798,7 @@ public:
             } else if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
                 if (const auto* recv_id = std::get_if<IdentExpr>(&mem->object->node)) {
                     if (const auto* sfn = cfire::frontend::StdlibCatalogIndex::instance().find_ns_fn(recv_id->name, mem->field)) {
-                        if (sfn->is_optional) return true;
+                        return sfn->is_optional;
                     }
                     if (auto it = cf_.fn_sigs.find(recv_id->name + "." + mem->field); it != cf_.fn_sigs.end()) {
                         return it->second.return_type.is_optional;
@@ -563,7 +806,7 @@ public:
                 } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem->object->node)) {
                     if (const auto* sub_id = std::get_if<IdentExpr>(&sub_mem->object->node)) {
                         if (const auto* sfn = cfire::frontend::StdlibCatalogIndex::instance().find_ns_fn(sub_id->name, sub_mem->field + "." + mem->field)) {
-                            if (sfn->is_optional) return true;
+                            return sfn->is_optional;
                         }
                     }
                 }
@@ -902,7 +1145,8 @@ public:
             if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return "std::string";
             if (lit->kind == TokenKind::Int) return "std::int64_t";
             if (lit->kind == TokenKind::Float) return "double";
-            if (lit->kind == TokenKind::Char) return "std::uint8_t";
+            if (lit->kind == TokenKind::Char) return "cfire::Char";
+            if (lit->kind == TokenKind::Byte) return "std::uint8_t";
             if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return "bool";
         }
         if (const auto* un = std::get_if<UnaryExpr>(&e->node); un && (un->op == "-" || un->op == "+") && un->operand) {
@@ -1043,7 +1287,7 @@ public:
         }
         if (tr.name == "path") return "const std::filesystem::path&";
         if (tr.name == "i8" || tr.name == "i16" || tr.name == "i32" || tr.name == "i64" ||
-            tr.name == "u8" || tr.name == "byte" || tr.name == "u16" || tr.name == "u32" ||
+            tr.name == "u8" || tr.name == "byte" || tr.name == "char" || tr.name == "u16" || tr.name == "u32" ||
             tr.name == "u64" || tr.name == "usize" || tr.name == "isize" ||
             tr.name == "f32" || tr.name == "f64" || tr.name == "bool") {
             return lower_owning_type(tr);
@@ -1096,7 +1340,8 @@ public:
             n == "ipc.PeerCred" || n == "PeerCred") {
             return false;
         }
-        if (n.starts_with("cpp.") || n.starts_with("webui.") ||
+        if (is_collections_container_name(n) ||
+            n.starts_with("cpp.") || n.starts_with("webui.") ||
             n.starts_with("sync.") || n.starts_with("sqlite.") ||
             n.starts_with("ssh.") || n.starts_with("fs.") ||
             n.starts_with("net.") || n.starts_with("http.") ||
@@ -1165,6 +1410,9 @@ CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
         return std::format("{}<{}>({})", helper, inner, args);
     }
     if (ta.is_slice && ta.elem_type) {
+        if (call.args.empty()) {
+            return std::format("std::vector<{}>{{}}", lower_owning_type(*ta.elem_type));
+        }
         return std::format("cfire::make_slice<{}>({})", lower_owning_type(*ta.elem_type), args);
     }
     if (ta.is_map || ta.is_array) return std::format("{}{{}}", lower_owning_type(ta));
@@ -1178,7 +1426,28 @@ CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
             used_core_.insert(std::string(sc->ns));
             if (sc->generic && !ta.type_args.empty()) {
                 if (sc->type == "Mutex" && ta.type_args[0].name == "void") return "cfire::sync::MutexT<void>{}";
-                return std::format("{}<{}>({})", sc->cpp, lower_owning_type(ta.type_args[0]), args);
+                std::string targs_cpp;
+                for (std::size_t ti = 0; ti < ta.type_args.size(); ++ti) {
+                    if (ti > 0) targs_cpp += ", ";
+                    targs_cpp += lower_owning_type(ta.type_args[ti]);
+                }
+                std::string ctor_args = args;
+                if (sc->ns == "collections" && !call.args.empty()) {
+                    std::string opt_args;
+                    for (std::size_t ai = 0; ai < call.args.size(); ++ai) {
+                        if (ai > 0) opt_args += ", ";
+                        std::string val_cpp = emit_call_arg(call.args[ai]);
+                        const auto& lbl = call.args[ai].label;
+                        if (lbl == "less") opt_args += std::format("cfire::collections::opt_less({})", val_cpp);
+                        else if (lbl == "by") opt_args += std::format("cfire::collections::opt_by({})", val_cpp);
+                        else if (lbl == "unique_by") opt_args += std::format("cfire::collections::opt_unique_by({})", val_cpp);
+                        else if (lbl == "eq") opt_args += std::format("cfire::collections::opt_eq({})", val_cpp);
+                        else if (lbl == "hash") opt_args += std::format("cfire::collections::opt_hash({})", val_cpp);
+                        else opt_args += val_cpp;
+                    }
+                    ctor_args = std::move(opt_args);
+                }
+                return std::format("{}<{}>({})", sc->cpp, targs_cpp, ctor_args);
             }
             // Labeled arguments (`tls: cfg`) go to their parameter; skipped ones get their declared default.
             if (const auto* sig = StdlibCatalogIndex::instance().find_ns_fn(sc->ns, std::string(sc->type) + ".make");

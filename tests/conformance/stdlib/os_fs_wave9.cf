@@ -13,8 +13,8 @@ fn check_signal_compile(s: i32) {
 fn main() -> void! {
     sys := os.name()
     arch := os.arch()
-    assert(sys.len() > 0 && sys != "unknown")
-    assert(arch.len() > 0 && arch != "unknown")
+    assert(sys.length() > 0 && sys != "unknown")
+    assert(arch.length() > 0 && arch != "unknown")
     _ = os.preferred_languages()
 
     tmp := try fs.mkdtemp("w9cf_")
@@ -40,7 +40,7 @@ fn main() -> void! {
         assert(res.stdout.trim().ends_with("sub"))
     }
 
-    if os.args().len() > 999999 {
+    if os.args().length() > 999999 {
         os.on_signal(10, |sig| { check_signal_compile(sig) })
         _ = try http.get("http://127.0.0.1:1/x", max_response_bytes: 1024)
     }

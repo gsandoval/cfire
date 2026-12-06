@@ -17,5 +17,5 @@ fn main() {
     (xs1, n1) := maybe_list(false)
     pair := ([10, 20], ["x"])
     (nums, labels) := pair
-    println("{} {} {} {} {} {} {} {} {}", need.len(), need[0][0], need[1][1], matrix[1][1], xs0.len() + usize(n0), n1, xs1[0], nums.len(), labels[0])
+    println("{} {} {} {} {} {} {} {} {}", need.length(), need[0][0], need[1][1], matrix[1][1], xs0.length() + n0, n1, xs1[0], nums.length(), labels[0])
 }

@@ -34,8 +34,10 @@ namespace cfire::doc {
                      "`T` the element type and `K`/`V` the map key/value types.";
         struct Kind { std::uint16_t bit; std::string_view recv; std::string_view cpp; };
         constexpr Kind kinds[] = {
-            {cfire::frontend::BmInt, "i64", "x"}, {cfire::frontend::BmFloat, "f64", "f"}, {cfire::frontend::BmStr, "str", "s"},
-            {cfire::frontend::BmSlice, "[]T", "xs"}, {cfire::frontend::BmArray, "[N]T", "arr"}, {cfire::frontend::BmMap, "map[K]V", "m"},
+            {cfire::frontend::BmInt, "i64", "x"}, {cfire::frontend::BmFloat, "f64", "f"},
+            {cfire::frontend::BmChar, "char", "ch"}, {cfire::frontend::BmStr, "str", "s"},
+            {cfire::frontend::BmSlice, "[]T", "xs"}, {cfire::frontend::BmArray, "[N]T", "arr"},
+            {cfire::frontend::BmSeqView, "SeqView[T]", "view"}, {cfire::frontend::BmMap, "map[K]V", "m"},
             {cfire::frontend::BmOptional, "T?", "opt"}, {cfire::frontend::BmFallible, "T!", "res"},
         };
         for (const auto& k : kinds) {

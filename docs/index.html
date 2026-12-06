@@ -1294,16 +1294,17 @@ inline auto increment(Box&amp; b, std::int32_t amount) -&gt; void {
 
 #line 11 &quot;snippet_intents.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 12 &quot;snippet_intents.cf&quot;
-    Box b = Box{.value = 40};
-    #line 14 &quot;snippet_intents.cf&quot;
-    (void)(increment(b, 2));
-    #line 17 &quot;snippet_intents.cf&quot;
-    std::unique_ptr&lt;Box&gt; p = cfire::make_own&lt;Box&gt;(Box{.value = 100});
-    #line 18 &quot;snippet_intents.cf&quot;
-    (void)(std::println(&quot;b={} p={}&quot;, b.value, (*p).value));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 12 &quot;snippet_intents.cf&quot;
+        Box b = Box{.value = 40};
+        #line 14 &quot;snippet_intents.cf&quot;
+        (void)(increment(b, 2));
+        #line 17 &quot;snippet_intents.cf&quot;
+        std::unique_ptr&lt;Box&gt; p = cfire::make_own&lt;Box&gt;(Box{.value = 100});
+        #line 18 &quot;snippet_intents.cf&quot;
+        (void)(std::println(&quot;b={} p={}&quot;, b.value, (*p).value));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1317,7 +1318,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">b=42 p=100</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1343,7 +1344,7 @@ fn classify(s: []str) -&gt; str {
     match s {
         []                   =&gt; { return &quot;empty&quot; }
         [only]               =&gt; { return &quot;single=&quot; + only }
-        [first, ..mid, last] =&gt; { return first + &quot;..(&quot; + str(mid.len()) + &quot;)..&quot; + last }
+        [first, ..mid, last] =&gt; { return first + &quot;..(&quot; + str(mid.length()) + &quot;)..&quot; + last }
     }
     return &quot;other&quot;
 }
@@ -1465,7 +1466,7 @@ struct cfire::reflect_enum&lt;Token&gt; {
             const std::string&amp; last = _target[_target.size() - 1];
             _matched = true;
             #line 13 &quot;snippet_patterns.cf&quot;
-            return ((((first + &quot;..(&quot;) + cfire::str_ctor(mid.size())) + &quot;)..&quot;) + last);
+            return ((((first + &quot;..(&quot;) + cfire::str_ctor(static_cast&lt;std::int64_t&gt;(mid.size()))) + &quot;)..&quot;) + last);
         }
     }
     #line 15 &quot;snippet_patterns.cf&quot;
@@ -1474,12 +1475,13 @@ struct cfire::reflect_enum&lt;Token&gt; {
 
 #line 18 &quot;snippet_patterns.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 19 &quot;snippet_patterns.cf&quot;
-    std::vector&lt;std::string&gt; items = {&quot;alpha&quot;, &quot;beta&quot;, &quot;gamma&quot;};
-    #line 20 &quot;snippet_patterns.cf&quot;
-    (void)(std::println(&quot;result: {}&quot;, classify(items)));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 19 &quot;snippet_patterns.cf&quot;
+        std::vector&lt;std::string&gt; items = {&quot;alpha&quot;, &quot;beta&quot;, &quot;gamma&quot;};
+        #line 20 &quot;snippet_patterns.cf&quot;
+        (void)(std::println(&quot;result: {}&quot;, classify(items)));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1493,7 +1495,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">result: alpha..(1)..gamma</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1540,36 +1542,40 @@ fn main() {
 
 #line 7 &quot;snippet_net.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 8 &quot;snippet_net.cf&quot;
-    cfire::sync::context::Context bg = cfire::context::background();
-    #line 9 &quot;snippet_net.cf&quot;
-    auto [ctx, cancel] = cfire::context::with_timeout(bg, 500);
-    #line 10 &quot;snippet_net.cf&quot;
-    auto _defer_1 = cfire::scope_exit([&amp;] { (void)(cancel(&quot;done&quot;)); });
-    #line 12 &quot;snippet_net.cf&quot;
-    std::expected&lt;std::tuple&lt;cfire::websocket::Conn, cfire::websocket::Conn&gt;, cfire::Error&gt; _try_1 = cfire::websocket::pair();
-    if (!_try_1.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_1.error().message());
-        return 1;
-    }
-    auto [client, server] = std::move(*_try_1);
-    #line 13 &quot;snippet_net.cf&quot;
-    std::expected&lt;void, cfire::Error&gt; _try_v_2 = client.send_text(&quot;ping-payload&quot;);
-    if (!_try_v_2.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_v_2.error().message());
-        return 1;
-    }
-    #line 14 &quot;snippet_net.cf&quot;
-    std::expected&lt;std::string, cfire::Error&gt; _try_3 = server.recv_text();
-    if (!_try_3.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_3.error().message());
-        return 1;
-    }
-    std::string msg = std::move(*_try_3);
-    #line 15 &quot;snippet_net.cf&quot;
-    (void)(std::println(&quot;received: {}&quot;, msg));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 8 &quot;snippet_net.cf&quot;
+        cfire::sync::context::Context bg = cfire::context::background();
+        #line 9 &quot;snippet_net.cf&quot;
+        auto [ctx, cancel] = cfire::context::with_timeout(bg, 500);
+        #line 10 &quot;snippet_net.cf&quot;
+        auto _defer_1 = cfire::scope_exit([&amp;] { (void)(cancel(&quot;done&quot;)); });
+        #line 12 &quot;snippet_net.cf&quot;
+        std::expected&lt;std::tuple&lt;cfire::websocket::Conn, cfire::websocket::Conn&gt;, cfire::Error&gt; _try_1 = cfire::websocket::pair();
+        if (!_try_1.has_value()) {
+            cfire::detail::push_error_frame(_try_1.error(), &quot;snippet_net.cf&quot;, 12, &quot;main&quot;);
+            cfire::detail::report_error(_try_1.error());
+            return 1;
+        }
+        auto [client, server] = std::move(*_try_1);
+        #line 13 &quot;snippet_net.cf&quot;
+        std::expected&lt;void, cfire::Error&gt; _try_v_2 = client.send_text(&quot;ping-payload&quot;);
+        if (!_try_v_2.has_value()) {
+            cfire::detail::push_error_frame(_try_v_2.error(), &quot;snippet_net.cf&quot;, 13, &quot;main&quot;);
+            cfire::detail::report_error(_try_v_2.error());
+            return 1;
+        }
+        #line 14 &quot;snippet_net.cf&quot;
+        std::expected&lt;std::string, cfire::Error&gt; _try_3 = server.recv_text();
+        if (!_try_3.has_value()) {
+            cfire::detail::push_error_frame(_try_3.error(), &quot;snippet_net.cf&quot;, 14, &quot;main&quot;);
+            cfire::detail::report_error(_try_3.error());
+            return 1;
+        }
+        std::string msg = std::move(*_try_3);
+        #line 15 &quot;snippet_net.cf&quot;
+        (void)(std::println(&quot;received: {}&quot;, msg));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1583,7 +1589,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">received: ping-payload</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1704,19 +1710,21 @@ inline auto cfire::json::schema_struct&lt;Metric&gt;() -&gt; std::string {
 
 #line 11 &quot;snippet_json.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 12 &quot;snippet_json.cf&quot;
-    std::string payload = R&quot;({&quot;service&quot;:&quot;auth&quot;,&quot;latency_ms&quot;:1.42,&quot;healthy&quot;:true})&quot;;
-    #line 13 &quot;snippet_json.cf&quot;
-    std::expected&lt;Metric, cfire::Error&gt; _try_1 = cfire::json::parse&lt;Metric&gt;(payload);
-    if (!_try_1.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_1.error().message());
-        return 1;
-    }
-    Metric m = std::move(*_try_1);
-    #line 14 &quot;snippet_json.cf&quot;
-    (void)(std::println(&quot;service={} latency={}ms&quot;, m.service, m.latency));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 12 &quot;snippet_json.cf&quot;
+        std::string payload = R&quot;({&quot;service&quot;:&quot;auth&quot;,&quot;latency_ms&quot;:1.42,&quot;healthy&quot;:true})&quot;;
+        #line 13 &quot;snippet_json.cf&quot;
+        std::expected&lt;Metric, cfire::Error&gt; _try_1 = cfire::json::parse&lt;Metric&gt;(payload);
+        if (!_try_1.has_value()) {
+            cfire::detail::push_error_frame(_try_1.error(), &quot;snippet_json.cf&quot;, 13, &quot;main&quot;);
+            cfire::detail::report_error(_try_1.error());
+            return 1;
+        }
+        Metric m = std::move(*_try_1);
+        #line 14 &quot;snippet_json.cf&quot;
+        (void)(std::println(&quot;service={} latency={}ms&quot;, m.service, m.latency));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1730,7 +1738,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">service=auth latency=1.42ms</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1752,13 +1760,14 @@ import cpp &quot;fast_hash.h&quot;
 fn main() {
     msg := &quot;cfire systems programming&quot;
     // Automatic boundary coercion: 'str' passes as 'const char*'
-    hash := cpp.fh_fnv1a(msg, msg.len())
+    hash := cpp.fh_fnv1a(msg, msg.length())
     println(&quot;fnv1a hash: 0x{:x}&quot;, hash)
 }</code></pre>
       </div>
       <div class="rosetta-pane-cpp">
         <div class="code-header"><span class="tag-cpp">Emitted ISO C++23</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
         <pre><code>#include &quot;cfire_prelude.hpp&quot;
+#include &quot;core/builtin_methods.hpp&quot;
 #include &lt;fast_hash.h&gt;
 #if defined(_WIN32)
 #include &quot;detail/win32_clean_macros.hpp&quot;
@@ -1770,14 +1779,15 @@ fn main() {
 
 #line 6 &quot;snippet_interop.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 7 &quot;snippet_interop.cf&quot;
-    std::string msg = &quot;cfire systems programming&quot;;
-    #line 9 &quot;snippet_interop.cf&quot;
-    std::uint32_t hash = fh_fnv1a(cfire::c_str(msg), msg.size());
-    #line 10 &quot;snippet_interop.cf&quot;
-    (void)(std::println(&quot;fnv1a hash: 0x{:x}&quot;, hash));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 7 &quot;snippet_interop.cf&quot;
+        std::string msg = &quot;cfire systems programming&quot;;
+        #line 9 &quot;snippet_interop.cf&quot;
+        std::uint32_t hash = fh_fnv1a(cfire::c_str(msg), cfire::bm::length(msg));
+        #line 10 &quot;snippet_interop.cf&quot;
+        (void)(std::println(&quot;fnv1a hash: 0x{:x}&quot;, hash));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1791,7 +1801,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">fnv1a hash: 0x268ccafd</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1838,33 +1848,36 @@ fn main() {
 
 #line 5 &quot;snippet_audio.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 6 &quot;snippet_audio.cf&quot;
-    std::expected&lt;void, cfire::Error&gt; _try_v_1 = cfire::audio::init(48000, 2);
-    if (!_try_v_1.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_v_1.error().message());
-        return 1;
-    }
-    #line 7 &quot;snippet_audio.cf&quot;
-    auto _defer_1 = cfire::scope_exit([&amp;] { (void)(cfire::audio::close()); });
-    #line 10 &quot;snippet_audio.cf&quot;
-    cfire::audio::Sound sfx = cfire::audio::load_sound_from_wave(cfire::audio::gen_sfx(cfire::audio::SfxPreset::Coin));
-    #line 11 &quot;snippet_audio.cf&quot;
-    (void)(sfx.play());
-    #line 14 &quot;snippet_audio.cf&quot;
-    cfire::audio::Wave tone = cfire::audio::gen_tone(cfire::audio::Waveform::Sine, 440.0, 0.05, 0.4);
-    #line 15 &quot;snippet_audio.cf&quot;
-    std::expected&lt;cfire::audio::Stream, cfire::Error&gt; _try_2 = cfire::audio::open_stream(48000, 2);
-    if (!_try_2.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_2.error().message());
-        return 1;
-    }
-    cfire::audio::Stream stream = std::move(*_try_2);
-    #line 16 &quot;snippet_audio.cf&quot;
-    (void)(stream.push_samples(tone.samples));
-    #line 17 &quot;snippet_audio.cf&quot;
-    (void)(std::println(&quot;rms={:.2f} peak={:.2f}&quot;, cfire::audio::rms_level(), cfire::audio::peak_level()));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 6 &quot;snippet_audio.cf&quot;
+        std::expected&lt;void, cfire::Error&gt; _try_v_1 = cfire::audio::init(48000, 2);
+        if (!_try_v_1.has_value()) {
+            cfire::detail::push_error_frame(_try_v_1.error(), &quot;snippet_audio.cf&quot;, 6, &quot;main&quot;);
+            cfire::detail::report_error(_try_v_1.error());
+            return 1;
+        }
+        #line 7 &quot;snippet_audio.cf&quot;
+        auto _defer_1 = cfire::scope_exit([&amp;] { (void)(cfire::audio::close()); });
+        #line 10 &quot;snippet_audio.cf&quot;
+        cfire::audio::Sound sfx = cfire::audio::load_sound_from_wave(cfire::audio::gen_sfx(cfire::audio::SfxPreset::Coin));
+        #line 11 &quot;snippet_audio.cf&quot;
+        (void)(sfx.play());
+        #line 14 &quot;snippet_audio.cf&quot;
+        cfire::audio::Wave tone = cfire::audio::gen_tone(cfire::audio::Waveform::Sine, 440.0, 0.05, 0.4);
+        #line 15 &quot;snippet_audio.cf&quot;
+        std::expected&lt;cfire::audio::Stream, cfire::Error&gt; _try_2 = cfire::audio::open_stream(48000, 2);
+        if (!_try_2.has_value()) {
+            cfire::detail::push_error_frame(_try_2.error(), &quot;snippet_audio.cf&quot;, 15, &quot;main&quot;);
+            cfire::detail::report_error(_try_2.error());
+            return 1;
+        }
+        cfire::audio::Stream stream = std::move(*_try_2);
+        #line 16 &quot;snippet_audio.cf&quot;
+        (void)(stream.push_samples(tone.samples));
+        #line 17 &quot;snippet_audio.cf&quot;
+        (void)(std::println(&quot;rms={:.2f} peak={:.2f}&quot;, cfire::audio::rms_level(), cfire::audio::peak_level()));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -1878,7 +1891,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rms=0.24 peak=0.40</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1930,7 +1943,7 @@ fn main() {
     // 4. In-database semantic search
     qvec := try client.embed(&quot;modern C++23 compiler&quot;)
     hits := try db.query[DocEntry](&quot;SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1&quot;, qvec)
-    if hits.len() &gt; 0 {
+    if hits.length() &gt; 0 {
         println(&quot;Match [{}]: {}&quot;, hits[0].title, hits[0].snippet)
     }
 }
@@ -2105,69 +2118,77 @@ inline auto cfire::sqlite::map_row&lt;DocEntry&gt;(sqlite3_stmt* stmt) -&gt; Doc
 
 #line 18 &quot;snippet_ai.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 20 &quot;snippet_ai.cf&quot;
-    std::string schema = cfire::json::schema&lt;QueryPlan&gt;();
-    #line 23 &quot;snippet_ai.cf&quot;
-    std::expected&lt;cfire::ai::Document, cfire::Error&gt; _try_1 = cfire::ai::parse_document(&quot;# Transpiler\ncfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.&quot;, &quot;arch.md&quot;);
-    if (!_try_1.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_1.error().message());
-        return 1;
-    }
-    cfire::ai::Document doc = std::move(*_try_1);
-    #line 24 &quot;snippet_ai.cf&quot;
-    std::vector&lt;cfire::ai::DocumentSection&gt; chunks = cfire::ai::chunk_document(doc, 512, 64);
-    #line 27 &quot;snippet_ai.cf&quot;
-    cfire::ai::Client client = cfire::ai::local();
-    #line 28 &quot;snippet_ai.cf&quot;
-    std::expected&lt;cfire::sqlite::Conn, cfire::Error&gt; _try_2 = cfire::sqlite::open(&quot;:memory:&quot;);
-    if (!_try_2.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_2.error().message());
-        return 1;
-    }
-    cfire::sqlite::Conn db = std::move(*_try_2);
-    #line 29 &quot;snippet_ai.cf&quot;
-    std::expected&lt;void, cfire::Error&gt; _try_v_3 = db.exec(&quot;CREATE TABLE docs (id INTEGER, title TEXT, snippet TEXT, embedding BLOB)&quot;);
-    if (!_try_v_3.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_v_3.error().message());
-        return 1;
-    }
-    #line 31 &quot;snippet_ai.cf&quot;
-    for (const cfire::ai::DocumentSection&amp; ch : cfire::detail::iter_items(chunks)) {
-        #line 32 &quot;snippet_ai.cf&quot;
-        std::expected&lt;std::vector&lt;float&gt;, cfire::Error&gt; _try_4 = client.embed(ch.text);
-        if (!_try_4.has_value()) {
-            std::println(stderr, &quot;Error: {}&quot;, _try_4.error().message());
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 20 &quot;snippet_ai.cf&quot;
+        std::string schema = cfire::json::schema&lt;QueryPlan&gt;();
+        #line 23 &quot;snippet_ai.cf&quot;
+        std::expected&lt;cfire::ai::Document, cfire::Error&gt; _try_1 = cfire::ai::parse_document(&quot;# Transpiler\ncfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.&quot;, &quot;arch.md&quot;);
+        if (!_try_1.has_value()) {
+            cfire::detail::push_error_frame(_try_1.error(), &quot;snippet_ai.cf&quot;, 23, &quot;main&quot;);
+            cfire::detail::report_error(_try_1.error());
             return 1;
         }
-        std::vector&lt;float&gt; vec = std::move(*_try_4);
-        #line 33 &quot;snippet_ai.cf&quot;
-        std::expected&lt;void, cfire::Error&gt; _try_v_5 = db.exec(&quot;INSERT INTO docs VALUES (?1, ?2, ?3, ?4)&quot;, ch.index, ch.title, ch.text, vec);
-        if (!_try_v_5.has_value()) {
-            std::println(stderr, &quot;Error: {}&quot;, _try_v_5.error().message());
+        cfire::ai::Document doc = std::move(*_try_1);
+        #line 24 &quot;snippet_ai.cf&quot;
+        std::vector&lt;cfire::ai::DocumentSection&gt; chunks = cfire::ai::chunk_document(doc, 512, 64);
+        #line 27 &quot;snippet_ai.cf&quot;
+        cfire::ai::Client client = cfire::ai::local();
+        #line 28 &quot;snippet_ai.cf&quot;
+        std::expected&lt;cfire::sqlite::Conn, cfire::Error&gt; _try_2 = cfire::sqlite::open(&quot;:memory:&quot;);
+        if (!_try_2.has_value()) {
+            cfire::detail::push_error_frame(_try_2.error(), &quot;snippet_ai.cf&quot;, 28, &quot;main&quot;);
+            cfire::detail::report_error(_try_2.error());
             return 1;
         }
-    }
-    #line 37 &quot;snippet_ai.cf&quot;
-    std::expected&lt;std::vector&lt;float&gt;, cfire::Error&gt; _try_6 = client.embed(&quot;modern C++23 compiler&quot;);
-    if (!_try_6.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_6.error().message());
-        return 1;
-    }
-    std::vector&lt;float&gt; qvec = std::move(*_try_6);
-    #line 38 &quot;snippet_ai.cf&quot;
-    std::expected&lt;std::vector&lt;DocEntry&gt;, cfire::Error&gt; _try_7 = db.query&lt;DocEntry&gt;(&quot;SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1&quot;, qvec);
-    if (!_try_7.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_7.error().message());
-        return 1;
-    }
-    std::vector&lt;DocEntry&gt; hits = std::move(*_try_7);
-    #line 39 &quot;snippet_ai.cf&quot;
-    if (hits.size() &gt; 0) {
-        #line 40 &quot;snippet_ai.cf&quot;
-        (void)(std::println(&quot;Match [{}]: {}&quot;, cfire::index_at(hits, 0, &quot;snippet_ai.cf&quot;, 40).title, cfire::index_at(hits, 0, &quot;snippet_ai.cf&quot;, 40).snippet));
-    }
-    return 0;
+        cfire::sqlite::Conn db = std::move(*_try_2);
+        #line 29 &quot;snippet_ai.cf&quot;
+        std::expected&lt;void, cfire::Error&gt; _try_v_3 = db.exec(&quot;CREATE TABLE docs (id INTEGER, title TEXT, snippet TEXT, embedding BLOB)&quot;);
+        if (!_try_v_3.has_value()) {
+            cfire::detail::push_error_frame(_try_v_3.error(), &quot;snippet_ai.cf&quot;, 29, &quot;main&quot;);
+            cfire::detail::report_error(_try_v_3.error());
+            return 1;
+        }
+        #line 31 &quot;snippet_ai.cf&quot;
+        for (const cfire::ai::DocumentSection&amp; ch : cfire::detail::iter_items(chunks)) {
+            #line 32 &quot;snippet_ai.cf&quot;
+            std::expected&lt;std::vector&lt;float&gt;, cfire::Error&gt; _try_4 = client.embed(ch.text);
+            if (!_try_4.has_value()) {
+                cfire::detail::push_error_frame(_try_4.error(), &quot;snippet_ai.cf&quot;, 32, &quot;main&quot;);
+                cfire::detail::report_error(_try_4.error());
+                return 1;
+            }
+            std::vector&lt;float&gt; vec = std::move(*_try_4);
+            #line 33 &quot;snippet_ai.cf&quot;
+            std::expected&lt;void, cfire::Error&gt; _try_v_5 = db.exec(&quot;INSERT INTO docs VALUES (?1, ?2, ?3, ?4)&quot;, ch.index, ch.title, ch.text, vec);
+            if (!_try_v_5.has_value()) {
+                cfire::detail::push_error_frame(_try_v_5.error(), &quot;snippet_ai.cf&quot;, 33, &quot;main&quot;);
+                cfire::detail::report_error(_try_v_5.error());
+                return 1;
+            }
+        }
+        #line 37 &quot;snippet_ai.cf&quot;
+        std::expected&lt;std::vector&lt;float&gt;, cfire::Error&gt; _try_6 = client.embed(&quot;modern C++23 compiler&quot;);
+        if (!_try_6.has_value()) {
+            cfire::detail::push_error_frame(_try_6.error(), &quot;snippet_ai.cf&quot;, 37, &quot;main&quot;);
+            cfire::detail::report_error(_try_6.error());
+            return 1;
+        }
+        std::vector&lt;float&gt; qvec = std::move(*_try_6);
+        #line 38 &quot;snippet_ai.cf&quot;
+        std::expected&lt;std::vector&lt;DocEntry&gt;, cfire::Error&gt; _try_7 = db.query&lt;DocEntry&gt;(&quot;SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1&quot;, qvec);
+        if (!_try_7.has_value()) {
+            cfire::detail::push_error_frame(_try_7.error(), &quot;snippet_ai.cf&quot;, 38, &quot;main&quot;);
+            cfire::detail::report_error(_try_7.error());
+            return 1;
+        }
+        std::vector&lt;DocEntry&gt; hits = std::move(*_try_7);
+        #line 39 &quot;snippet_ai.cf&quot;
+        if (static_cast&lt;std::int64_t&gt;(hits.size()) &gt; 0) {
+            #line 40 &quot;snippet_ai.cf&quot;
+            (void)(std::println(&quot;Match [{}]: {}&quot;, cfire::index_at(hits, 0, &quot;snippet_ai.cf&quot;, 40).title, cfire::index_at(hits, 0, &quot;snippet_ai.cf&quot;, 40).snippet));
+        }
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -2181,7 +2202,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">Match [Transpiler]: cfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -2376,34 +2397,36 @@ inline auto cfire::json::schema_struct&lt;GreetRes&gt;() -&gt; std::string {
 
 #line 15 &quot;snippet_webui.cf&quot;
 auto main(int argc, char** argv) -&gt; int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 16 &quot;snippet_webui.cf&quot;
-    cfire::webui::App app = cfire::webui::new_app(&quot;cfire Studio&quot;, 960, 640);
-    #line 17 &quot;snippet_webui.cf&quot;
-    auto _defer_1 = cfire::scope_exit([&amp;] { (void)(app.close()); });
-    #line 18 &quot;snippet_webui.cf&quot;
-    (void)(app.serve_dir(&quot;./ui&quot;));
-    #line 20 &quot;snippet_webui.cf&quot;
-    (void)(app.bind&lt;GreetReq&gt;(&quot;greet&quot;, [&amp;](const GreetReq&amp; req) -&gt; GreetRes {
-        #line 21 &quot;snippet_webui.cf&quot;
-        std::int32_t next = (req.count + 1);
-        #line 22 &quot;snippet_webui.cf&quot;
-        GreetRes res = GreetRes{.message = std::format(&quot;Hello, {}!&quot;, req.name), .count = next};
-        #line 23 &quot;snippet_webui.cf&quot;
-        (void)(app.emit(&quot;greet:updated&quot;, res));
-        #line 24 &quot;snippet_webui.cf&quot;
-        return res;
-    }));
-    #line 27 &quot;snippet_webui.cf&quot;
-    std::expected&lt;std::string, cfire::Error&gt; _try_1 = app.call_rpc(&quot;greet&quot;, R&quot;({&quot;name&quot;:&quot;Ada&quot;,&quot;count&quot;:1})&quot;);
-    if (!_try_1.has_value()) {
-        std::println(stderr, &quot;Error: {}&quot;, _try_1.error().message());
-        return 1;
-    }
-    std::string raw = std::move(*_try_1);
-    #line 28 &quot;snippet_webui.cf&quot;
-    (void)(std::println(&quot;rpc={} events={}&quot;, raw, app.emitted_events_count(&quot;greet:updated&quot;)));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&amp;]() -&gt; int {
+        #line 16 &quot;snippet_webui.cf&quot;
+        cfire::webui::App app = cfire::webui::new_app(&quot;cfire Studio&quot;, 960, 640);
+        #line 17 &quot;snippet_webui.cf&quot;
+        auto _defer_1 = cfire::scope_exit([&amp;] { (void)(app.close()); });
+        #line 18 &quot;snippet_webui.cf&quot;
+        (void)(app.serve_dir(&quot;./ui&quot;));
+        #line 20 &quot;snippet_webui.cf&quot;
+        (void)(app.bind&lt;GreetReq&gt;(&quot;greet&quot;, [&amp;](const GreetReq&amp; req) -&gt; GreetRes {
+            #line 21 &quot;snippet_webui.cf&quot;
+            std::int32_t next = (req.count + 1);
+            #line 22 &quot;snippet_webui.cf&quot;
+            GreetRes res = GreetRes{.message = std::format(&quot;Hello, {}!&quot;, req.name), .count = next};
+            #line 23 &quot;snippet_webui.cf&quot;
+            (void)(app.emit(&quot;greet:updated&quot;, res));
+            #line 24 &quot;snippet_webui.cf&quot;
+            return res;
+        }));
+        #line 27 &quot;snippet_webui.cf&quot;
+        std::expected&lt;std::string, cfire::Error&gt; _try_1 = app.call_rpc(&quot;greet&quot;, R&quot;({&quot;name&quot;:&quot;Ada&quot;,&quot;count&quot;:1})&quot;);
+        if (!_try_1.has_value()) {
+            cfire::detail::push_error_frame(_try_1.error(), &quot;snippet_webui.cf&quot;, 27, &quot;main&quot;);
+            cfire::detail::report_error(_try_1.error());
+            return 1;
+        }
+        std::string raw = std::move(*_try_1);
+        #line 28 &quot;snippet_webui.cf&quot;
+        (void)(std::println(&quot;rpc={} events={}&quot;, raw, app.emitted_events_count(&quot;greet:updated&quot;)));
+        return 0;
+    });
 }
 </code></pre>
       </div>
@@ -2417,7 +2440,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rpc={"message":"Hello, Ada!","count":2} events=1</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">100/100 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
       </div>
     </div>
   </div>

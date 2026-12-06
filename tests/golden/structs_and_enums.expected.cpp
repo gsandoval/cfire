@@ -204,16 +204,17 @@ inline auto cfire::json::schema_struct<Shape>() -> std::string {
 
 #line 29 "structs_and_enums.cf"
 auto main(int argc, char** argv) -> int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 30 "structs_and_enums.cf"
-    Config c = Config{.Host = "localhost", .Port = 9000};
-    #line 31 "structs_and_enums.cf"
-    std::string c_json = cfire::json::stringify(c);
-    #line 32 "structs_and_enums.cf"
-    Shape s = Shape::Circle(2.5);
-    #line 33 "structs_and_enums.cf"
-    double a = area(s);
-    #line 34 "structs_and_enums.cf"
-    (void)(std::println("config: {}, area: {:.2f}", c_json, a));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {
+        #line 30 "structs_and_enums.cf"
+        Config c = Config{.Host = "localhost", .Port = 9000};
+        #line 31 "structs_and_enums.cf"
+        std::string c_json = cfire::json::stringify(c);
+        #line 32 "structs_and_enums.cf"
+        Shape s = Shape::Circle(2.5);
+        #line 33 "structs_and_enums.cf"
+        double a = area(s);
+        #line 34 "structs_and_enums.cf"
+        (void)(std::println("config: {}, area: {:.2f}", c_json, a));
+        return 0;
+    });
 }

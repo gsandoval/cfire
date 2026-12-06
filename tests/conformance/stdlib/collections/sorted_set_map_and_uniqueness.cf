@@ -1,0 +1,126 @@
+// expect: stdout
+// | map=alpha:10,beta:20,gamma:30
+// | set_uniq=Alpha,Beta
+// | sorted_desc=30,20,10
+// | dual_set=hi:1,mid:5,lo:10
+// | custom_eq_hash=2
+// | sorted_map=hi:100,mid:20,lo:50
+// | dual_map=a:9,b:20
+// | queues=0,9,1,2
+package main
+
+import "core:collections"
+
+type Item struct {
+    id: str
+    rank: i64
+}
+
+fn ci_hash(s: str) -> u64 {
+    mut h: u64 = 0x811c9dc5
+    for b in s.to_lower().bytes() {
+        h = (h ^ u64(b)) * 16777619
+    }
+    return h
+}
+
+fn main() {
+    // 1. collections.Map[K, V] via make(...)
+    mut m := make(collections.Map[str, i64])
+    m["alpha"] = 10
+    _ = m.upsert("beta", 20)
+    m["gamma"] = 30
+    assert_eq(m["alpha"], 10)
+    assert_eq(m.get("beta") or -1, 20)
+    assert(m.contains("gamma"))
+    println("map=alpha:{},beta:{},gamma:{}", m["alpha"], m["beta"], m["gamma"])
+
+    // 2. collections.Set[T] with unique_by:
+    mut seen_names := make(collections.Set[str], unique_by: |s| s.to_lower())
+    seen_names.insert("Alpha")
+    seen_names.insert("alpha")
+    seen_names.insert("Beta")
+    assert_eq(seen_names.length(), 2)
+    assert(seen_names.contains("ALPHA"))
+    mut set_vals := seen_names.to_slice()
+    set_vals.sort()
+    println("set_uniq={},{}", set_vals[0], set_vals[1])
+
+    // 3. collections.SortedSet[T] with less: (descending)
+    mut desc := make(collections.SortedSet[i64], less: |a, b| a > b)
+    desc.insert(10)
+    desc.insert(30)
+    desc.insert(20)
+    assert_eq(desc.first() or -1, 30)
+    assert_eq(desc.last() or -1, 10)
+    ds := desc.to_slice()
+    println("sorted_desc={},{},{}", ds[0], ds[1], ds[2])
+
+    // 4. collections.SortedSet[T] with independent by: + unique_by:
+    mut ranked := make(
+        collections.SortedSet[Item],
+        by: |it| it.rank,
+        unique_by: |it| it.id,
+    )
+    ranked.insert(Item{id: "lo", rank: 10})
+    ranked.insert(Item{id: "mid", rank: 5})
+    ranked.insert(Item{id: "hi", rank: 1})
+    ranked.insert(Item{id: "hi", rank: 99}) // ignored on duplicate unique_by id
+    mut dual_parts: []str = []
+    for it in ranked.to_slice() {
+        dual_parts.push("{it.id}:{it.rank}")
+    }
+    println("dual_set={}", dual_parts.join(","))
+
+    // 5. collections.Set[str] with eq: + hash:
+    mut eqs := make(
+        collections.Set[str],
+        eq: |a, b| a.to_lower() == b.to_lower(),
+        hash: |s| ci_hash(s),
+    )
+    eqs.insert("Rust")
+    eqs.insert("RUST")
+    eqs.insert("Cfire")
+    assert_eq(eqs.length(), 2)
+    println("custom_eq_hash={}", eqs.length())
+
+    // 6. collections.SortedMap[K, V] with by: and iteration
+    mut sm := make(collections.SortedMap[str, i64], by: |k| k.length())
+    sm["mid"] = 20
+    sm["a"] = 100
+    sm["zzzz"] = 50
+    sm_first := sm.first() or { return }
+    sm_last := sm.last() or { return }
+    assert_eq(sm_first.key, "a")
+    assert_eq(sm_last.key, "zzzz")
+    println("sorted_map=hi:{},mid:{},lo:{}", sm["a"], sm["mid"], sm["zzzz"])
+
+    // 7. collections.SortedMap[K, V] with less: + unique_by: + .upsert()
+    mut dmap := make(
+        collections.SortedMap[str, i64],
+        less: |a, b| a.to_lower() < b.to_lower(),
+        unique_by: |k| k.to_lower(),
+    )
+    dmap.upsert("A", 1)
+    _ = dmap.upsert("a", 9)
+    dmap.upsert("b", 20)
+    assert_eq(dmap.length(), 2)
+    assert_eq(dmap["A"], 9)
+    mut dm_parts: []str = []
+    for k, v in dmap {
+        dm_parts.push("{k.to_lower()}:{v}")
+    }
+    println("dual_map={}", dm_parts.join(","))
+
+    // 8. 0-arg make([]T), Deque, PriorityQueue, MinQueue
+    mut empty_sl := make([]i64)
+    mut pq := make(collections.PriorityQueue[i64])
+    mut mq := make(collections.MinQueue[i64])
+    mut dq := make(collections.Deque[i64])
+    pq.push(3)
+    pq.push(9)
+    mq.push(3)
+    mq.push(1)
+    dq.push_back(2)
+    println("queues={},{},{},{}", empty_sl.length(), pq.pop() or 0, mq.pop() or 0, dq.pop_front())
+}

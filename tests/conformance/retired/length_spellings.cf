@@ -1,0 +1,17 @@
+package main
+import "core:collections"
+
+fn main() {
+    s := "abc"
+    xs := [1, 2]
+    mut m := make(map[str]i64)
+    m["a"] = 1
+    mut set := make(collections.Set[i64])
+    set.insert(1)
+    _ = s.len() //~ error cfire/RETIRED-API
+    _ = xs.len() //~ error cfire/RETIRED-API
+    _ = xs.len //~ error cfire/RETIRED-API
+    _ = xs.length //~ error cfire/RETIRED-API
+    _ = m.len() //~ error cfire/RETIRED-API
+    _ = set.len() //~ error cfire/RETIRED-API
+}

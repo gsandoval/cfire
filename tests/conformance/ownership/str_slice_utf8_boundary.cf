@@ -1,6 +1,7 @@
 package main
 fn main() {
     s := "héllo"
-    n := 2
-    println("{}", s[0..n]) //~ panic "UTF-8"
+    assert_eq(s[0..2], "hé")
+    n := 6
+    println("{}", s[0..n]) //~ panic "out of bounds"
 }

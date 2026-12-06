@@ -58,6 +58,7 @@ enum class TypeKind : uint8_t {
     Float32, Float64,
     Str,
     Byte,
+    Char,
     Error,
     Foreign,
     NominalStruct,
@@ -66,6 +67,7 @@ enum class TypeKind : uint8_t {
     TypeParam,
     GenericInst,
     Slice,
+    SeqView,
     Array,
     Map,
     Optional,
@@ -114,6 +116,7 @@ struct TypeId {
     static constexpr TypeId Byte() noexcept { return TypeId{8}; }
     static constexpr TypeId Error() noexcept { return TypeId{18}; }
     static constexpr TypeId Foreign() noexcept { return TypeId{19}; }
+    static constexpr TypeId Char() noexcept { return TypeId{20}; }
 };
 
 struct TypeDesc {
@@ -155,6 +158,7 @@ public:
         types_.push_back(TypeDesc{TypeKind::Byte, "byte"});
         types_.push_back(TypeDesc{TypeKind::Error, "<error>"});
         types_.push_back(TypeDesc{TypeKind::Foreign, "<foreign>"});
+        types_.push_back(TypeDesc{TypeKind::Char, "char"});
 
         for (uint32_t i = 0; i < types_.size(); ++i) {
             name_to_id_[types_[i].name] = TypeId{i};
@@ -396,6 +400,10 @@ public:
             TypeId inner = from_name(n.substr(7, n.size() - 8), type_params);
             return make_shared(inner);
         }
+        if (n.starts_with("SeqView[") && n.ends_with(']')) {
+            TypeId inner = from_name(n.substr(8, n.size() - 9), type_params);
+            return make_seq_view(inner);
+        }
         if (auto lb = n.find('['); lb != std::string::npos && lb > 0 && n.back() == ']') {
             int depth = 0;
             bool outer_encloses = true;
@@ -550,6 +558,13 @@ public:
     [[nodiscard]] auto make_slice(TypeId elem) const -> TypeId {
         TypeDesc d;
         d.kind = TypeKind::Slice;
+        d.elem_type = elem;
+        return intern_composite(std::move(d));
+    }
+
+    [[nodiscard]] auto make_seq_view(TypeId elem) const -> TypeId {
+        TypeDesc d;
+        d.kind = TypeKind::SeqView;
         d.elem_type = elem;
         return intern_composite(std::move(d));
     }
@@ -740,7 +755,7 @@ public:
     }
 
     [[nodiscard]] auto substitute(TypeId t, const std::unordered_map<std::string, TypeId>& env) const -> TypeId {
-        if (env.empty() || t.is_unknown() || t.index <= 19) return t;
+        if (env.empty() || t.is_unknown() || t.index <= 20) return t;
         const auto& d = get(t);
         switch (d.kind) {
             case TypeKind::TypeParam: {
@@ -750,6 +765,10 @@ public:
             case TypeKind::Slice: {
                 TypeId ne = substitute(d.elem_type, env);
                 return ne == d.elem_type ? t : make_slice(ne);
+            }
+            case TypeKind::SeqView: {
+                TypeId ne = substitute(d.elem_type, env);
+                return ne == d.elem_type ? t : make_seq_view(ne);
             }
             case TypeKind::Array: {
                 TypeId ne = substitute(d.elem_type, env);
@@ -854,7 +873,7 @@ public:
             if (cd.name == "Error" || cd.name == "cfire::Error") return true;
             return unify(pd.elem_type, concrete, bindings);
         }
-        if (pd.kind == TypeKind::Slice && cd.kind == TypeKind::Array) {
+        if (pd.kind == TypeKind::Slice && (cd.kind == TypeKind::Array || cd.kind == TypeKind::SeqView)) {
             return unify(pd.elem_type, cd.elem_type, bindings);
         }
         if (pd.kind == TypeKind::Borrow) {
@@ -872,6 +891,7 @@ public:
         }
         switch (pd.kind) {
             case TypeKind::Slice:
+            case TypeKind::SeqView:
             case TypeKind::Own:
             case TypeKind::Shared:
             case TypeKind::MutBorrow:
@@ -946,7 +966,7 @@ public:
         // a `&str` view is copied implicitly wherever an owned `str` is required.
         if (dest == TypeId::Str() && src_d.kind == TypeKind::Borrow && src_d.elem_type == TypeId::Str()) return true;
         if (dest_d.kind == TypeKind::Borrow && dest_d.elem_type == src) return true;
-        if (dest_d.kind == TypeKind::Slice && src_d.kind == TypeKind::Array &&
+        if (dest_d.kind == TypeKind::Slice && (src_d.kind == TypeKind::Array || src_d.kind == TypeKind::SeqView) &&
             (dest_d.elem_type == src_d.elem_type || dest_d.elem_type.is_foreign() || src_d.elem_type.is_foreign())) return true;
         if (dest_d.kind == TypeKind::Tuple && src_d.kind == TypeKind::Tuple &&
             dest_d.param_types.size() == src_d.param_types.size()) {
@@ -1030,6 +1050,7 @@ private:
     [[nodiscard]] auto any_type_part_in_desc(const TypeDesc& d, Pred&& pred) const -> bool {
         switch (d.kind) {
             case TypeKind::Slice:
+            case TypeKind::SeqView:
             case TypeKind::Array:
             case TypeKind::Optional:
             case TypeKind::Fallible:
@@ -1067,6 +1088,7 @@ private:
         };
         switch (d.kind) {
             case TypeKind::Slice: return "slice:" + id_key(d.elem_type);
+            case TypeKind::SeqView: return "seqview:" + id_key(d.elem_type);
             case TypeKind::Array: return std::format("array:{}:{}", d.array_len, id_key(d.elem_type));
             case TypeKind::Map: return std::format("map:{}:{}", id_key(d.key_type), id_key(d.elem_type));
             case TypeKind::Optional: return "opt:" + id_key(d.elem_type);
@@ -1131,6 +1153,7 @@ private:
         if (!d.name.empty()) return d.name;
         switch (d.kind) {
             case TypeKind::Slice: return "[]" + to_string(d.elem_type);
+            case TypeKind::SeqView: return std::format("SeqView[{}]", to_string(d.elem_type));
             case TypeKind::Array: return std::format("[{}]{}", d.array_len, to_string(d.elem_type));
             case TypeKind::Map: return std::format("map[{}]{}", to_string(d.key_type), to_string(d.elem_type));
             case TypeKind::Optional: return to_string(d.elem_type) + "?";
@@ -1157,7 +1180,9 @@ private:
                     s += to_string(d.param_types[i]);
                 }
                 s += ")";
-                if (!d.ret_type.is_void() && !d.ret_type.is_unknown()) {
+                if (d.ret_type.is_unknown()) {
+                    s += " -> unknown";
+                } else if (!d.ret_type.is_void()) {
                     s += " -> " + to_string(d.ret_type);
                 }
                 return s;
@@ -1250,6 +1275,7 @@ struct CheckedFile {
     std::vector<std::string> warnings{};
     std::vector<std::string> errors{};
     std::vector<cfire::diag::StructuredDiagnostic> diagnostics{};
+    mutable std::unordered_set<std::string> seen_warning_keys_{};
 
     void add_error(cfire::diag::StructuredDiagnostic d) {
         d.severity = "error";
@@ -1260,6 +1286,11 @@ struct CheckedFile {
         d.severity = "warning";
         warnings.push_back(cfire::diag::render_diagnostic(d));
         diagnostics.push_back(std::move(d));
+    }
+    void add_warning_once(cfire::diag::StructuredDiagnostic d) {
+        std::string key = std::format("{}:{}:{}", d.file, d.line, d.code);
+        if (!seen_warning_keys_.insert(std::move(key)).second) return;
+        add_warning(std::move(d));
     }
 
     [[nodiscard]] static auto strip_pkg_mangle(std::string_view n) -> std::string {

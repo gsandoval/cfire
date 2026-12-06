@@ -492,7 +492,13 @@ namespace cfire::frontend {
                     }
                 }
             }
-            // a bare type name resolves (builtin, package type, type parameter), or it is a cfire error.
+            if (tr.is_map) {
+            cf.add_warning_once(cfire::diag::diag(
+                src_path, line, col, "cfire/DEPRECATED-MAP-TYPE",
+                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
+                {{"rewrite", "map_to_collections"}}));
+        }
+        // a bare type name resolves (builtin, package type, type parameter), or it is a cfire error.
             if (dot == std::string::npos && dcol == std::string::npos && !tr.is_fn && !tr.is_tuple) {
                 if (std::string why = bare_type_name_problem(tr.raw_name, cf.declared_type_names, scope_type_params); !why.empty()) {
                     cf.add_error(cfire::diag::diag(src_path, line, col, "cfire/UNDECLARED-TYPE", why, {{"name", tr.raw_name}}));
@@ -1021,8 +1027,16 @@ namespace cfire::frontend {
 
     // 5. Validate Test, Fuzz, and Bench Declarations
     for (std::size_t idx = 0; idx < cf.ast.tests.size(); ++idx) {
-        const auto& td = cf.ast.tests[idx];
+        auto& td = cf.ast.tests[idx];
         std::string_view td_path = td.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(td.source_path);
+        {
+            FnDecl header_fn;
+            header_fn.name = std::format("__cfire_test_header_{}", idx);
+            header_fn.package_name = td.package_name;
+            header_fn.return_type.is_fallible = true;
+            SemaFnChecker header_checker(td_path, header_fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
+            (void)header_checker.check_test_header(td);
+        }
         FnDecl dummy_fn;
         dummy_fn.name = std::format("__cfire_test_{}", idx);
         dummy_fn.package_name = td.package_name;
@@ -1032,11 +1046,6 @@ namespace cfire::frontend {
             dummy_fn.params.push_back(ParamDecl{"in", bv.name, bv.inferred_type, bv.line, 1});
         }
         SemaFnChecker checker(td_path, dummy_fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
-        for (const auto& bv : td.bench_variations) {
-            for (const auto& vex : bv.values) {
-                (void)checker.check_expr(vex);
-            }
-        }
         for (const auto& st : td.body) {
             (void)checker.check_stmt(st);
         }

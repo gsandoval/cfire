@@ -51,7 +51,7 @@ public:
     [[nodiscard]] static auto is_scalar_primitive_type_name(std::string_view t) -> bool {
         return t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "isize" || t == "int" ||
                t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" || t == "uint" ||
-               t == "byte" || t == "f32" || t == "f64" || t == "bool";
+               t == "byte" || t == "char" || t == "f32" || t == "f64" || t == "bool";
     }
 
     [[nodiscard]] static auto is_scalar_primitive_typeref(const TypeRef& t) -> bool {
@@ -84,6 +84,11 @@ public:
         d.severity = "warning";
         warnings_.push_back(cfire::diag::render_diagnostic(d));
         diags_.push_back(std::move(d));
+    }
+    void emit_warning_once(cfire::diag::StructuredDiagnostic d) {
+        std::string key = std::format("{}:{}:{}", d.file, d.line, d.code);
+        if (!cf_.seen_warning_keys_.insert(std::move(key)).second) return;
+        emit_warning(std::move(d));
     }
     [[nodiscard]] auto diag_at(int line, int col, std::string_view code, std::string msg,
                                std::unordered_map<std::string, std::string> facts = {}) const -> cfire::diag::StructuredDiagnostic {
@@ -325,11 +330,13 @@ public:
     [[nodiscard]] static auto bm_kind_name(std::uint16_t bits) -> std::string_view {
         if (bits & BmStr) return "str";
         if (bits & BmSlice) return "slice";
+        if (bits & BmSeqView) return "SeqView";
         if (bits & BmArray) return "fixed array";
         if (bits & BmMap) return "map";
         if (bits & BmInt) return "integer";
         if (bits & BmFloat) return "float";
         if (bits & BmBool) return "bool";
+        if (bits & BmChar) return "char";
         if (bits & BmOptional) return "optional (`T?`)";
         if (bits & BmFallible) return "fallible (`T!`)";
         return "value";
@@ -487,7 +494,69 @@ public:
 
     [[nodiscard]] auto find_stdlib_ctor(std::string_view spelled_in) const -> const StdlibCtor*;
 
-    // `make(T[, args])`, `make(own[T][, args])`, `make(shared[T][, args])`, `make([]T, len[, cap])`, `make(map[K]V)`.
+    [[nodiscard]] static auto collections_kind_of(std::string_view raw_or_canon) -> std::string_view {
+        if (auto br = raw_or_canon.find('['); br != std::string_view::npos) {
+            raw_or_canon = raw_or_canon.substr(0, br);
+        }
+        std::string_view leaf = raw_or_canon;
+        if (auto dot = raw_or_canon.rfind('.'); dot != std::string_view::npos) {
+            leaf = raw_or_canon.substr(dot + 1);
+        } else if (auto dcol = raw_or_canon.rfind("::"); dcol != std::string_view::npos) {
+            leaf = raw_or_canon.substr(dcol + 2);
+        }
+        if (leaf == "Set" || leaf == "Map" || leaf == "SortedSet" || leaf == "SortedMap" ||
+            leaf == "Deque" || leaf == "PriorityQueue" || leaf == "MinQueue") {
+            return leaf;
+        }
+        return {};
+    }
+
+    [[nodiscard]] auto is_collections_type_name(std::string_view name, std::string_view expected_leaf = {}) const -> bool {
+        if (auto br = name.find('['); br != std::string_view::npos) name = name.substr(0, br);
+        std::string_view ns;
+        std::string_view leaf = name;
+        if (auto dot = name.find('.'); dot != std::string_view::npos) {
+            ns = name.substr(0, dot);
+            leaf = name.substr(dot + 1);
+        } else if (auto dcol = name.find("::"); dcol != std::string_view::npos) {
+            ns = name.substr(0, dcol);
+            leaf = name.substr(dcol + 2);
+        } else {
+            return false;
+        }
+        std::string rns = resolve_stdlib_ns_sema(ns);
+        if (rns != "collections" && ns != "collections") return false;
+        if (!expected_leaf.empty()) return leaf == expected_leaf;
+        return !collections_kind_of(leaf).empty();
+    }
+
+    [[nodiscard]] auto is_map_like_tid(TypeId tid, TypeId* out_k = nullptr, TypeId* out_v = nullptr, bool* out_sorted = nullptr) const -> bool {
+        if (!tid.is_valid() || tid.is_unknown() || tid.is_error()) return false;
+        const auto& d = cf_.type_table.get(tid);
+        if (d.kind == TypeKind::Map) {
+            if (out_k) *out_k = d.key_type;
+            if (out_v) *out_v = d.elem_type;
+            if (out_sorted) *out_sorted = false;
+            return true;
+        }
+        if (d.kind == TypeKind::GenericInst && d.type_args.size() == 2) {
+            if (is_collections_type_name(d.base_name, "Map")) {
+                if (out_k) *out_k = d.type_args[0];
+                if (out_v) *out_v = d.type_args[1];
+                if (out_sorted) *out_sorted = false;
+                return true;
+            }
+            if (is_collections_type_name(d.base_name, "SortedMap")) {
+                if (out_k) *out_k = d.type_args[0];
+                if (out_v) *out_v = d.type_args[1];
+                if (out_sorted) *out_sorted = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // `make(T[, args])`, `make(own[T][, args])`, `make(shared[T][, args])`, `make([]T[, len[, cap]])`, `make(collections.*[, opts])`.
     [[nodiscard]] auto check_make_call(const CallExpr& call, int line, int col) -> std::expected<void, std::string>;
 
     [[nodiscard]] auto check_closure_common(
@@ -528,6 +597,7 @@ public:
 
     struct SavedVarDeclState {
         std::optional<int> scope_depth{};
+        std::optional<int> decl_line{};
         bool was_local_defined{false};
         bool was_mut{false};
         bool was_imm{false};
@@ -567,6 +637,9 @@ public:
             for (const auto& [name, st] : saved_vars) {
                 if (st.scope_depth) checker.var_scope_depth_[name] = *st.scope_depth;
                 else checker.var_scope_depth_.erase(name);
+
+                if (st.decl_line) checker.var_decl_line_[name] = *st.decl_line;
+                else checker.var_decl_line_.erase(name);
 
                 if (st.was_local_defined) checker.local_defined_vars_.insert(name);
                 else checker.local_defined_vars_.erase(name);
@@ -665,6 +738,13 @@ public:
 
     [[nodiscard]] auto check_destructure_var_decl_stmt(const DestructureVarDeclStmt& dvs) -> std::expected<void, std::string>;
 
+    [[nodiscard]] auto resolve_iterable_types(const ExprPtr& iter_expr, TypeId raw_ct)
+        -> std::expected<std::pair<TypeId, TypeId>, std::string>;
+
+    [[nodiscard]] auto type_id_to_typeref(TypeId tid) const -> TypeRef;
+
+    [[nodiscard]] auto check_test_header(TestDecl& td) -> std::expected<void, std::string>;
+
     [[nodiscard]] auto get_root_variable_name(const ExprPtr& e) const -> std::string;
 
     // (G1): inside a `scope.spawn` closure, writing through a captured outer pointer (`*p = v`,
@@ -738,13 +818,14 @@ private:
     // variable (so tasks own different elements), and inside the task `xs` appears only as `xs[i]`.
     [[nodiscard]] auto check_slot_captures(const ClosureExpr& cl, int line) -> std::expected<void, std::string>;
     std::unordered_set<std::string> const_string_vars_{};
-    std::unordered_map<const ClosureExpr*, std::vector<std::string>> closure_param_hints_{};
+    mutable std::unordered_map<const ClosureExpr*, std::vector<std::string>> closure_param_hints_{};
     int loop_depth_{0};
     int in_invalid_unwrap_context_{0};
     std::vector<std::unordered_map<std::string, SavedVarDeclState>*> scope_stack_{};
     std::unordered_set<const Expr*> unwrapped_exprs_{};
     std::unordered_set<const Expr*> discarded_or_exprs_{};
     std::unordered_map<std::string, int> var_scope_depth_{};
+    std::unordered_map<std::string, int> var_decl_line_{};
     std::unordered_set<std::string> local_defined_vars_{};
     std::unordered_map<std::string, std::string> borrow_origin_{};
     std::unordered_map<std::string, InvalidatedLoan> invalidated_loans_{};

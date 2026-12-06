@@ -13,13 +13,13 @@ type State struct {
     cell: i64
 }
 fn main() {
-    mut pq := collections.PriorityQueue[i64]{}
+    mut pq := make(collections.PriorityQueue[i64])
     pq.push(3)
     pq.push(9)
     pq.push(1)
     top := pq.pop() or { return }
-    println("max {} {}", top, pq.len())
-    mut mq: collections.MinQueue[i64] = collections.MinQueue[i64]{}
+    println("max {} {}", top, pq.length())
+    mut mq := make(collections.MinQueue[i64])
     mq.push(3)
     mq.push(9)
     mq.push(1)
@@ -29,13 +29,13 @@ fn main() {
         out.push(x)
     }
     println("min {} {} {}", out[0], out[1], out[2])
-    mut tq := collections.MinQueue[(i64, i64)]{}
+    mut tq := make(collections.MinQueue[(i64, i64)])
     tq.push((5, 1))
     tq.push((2, 7))
     t := tq.pop() or { return }
     (cost, cell) := t
     println("cost {} cell {}", cost, cell)
-    mut sq := collections.MinQueue[State]{}
+    mut sq := make(collections.MinQueue[State])
     sq.push(State{cost: 4, cell: 0})
     sq.push(State{cost: 1, cell: 9})
     best := sq.pop() or { return }

@@ -16,7 +16,8 @@ enum class TokenKind : int {
     Float,
     String,
     RawString, // Backtick `...`
-    Char,      // ASCII byte literal 'L'; the lexeme keeps its quotes
+    Char,      // Unicode scalar literal 'a', 'é', '🦀', '\u{1F980}'; the lexeme keeps its quotes
+    Byte,      // ASCII byte literal b'L'; the lexeme keeps its b'...' quotes
     CppBlock,  // Balanced `{ ... }` after `cplusplus` or `cpp`
 
     // Keywords (29)
@@ -122,6 +123,7 @@ struct Token {
         case TokenKind::String: return "STRING";
         case TokenKind::RawString: return "RAW_STRING";
         case TokenKind::Char: return "CHAR";
+        case TokenKind::Byte: return "BYTE";
         case TokenKind::CppBlock: return "CPP_BLOCK";
         case TokenKind::KwPackage: return "package";
         case TokenKind::KwPub: return "pub";
@@ -245,6 +247,103 @@ inline const std::unordered_map<std::string_view, TokenKind>& keyword_map() {
     auto it = map.find(w);
     if (it != map.end()) return it->second;
     return std::nullopt;
+}
+
+[[nodiscard]] inline auto hex_nibble(char c) noexcept -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// Decodes a `TokenKind::Byte` lexeme (`b'a'`, `b'\n'`, `b'\x41'`) into its 8-bit value.
+[[nodiscard]] inline auto decode_byte_literal(std::string_view lexeme) noexcept -> std::optional<std::uint8_t> {
+    if (lexeme.size() < 4 || !lexeme.starts_with("b'") || !lexeme.ends_with('\'')) return std::nullopt;
+    std::string_view body = lexeme.substr(2, lexeme.size() - 3);
+    if (body.size() == 1) {
+        auto ub = static_cast<unsigned char>(body[0]);
+        if (ub < 0x80u && body[0] != '\\') return static_cast<std::uint8_t>(ub);
+        return std::nullopt;
+    }
+    if (body[0] != '\\' || body.size() < 2) return std::nullopt;
+    if (body.size() == 2) {
+        switch (body[1]) {
+            case 'n': return '\n';
+            case 't': return '\t';
+            case 'r': return '\r';
+            case '0': return '\0';
+            case '\\': return '\\';
+            case '\'': return '\'';
+            case '"': return '"';
+            default: return std::nullopt;
+        }
+    }
+    if (body.size() == 4 && body[1] == 'x') {
+        int hi = hex_nibble(body[2]);
+        int lo = hex_nibble(body[3]);
+        if (hi < 0 || lo < 0) return std::nullopt;
+        return static_cast<std::uint8_t>((hi << 4) | lo);
+    }
+    return std::nullopt;
+}
+
+// Decodes a `TokenKind::Char` lexeme (`'a'`, `'é'`, `'🦀'`, `'\u{1F980}'`, `'\x41'`) into its Unicode scalar.
+[[nodiscard]] inline auto decode_char_literal(std::string_view lexeme) noexcept -> std::optional<std::uint32_t> {
+    if (lexeme.size() < 3 || lexeme.front() != '\'' || lexeme.back() != '\'') return std::nullopt;
+    std::string_view body = lexeme.substr(1, lexeme.size() - 2);
+    if (body.empty()) return std::nullopt;
+    if (body[0] == '\\') {
+        if (body.size() == 2) {
+            switch (body[1]) {
+                case 'n': return '\n';
+                case 't': return '\t';
+                case 'r': return '\r';
+                case '0': return '\0';
+                case '\\': return '\\';
+                case '\'': return '\'';
+                case '"': return '"';
+                default: return std::nullopt;
+            }
+        }
+        if (body.size() == 4 && body[1] == 'x') {
+            int hi = hex_nibble(body[2]);
+            int lo = hex_nibble(body[3]);
+            if (hi < 0 || lo < 0) return std::nullopt;
+            return static_cast<std::uint32_t>((hi << 4) | lo);
+        }
+        if (body.size() >= 5 && body[1] == 'u' && body[2] == '{' && body.back() == '}') {
+            std::string_view hex = body.substr(3, body.size() - 4);
+            if (hex.empty() || hex.size() > 6) return std::nullopt;
+            std::uint32_t cp = 0;
+            for (char c : hex) {
+                int d = hex_nibble(c);
+                if (d < 0) return std::nullopt;
+                cp = (cp << 4) | static_cast<std::uint32_t>(d);
+            }
+            if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return std::nullopt;
+            return cp;
+        }
+        return std::nullopt;
+    }
+    const auto b0 = static_cast<unsigned char>(body[0]);
+    if (b0 < 0x80u) {
+        return body.size() == 1 ? std::optional<std::uint32_t>{b0} : std::nullopt;
+    }
+    std::uint32_t cp = 0;
+    std::size_t expected_len = 0;
+    std::uint32_t min_cp = 0;
+    if ((b0 & 0xE0u) == 0xC0u) { cp = b0 & 0x1Fu; expected_len = 2; min_cp = 0x80u; }
+    else if ((b0 & 0xF0u) == 0xE0u) { cp = b0 & 0x0Fu; expected_len = 3; min_cp = 0x800u; }
+    else if ((b0 & 0xF8u) == 0xF0u) { cp = b0 & 0x07u; expected_len = 4; min_cp = 0x10000u; }
+    else return std::nullopt;
+    if (body.size() != expected_len) return std::nullopt;
+    for (std::size_t k = 1; k < expected_len; ++k) {
+        const auto bk = static_cast<unsigned char>(body[k]);
+        if ((bk & 0xC0u) != 0x80u) return std::nullopt;
+        cp = (cp << 6) | (bk & 0x3Fu);
+    }
+    if (cp < min_cp || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return std::nullopt;
+    return cp;
 }
 
 } // namespace cfire::frontend

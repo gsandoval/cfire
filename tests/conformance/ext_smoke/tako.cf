@@ -166,10 +166,10 @@ fn main() {
     msg_id := try sqs.SendMessage(q_url, "{\"ok\":true}", "", "")
     assert(!msg_id.is_empty())
     msgs := try sqs.ReceiveMessages(q_url, 1)
-    assert_eq(msgs.len(), 1)
+    assert_eq(msgs.length(), 1)
     assert_eq(msgs[0].Body, "{\"ok\":true}")
 
-    if os.args().len() > 999999 {
+    if os.args().length() > 999999 {
         _ = compile_all_tako_surface() or {}
     }
 

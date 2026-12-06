@@ -26,7 +26,7 @@ void test_standalone_scripts_and_fmt_flags([[maybe_unused]] const std::filesyste
     // `cfire fmt` rejects an unknown flag instead of rewriting files in place.
     {
         ScopedTempDir dir("cfire_fmt_flags");
-        const std::string src = "package main\n\nfn main() {\n    mut g: [][] i64 = []\n    println(\"{}\", g.len())\n}\n";
+        const std::string src = "package main\n\nfn main() {\n    mut g: [][] i64 = []\n    println(\"{}\", g.length())\n}\n";
         auto f = dir.file("main.cf", src);
         auto r = run_cfire(std::format("fmt --diff \"{}\"", f.string()));
         require(!r.ok() && r.output.contains("unknown flag '--diff'"), std::format("fmt rejects --diff, got: {}", r.output));

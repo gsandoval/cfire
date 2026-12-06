@@ -2564,7 +2564,7 @@ cfire eval -e &quot;2.0 * math.PI * 10.0&quot;
 # Output: 62.83185307179586
 
 # 2. Statement mode: executes semicolon- or newline-separated statements
-cfire eval 'nums := [10, 20, 30]; println(&quot;count={} first={}&quot;, nums.len(), nums[0])'
+cfire eval 'nums := [10, 20, 30]; println(&quot;count={} first={}&quot;, nums.length(), nums[0])'
 # Output: count=3 first=10
 </code></pre>
 <p>Because <code>cfire</code> caches a precompiled C++23 runtime header (<code>.cfire/cache/pch/</code>), <code>cfire eval</code> compiles and runs native machine code in milliseconds.</p>
@@ -2834,6 +2834,7 @@ App := build.Executable(&quot;service-app&quot;, {
       <tr><td><code>PkgConfig</code>, <code>Libraries</code>, <code>Frameworks</code></td><td><code>str</code> / <code>[]str</code></td><td><code>[]</code></td><td><code>pkg-config</code> packages, <code>-l</code> linker libraries, and Apple-only <code>-framework</code> flags (<code>Frameworks</code> is ignored on Linux and Windows targets).</td></tr>
       <tr><td><code>Portable</code>, <code>Static</code>, <code>Universal</code>, <code>MacosMin</code></td><td><code>bool</code> / <code>str</code></td><td><code>false</code>, <code>&quot;&quot;</code></td><td>Prefer static <code>.a</code> libs + rpath (<code>Portable</code>), strict static link (<code>Static</code>), macOS <code>arm64+x86_64</code> fat binary (<code>Universal</code>), and minimum macOS deployment target (<code>&gt;= &quot;13.3&quot;</code>).</td></tr>
       <tr><td><code>UrlSchemes</code> &amp; <code>SignIdentity</code></td><td><code>[]str</code>, <code>str</code></td><td><code>[]</code>, <code>&quot;-&quot;</code></td><td>Custom <code>CFBundleURLSchemes</code> entries and Apple <code>codesign</code> signing identity.</td></tr>
+      <tr><td><code>build.Test(name, cfg)</code></td><td>Target</td><td><code>Entry</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code>, <code>Filter</code>, <code>Timeout</code>, <code>MemLimit</code>, <code>Release</code></td><td>Configures a parameterized test/benchmark target (<code>cfire test &lt;name&gt;</code> / <code>cfire bench &lt;name&gt;</code>); <code>Inputs</code> tracks data files/globs for result caching.</td></tr>
       <tr><td><code>build.CC(dir, cfg)</code></td><td>Builder</td><td><code>Sources</code>, <code>Includes</code>, <code>Defines</code></td><td>Compiles C/C++ sources into a SHA-256-cached static archive (<code>lib&lt;name&gt;.a</code>) and feeds <code>Includes</code> to the Clang AST bridge.</td></tr>
       <tr><td><code>build.CMake(dir, cfg)</code></td><td>Builder</td><td><code>Target</code>, <code>Includes</code>, <code>Defines</code></td><td>Configures and builds a CMake subproject in <code>.cfire/cache/deps/</code> and links the target archive.</td></tr>
       <tr><td><code>build.Make(dir, cfg)</code></td><td>Builder</td><td><code>Target</code>, <code>Includes</code>, <code>Defines</code></td><td>Runs <code>make -C &lt;dir&gt;</code> and links <code>lib&lt;Target&gt;.a</code>.</td></tr>
@@ -2864,13 +2865,13 @@ App := build.Executable(&quot;service-app&quot;, {
     </thead>
     <tbody>
       <tr><td><code>cfire init</code> / <code>cfire new &lt;dir&gt;</code></td><td><code>--template &lt;cli|tako|gui|webui&gt;</code>, <code>--force</code></td><td>Scaffolds a new <code>cfire</code> project (<code>build.cf</code>, <code>main.cf</code>, <code>main_test.cf</code>, <code>.gitignore</code>, plus <code>ui/index.html</code> for <code>webui</code>).</td></tr>
-      <tr><td><code>cfire run [target|file.cf] [-- args...]</code></td><td><code>--web</code>, <code>--ios</code>, <code>--device &lt;name&gt;</code>, <code>--port &lt;n&gt;</code>, <code>--no-open</code>, <code>--sanitize</code>, <code>--subsystem &lt;gui|cli&gt;</code></td><td>Compiles and executes a native binary, local WebAssembly server (<code>--web</code>), or iOS Simulator app (<code>--ios</code>).</td></tr>
+      <tr><td><code>cfire run [target|file.cf] [-- args...]</code></td><td><code>--web</code>, <code>--ios</code>, <code>--device &lt;name&gt;</code>, <code>--port &lt;n&gt;</code>, <code>--no-open</code>, <code>--timeout &lt;secs&gt;</code>, <code>--mem-limit &lt;MB&gt;</code>, <code>--sanitize</code>, <code>--subsystem &lt;gui|cli&gt;</code></td><td>Compiles and executes a native binary, local WebAssembly server (<code>--web</code>), or iOS Simulator app (<code>--ios</code>), with optional wall-clock/RSS watchdog limits.</td></tr>
       <tr><td><code>cfire build [target|file.cf]</code></td><td><code>-o &lt;path&gt;</code>, <code>--target &lt;wasm|ios-sim|ios|triple&gt;</code>, <code>--web</code>, <code>--ios</code>, <code>--subsystem &lt;gui|cli&gt;</code>, <code>--name &lt;app&gt;</code>, <code>--bundle-id &lt;id&gt;</code>, <code>--icon &lt;png&gt;</code>, <code>--sanitize</code></td><td>Compiles an optimized binary, macOS <code>.app</code> bundle, WebAssembly <code>.html</code>/<code>.wasm</code> bundle, or signed iOS <code>.app</code> bundle.</td></tr>
       <tr><td><code>cfire clean [path|build.cf]</code></td><td><code>--cache</code>, <code>--all</code>, <code>--dry-run</code>, <code>--json</code></td><td>Removes nested project <code>.cfire/</code> directories and manifest outputs (<code>--cache</code> safely cleans the marker-guarded OS/XDG user cache and owned legacy caches).</td></tr>
       <tr><td><code>cfire check [file.cf|dir]</code></td><td><code>--json</code>, <code>--fix</code></td><td>Workspace-aware lexer, parser, Clang header bridge, and semantic/loan/intent analyzer (with optional auto-fix via <code>--fix</code>).</td></tr>
       <tr><td><code>cfire fix [file.cf|dir]</code></td><td><code>--dry-run</code>, <code>--json</code></td><td>Automatically inserts missing <code>core:*</code> imports, missing call-site <code>mut</code> markers, and missing <code>match</code> arms.</td></tr>
-      <tr><td><code>cfire test [file.cf|dir]</code></td><td><code>--release</code>, <code>--debug</code>, <code>--sanitize</code>, <code>--json</code>, <code>--filter &lt;pattern&gt;</code>, <code>--bench</code>, <code>--fuzz-runs &lt;N&gt;</code>, <code>--seed &lt;S&gt;</code>, <code>--bench-time &lt;ms&gt;</code></td><td>Compiles and executes <code>test</code>, <code>fuzz</code> (with counterexample shrinking), <code>///</code> doc-tests, and <code>[auto] json round-trip</code> checks (defaults to <code>-O0 -g</code>; <code>--release</code> uses <code>-O2 -g</code>).</td></tr>
-      <tr><td><code>cfire bench [file.cf|dir]</code></td><td><code>--json</code>, <code>--filter &lt;pattern&gt;</code>, <code>--bench-time &lt;ms&gt;</code></td><td>Runs parameterized statistical micro-benchmarks (<code>bench &quot;name&quot; |size in [...]| { ... }</code>).</td></tr>
+      <tr><td><code>cfire test [target|file.cf|dir] [-- args...]</code></td><td><code>--release</code>, <code>--debug</code>, <code>--sanitize</code>, <code>--json</code>, <code>--timeout &lt;secs&gt;</code>, <code>--mem-limit &lt;MB&gt;</code>, <code>--filter &lt;pattern&gt;</code>, <code>--arg &lt;k=v&gt;</code>, <code>--fuzz-runs &lt;N&gt;</code>, <code>--seed &lt;S&gt;</code>, <code>--bench-time &lt;ms&gt;</code></td><td>Compiles and executes <code>test</code>, <code>fuzz</code> (with counterexample shrinking), <code>///</code> doc-tests, and <code>[auto] json round-trip</code> checks under a live watchdog (default <code>30s</code> / <code>1024 MB</code>; <code>0</code> disables). Defaults to <code>-O0 -g</code>; <code>--release</code> uses <code>-O2 -g</code>.</td></tr>
+      <tr><td><code>cfire bench [target|file.cf|dir] [-- args...]</code></td><td><code>--json</code>, <code>--timeout &lt;secs&gt;</code>, <code>--mem-limit &lt;MB&gt;</code>, <code>--filter &lt;pattern&gt;</code>, <code>--arg &lt;k=v&gt;</code>, <code>--bench-time &lt;ms&gt;</code></td><td>Runs parameterized statistical micro-benchmarks (<code>bench &quot;name&quot; |size in [...]| { ... }</code>).</td></tr>
       <tr><td><code>cfire eval &lt;code|-e expr&gt;</code></td><td><code>-e &lt;expr&gt;</code></td><td>Evaluates a one-shot expression or statement block from CLI arguments or <code>stdin</code>.</td></tr>
       <tr><td><code>cfire serve [target|dir]</code></td><td><code>--port &lt;n&gt;</code>, <code>--no-open</code></td><td>Builds WebAssembly targets and serves static/WASM assets with COOP/COEP headers.</td></tr>
       <tr><td><code>cfire fmt [path]</code></td><td><code>--check</code></td><td>Canonically formats <code>.cf</code> files in place (or exits non-zero on formatting drift with <code>--check</code>).</td></tr>
@@ -2913,7 +2914,7 @@ App := build.Executable(&quot;service-app&quot;, {
   <div class="topic-pill-bar">
     <span class="topic-pill-label">Ch 4 (4)</span>
     <a href="#ch4-bindings-scalar-types-numeric-conversions" class="topic-pill active" data-topic-pill="ch4-bindings-scalar-types-numeric-conversions" title="Bindings, Scalar Types &amp; Numeric Conversions" onclick="navigateToSubhead('4', 'ch4-bindings-scalar-types-numeric-conversions'); return false;">4.1 Scalars &amp; Types</a>
-    <a href="#ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" class="topic-pill" data-topic-pill="ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; Maps (map[K]V)" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv'); return false;">4.2 Slices &amp; Maps</a>
+    <a href="#ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" class="topic-pill" data-topic-pill="ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; core:collections (Map, Set, SortedSet, SortedMap)" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap'); return false;">4.2 Slices &amp; Maps</a>
     <a href="#ch4-unified-for-loops-ranges-conditionals" class="topic-pill" data-topic-pill="ch4-unified-for-loops-ranges-conditionals" title="Unified for Loops, Ranges &amp; Conditionals" onclick="navigateToSubhead('4', 'ch4-unified-for-loops-ranges-conditionals'); return false;">4.3 Loops &amp; Ranges</a>
     <a href="#ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers" class="topic-pill" data-topic-pill="ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers" title="Heap Ownership (own[T], shared[T]) — and No Raw Pointers" onclick="navigateToSubhead('4', 'ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers'); return false;">4.4 Heap Ownership</a>
   </div>
@@ -2950,7 +2951,7 @@ fn main() {
 
     summary := &quot;retries={MAX_RETRIES} acc={accumulator}&quot;
     println(&quot;{} scaled={:.2f} px={:.1f} byte={} mask=0x{:x} sql_len={}&quot;,
-        summary, scaled, pixel_x, low_byte, mask, raw_sql.len())
+        summary, scaled, pixel_x, low_byte, mask, raw_sql.length())
 }
 </code></pre>
 <div class="terminal-tray">
@@ -2977,23 +2978,25 @@ fn main() {
     </tbody>
   </table>
 </div>
-<p>An integer converts implicitly only when every value fits: <code>u8</code> → <code>i32</code>, <code>i32</code> → <code>i64</code> and <code>u32</code> → <code>i64</code> widen, but <code>i64</code> → <code>i32</code>, <code>u32</code> → <code>i32</code> and <code>i32</code> → <code>u32</code> need the checked <code>i32(x)</code> / <code>u32(x)</code>, which panics if the value does not fit (<code>cfire/TYPE-MISMATCH</code> otherwise; <code>cfire fix</code> inserts the conversion). A literal takes the type it initializes or the other operand's type (<code>x: u8 = 200</code>, <code>100 + n</code> is <code>n</code>'s type) and is range-checked (<code>cfire/LITERAL-OUT-OF-RANGE</code>); a value built from literals alone (<code>x := 0</code>, <code>1 &lt;&lt; 40</code>) is <code>i64</code>. A range's index has its typed end's type (<code>for i in 0..xs.len()</code> is <code>usize</code>), and an array literal adapts element by element (<code>f([1, 2])</code> for <code>xs: []i32</code>).</p>
+<p>An integer converts implicitly only when every value fits: <code>u8</code> → <code>i32</code>, <code>i32</code> → <code>i64</code> and <code>u32</code> → <code>i64</code> widen, but <code>i64</code> → <code>i32</code>, <code>u32</code> → <code>i32</code> and <code>i32</code> → <code>u32</code> need the checked <code>i32(x)</code> / <code>u32(x)</code>, which panics if the value does not fit (<code>cfire/TYPE-MISMATCH</code> otherwise; <code>cfire fix</code> inserts the conversion). A literal takes the type it initializes or the other operand's type (<code>x: u8 = 200</code>, <code>100 + n</code> is <code>n</code>'s type) and is range-checked (<code>cfire/LITERAL-OUT-OF-RANGE</code>); a value built from literals alone (<code>x := 0</code>, <code>1 &lt;&lt; 40</code>) is <code>i64</code>. A range's index has its typed end's type (<code>for i in 0..xs.length()</code> is <code>i64</code>), and an array literal adapts element by element (<code>f([1, 2])</code> for <code>xs: []i32</code>).</p>
     <div class="chapter-pager topic-pager">
       <a href="#ch3-complete-cli-command-reference" class="pager-card pager-prev" onclick="navigateToSubhead('3', 'ch3-complete-cli-command-reference'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 3.4)</span>
         <strong class="pager-title">Complete CLI Command Reference</strong>
       </a>
-      <a href="#ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" class="pager-card pager-next" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv'); return false;">
+      <a href="#ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" class="pager-card pager-next" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 4.2) &rarr;</span>
-        <strong class="pager-title">Working with Slices ([]T), Fixed Arrays ([N]T) &amp; Maps (map[K]V)</strong>
+        <strong class="pager-title">Working with Slices ([]T), Fixed Arrays ([N]T) &amp; core:collections (Map, Set, SortedSet, SortedMap)</strong>
       </a>
     </div>
   </section>
-  <section class="guide-topic" id="topic-ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" data-topic-id="ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" data-topic-title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; Maps (map[K]V)" data-short-title="4.2 Slices &amp; Maps">
-<h3 class="guide-heading" id="ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv"><span class="heading-hash">#</span><span class="heading-text">Working with Slices (<code>[]T</code>), Fixed Arrays (<code>[N]T</code>) &amp; Maps (<code>map[K]V</code>)</span></h3>
-<p>Three collection types are built directly into the language prelude (with <code>Set[T]</code>, <code>PriorityQueue[T]</code>, and <code>Deque[T]</code> available in <code>core:collections</code>):</p>
+  <section class="guide-topic" id="topic-ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" data-topic-id="ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" data-topic-title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; core:collections (Map, Set, SortedSet, SortedMap)" data-short-title="4.2 Slices &amp; Maps">
+<h3 class="guide-heading" id="ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap"><span class="heading-hash">#</span><span class="heading-text">Working with Slices (<code>[]T</code>), Fixed Arrays (<code>[N]T</code>) &amp; <code>core:collections</code> (<code>Map</code>, <code>Set</code>, <code>SortedSet</code>, <code>SortedMap</code>)</span></h3>
+<p>Slices (<code>[]T</code>) and fixed arrays (<code>[N]T</code>) are built directly into the language prelude, while all dynamic associative/ordered containers (<code>Set[T]</code>, <code>Map[K, V]</code>, <code>SortedSet[T]</code>, <code>SortedMap[K, V]</code>, <code>Deque[T]</code>, <code>PriorityQueue[T]</code>, <code>MinQueue[T]</code>) live in <code>core:collections</code> and construct uniformly via <code>make(...)</code>:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package main
+
+import &quot;core:collections&quot;
 
 fn main() {
     // 1. Dynamic Slice ([]i32 -&gt; std::vector&lt;int32_t&gt;)
@@ -3004,8 +3007,8 @@ fn main() {
     // 2. Fixed-Size Stack Array ([3]f64 -&gt; std::array&lt;double, 3&gt;)
     weights: [3]f64 = [1.0, 2.5, 0.75]
 
-    // 3. Hash Map (map[str]i32 -&gt; cfire::Map&lt;std::string, int32_t&gt;)
-    mut ports: map[str]i32
+    // 3. Hash Map (collections.Map[str, i32])
+    mut ports := make(collections.Map[str, i32])
     ports[&quot;http&quot;] = 8080
     ports[&quot;https&quot;] = 8443
 
@@ -3013,7 +3016,7 @@ fn main() {
     http_port := ports.get(&quot;http&quot;) or 80
     smtp_port := ports.get(&quot;smtp&quot;) or 25
     println(&quot;top_two={} weight0={} http={} smtp={} has_tls={}&quot;,
-        top_two.len(), weights[0], http_port, smtp_port, ports.contains(&quot;https&quot;))
+        top_two.length(), weights[0], http_port, smtp_port, ports.contains(&quot;https&quot;))
 }
 </code></pre>
 <div class="terminal-tray">
@@ -3023,10 +3026,10 @@ fn main() {
 </div>
 <div class="callout callout-tip">
   <div class="callout-title">Tip</div>
-  <p><strong>Why <code>ports.get(key) or default</code> Beats C++ <code>std::map::operator[]</code></strong>: In C++, reading <code>ports[&quot;smtp&quot;]</code> silently mutates the map by inserting a default-constructed entry. In <code>cfire</code>, <code>ports.get(&quot;smtp&quot;)</code> is read-only and returns an optional <code>i32?</code>, which pairs naturally with <code>or 25</code>.</p>
+  <p><strong>Why <code>ports.get(key) or default</code> Beats C++ <code>std::map::operator[]</code></strong>: In C++, reading <code>ports[&quot;smtp&quot;]</code> silently mutates the map by inserting a default-constructed entry. In <code>cfire</code>, reading <code>ports[&quot;smtp&quot;]</code> panics cleanly on missing keys even on a <code>mut</code> map (while <code>ports[&quot;smtp&quot;] = 25</code> or <code>ports[&quot;hits&quot;] += 1</code> still inserts or updates on demand), and <code>ports.get(&quot;smtp&quot;)</code> returns an optional <code>i32?</code> that pairs naturally with <code>or 25</code>. Call <code>ports.entries()</code> for a <code>[]MapEntry[K, V]</code> slice of <code>{ key, value }</code> pairs.</p>
 </div>
-<p>Additionally, all slice and array indexing (<code>scores[i]</code>) is checked at compile time for negative or constant out-of-bounds indices (<code>cfire/INDEX-OUT-OF-BOUNDS</code>) and verified at runtime via <code>cfire::index_at</code>. Any integer type can index (<code>grid[r][c]</code> with <code>r: i64</code> needs no cast); a negative index panics like an out-of-range one. Comparisons between signed and unsigned integers compare values, so <code>r &lt; grid.len()</code> is <code>true</code> for <code>r = -1</code>.</p>
-<p>Tuples and structs can be map keys and <code>Set</code>/<code>MinQueue</code> elements: tuples compare and hash element by element (<code>map[(i64, i64)]bool</code>), and a struct gets <code>==</code>, ordering and hashing automatically when every field has them.</p>
+<p>Additionally, all slice and array indexing (<code>scores[i]</code>) is checked at compile time for negative or constant out-of-bounds indices (<code>cfire/INDEX-OUT-OF-BOUNDS</code>) and verified at runtime via <code>cfire::index_at</code>. Any integer type can index (<code>grid[r][c]</code> with <code>r: i64</code> needs no cast); a negative index panics like an out-of-range one. <code>.length()</code> and <code>.index_of()</code> return signed <code>i64</code> (<code>Q101</code>) so bounds and offset arithmetic work naturally without <code>i64(...)</code> casts or unsigned-subtraction traps, and mixed signed/unsigned arithmetic or tautological unsigned <code>&lt; 0</code> comparisons are rejected statically. Comparisons between signed and unsigned integers compare values, so <code>r &lt; usize(grid.length())</code> compares without silent promotion.</p>
+<p>Tuples and structs can be map keys and <code>Set</code>/<code>MinQueue</code>/<code>SortedSet</code> elements: tuples compare and hash element by element (<code>collections.Map[(i64, i64), bool]</code>), and a struct gets <code>==</code>, ordering and hashing automatically when every field has them.</p>
     <div class="chapter-pager topic-pager">
       <a href="#ch4-bindings-scalar-types-numeric-conversions" class="pager-card pager-prev" onclick="navigateToSubhead('4', 'ch4-bindings-scalar-types-numeric-conversions'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 4.1)</span>
@@ -3117,9 +3120,9 @@ fn main() {
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" class="pager-card pager-prev" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv'); return false;">
+      <a href="#ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" class="pager-card pager-prev" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 4.2)</span>
-        <strong class="pager-title">Working with Slices ([]T), Fixed Arrays ([N]T) &amp; Maps (map[K]V)</strong>
+        <strong class="pager-title">Working with Slices ([]T), Fixed Arrays ([N]T) &amp; core:collections (Map, Set, SortedSet, SortedMap)</strong>
       </a>
       <a href="#ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers" class="pager-card pager-next" onclick="navigateToSubhead('4', 'ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 4.4) &rarr;</span>
@@ -3243,21 +3246,21 @@ type Buffer struct {
 }
 
 // 1. Immutable reference (default): read-only borrow (const Buffer&amp;)
-fn entry_count(buf: Buffer) -&gt; usize {
-    return buf.Entries.len()
+fn entry_count(buf: Buffer) -&gt; i64 {
+    return buf.Entries.length()
 }
 
 // 2. 'mut' and 'move' intents: mutates 'buf' in place and consumes 'msg'
-fn append_entry(prefix: str, mut buf: Buffer, move msg: str) -&gt; usize {
+fn append_entry(prefix: str, mut buf: Buffer, move msg: str) -&gt; i64 {
     formatted := &quot;[{prefix}] {msg}&quot;
     buf.Entries.push(move formatted)
-    return buf.Entries.len()
+    return buf.Entries.length()
 }
 
 // 3. Multi-return tuple: returns count, success flag, and first entry
-fn summarize(buf: Buffer) -&gt; (usize, bool, str) {
-    if buf.Entries.len() &gt; 0 {
-        return (buf.Entries.len(), true, buf.Entries[0])
+fn summarize(buf: Buffer) -&gt; (i64, bool, str) {
+    if buf.Entries.length() &gt; 0 {
+        return (buf.Entries.length(), true, buf.Entries[0])
     }
     return (0, false, &quot;&lt;empty&gt;&quot;)
 }
@@ -3355,7 +3358,7 @@ fn main() {
     // 2. Because 'view' is never read again after line 9, its loan ends!
     //    Mutating 'nums' here is 100% safe and accepted:
     nums.push(40)
-    println(&quot;new_len={}&quot;, nums.len())
+    println(&quot;new_len={}&quot;, nums.length())
 }
 </code></pre>
 <p>If you tried to read <code>view[0]</code> <em>after</em> <code>nums.push(40)</code>, the compiler immediately halts with <code>cfire/USE-AFTER-FREE</code>. Similarly, if you try to call <code>nums.push(...)</code> or <code>nums.clear()</code> <em>inside</em> <code>for x in nums { ... }</code>, the compiler rejects it with <code>cfire/ITERATOR-INVALIDATION</code>.</p>
@@ -3565,7 +3568,7 @@ fn main() {
   <li><strong>Reachability (<code>cfire/UNREACHABLE-MATCH-ARM</code>)</strong>: No arm can be shadowed by an earlier duplicate pattern, non-guarded wildcard, or broader slice rest pattern (<code>[head, ..tail]</code>).</li>
   <li><strong>Or-Patterns (<code>|</code>)</strong>: Match multiple values or variants in one arm (<code>&quot;GET&quot; | &quot;HEAD&quot; =&gt;</code>, <code>Event::Connected | Event::Disconnected =&gt;</code>).</li>
   <li><strong>Range Patterns (<code>a..b</code> / <code>a..=b</code>)</strong>: Match half-open (<code>0..10</code>) or inclusive (<code>10..=20</code>, <code>-10..=-1</code>) integer ranges cleanly in one arm.</li>
-  <li><strong>Pattern Guards (<code>Pattern if cond =&gt;</code>)</strong>: Refine any arm with an arbitrary <code>bool</code> condition (<code>_ if cond =&gt;</code>, <code>Some(x) if x &gt; 10 =&gt;</code>, <code>Ok(n) if n &gt; 0 =&gt;</code>, <code>Event::Resize(w, h) if w == h =&gt;</code>, <code>[h, ..rest] if rest.len() &gt; 0 =&gt;</code>, or bare <code>n if n &lt; 0 =&gt;</code> on non-enum scrutinees). Pattern bindings are in scope inside the guard expression; because a guard can evaluate to <code>false</code>, guarded arms do not satisfy exhaustiveness on their own, so an unguarded catch-all or full fallback arm is still required.</li>
+  <li><strong>Pattern Guards (<code>Pattern if cond =&gt;</code>)</strong>: Refine any arm with an arbitrary <code>bool</code> condition (<code>_ if cond =&gt;</code>, <code>Some(x) if x &gt; 10 =&gt;</code>, <code>Ok(n) if n &gt; 0 =&gt;</code>, <code>Event::Resize(w, h) if w == h =&gt;</code>, <code>[h, ..rest] if rest.length() &gt; 0 =&gt;</code>, or bare <code>n if n &lt; 0 =&gt;</code> on non-enum scrutinees). Pattern bindings are in scope inside the guard expression; because a guard can evaluate to <code>false</code>, guarded arms do not satisfy exhaustiveness on their own, so an unguarded catch-all or full fallback arm is still required.</li>
 </ol>
 <h4 id="ch6-best-practices-prefer-enums-over-integer-constants">Best Practices: Prefer Enums Over Integer Constants</h4>
 <p>A common anti-pattern in systems programming is defining clusters of integer constants for state machines or modes (e.g. <code>VIEW_LOGIN = 0</code>, <code>VIEW_DASHBOARD = 1</code>, <code>VIEW_SETTINGS = 2</code>). This sacrifices compile-time exhaustiveness checking and makes refactoring error-prone.</p>
@@ -3609,7 +3612,7 @@ fn describe_event(e: Event) -&gt; str {
     return match e {
         Event::Resize(w, h) if w == h =&gt; &quot;square:{w}x{h}&quot;,
         Event::Connected(addr)        =&gt; &quot;connected:&quot; + addr,
-        Event::Data(payload)          =&gt; &quot;bytes:{payload.len()}&quot;,
+        Event::Data(payload)          =&gt; &quot;bytes:{payload.length()}&quot;,
         Event::Resize(w, h)           =&gt; &quot;resize:{w}x{h}&quot;,
         Event::Disconnected(code)     =&gt; &quot;closed:{code}&quot;,
     }
@@ -3619,7 +3622,7 @@ fn classify_path(segments: []str) -&gt; str {
     match segments {
         []                   =&gt; { return &quot;root&quot; }
         [only]               =&gt; { return &quot;single:&quot; + only }
-        [first, ..mid, last] =&gt; { return &quot;{first}-&gt;..({mid.len()})..-&gt;{last}&quot; }
+        [first, ..mid, last] =&gt; { return &quot;{first}-&gt;..({mid.length()})..-&gt;{last}&quot; }
     }
     return &quot;unreachable&quot;
 }
@@ -3753,7 +3756,7 @@ fn main() {
   <div class="topic-pill-bar">
     <span class="topic-pill-label">Ch 7 (5)</span>
     <a href="#ch7-separating-errors-from-absence-t-vs-t" class="topic-pill active" data-topic-pill="ch7-separating-errors-from-absence-t-vs-t" title="Separating Errors from Absence (T! vs T?)" onclick="navigateToSubhead('7', 'ch7-separating-errors-from-absence-t-vs-t'); return false;">7.1 T! vs T? Types</a>
-    <a href="#ch7-propagating-errors-with-try-and-recovering-with-or" class="topic-pill" data-topic-pill="ch7-propagating-errors-with-try-and-recovering-with-or" title="Propagating Errors with try and Recovering with or" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-and-recovering-with-or'); return false;">7.2 try &amp; or Recovery</a>
+    <a href="#ch7-propagating-errors-with-try-error-traces-recovering-with-or" class="topic-pill" data-topic-pill="ch7-propagating-errors-with-try-error-traces-recovering-with-or" title="Propagating Errors with try, Error Traces &amp; Recovering with or" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-error-traces-recovering-with-or'); return false;">7.2 try &amp; or Recovery</a>
     <a href="#ch7-no-null-values-absence-is-t" class="topic-pill" data-topic-pill="ch7-no-null-values-absence-is-t" title="No Null Values: Absence Is T?" onclick="navigateToSubhead('7', 'ch7-no-null-values-absence-is-t'); return false;">7.3 No Null Values: Absenc..</a>
     <a href="#ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error" class="topic-pill" data-topic-pill="ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error" title="Choosing T! vs T? and Bridging with .or_error / .ignore_error" onclick="navigateToSubhead('7', 'ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error'); return false;">7.4 Choosing T! vs T? and ..</a>
     <a href="#ch7-deterministic-scope-cleanup-with-defer-cfirereturn-in-defer" class="topic-pill" data-topic-pill="ch7-deterministic-scope-cleanup-with-defer-cfirereturn-in-defer" title="Deterministic Scope Cleanup with defer (cfire/RETURN-IN-DEFER)" onclick="navigateToSubhead('7', 'ch7-deterministic-scope-cleanup-with-defer-cfirereturn-in-defer'); return false;">7.5 defer Cleanup</a>
@@ -3780,15 +3783,15 @@ fn main() {
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 6.5)</span>
         <strong class="pager-title">Structural Interfaces &amp; C++20 concept Lowering</strong>
       </a>
-      <a href="#ch7-propagating-errors-with-try-and-recovering-with-or" class="pager-card pager-next" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-and-recovering-with-or'); return false;">
+      <a href="#ch7-propagating-errors-with-try-error-traces-recovering-with-or" class="pager-card pager-next" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-error-traces-recovering-with-or'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 7.2) &rarr;</span>
-        <strong class="pager-title">Propagating Errors with try and Recovering with or</strong>
+        <strong class="pager-title">Propagating Errors with try, Error Traces &amp; Recovering with or</strong>
       </a>
     </div>
   </section>
-  <section class="guide-topic" id="topic-ch7-propagating-errors-with-try-and-recovering-with-or" data-topic-id="ch7-propagating-errors-with-try-and-recovering-with-or" data-topic-title="Propagating Errors with try and Recovering with or" data-short-title="7.2 try &amp; or Recovery">
-<h3 class="guide-heading" id="ch7-propagating-errors-with-try-and-recovering-with-or"><span class="heading-hash">#</span><span class="heading-text">Propagating Errors with <code>try</code> and Recovering with <code>or</code></span></h3>
-<p>When a function can fail, mark its return type with <code>!</code>. Inside any fallible function, <code>try expr</code> unwraps the happy path or immediately returns the error to your caller—running any active <code>defer</code> blocks in reverse order on the way out.</p>
+  <section class="guide-topic" id="topic-ch7-propagating-errors-with-try-error-traces-recovering-with-or" data-topic-id="ch7-propagating-errors-with-try-error-traces-recovering-with-or" data-topic-title="Propagating Errors with try, Error Traces &amp; Recovering with or" data-short-title="7.2 try &amp; or Recovery">
+<h3 class="guide-heading" id="ch7-propagating-errors-with-try-error-traces-recovering-with-or"><span class="heading-hash">#</span><span class="heading-text">Propagating Errors with <code>try</code>, Error Traces &amp; Recovering with <code>or</code></span></h3>
+<p>When a function can fail, mark its return type with <code>!</code>. Inside any fallible function, <code>try expr</code> unwraps the happy path or immediately records the <code>.cf</code> callsite frame (<code>file</code>, <code>line</code>, <code>fn</code>) and returns the error to your caller—running any active <code>defer</code> blocks in reverse order on the way out. Unhandled errors in <code>main()</code> and <code>cfire test</code> print the full propagation trace (<code>err.trace()</code>, plus <code>err.file()</code> / <code>err.line()</code> while keeping <code>err.message()</code> clean).</p>
 <p>When you want to handle an error or provide a fallback right at the call site, use <code>or</code>:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package main
@@ -3897,9 +3900,9 @@ fn main() {
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch7-propagating-errors-with-try-and-recovering-with-or" class="pager-card pager-prev" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-and-recovering-with-or'); return false;">
+      <a href="#ch7-propagating-errors-with-try-error-traces-recovering-with-or" class="pager-card pager-prev" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-error-traces-recovering-with-or'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 7.2)</span>
-        <strong class="pager-title">Propagating Errors with try and Recovering with or</strong>
+        <strong class="pager-title">Propagating Errors with try, Error Traces &amp; Recovering with or</strong>
       </a>
       <a href="#ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error" class="pager-card pager-next" onclick="navigateToSubhead('7', 'ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 7.4) &rarr;</span>
@@ -4002,9 +4005,9 @@ fn main() {
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 7.4)</span>
         <strong class="pager-title">Choosing T! vs T? and Bridging with .or_error / .ignore_error</strong>
       </a>
-      <a href="#ch8-utf-8-strings-unicode-scalars-regular-expressions" class="pager-card pager-next" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-scalars-regular-expressions'); return false;">
+      <a href="#ch8-utf-8-strings-unicode-char-scalars-regular-expressions" class="pager-card pager-next" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-char-scalars-regular-expressions'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 8.1) &rarr;</span>
-        <strong class="pager-title">UTF-8 Strings, Unicode Scalars &amp; Regular Expressions</strong>
+        <strong class="pager-title">UTF-8 Strings, Unicode char Scalars &amp; Regular Expressions</strong>
       </a>
     </div>
   </section>
@@ -4027,13 +4030,13 @@ fn main() {
   </div>
   <div class="topic-pill-bar">
     <span class="topic-pill-label">Ch 8 (3)</span>
-    <a href="#ch8-utf-8-strings-unicode-scalars-regular-expressions" class="topic-pill active" data-topic-pill="ch8-utf-8-strings-unicode-scalars-regular-expressions" title="UTF-8 Strings, Unicode Scalars &amp; Regular Expressions" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-scalars-regular-expressions'); return false;">8.1 UTF-8 &amp; Regex</a>
+    <a href="#ch8-utf-8-strings-unicode-char-scalars-regular-expressions" class="topic-pill active" data-topic-pill="ch8-utf-8-strings-unicode-char-scalars-regular-expressions" title="UTF-8 Strings, Unicode char Scalars &amp; Regular Expressions" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-char-scalars-regular-expressions'); return false;">8.1 UTF-8 Strings, Unicode..</a>
     <a href="#ch8-zero-copy-byte-access-compile-time-bounds-checks" class="topic-pill" data-topic-pill="ch8-zero-copy-byte-access-compile-time-bounds-checks" title="Zero-Copy Byte Access &amp; Compile-Time Bounds Checks" onclick="navigateToSubhead('8', 'ch8-zero-copy-byte-access-compile-time-bounds-checks'); return false;">8.2 Zero-Copy Byte Access ..</a>
-    <a href="#ch8-generic-sets-priority-queues-deques-sorting" class="topic-pill" data-topic-pill="ch8-generic-sets-priority-queues-deques-sorting" title="Generic Sets, Priority Queues, Deques &amp; Sorting" onclick="navigateToSubhead('8', 'ch8-generic-sets-priority-queues-deques-sorting'); return false;">8.3 Sets, Heaps &amp; Sort</a>
+    <a href="#ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" class="topic-pill" data-topic-pill="ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" title="Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting" onclick="navigateToSubhead('8', 'ch8-generic-hash-sorted-collections-priority-queues-deques-sorting'); return false;">8.3 Generic Hash &amp; Sor..</a>
   </div>
-  <section class="guide-topic active-topic" id="topic-ch8-utf-8-strings-unicode-scalars-regular-expressions" data-topic-id="ch8-utf-8-strings-unicode-scalars-regular-expressions" data-topic-title="UTF-8 Strings, Unicode Scalars &amp; Regular Expressions" data-short-title="8.1 UTF-8 &amp; Regex">
-<h3 class="guide-heading" id="ch8-utf-8-strings-unicode-scalars-regular-expressions"><span class="heading-hash">#</span><span class="heading-text">UTF-8 Strings, Unicode Scalars &amp; Regular Expressions</span></h3>
-<p>In <code>cfire</code>, <code>str</code> is an owned UTF-8 buffer (<code>std::string</code>). Slicing (<code>s[a..b]</code>, <code>s.trim()</code>) gives a zero-copy view of it, and you never name a view type: <strong>views go in, copies come out</strong>. A read-only <code>str</code> parameter accepts an owned string, a slice, or a literal without copying, and a view is copied automatically wherever owned text is required (a <code>move</code> parameter, a struct field, a <code>str</code> variable, a return value). <code>s[i]</code> is a <code>byte</code>, and <code>'L'</code> is a <code>byte</code> literal (one ASCII character or an escape such as <code>'\n'</code>, <code>'\''</code>, <code>'\x41'</code>), so <code>line[0] == 'L'</code> needs no conversion. Because UTF-8 codepoints vary from 1 to 4 bytes, <code>s.len()</code> always reports the exact byte count in $O(1)$ time, while <code>core:unicode</code> decodes 32-bit Unicode scalar values (<code>runes</code>) when you need character-level inspection:</p>
+  <section class="guide-topic active-topic" id="topic-ch8-utf-8-strings-unicode-char-scalars-regular-expressions" data-topic-id="ch8-utf-8-strings-unicode-char-scalars-regular-expressions" data-topic-title="UTF-8 Strings, Unicode char Scalars &amp; Regular Expressions" data-short-title="8.1 UTF-8 Strings, Unicode..">
+<h3 class="guide-heading" id="ch8-utf-8-strings-unicode-char-scalars-regular-expressions"><span class="heading-hash">#</span><span class="heading-text">UTF-8 Strings, Unicode <code>char</code> Scalars &amp; Regular Expressions</span></h3>
+<p>In <code>cfire</code>, <code>str</code> is an owned UTF-8 buffer (<code>std::string</code>). Indexing and slicing operate on Unicode scalar values (code points): <code>s.length()</code> returns the scalar count (<code>i64</code>), <code>s[i]</code> yields a first-class Unicode <code>char</code>, <code>s[a..b]</code> gives a zero-copy code-point view (<code>views go in, copies come out</code>), <code>s.push(ch)</code> / <code>s.pop()</code> / <code>s[i] = ch</code> / <code>s.replace_range(a, b, repl)</code> mutate UTF-8 strings safely, and <code>for ch in s</code> streams <code>char</code>s with zero heap allocation. Character literals use single quotes (<code>'L'</code>, <code>'é'</code>, <code>'🦀'</code>, <code>'\u{1F980}'</code>), while ASCII raw-byte literals use <code>b'L'</code> (<code>byte</code> = <code>u8</code>). When protocols or tight byte loops need raw UTF-8 octets, <code>s.bytes()</code> returns an $O(1)$ zero-copy <code>[]byte</code> view (<code>str.from_utf8(bs)</code> and <code>str.from_utf8_lossy(bs)</code> convert back):</p>
 <div class="table-wrap">
   <div class="table-scroll-cue">Scroll table &rarr;</div>
   <table>
@@ -4044,16 +4047,17 @@ fn main() {
       <tr><td>builtin</td><td><code>s.split(sep)</code> / <code>s.split_n(sep, n)</code> / <code>s.lines()</code> / <code>parts.join(sep)</code></td><td><code>fn(sep: str) -&gt; []str</code> / <code>fn(sep: str) -&gt; str</code></td><td>Splits <code>s</code> on <code>sep</code> (or on newlines) or joins a <code>[]str</code> with <code>sep</code>.</td></tr>
       <tr><td>builtin</td><td><code>s.trim()</code> / <code>trim_start()</code> / <code>trim_end()</code></td><td><code>fn() -&gt; str</code></td><td>View without leading and/or trailing ASCII whitespace (<code>' '</code>, <code>'\t'</code>, <code>'\n'</code>, <code>'\r'</code>); loan-tracked like <code>s[a..b]</code>.</td></tr>
       <tr><td>builtin</td><td><code>s.strip_prefix(p)</code> / <code>strip_suffix(p)</code></td><td><code>fn(p: str) -&gt; str?</code></td><td>View after the prefix / before the suffix, or <code>none</code> when it is absent.</td></tr>
-      <tr><td>builtin</td><td><code>s.replace(from, to)</code> / <code>replace_all(from, to)</code></td><td><code>fn(from: str, to: str) -&gt; str</code></td><td>Copy with the first / every occurrence of <code>from</code> replaced.</td></tr>
-      <tr><td>builtin</td><td><code>s.starts_with(p)</code> / <code>ends_with(p)</code> / <code>contains(p)</code></td><td><code>fn(p: str) -&gt; bool</code></td><td>Prefix, suffix, and substring containment checks.</td></tr>
-      <tr><td>builtin</td><td><code>s.index_of(sub)</code> / <code>last_index_of(sub)</code></td><td><code>fn(sub: str) -&gt; usize?</code></td><td>The 0-based byte offset of <code>sub</code>, or <code>none</code> when it is absent (no <code>-1</code> sentinels).</td></tr>
-      <tr><td>builtin</td><td><code>s.to_upper()</code> / <code>to_lower()</code> / <code>repeat(n)</code></td><td><code>fn() -&gt; str</code> / <code>fn(n: usize) -&gt; str</code></td><td>ASCII case conversion and <code>n</code>-fold repetition.</td></tr>
-      <tr><td>builtin</td><td><code>s.runes()</code> / <code>rune_count()</code></td><td><code>fn() -&gt; []u32</code> / <code>fn() -&gt; usize</code></td><td>Unicode code points (invalid UTF-8 decodes as U+FFFD).</td></tr>
+      <tr><td>builtin</td><td><code>s.replace(from, to)</code> / <code>replace_all(from, to)</code> / <code>replace_range(a, b, repl)</code></td><td><code>-&gt; str</code> / <code>fn(a: i64, b: i64, repl: str)</code></td><td>Copy with first / all matches replaced, or in-place code-point range replacement on <code>mut</code> <code>str</code>.</td></tr>
+      <tr><td>builtin</td><td><code>s.starts_with(p)</code> / <code>ends_with(p)</code> / <code>contains(p)</code></td><td><code>fn(p: str) -&gt; bool</code> / <code>contains(str | char)</code></td><td>Prefix, suffix, and substring/character containment checks.</td></tr>
+      <tr><td>builtin</td><td><code>s.index_of(sub)</code> / <code>last_index_of(sub)</code></td><td><code>fn(sub: str | char) -&gt; i64?</code></td><td>The 0-based code-point offset of <code>sub</code> or <code>ch</code>, or <code>none</code> when absent (no <code>-1</code> sentinels).</td></tr>
+      <tr><td>builtin</td><td><code>s.to_upper()</code> / <code>to_lower()</code> / <code>repeat(n)</code></td><td><code>fn() -&gt; str</code> / <code>fn(n: i64) -&gt; str</code></td><td>ASCII case conversion and <code>n</code>-fold repetition.</td></tr>
+      <tr><td>builtin</td><td><code>s.chars()</code> / <code>s.bytes()</code> / <code>str.from_utf8(bs)</code></td><td><code>-&gt; []char</code> / <code>-&gt; []byte</code> / <code>-&gt; str!</code></td><td>Unicode scalar slice, $O(1)$ zero-copy raw byte view, and validated byte-slice conversion (<code>from_utf8_lossy</code> for lossy).</td></tr>
+      <tr><td>builtin</td><td><code>char.from_u32(n)</code> / <code>ch.len_utf8()</code> / <code>ch.is_digit()</code></td><td><code>fn(n: u32) -&gt; char?</code> / <code>-&gt; i64</code> / <code>-&gt; bool</code></td><td>Checked code-point construction, UTF-8 width, and ASCII/whitespace character predicates.</td></tr>
       <tr><td>builtin</td><td><code>i32.parse(s)</code> / <code>f64.parse(s)</code> / <code>bool.parse(s)</code></td><td><code>fn(s: str) -&gt; T!</code></td><td>Parses a whole literal of the target type; returns an <code>Error</code> on empty, invalid, or out-of-range input.</td></tr>
-      <tr><td><code>core:unicode</code></td><td><code>unicode.is_valid_utf8</code> / <code>rune_count</code></td><td><code>fn(s: str) -&gt; bool</code> / <code>fn(s: str) -&gt; usize</code></td><td>Validates RFC 3629 UTF-8 byte sequences and counts Unicode codepoints.</td></tr>
-      <tr><td><code>core:unicode</code></td><td><code>unicode.runes</code> / <code>encode_rune</code></td><td><code>fn(s: str) -&gt; []u32</code> / <code>fn(r: u32) -&gt; str</code></td><td>Decodes UTF-8 into 32-bit scalar values (<code>u32</code>) or encodes a codepoint to UTF-8.</td></tr>
+      <tr><td><code>core:unicode</code></td><td><code>unicode.is_valid_utf8</code> / <code>rune_count</code></td><td><code>fn(s: str) -&gt; bool</code> / <code>fn(s: str) -&gt; usize</code></td><td>Validates RFC 3629 UTF-8 byte sequences (<code>s.length()</code> is preferred for everyday scalar counts).</td></tr>
+      <tr><td><code>core:unicode</code></td><td><code>unicode.runes</code> / <code>encode_rune</code></td><td><code>fn(s: str) -&gt; []u32</code> / <code>fn(r: u32) -&gt; str</code></td><td>Raw <code>u32</code> codepoint helpers (prefer <code>s.chars()</code> and <code>str(ch)</code>).</td></tr>
       <tr><td><code>core:unicode</code></td><td><code>unicode.to_lower</code> / <code>to_upper</code></td><td><code>fn(s: str) -&gt; str</code></td><td>Full Unicode case folding across Latin, Greek, and Cyrillic scripts.</td></tr>
-      <tr><td><code>core:unicode</code></td><td><code>unicode.is_letter</code> / <code>is_digit</code> / <code>is_space</code></td><td><code>fn(r: u32) -&gt; bool</code></td><td>Unicode general category classification predicates on a 32-bit rune.</td></tr>
+      <tr><td><code>core:unicode</code></td><td><code>unicode.is_letter</code> / <code>is_digit</code> / <code>is_space</code></td><td><code>fn(r: u32) -&gt; bool</code></td><td>Unicode general category classification predicates on a 32-bit code point.</td></tr>
       <tr><td><code>core:regex</code></td><td><code>regex.compile</code></td><td><code>fn(pattern: str) -&gt; Regex!</code></td><td>Compiles an ECMAScript regular expression (<code>std::regex</code>), returning an error on invalid syntax.</td></tr>
       <tr><td><code>core:regex</code></td><td><code>regex.is_match</code> / <code>find</code> / <code>find_all</code></td><td><code>fn(pat: str, text: str) -&gt; bool!</code> / <code>str?!</code> / <code>[]str!</code></td><td>One-shot forms: tests for a match, or extracts the first or all non-overlapping matches.</td></tr>
       <tr><td><code>core:regex</code></td><td><code>re.is_match(text)</code> / <code>re.find(text)</code> / <code>re.find_all(text)</code></td><td><code>-&gt; bool</code> / <code>-&gt; str?</code> / <code>-&gt; []str</code></td><td>The same on a compiled <code>Regex</code> from <code>regex.compile</code>, for patterns used in a loop.</td></tr>
@@ -4073,22 +4077,22 @@ fn main() -&gt; void! {
     joined := parts.join(&quot;|&quot;)
 
     banner := &quot;cfire 🔥&quot;
-    runes := unicode.runes(banner)
+    chars := banner.chars()
 
     cleaned := try regex.replace_all(`[0-9]+`, joined, &quot;#&quot;)
-    println(&quot;joined={} runes={} bytes={} regex={}&quot;,
-        joined, unicode.rune_count(banner), banner.len(), cleaned)
-    println(&quot;last_rune=U+{:X} valid_utf8={}&quot;,
-        runes[runes.len() - 1], unicode.is_valid_utf8(banner))
+    println(&quot;joined={} chars={} bytes={} regex={}&quot;,
+        joined, banner.length(), banner.bytes().length(), cleaned)
+    println(&quot;last={} last_cp=U+{:X} valid_utf8={}&quot;,
+        chars[chars.length() - 1], u32(banner[banner.length() - 1]), unicode.is_valid_utf8(banner))
 }
 </code></pre>
 <div class="terminal-tray">
   <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
-  <pre><code>joined=node_01|node_02|node_03 runes=7 bytes=10 regex=node_#|node_#|node_#
-last_rune=U+1F525 valid_utf8=true
+  <pre><code>joined=node_01|node_02|node_03 chars=7 bytes=10 regex=node_#|node_#|node_#
+last=🔥 last_cp=U+1F525 valid_utf8=true
 </code></pre>
 </div>
-<p>Here is a small line parser in that style: slices go straight into <code>parse</code>, a helper takes <code>str</code>, and the byte literal compares with <code>line[0]</code>:</p>
+<p>Here is a small line parser in that style: slices go straight into <code>parse</code>, a helper takes <code>str</code>, and a <code>char</code> literal compares with <code>line[0]</code>:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package main
 
@@ -4136,8 +4140,8 @@ fn main() {
       <tr><th>Expression</th><th>Receiver</th><th>Result</th><th>Behavior</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>s.bytes()</code></td><td><code>str</code></td><td><code>[]byte</code></td><td>Copies the UTF-8 bytes of <code>s</code> into a <code>std::vector&lt;uint8_t&gt;</code> (<code>[]byte</code>).</td></tr>
-      <tr><td><code>s[a..b]</code></td><td><code>str</code></td><td><code>str</code> view</td><td>A zero-copy view of bytes <code>a..b</code> (a <code>std::string_view</code>).</td></tr>
+      <tr><td><code>s.bytes()</code></td><td><code>str</code></td><td><code>[]byte</code></td><td>$O(1)$ zero-copy byte slice view (<code>std::span&lt;const uint8_t&gt;</code>) of <code>s</code>'s UTF-8 octets.</td></tr>
+      <tr><td><code>s[a..b]</code></td><td><code>str</code></td><td><code>str</code> view</td><td>A zero-copy view of code points <code>a..b</code> (a <code>cfire::str_ref</code>).</td></tr>
       <tr><td><code>xs[a..b]</code></td><td><code>[]T</code></td><td><code>[]T</code> view</td><td>A zero-copy view of elements <code>a..b</code> (a <code>std::span&lt;T&gt;</code>).</td></tr>
       <tr><td><code>c_fn(xs)</code> / <code>c_fn(s)</code></td><td><code>[]T</code> / <code>str</code></td><td><code>T*</code> / <code>const char*</code></td><td>At an <code>import cpp</code> call, the buffer pointer the C function expects.</td></tr>
     </tbody>
@@ -4161,7 +4165,7 @@ fn main() {
     head := samples[0..2]
 
     println(&quot;bytes={} first_payload_byte={} first_sample={:.2f}&quot;,
-        raw_bytes.len(), i32(payload.bytes()[0]), head[0])
+        raw_bytes.length(), i32(payload.bytes()[0]), head[0])
 }
 </code></pre>
 <div class="terminal-tray">
@@ -4170,19 +4174,19 @@ fn main() {
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch8-utf-8-strings-unicode-scalars-regular-expressions" class="pager-card pager-prev" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-scalars-regular-expressions'); return false;">
+      <a href="#ch8-utf-8-strings-unicode-char-scalars-regular-expressions" class="pager-card pager-prev" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-char-scalars-regular-expressions'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 8.1)</span>
-        <strong class="pager-title">UTF-8 Strings, Unicode Scalars &amp; Regular Expressions</strong>
+        <strong class="pager-title">UTF-8 Strings, Unicode char Scalars &amp; Regular Expressions</strong>
       </a>
-      <a href="#ch8-generic-sets-priority-queues-deques-sorting" class="pager-card pager-next" onclick="navigateToSubhead('8', 'ch8-generic-sets-priority-queues-deques-sorting'); return false;">
+      <a href="#ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" class="pager-card pager-next" onclick="navigateToSubhead('8', 'ch8-generic-hash-sorted-collections-priority-queues-deques-sorting'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 8.3) &rarr;</span>
-        <strong class="pager-title">Generic Sets, Priority Queues, Deques &amp; Sorting</strong>
+        <strong class="pager-title">Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting</strong>
       </a>
     </div>
   </section>
-  <section class="guide-topic" id="topic-ch8-generic-sets-priority-queues-deques-sorting" data-topic-id="ch8-generic-sets-priority-queues-deques-sorting" data-topic-title="Generic Sets, Priority Queues, Deques &amp; Sorting" data-short-title="8.3 Sets, Heaps &amp; Sort">
-<h3 class="guide-heading" id="ch8-generic-sets-priority-queues-deques-sorting"><span class="heading-hash">#</span><span class="heading-text">Generic Sets, Priority Queues, Deques &amp; Sorting</span></h3>
-<p>Beyond built-in slices (<code>[]T</code>) and hash maps (<code>map[K]V</code>), <code>core:collections</code> gives you generic hash sets, max-first and min-first priority queues, and double-ended ring queues; sorting and searching are methods on the slice itself:</p>
+  <section class="guide-topic" id="topic-ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" data-topic-id="ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" data-topic-title="Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting" data-short-title="8.3 Generic Hash &amp; Sor..">
+<h3 class="guide-heading" id="ch8-generic-hash-sorted-collections-priority-queues-deques-sorting"><span class="heading-hash">#</span><span class="heading-text">Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting</span></h3>
+<p><code>core:collections</code> gives you hash sets &amp; maps (<code>Set[T]</code>, <code>Map[K, V]</code>), sorted sets &amp; maps (<code>SortedSet[T]</code>, <code>SortedMap[K, V]</code>), max-first and min-first priority queues, and double-ended ring queues, all constructed via <code>make(...)</code>. Sorted containers accept <code>less:</code> or <code>by:</code> for custom ordering, and both hash and sorted containers accept <code>unique_by:</code> or <code>eq:</code> + <code>hash:</code> for custom uniqueness:</p>
 <div class="table-wrap">
   <div class="table-scroll-cue">Scroll table &rarr;</div>
   <table>
@@ -4190,15 +4194,18 @@ fn main() {
       <tr><th>Module</th><th>Type / Function</th><th>Operations / Signature</th><th>C++23 Backing</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>core:collections</code></td><td><code>collections.Set[T]</code></td><td><code>.insert(v)</code>, <code>.contains(v) -&gt; bool</code>, <code>.remove(v)</code>, <code>.len() -&gt; usize</code>, <code>.clear()</code></td><td><code>std::unordered_set&lt;T&gt;</code></td></tr>
-      <tr><td><code>core:collections</code></td><td><code>collections.PriorityQueue[T]</code></td><td><code>.push(v)</code>, <code>.pop() -&gt; T?</code>, <code>.peek() -&gt; T?</code>, <code>.top() -&gt; T</code>, <code>.empty() -&gt; bool</code>, <code>.len() -&gt; usize</code></td><td><code>std::priority_queue&lt;T&gt;</code> (largest first)</td></tr>
+      <tr><td><code>core:collections</code></td><td><code>collections.Set[T]</code> / <code>Map[K, V]</code></td><td><code>make(collections.Set[T], unique_by:/eq:/hash:)</code>, <code>.insert</code>/<code>.upsert</code>, <code>.contains</code>, <code>.remove</code>, <code>.length()</code>, <code>.to_slice()</code></td><td><code>std::unordered_set</code> / <code>unordered_map</code></td></tr>
+      <tr><td><code>core:collections</code></td><td><code>collections.SortedSet[T]</code> / <code>SortedMap[K, V]</code></td><td><code>make(..., less:/by:, unique_by:/eq:/hash:)</code>, <code>.first()</code>, <code>.last()</code>, <code>.upsert()</code>, <code>.to_slice()</code></td><td><code>std::set</code> / <code>std::map</code> (dual-index when <code>unique_by:</code>/<code>eq:</code> combined with sort)</td></tr>
+      <tr><td><code>core:collections</code></td><td><code>collections.PriorityQueue[T]</code></td><td><code>.push(v)</code>, <code>.pop() -&gt; T?</code>, <code>.peek() -&gt; T?</code>, <code>.top() -&gt; T</code>, <code>.empty() -&gt; bool</code>, <code>.length() -&gt; i64</code></td><td><code>std::priority_queue&lt;T&gt;</code> (largest first)</td></tr>
       <tr><td><code>core:collections</code></td><td><code>collections.MinQueue[T]</code></td><td>same as <code>PriorityQueue[T]</code>, smallest first (<code>MinQueue[(i64, i64)]</code> for Dijkstra <code>(cost, node)</code> states)</td><td><code>std::priority_queue&lt;T, std::vector&lt;T&gt;, std::greater&lt;T&gt;&gt;</code></td></tr>
-      <tr><td><code>core:collections</code></td><td><code>collections.Deque[T]</code></td><td><code>.push_front(v)</code>, <code>.push_back(v)</code>, <code>.pop_front() -&gt; T</code>, <code>.pop_back() -&gt; T</code>, <code>.len() -&gt; usize</code></td><td><code>std::deque&lt;T&gt;</code></td></tr>
+      <tr><td><code>core:collections</code></td><td><code>collections.Deque[T]</code></td><td><code>.push_front(v)</code>, <code>.push_back(v)</code>, <code>.pop_front() -&gt; T</code>, <code>.pop_back() -&gt; T</code>, <code>.length() -&gt; i64</code></td><td><code>std::deque&lt;T&gt;</code></td></tr>
       <tr><td>builtin</td><td><code>xs.sort()</code> / <code>xs.reverse()</code></td><td>sorts <code>xs</code> ascending or reverses it in place (needs a <code>mut</code> binding)</td><td><code>std::sort</code> / <code>std::reverse</code></td></tr>
-      <tr><td>builtin</td><td><code>xs.sort_by(less)</code></td><td><code>fn(less: fn(T, T) -&gt; bool)</code> — custom comparator sort in place (needs a <code>mut</code> binding)</td><td><code>std::sort(xs.begin(), xs.end(), less)</code></td></tr>
-      <tr><td>builtin</td><td><code>xs.sorted()</code> / <code>xs.sorted_by(less)</code> / <code>xs.reversed()</code></td><td>non-mutating copies returning <code>[]T</code> (moves rvalue temporaries in place with zero extra copy)</td><td><code>cfire::bm::sorted</code> / <code>sorted_by</code> / <code>reversed</code></td></tr>
-      <tr><td>builtin</td><td><code>xs.is_sorted()</code> / <code>xs.binary_search(v)</code></td><td><code>fn() -&gt; bool</code> / <code>fn(v: T) -&gt; usize?</code></td><td><code>std::is_sorted</code> / <code>std::lower_bound</code></td></tr>
-      <tr><td>builtin</td><td><code>xs.contains(v)</code> / <code>index_of(v)</code> / <code>first()</code> / <code>last()</code></td><td><code>-&gt; bool</code> / <code>-&gt; usize?</code> / <code>-&gt; T?</code></td><td>linear search and safe ends</td></tr>
+      <tr><td>builtin</td><td><code>xs.sort_by(less)</code> / <code>xs.sort_by_key(key)</code></td><td><code>fn(less: fn(T, T) -&gt; bool)</code> / <code>fn(key: fn(T) -&gt; K)</code> — custom or keyed sort in place (needs a <code>mut</code> binding)</td><td><code>std::sort</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.sorted()</code> / <code>xs.sorted_by(less)</code> / <code>xs.sorted_by_key(key)</code> / <code>xs.reversed()</code></td><td>non-mutating copies returning <code>[]T</code> (moves rvalue temporaries in place with zero extra copy)</td><td><code>cfire::bm::sorted*</code> / <code>reversed</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.is_sorted()</code> / <code>xs.binary_search(v)</code></td><td><code>fn() -&gt; bool</code> / <code>fn(v: T) -&gt; i64?</code></td><td><code>std::is_sorted</code> / <code>std::lower_bound</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.get(i)</code> / <code>xs.contains(v)</code> / <code>index_of(v)</code> / <code>first()</code> / <code>last()</code></td><td><code>-&gt; T?</code> (non-panicking bounds) / <code>-&gt; bool</code> / <code>-&gt; i64?</code> / <code>-&gt; T?</code></td><td>non-panicking access and search</td></tr>
+      <tr><td>builtin</td><td><code>xs.filter(pred)</code> / <code>xs.map(fn)</code> / <code>.collect()</code></td><td>lazy zero-alloc <code>SeqView[T]</code> transforms; materialize on <code>.collect()</code>, <code>: []T</code>, call arg, or return</td><td><code>FilterView</code> / <code>MapView</code> / <code>collect</code></td></tr>
+      <tr><td>builtin</td><td><code>xs.any(p)</code> / <code>all(p)</code> / <code>fold(init, f)</code> / <code>sum()</code> / <code>min()</code> / <code>max()</code> / <code>count()</code></td><td>single-pass zero-alloc reducers on sequences and lazy <code>SeqView[T]</code> pipelines</td><td><code>cfire::bm::seq_for_each</code></td></tr>
       <tr><td>builtin</td><td><code>xs.insert(i, v)</code> / <code>remove(i)</code> / <code>swap_remove(i)</code> / <code>pop()</code> / <code>truncate(n)</code> / <code>extend(other)</code></td><td>mutators; out-of-range indices panic; every one invalidates loans</td><td><code>std::vector</code></td></tr>
     </tbody>
   </table>
@@ -4212,29 +4219,37 @@ fn main() {
     mut latencies: []i64 = [42, 7, 19, 88, 12]
     latencies.sort()
     idx := latencies.binary_search(19) or { return }
+    safe_oob := latencies.get(99) or -1
 
-    mut pq: collections.PriorityQueue[i64]
+    // Zero-alloc fused filter -&gt; map -&gt; reduce pipeline (no intermediate vector)
+    top_fast_ms := latencies.filter(|x| x &lt; 50).map(|x| x * 2).max() or 0
+    mut counts := make(collections.Map[str, i64])
+    counts[&quot;ok&quot;] += 3
+    counts[&quot;warn&quot;] += 1
+    top_tag := counts.entries().sorted_by_key(|e| -e.value)[0]
+
+    mut pq := make(collections.PriorityQueue[i64])
     for v in latencies { pq.push(v) }
-    mut open: collections.MinQueue[(i64, str)]
+    mut open := make(collections.MinQueue[(i64, str)])
     open.push((5, &quot;far&quot;))
     open.push((1, &quot;near&quot;))
     (cost, name) := open.pop() or (0, &quot;&quot;)
 
-    mut dq: collections.Deque[str]
+    mut dq := make(collections.Deque[str])
     dq.push_back(&quot;worker-1&quot;)
     dq.push_front(&quot;leader-0&quot;)
 
-    mut seen: collections.Set[str]
+    mut seen := make(collections.SortedSet[str])
     seen.insert(&quot;us-east&quot;)
     seen.insert(&quot;eu-west&quot;)
 
-    println(&quot;min={} idx_of_19={} max_pq={} nearest={}:{} front={} regions={}&quot;,
-        latencies[0], idx, pq.top(), name, cost, dq.pop_front(), seen.len())
+    println(&quot;min={} oob={} top2x={} tag={}:{} idx_of_19={} max_pq={} nearest={}:{} front={} regions={}&quot;,
+        latencies[0], safe_oob, top_fast_ms, top_tag.key, top_tag.value, idx, pq.top(), name, cost, dq.pop_front(), seen.length())
 }
 </code></pre>
 <div class="terminal-tray">
   <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
-  <pre><code>min=7 idx_of_19=2 max_pq=88 nearest=near:1 front=leader-0 regions=2
+  <pre><code>min=7 oob=-1 top2x=84 tag=ok:3 idx_of_19=2 max_pq=88 nearest=near:1 front=leader-0 regions=2
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
@@ -4315,7 +4330,7 @@ fn main() -&gt; void! {
     token := rand.bytes(16)
     elapsed := time.now_ms() - t0
     println(&quot;has_host={} token_bytes={} hypot={:.1f} elapsed&gt;={}&quot;,
-        content.contains(&quot;host=&quot;), token.len(), (9.0 + 16.0).sqrt(), elapsed &gt;= 0)
+        content.contains(&quot;host=&quot;), token.length(), (9.0 + 16.0).sqrt(), elapsed &gt;= 0)
 }
 </code></pre>
 <div class="terminal-tray">
@@ -4324,9 +4339,9 @@ fn main() -&gt; void! {
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch8-generic-sets-priority-queues-deques-sorting" class="pager-card pager-prev" onclick="navigateToSubhead('8', 'ch8-generic-sets-priority-queues-deques-sorting'); return false;">
+      <a href="#ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" class="pager-card pager-prev" onclick="navigateToSubhead('8', 'ch8-generic-hash-sorted-collections-priority-queues-deques-sorting'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 8.3)</span>
-        <strong class="pager-title">Generic Sets, Priority Queues, Deques &amp; Sorting</strong>
+        <strong class="pager-title">Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting</strong>
       </a>
       <a href="#ch9-safe-subprocess-execution-vs-shell-injection-cfireshell-injection-risk" class="pager-card pager-next" onclick="navigateToSubhead('9', 'ch9-safe-subprocess-execution-vs-shell-injection-cfireshell-injection-risk'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 9.2) &rarr;</span>
@@ -4760,7 +4775,7 @@ fn hardware_concurrency_and_arch(multiplier: i32) -&gt; (str, i32) {
 
 fn main() {
     (arch, slots) := hardware_concurrency_and_arch(2)
-    println(&quot;arch_detected={} worker_slots&gt;={}&quot;, arch.len() &gt; 0, slots &gt;= 2)
+    println(&quot;arch_detected={} worker_slots&gt;={}&quot;, arch.length() &gt; 0, slots &gt;= 2)
 }
 </code></pre>
 <div class="terminal-tray">
@@ -4959,7 +4974,7 @@ import cpp &quot;vecmath.h&quot;
 
 fn main() {
     payload := &quot;cfire-hybrid&quot;
-    crc := cpp.fastcrc32(payload, u32(payload.len()))
+    crc := cpp.fastcrc32(payload, u32(payload.length()))
     hash := cpp.kv_hash_key(payload)
     dot := cpp.vm_dot2d(2.0, 3.0, 4.0, 5.0)
     println(&quot;crc=0x{:x} kv_hash={} dot={:.1f}&quot;, crc, hash, dot)
@@ -4995,7 +5010,7 @@ fn main() {
   <div class="topic-pill-bar">
     <span class="topic-pill-label">Ch 12 (4)</span>
     <a href="#ch12-unit-tests-doc-tests-resource-leak-canaries-cfire-test" class="topic-pill active" data-topic-pill="ch12-unit-tests-doc-tests-resource-leak-canaries-cfire-test" title="Unit Tests, Doc-Tests &amp; Resource-Leak Canaries (cfire test)" onclick="navigateToSubhead('12', 'ch12-unit-tests-doc-tests-resource-leak-canaries-cfire-test'); return false;">12.1 Unit &amp; Doc Tests</a>
-    <a href="#ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" class="topic-pill" data-topic-pill="ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" title="Property-Based Fuzzing &amp; Statistical Benchmarks (fuzz &amp; bench)" onclick="navigateToSubhead('12', 'ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench'); return false;">12.2 Fuzzing &amp; Bench</a>
+    <a href="#ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" class="topic-pill" data-topic-pill="ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" title="Parameterized test, fuzz, bench &amp; CLI / build.cf Configuration" onclick="navigateToSubhead('12', 'ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration'); return false;">12.2 Parameterized test, fu..</a>
     <a href="#ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix" class="topic-pill" data-topic-pill="ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix" title="Source-Mapped Sanitizers (--sanitize) &amp; Auto-Remediation (cfire fix)" onclick="navigateToSubhead('12', 'ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix'); return false;">12.3 Sanitizers &amp; Fix</a>
     <a href="#ch12-complete-cfire-diagnostics-reference" class="topic-pill" data-topic-pill="ch12-complete-cfire-diagnostics-reference" title="Complete cfire/* Diagnostics Reference" onclick="navigateToSubhead('12', 'ch12-complete-cfire-diagnostics-reference'); return false;">12.4 Complete cfire/* Diagn..</a>
   </div>
@@ -5052,14 +5067,20 @@ cfire test --json
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 11.5)</span>
         <strong class="pager-title">Orchestrating C, CMake &amp; Make Libraries in build.cf</strong>
       </a>
-      <a href="#ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" class="pager-card pager-next" onclick="navigateToSubhead('12', 'ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench'); return false;">
+      <a href="#ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" class="pager-card pager-next" onclick="navigateToSubhead('12', 'ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 12.2) &rarr;</span>
-        <strong class="pager-title">Property-Based Fuzzing &amp; Statistical Benchmarks (fuzz &amp; bench)</strong>
+        <strong class="pager-title">Parameterized test, fuzz, bench &amp; CLI / build.cf Configuration</strong>
       </a>
     </div>
   </section>
-  <section class="guide-topic" id="topic-ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" data-topic-id="ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" data-topic-title="Property-Based Fuzzing &amp; Statistical Benchmarks (fuzz &amp; bench)" data-short-title="12.2 Fuzzing &amp; Bench">
-<h3 class="guide-heading" id="ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench"><span class="heading-hash">#</span><span class="heading-text">Property-Based Fuzzing &amp; Statistical Benchmarks (<code>fuzz</code> &amp; <code>bench</code>)</span></h3>
+  <section class="guide-topic" id="topic-ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" data-topic-id="ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" data-topic-title="Parameterized test, fuzz, bench &amp; CLI / build.cf Configuration" data-short-title="12.2 Parameterized test, fu..">
+<h3 class="guide-heading" id="ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration"><span class="heading-hash">#</span><span class="heading-text">Parameterized <code>test</code>, <code>fuzz</code>, <code>bench</code> &amp; CLI / <code>build.cf</code> Configuration</span></h3>
+<p>All three test declarations (<code>test</code>, <code>bench</code>, <code>fuzz</code>) share one uniform parameter header <code>|...|</code>:</p>
+<ul>
+  <li><strong>Variations (<code>|param in expr|</code>)</strong>: Iterate over literal lists (<code>[&quot;a.txt&quot;, &quot;b.txt&quot;]</code>), integer ranges (<code>1..=5</code>), or runtime iterable expressions (<code>|path in try get_input_files()|</code>). Multiple <code>in</code> parameters form a Cartesian product with isolated sub-cases (<code>--filter</code> matches sub-case labels too).</li>
+  <li><strong>Typed Parameters (<code>|param: T|</code> or <code>|param: T = default|</code>)</strong>: Bind from repeatable <code>--arg param=val</code>, positional arguments after <code>--</code>, or <code>Params</code> in <code>build.Test(...)</code> inside <code>build.cf</code> (and override <code>in</code> variations cleanly with <code>--arg param=val</code>). Inside tests, <code>os.args()</code> contains only clean user arguments after <code>--</code> with internal <code>--cfire-*</code> flags stripped.</li>
+  <li><strong>Input-Aware Caching (<code>build.Test</code>)</strong>: Declare <code>build.Test(&quot;day5&quot;, { Entry: &quot;day5.cf&quot;, Params: { path: [&quot;day5_sample.txt&quot;, &quot;day5_input.txt&quot;] }, Inputs: [&quot;day5_*.txt&quot;], Env: { MODE: &quot;ci&quot; } })</code> in <code>build.cf</code> and run <code>cfire test day5</code> / <code>cfire bench day5</code>. Changes to <code>Inputs</code> files, globs, <code>Env</code>, or path-like <code>--arg</code>/<code>--</code> arguments automatically invalidate cached test results.</li>
+</ul>
 <p>Hand-written unit tests check the inputs you thought of; property-based <code>fuzz</code> blocks find the edge cases you missed. Each <code>fuzz &quot;name&quot; |...|</code> block runs 16 deterministic adversarial boundary cases (<code>0</code>, <code>-1</code>, <code>INT64_MIN</code>, <code>INT64_MAX</code>, <code>NaN</code>, empty/UTF-8/NUL/SQL-quote strings) followed by seeded SplitMix64 PRNG draws across primitives, slices, and user structs, shrinking any failure to a minimal counterexample.</p>
 <p>For performance work, <code>bench &quot;name&quot; |param in [...]|</code> performs warmup, dynamic batch calibration, and multi-sample statistical timing (<code>min</code>, <code>p50</code>, <code>mean ± stddev%</code>, <code>p99</code>, <code>ops/s</code>) with <code>black_box(x)</code> dead-code-elimination barriers:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
@@ -5070,7 +5091,7 @@ import &quot;core:encoding/hex&quot;
 fuzz &quot;hex round-trip invariant&quot; |raw: []byte| {
     encoded := hex.encode(raw)
     decoded := try hex.decode(encoded)
-    assert_eq(decoded.len(), raw.len())
+    assert_eq(decoded.length(), raw.length())
 }
 
 bench &quot;hex encode throughput&quot; |size in [64, 1024, 16384]| {
@@ -5110,9 +5131,9 @@ cfire run --sanitize src/main.cf
 cfire fix src/main.cf
 </code></pre>
     <div class="chapter-pager topic-pager">
-      <a href="#ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" class="pager-card pager-prev" onclick="navigateToSubhead('12', 'ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench'); return false;">
+      <a href="#ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" class="pager-card pager-prev" onclick="navigateToSubhead('12', 'ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 12.2)</span>
-        <strong class="pager-title">Property-Based Fuzzing &amp; Statistical Benchmarks (fuzz &amp; bench)</strong>
+        <strong class="pager-title">Parameterized test, fuzz, bench &amp; CLI / build.cf Configuration</strong>
       </a>
       <a href="#ch12-complete-cfire-diagnostics-reference" class="pager-card pager-next" onclick="navigateToSubhead('12', 'ch12-complete-cfire-diagnostics-reference'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 12.4) &rarr;</span>
@@ -5141,9 +5162,10 @@ cfire fix src/main.cf
       <tr><td><code>cfire/DEPRECATED-DISCARD</code></td><td>Migration</td><td><code>_ := expr</code> is not a discard form; write <code>_ = expr</code>.</td></tr>
       <tr><td><code>cfire/DEPRECATED-IN-PARAM</code></td><td>Migration</td><td>Explicit <code>in</code> intent; parameters are read-only by default.</td></tr>
       <tr><td><code>cfire/DEPRECATED-INTENT-POS</code></td><td>Migration</td><td><code>x: mut T</code> intent placement; write <code>mut x: T</code>.</td></tr>
+      <tr><td><code>cfire/DEPRECATED-MAP-TYPE</code></td><td>Migration</td><td>Raw <code>map[K]V</code> type syntax is deprecated; use <code>make(collections.Map[K, V])</code> (warning; fixed by <code>cfire fix</code>).</td></tr>
       <tr><td><code>cfire/DEPRECATED-SEPARATOR</code></td><td>Syntax</td><td><code>::</code> used where <code>.</code> is required (only enum variants use <code>::</code>).</td></tr>
       <tr><td><code>cfire/DIVIDE-BY-ZERO</code></td><td>Detailed rule</td><td>Compile-Time Division or Modulo by Constant Zero</td></tr>
-      <tr><td><code>cfire/DUPLICATE-DECLARATION</code></td><td>Declarations</td><td>Two declarations of the same type, function or method.</td></tr>
+      <tr><td><code>cfire/DUPLICATE-DECLARATION</code></td><td>Declarations</td><td>Two declarations of the same type, function, method, parameter, or local variable in the same scope.</td></tr>
       <tr><td><code>cfire/DYNAMIC-INTERFACE-UNSUPPORTED</code></td><td>Types</td><td>A slice or array of interface values; interfaces lower to C++ concepts.</td></tr>
       <tr><td><code>cfire/ERROR</code></td><td>Tooling</td><td>An internal error with no more specific code.</td></tr>
       <tr><td><code>cfire/ESCAPING-CAPTURE-MUT</code></td><td>Concurrency</td><td>An escaping closure mutates a captured outer variable.</td></tr>
@@ -5171,6 +5193,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/LITERAL-OUT-OF-RANGE</code></td><td>Numbers</td><td>An integer literal that does not fit its target type.</td></tr>
       <tr><td><code>cfire/MISSING-IMPORT</code></td><td>Imports</td><td>A stdlib module is used without being imported.</td></tr>
       <tr><td><code>cfire/MISSING-RETURN</code></td><td>Control flow</td><td>A function with a return type can fall off its end.</td></tr>
+      <tr><td><code>cfire/MIXED-SIGN-ARITH</code></td><td>Numbers</td><td>Binary or compound arithmetic mixing signed and unsigned integers that do not safely widen.</td></tr>
       <tr><td><code>cfire/MOVE-CALLSITE</code></td><td>Detailed rule</td><td>Missing Call-Site <code>move</code> Marker</td></tr>
       <tr><td><code>cfire/MOVE-REQUIRED</code></td><td>Ownership</td><td>Copying a move-only <code>own[T]</code> value or struct containing <code>own[T]</code> without <code>move</code>.</td></tr>
       <tr><td><code>cfire/MUT-ALIAS</code></td><td>Detailed rule</td><td>Mutable Aliasing Across Call-Site Arguments (Law of Exclusivity)</td></tr>
@@ -5184,6 +5207,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/OPTIONAL-OR-ERR</code></td><td>Detailed rule</td><td>Binding Error Variable <code>or err</code> on Optional <code>T?</code></td></tr>
       <tr><td><code>cfire/OUT-CALLSITE</code></td><td>Migration</td><td>A call-site <code>out</code> marker (retired with the <code>out</code> intent).</td></tr>
       <tr><td><code>cfire/PREFER-ENUM</code></td><td>Style</td><td>A cluster of related integer constants that should be an enum (warning).</td></tr>
+      <tr><td><code>cfire/PREFER-MAKE</code></td><td>Migration</td><td>Empty-brace construction of a stdlib container (<code>collections.Set[T]{}</code>); write <code>make(collections.Set[T])</code> (warning; fixed by <code>cfire fix</code>).</td></tr>
       <tr><td><code>cfire/PRIVATE-SYMBOL</code></td><td>Visibility</td><td>Cross-package reference to a non-<code>pub</code> symbol; mark the declaration <code>pub</code> in its owning package.</td></tr>
       <tr><td><code>cfire/RAW-POINTER</code></td><td>Ownership</td><td>Raw pointer syntax (<code>*T</code>, <code>&amp;x</code>, <code>*p</code>, <code>.data()</code>) outside C++ interop.</td></tr>
       <tr><td><code>cfire/RECURSIVE-TYPE</code></td><td>Types</td><td>A struct contains itself directly or through an optional without heap indirection.</td></tr>
@@ -5193,7 +5217,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/REDUNDANT-PUB</code></td><td>Visibility</td><td><code>pub</code> on a declaration in <code>package main</code>, which cannot be imported (warning).</td></tr>
       <tr><td><code>cfire/REDUNDANT-TRY</code></td><td>Detailed rule</td><td>Redundant <code>try</code> on Non-Fallible Expression</td></tr>
       <tr><td><code>cfire/REFERENCE-TYPE</code></td><td>Ownership</td><td>A <code>&amp;T</code> / <code>&amp;mut T</code> type; parameters are views by default and <code>mut</code> by intent.</td></tr>
-      <tr><td><code>cfire/RETIRED-API</code></td><td>Detailed rule</td><td>API Retired in the 0.16 Uniform-API Migration</td></tr>
+      <tr><td><code>cfire/RETIRED-API</code></td><td>Detailed rule</td><td>API Retired in Uniform-API Migrations</td></tr>
       <tr><td><code>cfire/RETURN-IN-DEFER</code></td><td>Detailed rule</td><td><code>return</code> Statement Inside <code>defer { ... }</code> Block</td></tr>
       <tr><td><code>cfire/SCOPE-RESULT</code></td><td>Concurrency</td><td>A value-producing <code>async.scope</code> whose spawned tasks return no value or different types.</td></tr>
       <tr><td><code>cfire/SEMA-ERROR</code></td><td>Tooling</td><td>A semantic error with no more specific code.</td></tr>
@@ -5222,6 +5246,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/UNREACHABLE-MATCH-ARM</code></td><td>Detailed rule</td><td>Unreachable <code>match</code> Arm Shadowed by Earlier Pattern</td></tr>
       <tr><td><code>cfire/UNRESOLVED-PACKAGE</code></td><td>Imports</td><td>A local package import that cannot be found.</td></tr>
       <tr><td><code>cfire/UNSATISFIED-CONSTRAINT</code></td><td>Generics</td><td>A type argument that does not satisfy the interface constraint.</td></tr>
+      <tr><td><code>cfire/UNSIGNED-COMPARE</code></td><td>Numbers</td><td>A relational comparison against an unsigned value that is always true or always false (such as <code>u &lt; 0</code> or <code>u &gt;= 0</code>).</td></tr>
       <tr><td><code>cfire/UNUSED-IMPORT</code></td><td>Hygiene</td><td>An import that is never referenced in its file (warning; removable with <code>cfire fix</code>).</td></tr>
       <tr><td><code>cfire/UNUSED-PARAM</code></td><td>Hygiene</td><td>A parameter that is never read in its function or closure body; prefix with <code>_</code> to silence (warning).</td></tr>
       <tr><td><code>cfire/UNUSED-SYMBOL</code></td><td>Hygiene</td><td>A private top-level type, function, global, or method that is never referenced; prefix with <code>_</code> or remove (warning).</td></tr>
@@ -5367,7 +5392,7 @@ fn main() -&gt; void! {
         chunks.push(ev.event + &quot;:&quot; + ev.data)
         return ev.data != &quot;[DONE]&quot;
     })
-    println(&quot;SSE events ({}): {}&quot;, chunks.len(), chunks[0])
+    println(&quot;SSE events ({}): {}&quot;, chunks.length(), chunks[0])
 }
 </code></pre>
 <div class="terminal-tray">
@@ -5520,7 +5545,7 @@ type Metric struct {
 fn main() -&gt; void! {
     raw := &quot;{\&quot;name\&quot;:\&quot;cpu.load\&quot;,\&quot;value\&quot;:92.5,\&quot;tags\&quot;:[\&quot;prod\&quot;,\&quot;us-east\&quot;],\&quot;note\&quot;:null}&quot;
     m := try json.parse[Metric](raw)
-    println(&quot;Parsed: {} = {:.1f} (tags={}, has_note={})&quot;, m.Name, m.Value, m.Tags.len(), m.Note != none)
+    println(&quot;Parsed: {} = {:.1f} (tags={}, has_note={})&quot;, m.Name, m.Value, m.Tags.length(), m.Note != none)
 
     encoded := json.stringify(m)
     schema  := json.schema[Metric]()
@@ -5660,7 +5685,7 @@ fn main() -&gt; void! {
     payload := &quot;ts=1730419200 level=INFO msg=\&quot;request completed\&quot; latency_ms=4.2\n&quot;
     compressed := try zstd.compress_str(payload, 3)
     restored   := try zstd.decompress_str(compressed)
-    println(&quot;Zstd round-trip match: {} (frame={} bytes)&quot;, restored == payload, compressed.len())
+    println(&quot;Zstd round-trip match: {} (frame={} bytes)&quot;, restored == payload, compressed.length())
 
     key := sha256.hash_bytes(&quot;master-secret-passphrase&quot;)
     nonce := try hex.decode(&quot;000102030405060708090a0b&quot;)
@@ -5839,7 +5864,7 @@ fn main() -&gt; void! {
 
     decoded := try audio.load_wav(wav_path)
     println(&quot;WAV bytes: {}, frames: {}, channels: {}, rms&gt;=0: {}&quot;,
-        wav_bytes.len(), decoded.frame_count(), decoded.channels, audio.rms_level() &gt;= 0.0)
+        wav_bytes.length(), decoded.frame_count(), decoded.channels, audio.rms_level() &gt;= 0.0)
 }
 </code></pre>
 <div class="terminal-tray">
@@ -6578,7 +6603,7 @@ fn main() -&gt; void! {
     msgs   := try sqs.ReceiveMessages(q_url, 1)
 
     println(&quot;s3_etag_ok={} body={} sqs_msg={} received={}&quot;,
-        !etag.is_empty(), obj.Body, !msg_id.is_empty(), msgs.len())
+        !etag.is_empty(), obj.Body, !msg_id.is_empty(), msgs.length())
 }
 </code></pre>
 <div class="terminal-tray">
@@ -6700,7 +6725,7 @@ fn main() -&gt; void! {
     <div class="toc-chapter-group" id="toc-group-4" style="display: none;">
       <ul class="toc-list">
         <li><a href="#ch4-bindings-scalar-types-numeric-conversions" title="Bindings, Scalar Types &amp; Numeric Conversions" onclick="navigateToSubhead('4', 'ch4-bindings-scalar-types-numeric-conversions'); return false;">4.1 Scalars &amp; Types</a></li>
-        <li><a href="#ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv" title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; Maps (map[K]V)" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-maps-mapkv'); return false;">4.2 Slices &amp; Maps</a></li>
+        <li><a href="#ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap" title="Working with Slices ([]T), Fixed Arrays ([N]T) &amp; core:collections (Map, Set, SortedSet, SortedMap)" onclick="navigateToSubhead('4', 'ch4-working-with-slices-t-fixed-arrays-nt-corecollections-map-set-sortedset-sortedmap'); return false;">4.2 Slices &amp; Maps</a></li>
         <li><a href="#ch4-unified-for-loops-ranges-conditionals" title="Unified for Loops, Ranges &amp; Conditionals" onclick="navigateToSubhead('4', 'ch4-unified-for-loops-ranges-conditionals'); return false;">4.3 Loops &amp; Ranges</a></li>
         <li><a href="#ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers" title="Heap Ownership (own[T], shared[T]) — and No Raw Pointers" onclick="navigateToSubhead('4', 'ch4-heap-ownership-ownt-sharedt-and-no-raw-pointers'); return false;">4.4 Heap Ownership</a></li>
       </ul>
@@ -6724,7 +6749,7 @@ fn main() -&gt; void! {
     <div class="toc-chapter-group" id="toc-group-7" style="display: none;">
       <ul class="toc-list">
         <li><a href="#ch7-separating-errors-from-absence-t-vs-t" title="Separating Errors from Absence (T! vs T?)" onclick="navigateToSubhead('7', 'ch7-separating-errors-from-absence-t-vs-t'); return false;">7.1 T! vs T? Types</a></li>
-        <li><a href="#ch7-propagating-errors-with-try-and-recovering-with-or" title="Propagating Errors with try and Recovering with or" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-and-recovering-with-or'); return false;">7.2 try &amp; or Recovery</a></li>
+        <li><a href="#ch7-propagating-errors-with-try-error-traces-recovering-with-or" title="Propagating Errors with try, Error Traces &amp; Recovering with or" onclick="navigateToSubhead('7', 'ch7-propagating-errors-with-try-error-traces-recovering-with-or'); return false;">7.2 try &amp; or Recovery</a></li>
         <li><a href="#ch7-no-null-values-absence-is-t" title="No Null Values: Absence Is T?" onclick="navigateToSubhead('7', 'ch7-no-null-values-absence-is-t'); return false;">7.3 No Null Values: Absenc..</a></li>
         <li><a href="#ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error" title="Choosing T! vs T? and Bridging with .or_error / .ignore_error" onclick="navigateToSubhead('7', 'ch7-choosing-t-vs-t-and-bridging-with-or-error-ignore-error'); return false;">7.4 Choosing T! vs T? and ..</a></li>
         <li><a href="#ch7-deterministic-scope-cleanup-with-defer-cfirereturn-in-defer" title="Deterministic Scope Cleanup with defer (cfire/RETURN-IN-DEFER)" onclick="navigateToSubhead('7', 'ch7-deterministic-scope-cleanup-with-defer-cfirereturn-in-defer'); return false;">7.5 defer Cleanup</a></li>
@@ -6732,9 +6757,9 @@ fn main() -&gt; void! {
     </div>
     <div class="toc-chapter-group" id="toc-group-8" style="display: none;">
       <ul class="toc-list">
-        <li><a href="#ch8-utf-8-strings-unicode-scalars-regular-expressions" title="UTF-8 Strings, Unicode Scalars &amp; Regular Expressions" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-scalars-regular-expressions'); return false;">8.1 UTF-8 &amp; Regex</a></li>
+        <li><a href="#ch8-utf-8-strings-unicode-char-scalars-regular-expressions" title="UTF-8 Strings, Unicode char Scalars &amp; Regular Expressions" onclick="navigateToSubhead('8', 'ch8-utf-8-strings-unicode-char-scalars-regular-expressions'); return false;">8.1 UTF-8 Strings, Unicode..</a></li>
         <li><a href="#ch8-zero-copy-byte-access-compile-time-bounds-checks" title="Zero-Copy Byte Access &amp; Compile-Time Bounds Checks" onclick="navigateToSubhead('8', 'ch8-zero-copy-byte-access-compile-time-bounds-checks'); return false;">8.2 Zero-Copy Byte Access ..</a></li>
-        <li><a href="#ch8-generic-sets-priority-queues-deques-sorting" title="Generic Sets, Priority Queues, Deques &amp; Sorting" onclick="navigateToSubhead('8', 'ch8-generic-sets-priority-queues-deques-sorting'); return false;">8.3 Sets, Heaps &amp; Sort</a></li>
+        <li><a href="#ch8-generic-hash-sorted-collections-priority-queues-deques-sorting" title="Generic Hash &amp; Sorted Collections, Priority Queues, Deques &amp; Sorting" onclick="navigateToSubhead('8', 'ch8-generic-hash-sorted-collections-priority-queues-deques-sorting'); return false;">8.3 Generic Hash &amp; Sor..</a></li>
       </ul>
     </div>
     <div class="toc-chapter-group" id="toc-group-9" style="display: none;">
@@ -6764,7 +6789,7 @@ fn main() -&gt; void! {
     <div class="toc-chapter-group" id="toc-group-12" style="display: none;">
       <ul class="toc-list">
         <li><a href="#ch12-unit-tests-doc-tests-resource-leak-canaries-cfire-test" title="Unit Tests, Doc-Tests &amp; Resource-Leak Canaries (cfire test)" onclick="navigateToSubhead('12', 'ch12-unit-tests-doc-tests-resource-leak-canaries-cfire-test'); return false;">12.1 Unit &amp; Doc Tests</a></li>
-        <li><a href="#ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench" title="Property-Based Fuzzing &amp; Statistical Benchmarks (fuzz &amp; bench)" onclick="navigateToSubhead('12', 'ch12-property-based-fuzzing-statistical-benchmarks-fuzz-bench'); return false;">12.2 Fuzzing &amp; Bench</a></li>
+        <li><a href="#ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration" title="Parameterized test, fuzz, bench &amp; CLI / build.cf Configuration" onclick="navigateToSubhead('12', 'ch12-parameterized-test-fuzz-bench-cli-buildcf-configuration'); return false;">12.2 Parameterized test, fu..</a></li>
         <li><a href="#ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix" title="Source-Mapped Sanitizers (--sanitize) &amp; Auto-Remediation (cfire fix)" onclick="navigateToSubhead('12', 'ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix'); return false;">12.3 Sanitizers &amp; Fix</a></li>
         <li><a href="#ch12-complete-cfire-diagnostics-reference" title="Complete cfire/* Diagnostics Reference" onclick="navigateToSubhead('12', 'ch12-complete-cfire-diagnostics-reference'); return false;">12.4 Complete cfire/* Diagn..</a></li>
       </ul>

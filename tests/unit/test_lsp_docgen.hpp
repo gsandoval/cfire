@@ -798,7 +798,7 @@ ok
             const std::string& idx_html = *idx_html_res;
             require(!idx_html.contains("= ({") && !idx_html.contains("std::exit(1)"),
                 "docs/index.html contains no GNU statement expressions or std::exit(1)");
-            require(idx_html.contains("fh_fnv1a(cfire::c_str(msg), msg.size())"),
+            require(idx_html.contains("fh_fnv1a(cfire::c_str(msg), cfire::bm::length(msg))"),
                 "docs/index.html Tab 5 emits cfire::c_str(msg) coercion via Clang AST bridge");
             require(idx_html.contains("fnv1a hash: 0x268ccafd"),
                 "docs/index.html Tab 5 displays verified FNV-1a digest 0x268ccafd");
@@ -890,7 +890,7 @@ fn classify(s: []str) -> str {
     match s {
         []                   => { return "empty" }
         [only]               => { return "single=" + only }
-        [first, ..mid, last] => { return first + "..(" + str(mid.len()) + ").." + last }
+        [first, ..mid, last] => { return first + "..(" + str(mid.length()) + ").." + last }
     }
     return "other"
 }
@@ -905,7 +905,7 @@ fn main() {
 import cpp "fast_hash.h"
 fn main() {
     msg := "cfire systems programming"
-    hash := cpp.fh_fnv1a(msg, msg.len())
+    hash := cpp.fh_fnv1a(msg, msg.length())
     println("fnv1a hash: 0x{:x}", hash)
 })", "showcase_tab5")
             .assert_ok("Showcase Tab 5 runs cleanly")
@@ -937,7 +937,7 @@ fn main() {
     }
     qvec := try client.embed("modern C++23 compiler")
     hits := try db.query[DocEntry]("SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1", qvec)
-    if hits.len() > 0 {
+    if hits.length() > 0 {
         println("Match [{}]: {}", hits[0].title, hits[0].snippet)
     }
 }

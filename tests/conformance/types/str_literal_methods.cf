@@ -1,5 +1,5 @@
 // expect: stdout
-// | 5
+// | 3
 // | true
 // | false
 // | 2
@@ -7,9 +7,9 @@
 package main
 
 fn main() {
-    println("{}", " — ".len())
+    println("{}", " — ".length())
     println("{}", "".is_empty())
     println("{}", "abc".is_empty())
-    println("{}", `hi`.len())
+    println("{}", `hi`.length())
     println("{}", `hi`.is_empty())
 }

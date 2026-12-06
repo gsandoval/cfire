@@ -6,5 +6,5 @@ fn main() {
     ch := make(sync.Channel[i32], capacity: 1)
     v := ch.recv_timeout(20)
     timed_out := v == none
-    println("timed_out={} queued={}", timed_out, ch.len())
+    println("timed_out={} queued={}", timed_out, ch.length())
 }

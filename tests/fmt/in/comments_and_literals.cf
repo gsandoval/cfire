@@ -17,10 +17,10 @@ fn main(){
     xs:[]i32=[3,1,2]
     m:map[str]i32={"a":1}
     total:=0
-    for i in 0..xs.len(){ total+=xs[i] }
+    for i in 0..xs.length(){ total+=xs[i] }
     p:=&xs[0]
     q:= *p
     c:=Config{name:"x",tags:["a","b"]}
     s := "a;b{c}" ; r := `raw ; { text`
-    println("{} {} {} {}",total,q,c.url(),m.len())
+    println("{} {} {} {}",total,q,c.url(),m.length())
 }

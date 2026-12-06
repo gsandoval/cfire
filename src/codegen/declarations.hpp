@@ -1469,7 +1469,7 @@ namespace cfire::frontend {
             if (fn.receiver->type.is_ptr || fn.receiver->type.is_mut_ptr) ptr_vars_.insert(fn.receiver->name);
             if (!fn.receiver->type.smart_wrap.empty()) smart_ptr_vars_.insert(fn.receiver->name);
             if (fn.receiver->type.is_optional) optional_vars_.insert(fn.receiver->name);
-            if (fn.receiver->type.is_map && fn.receiver->intent == "mut") map_vars_.insert(fn.receiver->name);
+            if ((fn.receiver->type.is_map || is_collections_map_type_name(fn.receiver->type.name)) && fn.receiver->intent == "mut") map_vars_.insert(fn.receiver->name);
             if (fn.receiver->type.is_array && !fn.receiver->type.array_len.empty()) {
                 if (auto n = parse_int_literal<std::size_t>(fn.receiver->type.array_len)) {
                     fixed_array_vars_[fn.receiver->name] = *n;
@@ -1487,7 +1487,7 @@ namespace cfire::frontend {
             if (p.type.is_ptr || p.type.is_mut_ptr) ptr_vars_.insert(p.name);
             if (!p.type.smart_wrap.empty()) smart_ptr_vars_.insert(p.name);
             if (p.type.is_optional) optional_vars_.insert(p.name);
-            if (p.type.is_map && p.intent == "mut") map_vars_.insert(p.name);
+            if ((p.type.is_map || is_collections_map_type_name(p.type.name)) && p.intent == "mut") map_vars_.insert(p.name);
             if (p.type.is_array && !p.type.array_len.empty()) {
                 if (auto n = parse_int_literal<std::size_t>(p.type.array_len)) {
                     fixed_array_vars_[p.name] = *n;
@@ -1499,16 +1499,22 @@ namespace cfire::frontend {
             in_main_ = true;
             in_fallible_void_ = false;
             in_ptr_return_ = false;
+            cur_fn_display_name_ = "main";
             local_vars_.insert("argc");
             local_vars_.insert("argv");
             writeln("auto main(int argc, char** argv) -> int {");
             ++indent_;
-            writeln("cfire::detail::set_process_args(argc, argv);");
+            writeln("return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {");
+            ++indent_;
+            emit_register_display_path_prefixes();
             for (const auto& st : fn.body) emit_stmt(st, true);
             writeln("return 0;");
             --indent_;
+            writeln("});");
+            --indent_;
             writeln("}");
             in_main_ = false;
+            cur_fn_display_name_.clear();
             local_vars_.clear();
             error_vars_.clear();
             ptr_vars_.clear();
@@ -1519,6 +1525,9 @@ namespace cfire::frontend {
         in_main_ = false;
         in_fallible_void_ = (fn.return_type.name == "void" && fn.return_type.is_fallible);
         in_ptr_return_ = (fn.return_type.is_ptr || fn.return_type.is_mut_ptr);
+        cur_fn_display_name_ = fn.receiver
+            ? std::format("{}.{}", fn.receiver->type.name, fn.name)
+            : (cur_pkg_.empty() ? fn.name : std::format("{}.{}", cur_pkg_, fn.name));
         cur_fn_raw_return_type_ = (fn.return_type.is_fallible || fn.return_type.is_optional)
             ? lower_raw_owning_type(fn.return_type)
             : "";
@@ -1562,6 +1571,7 @@ namespace cfire::frontend {
         in_fallible_void_ = false;
         in_ptr_return_ = false;
         cur_fn_raw_return_type_.clear();
+        cur_fn_display_name_.clear();
         has_cur_fn_return_typeref_ = false;
         cur_fn_return_typeref_ = TypeRef{};
         cur_pkg_.clear();
@@ -1673,6 +1683,7 @@ namespace cfire::frontend {
         std::string name(raw_name);
         if (!is_local_type(name)) {
             if (name == "Error") return "cfire::Error";
+            if (name == "MapEntry") return "cfire::MapEntry";
             if (name == "sqlite::Conn" || name == "sqlite.Conn") return "cfire::sqlite::Conn";
             if (name == "ipc::Conn" || name == "ipc.Conn" ||
                 (name == "Conn" && used_core_.contains("ipc") && !used_core_.contains("websocket") && !used_core_.contains("sqlite"))) {
@@ -1768,7 +1779,9 @@ namespace cfire::frontend {
                 clean = "cfire::sync::Atomic";
             } else if (clean == "Task" && used_core_.contains("async")) {
                 clean = "cfire::async::Task";
-            } else if ((clean == "Set" || clean == "PriorityQueue" || clean == "MinQueue" || clean == "Deque" || clean == "BTreeMap" || clean == "BitSet") && used_core_.contains("collections")) {
+            } else if ((clean == "Set" || clean == "Map" || clean == "SortedSet" || clean == "SortedMap" ||
+                        clean == "PriorityQueue" || clean == "MinQueue" || clean == "Deque" ||
+                        clean == "BTreeMap" || clean == "BitSet") && used_core_.contains("collections")) {
                 clean = std::format("cfire::collections::{}", clean);
             }
         }
@@ -1817,9 +1830,10 @@ namespace cfire::frontend {
                 case TypeKind::Float32:
                 case TypeKind::Float64:
                 case TypeKind::Byte:
+                case TypeKind::Char:
                     return true;
                 default:
-                    return td.kind == TypeKind::NominalStruct && (td.name == "c_char" || td.name == "char");
+                    return td.kind == TypeKind::NominalStruct && td.name == "c_char";
             }
         };
         switch (d.kind) {
@@ -1845,6 +1859,7 @@ namespace cfire::frontend {
             case TypeKind::Int64: return wrap_param("std::int64_t", true);
             case TypeKind::Uint8:
             case TypeKind::Byte: return wrap_param("std::uint8_t", true);
+            case TypeKind::Char: return wrap_param("cfire::Char", true);
             case TypeKind::Uint16: return wrap_param("std::uint16_t", true);
             case TypeKind::Uint32: return wrap_param("std::uint32_t", true);
             case TypeKind::Uint64: return wrap_param("std::uint64_t", true);
@@ -1914,6 +1929,8 @@ namespace cfire::frontend {
                 }
                 return wrap_param(std::format("std::vector<{}>", *elem), false);
             }
+            case TypeKind::SeqView:
+                return std::nullopt;
             case TypeKind::Array: {
                 auto elem = lower_type_id(d.elem_type, LowerContext::Return);
                 if (!elem) return std::nullopt;
@@ -2074,7 +2091,8 @@ namespace cfire::frontend {
         if (tr.name == "i64") return "std::int64_t";
         if (tr.name == "u8") return "std::uint8_t";
         if (tr.name == "byte") return "std::uint8_t";  // `byte` is `u8`
-        if (tr.name == "c_char" || tr.name == "char") return "char";
+        if (tr.name == "char") return "cfire::Char";
+        if (tr.name == "c_char") return "char";
         if (tr.name == "u16") return "std::uint16_t";
         if (tr.name == "u32") return "std::uint32_t";
         if (tr.name == "u64") return "std::uint64_t";

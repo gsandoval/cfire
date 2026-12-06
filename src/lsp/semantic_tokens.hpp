@@ -144,7 +144,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_semantic_tokens(const std::string& ur
             raw_tokens.push_back(RawToken{line_0, col_0, len, type, 0});
             return;
         }
-        if (t.kind == TokenKind::Char) {
+        if (t.kind == TokenKind::Char || t.kind == TokenKind::Byte) {
             raw_tokens.push_back(RawToken{line_0, col_0, static_cast<int>(t.lexeme.size()), 12 /* string */, 0});
             return;
         }

@@ -265,10 +265,16 @@ struct ScopedDevDebugGuard {
         if (detail::stmts_contain_cpp_block(fn.body)) return true;
     }
     for (const auto& t : ast.tests) {
+        for (const auto& p : t.params) {
+            if (detail::expr_contains_cpp_block(p.default_val)) return true;
+        }
         for (const auto& bv : t.bench_variations) {
             for (const auto& v : bv.values) {
                 if (detail::expr_contains_cpp_block(v)) return true;
             }
+            if (detail::expr_contains_cpp_block(bv.source_expr)) return true;
+            if (detail::expr_contains_cpp_block(bv.range_start)) return true;
+            if (detail::expr_contains_cpp_block(bv.range_end)) return true;
         }
         if (detail::stmts_contain_cpp_block(t.body)) return true;
     }

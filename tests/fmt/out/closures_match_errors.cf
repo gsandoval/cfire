@@ -27,6 +27,6 @@ fn main() -> void! {
         println("{}", err)
         return
     }
-    if v.len() > 0 && !v.is_empty() { println("{}", double(2)) }
+    if v.length() > 0 && !v.is_empty() { println("{}", double(2)) }
     println("{}", area(Shape::Circle(1.0)))
 }

@@ -54,7 +54,7 @@ fn main() {
         qvec
     )
 
-    if results.len() > 0 {
+    if results.length() > 0 {
         top := results[0]
         println("Top RAG Match -> [#{}] {}: {}", top.id, top.title, top.snippet)
     }
@@ -62,5 +62,5 @@ fn main() {
     // 5. Structured document parsing & section-preserving chunking (.pdf, .pptx, .docx, .odt, .epub, .md)
     parsed := try ai.parse_document("# Slide 1\nZero-dependency multimodal ingestion.\n# Slide 2\nCross-platform SIMD vector search.", "deck.md")
     chunks := ai.chunk_document(parsed, 256, 32)
-    println("Parsed {} document sections ({} RAG chunks)", parsed.sections.len(), chunks.len())
+    println("Parsed {} document sections ({} RAG chunks)", parsed.sections.length(), chunks.length())
 }

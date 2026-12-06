@@ -211,7 +211,7 @@ fn main() {
     rows := try db.query[DocRow]("SELECT title, body FROM docs WHERE docs MATCH 'vendored'")
     raw := json.stringify(rows[0])
     parsed := try json.parse[DocRow](raw)
-    println("{}:{}", parsed.title, rows.len())
+    println("{}:{}", parsed.title, rows.length())
 }
 )CF";
 

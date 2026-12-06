@@ -474,7 +474,7 @@ fn main() {
 import "core:os"
 fn main() -> void! {
     lines := try os.stdin().read_lines()
-    for i in 0..lines.len() {
+    for i in 0..lines.length() {
         println("message {lines[i]}")
     }
 }
@@ -482,7 +482,7 @@ fn main() -> void! {
         require(aoc_ast.has_value(), "parse day1_01.cf with os.stdin().read_lines()");
         if (aoc_ast) {
             auto checked = cfire::frontend::analyze(std::move(*aoc_ast));
-            require(checked.has_value(), "sema accepts os.stdin().read_lines() with try, .len, and [i]");
+            require(checked.has_value(), "sema accepts os.stdin().read_lines() with try, .length, and [i]");
         }
 
         // 1b.: Sema rejects deprecated I/O APIs with cfire/DEPRECATED-API and synthesizes fix-its
@@ -511,7 +511,7 @@ fn main() -> void! {
 import "core:os"
 fn main() {
     lines := os.read_stdin_lines()
-    println("{}", lines.len)
+    println("{}", lines.length())
 }
 )", "cfire/DEPRECATED-API", "dep_os_read_stdin_lines.cf");
 
@@ -562,7 +562,7 @@ fn compute() -> []str! {
 }
 fn main() {
     lines := compute()
-    println("{}", lines.len())
+    println("{}", lines.length())
 }
 )", "cfire/UNHANDLED-RESULT", "unhandled_user_result.cf");
 
@@ -578,7 +578,7 @@ fn main() {
         require_sema_error(R"(package main
 fn main() {
     args := os.args()
-    println("{}", args.len())
+    println("{}", args.length())
 }
 )", "cfire/MISSING-IMPORT", "missing_os_import.cf");
 
@@ -605,7 +605,7 @@ fn main() {
 import "core:os"
 fn main() {
     args := os.args("unexpected_arg")
-    println("{}", args.len())
+    println("{}", args.length())
 }
 )", "cfire/ARITY-MISMATCH", "stdlib_arity_mismatch.cf");
 
@@ -616,7 +616,7 @@ fn maybe_lines() -> []str? {
 }
 fn main() {
     lines := maybe_lines()
-    println("{}", lines.len())
+    println("{}", lines.length())
 }
 )", "cfire/UNWRAPPED-OPTIONAL", "opt_len_unwrapped.cf");
 
@@ -664,8 +664,8 @@ fn main() {
                 "day1_01.cf:7:23: error: no member named 'size' in 'std::expected<std::vector<std::string>, cfire::Error>'\n"
                 "day1_01.cf:8:28: error: type 'std::expected<std::vector<std::string>, cfire::Error>' does not provide a subscript operator\n";
             std::string humanized = cfire::diag::humanize_cpp_compiler_output(raw_clang_err);
-            require(humanized.contains("no member '.len' in '[]str!'"),
-                "humanize_cpp_compiler_output rewrites std::expected<std::vector<std::string>, cfire::Error> and .size to []str! and .len");
+            require(humanized.contains("no member '.length' in '[]str!'"),
+                "humanize_cpp_compiler_output rewrites std::expected<std::vector<std::string>, cfire::Error> and .size to []str! and .length");
             require(humanized.contains("type '[]str!' does not support indexing '[i]'"),
                 "humanize_cpp_compiler_output rewrites subscript operator diagnostic to cfire syntax");
             require(!humanized.contains("std::expected") && !humanized.contains("std::vector"),
@@ -1373,6 +1373,96 @@ TIMEOUT := 5000
 TIMEOUT := 10000
 fn main() {}
 )", "cfire/DUPLICATE-DECLARATION", "dup_global.cf");
+
+    // 6b. Duplicate local variable in the same function scope
+    require_sema_error(R"(package main
+fn main() {
+    x := 1
+    x := 2
+    _ = x
+}
+)", "cfire/DUPLICATE-DECLARATION", "dup_local.cf");
+
+    // 6c. Duplicate local variable in the same test block scope
+    require_sema_error(R"(package main
+fn main() {}
+test "dup local in test" {
+    sample := 1
+    sample := 2
+    _ = sample
+}
+)", "cfire/DUPLICATE-DECLARATION", "dup_test_local.cf");
+
+    // 6d. Local variable conflicting with function parameter & duplicate parameter names
+    require_sema_error(R"(package main
+fn f(x: i64) {
+    x := 2
+    _ = x
+}
+fn main() { f(1) }
+)", "cfire/DUPLICATE-DECLARATION", "dup_local_param_conflict.cf");
+
+    require_sema_error(R"(package main
+fn f(x: i64, x: i64) {
+    _ = x
+}
+fn main() { f(1, 2) }
+)", "cfire/DUPLICATE-DECLARATION", "dup_param.cf");
+
+    // 6e. Duplicate destructuring binding & closure parameter / body redeclaration
+    require_sema_error(R"(package main
+fn pair() -> (i64, i64) { return (1, 2) }
+fn main() {
+    (a, a) := pair()
+    _ = a
+}
+)", "cfire/DUPLICATE-DECLARATION", "dup_destructure.cf");
+
+    require_sema_error(R"(package main
+fn apply(xs: []i64, f: fn(i64, i64) -> i64) -> i64 { return f(xs[0], xs[1]) }
+fn main() {
+    nums := [1, 2]
+    _ = apply(nums, |a, a| a)
+}
+)", "cfire/DUPLICATE-DECLARATION", "dup_closure_param.cf");
+
+    require_sema_error(R"(package main
+fn main() {
+    nums := [1, 2]
+    _ = nums.filter(|a| {
+        a := 2
+        return a > 0
+    })
+}
+)", "cfire/DUPLICATE-DECLARATION", "dup_closure_body.cf");
+
+    // 6f. Valid inner-scope shadowing (including shadowing a parameter inside `if`) and `_` wildcards still work
+    run_cfire_source(R"(package main
+fn pair() -> (i64, i64) { return (10, 20) }
+fn shadow_param(x: i64) -> i64 {
+    if true {
+        x := 99
+        return x
+    }
+    return x
+}
+fn main() {
+    x := 1
+    mut inner := 0
+    if true {
+        x := 2
+        inner = x
+    }
+    for x in [3, 4] {
+        inner += x
+    }
+    (a, _) := pair()
+    (b, _) := pair()
+    println("{}:{}:{}:{}", x, inner, shadow_param(5), a + b)
+}
+)", "valid_inner_shadow_test")
+        .assert_ok("inner-scope shadowing and repeated wildcards compile cleanly")
+        .assert_contains("1:9:99:20", "evaluates shadowed scopes correctly");
 
     // 7. Enum variant collisions across different enums scoped properly without false positives
     run_cfire_source(R"(package main
@@ -2973,11 +3063,11 @@ fn main() {
     mut set := collections.Set[i32]{}
     set.insert(1)
     set.insert(2)
-    println("MAP: {}, SET_LEN: {}", sum, set.len())
+    println("MAP: {}, SET_LEN: {}", sum, set.length())
 }
 )", "map_and_len_test")
-        .assert_ok("two-variable map iteration and Set .len() compile and run")
-        .assert_contains("MAP: 10, SET_LEN: 2", "map iteration and set.len() produced expected results");
+        .assert_ok("two-variable map iteration and Set .length() compile and run")
+        .assert_contains("MAP: 10, SET_LEN: 2", "map iteration and set.length() produced expected results");
 
     std::println("--- PASS: test_concurrency_match_and_flow_control");
 }
@@ -3228,6 +3318,54 @@ fn main() {
     println("{}", tag("go"))
 }
 )CF", "expr_closures_valid.cf");
+
+    // 6. Signed length, MIXED-SIGN-ARITH, and UNSIGNED-COMPARE guards.
+    require_sema_ok(R"CF(package main
+fn main() {
+    xs := [10, 20, 30]
+    n: i64 = xs.length()
+    p: i64 = xs.index_of(20) or -1
+    s := "hé"
+    rc: i64 = s.length()
+    ch: char = s[1]
+    _ = ch
+    mut sum: i64 = n + p + rc
+    for i, _ in xs {
+        sum += i - 1
+    }
+    _ = sum
+}
+)CF", "signed_length_and_index_ok.cf");
+
+    require_sema_error(R"CF(package main
+fn main() {
+    u: usize = 3
+    s: i64 = 1
+    _ = u - s
+}
+)CF", "cfire/MIXED-SIGN-ARITH", "mixed_sign_sub.cf");
+
+    require_sema_error(R"CF(package main
+fn main() {
+    mut u: usize = 3
+    s: i64 = 1
+    u += s
+}
+)CF", "cfire/MIXED-SIGN-ARITH", "mixed_sign_assign.cf");
+
+    require_sema_error(R"CF(package main
+fn main() {
+    u: usize = 1
+    _ = u < 0
+}
+)CF", "cfire/UNSIGNED-COMPARE", "unsigned_lt_zero.cf");
+
+    require_sema_error(R"CF(package main
+fn main() {
+    u: usize = 1
+    _ = 0 <= u
+}
+)CF", "cfire/UNSIGNED-COMPARE", "zero_le_unsigned.cf");
 
     std::println("--- PASS: test_closure_callbacks_mut_places_and_void_guards");
 }

@@ -4,5 +4,5 @@ package main
 fn main() {
     mut m: map[str]i32
     m["a"] = 1
-    println("{} {}", m.keys().len(), m.values().len())
+    println("{} {}", m.keys().length(), m.values().length())
 }

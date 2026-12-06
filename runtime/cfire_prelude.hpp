@@ -51,6 +51,8 @@
 #endif
 #include <cstdio>
 #include <cerrno>
+#include <csignal>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -75,7 +77,24 @@
 #include <sys/stat.h>
 #if !defined(__EMSCRIPTEN__)
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <termios.h>
+#if defined(__APPLE__) && !CFIRE_TARGET_IOS
+#include <libproc.h>
+#endif
+#if __has_include(<execinfo.h>) && (defined(__APPLE__) || defined(__GLIBC__))
+#include <execinfo.h>
+#define CFIRE_PRELUDE_HAS_BACKTRACE 1
+#endif
+#if (defined(__APPLE__) && !CFIRE_TARGET_IOS) || (defined(__linux__) && defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)))
+#include <dlfcn.h>
+#define CFIRE_PRELUDE_HAS_DLADDR 1
+#endif
+#if defined(__linux__) && !defined(__ANDROID__) && __has_include(<link.h>)
+#include <link.h>
+#define CFIRE_PRELUDE_HAS_LINK_H 1
+#endif
 #endif
 #else
 #ifndef NOMINMAX
@@ -89,8 +108,15 @@
 #include <io.h>
 #include <fcntl.h>
 #include <windows.h>
+#include <psapi.h>
 #include <shellapi.h>
+#if __has_include(<dbghelp.h>)
+#include <dbghelp.h>
+#define CFIRE_PRELUDE_HAS_DBGHELP_H 1
 #endif
+#endif
+
+#include "detail/cfire_demangle.hpp"
 
 #if !__has_include(<print>)
 namespace std {
@@ -182,6 +208,178 @@ struct std::formatter<cfire::str_ref, char> : std::formatter<std::string_view, c
 };
 template <>
 struct std::hash<cfire::str_ref> : std::hash<std::string_view> {};
+
+namespace cfire {
+// First-class Unicode scalar value (`char`). Guaranteed 4-byte trivially copyable value; never a byte/char*.
+struct Char {
+    std::uint32_t value = 0;
+
+    constexpr Char() noexcept = default;
+    constexpr explicit Char(std::uint32_t cp) noexcept : value(cp) {}
+
+    [[nodiscard]] constexpr auto operator==(const Char&) const noexcept -> bool = default;
+    [[nodiscard]] constexpr auto operator<=>(const Char&) const noexcept = default;
+
+    [[nodiscard]] constexpr explicit operator std::uint32_t() const noexcept { return value; }
+    [[nodiscard]] constexpr explicit operator std::int64_t() const noexcept { return static_cast<std::int64_t>(value); }
+    [[nodiscard]] constexpr explicit operator std::int32_t() const noexcept { return static_cast<std::int32_t>(value); }
+    [[nodiscard]] constexpr explicit operator std::uint64_t() const noexcept { return static_cast<std::uint64_t>(value); }
+    [[nodiscard]] constexpr explicit operator std::uint8_t() const noexcept { return static_cast<std::uint8_t>(value); }
+    [[nodiscard]] constexpr explicit operator char32_t() const noexcept { return static_cast<char32_t>(value); }
+};
+
+namespace utf8 {
+
+[[nodiscard]] constexpr auto encode(std::uint32_t cp, char out[4]) noexcept -> std::size_t {
+    if (cp <= 0x7Fu) {
+        out[0] = static_cast<char>(cp);
+        return 1;
+    }
+    if (cp <= 0x7FFu) {
+        out[0] = static_cast<char>(0xC0u | (cp >> 6));
+        out[1] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp <= 0xFFFFu && (cp < 0xD800u || cp > 0xDFFFu)) {
+        out[0] = static_cast<char>(0xE0u | (cp >> 12));
+        out[1] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    if (cp <= 0x10FFFFu && (cp < 0xD800u || cp > 0xDFFFu)) {
+        out[0] = static_cast<char>(0xF0u | (cp >> 18));
+        out[1] = static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu));
+        out[2] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+        out[3] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        return 4;
+    }
+    out[0] = static_cast<char>(0xEFu);
+    out[1] = static_cast<char>(0xBFu);
+    out[2] = static_cast<char>(0xBDu);
+    return 3;
+}
+
+[[nodiscard]] inline auto decode_one(std::string_view s, std::size_t& i) noexcept -> std::uint32_t {
+    const auto b0 = static_cast<unsigned char>(s[i]);
+    if (b0 < 0x80u) {
+        ++i;
+        return b0;
+    }
+    std::uint32_t cp = 0;
+    std::size_t extra = 0;
+    std::uint32_t min_cp = 0;
+    if ((b0 & 0xE0u) == 0xC0u) { cp = b0 & 0x1Fu; extra = 1; min_cp = 0x80u; }
+    else if ((b0 & 0xF0u) == 0xE0u) { cp = b0 & 0x0Fu; extra = 2; min_cp = 0x800u; }
+    else if ((b0 & 0xF8u) == 0xF0u) { cp = b0 & 0x07u; extra = 3; min_cp = 0x10000u; }
+    else { ++i; return 0xFFFDu; }
+    if (i + extra >= s.size()) { ++i; return 0xFFFDu; }
+    for (std::size_t k = 1; k <= extra; ++k) {
+        const auto bk = static_cast<unsigned char>(s[i + k]);
+        if ((bk & 0xC0u) != 0x80u) { ++i; return 0xFFFDu; }
+        cp = (cp << 6) | (bk & 0x3Fu);
+    }
+    if (cp < min_cp || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        ++i;
+        return 0xFFFDu;
+    }
+    i += extra + 1;
+    return cp;
+}
+
+[[nodiscard]] inline auto is_ascii(std::string_view s) noexcept -> bool {
+    const char* p = s.data();
+    const std::size_t n = s.size();
+    std::size_t i = 0;
+#if defined(__SSE2__)
+    for (; i + 16 <= n; i += 16) {
+        __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i));
+        if (_mm_movemask_epi8(v) != 0) return false;
+    }
+#elif (defined(__ARM_NEON) || defined(__ARM_NEON__)) && (defined(__aarch64__) || defined(_M_ARM64))
+    for (; i + 16 <= n; i += 16) {
+        uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p + i));
+        if (vmaxvq_u8(v) >= 0x80u) return false;
+    }
+#endif
+    for (; i + 8 <= n; i += 8) {
+        std::uint64_t w = 0;
+        std::memcpy(&w, p + i, 8);
+        if ((w & 0x8080808080808080ULL) != 0) return false;
+    }
+    for (; i < n; ++i) {
+        if (static_cast<unsigned char>(p[i]) >= 0x80u) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline auto count_chars(std::string_view s) noexcept -> std::int64_t {
+    const char* p = s.data();
+    const std::size_t n = s.size();
+    std::size_t i = 0;
+    std::int64_t count = 0;
+    while (i < n) {
+#if defined(__SSE2__)
+        while (i + 16 <= n) {
+            __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i));
+            if (_mm_movemask_epi8(v) != 0) break;
+            count += 16;
+            i += 16;
+        }
+#elif (defined(__ARM_NEON) || defined(__ARM_NEON__)) && (defined(__aarch64__) || defined(_M_ARM64))
+        while (i + 16 <= n) {
+            uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p + i));
+            if (vmaxvq_u8(v) >= 0x80u) break;
+            count += 16;
+            i += 16;
+        }
+#endif
+        while (i + 8 <= n) {
+            std::uint64_t w = 0;
+            std::memcpy(&w, p + i, 8);
+            if ((w & 0x8080808080808080ULL) != 0) break;
+            count += 8;
+            i += 8;
+        }
+        if (i >= n) break;
+        if (static_cast<unsigned char>(p[i]) < 0x80u) {
+            ++i;
+            ++count;
+        } else {
+            (void)decode_one(s, i);
+            ++count;
+        }
+    }
+    return count;
+}
+
+} // namespace utf8
+
+[[nodiscard]] constexpr auto char_from_u32(std::uint32_t cp) noexcept -> std::optional<Char> {
+    if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return std::nullopt;
+    return Char{cp};
+}
+
+[[nodiscard]] constexpr auto char_ctor(std::uint8_t b) noexcept -> Char {
+    return Char{static_cast<std::uint32_t>(b)};
+}
+[[nodiscard]] constexpr auto char_ctor(Char c) noexcept -> Char {
+    return c;
+}
+} // namespace cfire
+template <>
+struct std::formatter<cfire::Char, char> : std::formatter<std::string_view, char> {
+    auto format(cfire::Char c, std::format_context& ctx) const {
+        char buf[4];
+        const std::size_t n = cfire::utf8::encode(c.value, buf);
+        return std::formatter<std::string_view, char>::format(std::string_view(buf, n), ctx);
+    }
+};
+template <>
+struct std::hash<cfire::Char> {
+    [[nodiscard]] auto operator()(cfire::Char c) const noexcept -> std::size_t {
+        return std::hash<std::uint32_t>{}(c.value);
+    }
+};
 
 // the lowering of a read-only `[]T` parameter. Parameters are views by default, so a whole slice, a
 // sub-slice (`xs[1..]`, a `..rest` pattern) or a fixed array passes without a copy; like `str_ref`, it converts
@@ -611,11 +809,68 @@ inline constexpr std::string_view kCacheMarkerName = ".cfire-cache";
     return dir;
 }
 
+struct DisplayPrefixEntry {
+    char prefix[512];
+    char replacement[128];
+};
+inline DisplayPrefixEntry g_display_prefixes[16]{};
+inline std::size_t g_display_prefix_count = 0;
+
+inline void register_display_path_prefix(const char* prefix, const char* replacement) noexcept {
+    if (!prefix || !*prefix || g_display_prefix_count >= 16) return;
+    auto& slot = g_display_prefixes[g_display_prefix_count++];
+    std::size_t pn = std::strlen(prefix);
+    if (pn >= sizeof(slot.prefix)) pn = sizeof(slot.prefix) - 1;
+    std::memcpy(slot.prefix, prefix, pn);
+    slot.prefix[pn] = '\0';
+    if (replacement) {
+        std::size_t rn = std::strlen(replacement);
+        if (rn >= sizeof(slot.replacement)) rn = sizeof(slot.replacement) - 1;
+        std::memcpy(slot.replacement, replacement, rn);
+        slot.replacement[rn] = '\0';
+    } else {
+        slot.replacement[0] = '\0';
+    }
+}
+
+[[nodiscard]] inline auto collapse_runtime_path(std::string_view file) -> std::string {
+    if (file.empty() || g_display_prefix_count == 0) return std::string(file);
+    std::string norm(file);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    for (std::size_t i = 0; i < g_display_prefix_count; ++i) {
+        std::string_view pref(g_display_prefixes[i].prefix);
+        if (norm.size() > pref.size()) {
+            bool match = true;
+            for (std::size_t k = 0; k < pref.size(); ++k) {
+#if defined(_WIN32)
+                auto ca = static_cast<unsigned char>(norm[k]);
+                auto cb = static_cast<unsigned char>(pref[k]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + 32);
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + 32);
+                if (ca != cb) { match = false; break; }
+#else
+                if (norm[k] != pref[k]) { match = false; break; }
+#endif
+            }
+            if (match) {
+                return std::string(g_display_prefixes[i].replacement) + norm.substr(pref.size());
+            }
+        }
+    }
+    return norm;
+}
+
 } // namespace cfire::detail
 
 namespace cfire {
 
 // --- Error Type for T! (std::expected<T, cfire::Error>) ---
+struct ErrorFrame {
+    std::string file;
+    int line = 0;
+    std::string fn;
+};
+
 class Error {
 public:
     Error(std::string msg, int code = 0) : msg_(std::move(msg)), code_(code) {}
@@ -626,10 +881,96 @@ public:
     [[nodiscard]] auto size() const noexcept -> std::size_t { return msg_.size(); }
     [[nodiscard]] auto data() const noexcept -> const char* { return msg_.data(); }
     [[nodiscard]] auto c_str() const noexcept -> const char* { return msg_.c_str(); }
+    [[nodiscard]] auto frames() const noexcept -> const std::vector<ErrorFrame>& { return frames_; }
+
+    void push_frame(std::string_view file, int line, std::string_view fn) {
+        if (file.empty() && line <= 0) return;
+        std::string collapsed = detail::collapse_runtime_path(file);
+        if (!frames_.empty()) {
+            const auto& back = frames_.back();
+            if (back.file == collapsed && back.line == line && back.fn == fn) return;
+        }
+        if (frames_.size() < 64) {
+            frames_.push_back(ErrorFrame{std::move(collapsed), line, std::string(fn)});
+        }
+    }
+
+    [[nodiscard]] auto file() const -> std::string {
+        return frames_.empty() ? std::string{} : frames_.front().file;
+    }
+
+    [[nodiscard]] auto line() const noexcept -> std::int64_t {
+        return frames_.empty() ? 0 : static_cast<std::int64_t>(frames_.front().line);
+    }
+
+    [[nodiscard]] auto trace() const -> std::string {
+        std::string out = msg_;
+        for (const auto& f : frames_) {
+            out += "\n  at ";
+            out += f.file.empty() ? std::string("<unknown>") : f.file;
+            if (f.line > 0) {
+                out += ":";
+                out += std::to_string(f.line);
+            }
+            if (!f.fn.empty()) {
+                out += " in ";
+                out += f.fn;
+            }
+        }
+        return out;
+    }
+
 private:
     std::string msg_;
     int code_ = 0;
+    std::vector<ErrorFrame> frames_{};
 };
+
+namespace detail {
+inline void push_error_frame(Error& err, std::string_view file, int line, std::string_view fn) {
+    err.push_frame(file, line, fn);
+}
+
+[[nodiscard]] inline auto push_error_frame_unexp(std::unexpected<Error> err, std::string_view file, int line, std::string_view fn)
+    -> std::unexpected<Error> {
+    err.error().push_frame(file, line, fn);
+    return err;
+}
+
+template <typename ErrArg>
+[[nodiscard]] inline auto make_error_at(ErrArg&& msg, int code, std::string_view file, int line, std::string_view fn)
+    -> std::unexpected<Error> {
+    Error e(std::forward<ErrArg>(msg), code);
+    e.push_frame(file, line, fn);
+    return std::unexpected<Error>(std::move(e));
+}
+
+template <typename ErrArg>
+[[nodiscard]] inline auto make_error_at(ErrArg&& msg, std::string_view file, int line, std::string_view fn)
+    -> std::unexpected<Error> {
+    if constexpr (std::is_same_v<std::decay_t<ErrArg>, Error>) {
+        Error e = std::forward<ErrArg>(msg);
+        e.push_frame(file, line, fn);
+        return std::unexpected<Error>(std::move(e));
+    } else if constexpr (std::is_same_v<std::decay_t<ErrArg>, std::unexpected<Error>>) {
+        Error e = std::forward<ErrArg>(msg).error();
+        e.push_frame(file, line, fn);
+        return std::unexpected<Error>(std::move(e));
+    } else {
+        Error e(std::forward<ErrArg>(msg), 0);
+        e.push_frame(file, line, fn);
+        return std::unexpected<Error>(std::move(e));
+    }
+}
+
+inline void report_error(const Error& err) {
+    if (err.frames().empty()) {
+        std::println(stderr, "Error: {}", err.message());
+    } else {
+        std::println(stderr, "Error: {}", err.trace());
+    }
+}
+} // namespace detail
 
 [[nodiscard]] inline auto make_error(std::string msg, int code = 0) -> std::unexpected<Error> {
     return std::unexpected<Error>(Error(std::move(msg), code));
@@ -784,6 +1125,7 @@ struct StringHash {
 template <typename K, typename V>
 class Map {
 public:
+    static constexpr bool is_cfire_map = true;
     using key_type = K;
     using mapped_type = V;
     using underlying_t = std::conditional_t<
@@ -871,6 +1213,14 @@ private:
     underlying_t map_{};
 };
 
+template <typename K, typename V>
+struct MapEntry {
+    K key{};
+    V value{};
+    friend auto operator==(const MapEntry&, const MapEntry&) -> bool = default;
+    friend auto operator<=>(const MapEntry&, const MapEntry&) = default;
+};
+
 // --- Zero-Copy Slicing (`s[start..end]`) for `str`, `[]T`, `[N]T`, and `bytes` ---
 // `xs[a..b]` panics on an invalid range (a > b, b > len, negative bound), exactly like
 // indexing; `str` slices also panic when a bound falls inside a UTF-8 code point. The location is the
@@ -906,28 +1256,122 @@ inline auto checked_slice_bounds(A a, B b, std::size_t len, const std::source_lo
     }
     return {static_cast<std::size_t>(a), static_cast<std::size_t>(b)};
 }
-inline void check_utf8_boundary(std::string_view sv, std::size_t pos, const std::source_location& loc) {
-    // 0 and len() are always boundaries, even for data that is not valid UTF-8.
-    if (pos > 0 && pos < sv.size() && (static_cast<unsigned char>(sv[pos]) & 0xC0u) == 0x80u) [[unlikely]] {
-        assert_true_at(false, std::format("str slice bound {} is not on a UTF-8 code point boundary", pos),
-            loc.file_name(), static_cast<int>(loc.line()), "slice splits a UTF-8 code point");
-    }
-}
 } // namespace detail
+
+namespace utf8 {
+
+[[nodiscard]] inline auto nth_boundary(std::string_view s, std::int64_t cp_idx,
+                                       std::string_view file, int line, bool for_slice) -> std::size_t {
+    if (cp_idx < 0) [[unlikely]] {
+        assert_true_at(false,
+            for_slice ? std::format("negative slice bound {} out of bounds", cp_idx)
+                      : std::format("negative index {} out of bounds", cp_idx),
+            file, line, for_slice ? "slice range out of bounds" : "index out of bounds");
+    }
+    const char* p = s.data();
+    const std::size_t n = s.size();
+    std::size_t i = 0;
+    std::int64_t rem = cp_idx;
+    while (rem > 0 && i < n) {
+        while (rem >= 8 && i + 8 <= n) {
+            std::uint64_t w = 0;
+            std::memcpy(&w, p + i, 8);
+            if ((w & 0x8080808080808080ULL) != 0) break;
+            rem -= 8;
+            i += 8;
+        }
+        if (rem == 0 || i >= n) break;
+        if (static_cast<unsigned char>(p[i]) < 0x80u) {
+            ++i;
+            --rem;
+        } else {
+            (void)decode_one(s, i);
+            --rem;
+        }
+    }
+    if (rem > 0) [[unlikely]] {
+        const auto clen = count_chars(s);
+        assert_true_at(false,
+            for_slice ? std::format("slice bound {} out of bounds for length {}", cp_idx, clen)
+                      : std::format("index {} out of bounds for length {}", cp_idx, clen),
+            file, line, for_slice ? "slice range out of bounds" : "index out of bounds");
+    }
+    return i;
+}
+
+[[nodiscard]] inline auto nth_char_span(std::string_view s, std::int64_t idx,
+                                        std::string_view file, int line) -> std::pair<std::size_t, std::size_t> {
+    const std::size_t start = nth_boundary(s, idx, file, line, false);
+    if (start >= s.size()) [[unlikely]] {
+        const auto clen = count_chars(s);
+        assert_true_at(false, std::format("index {} out of bounds for length {}", idx, clen),
+            file, line, "index out of bounds");
+    }
+    std::size_t end = start;
+    (void)decode_one(s, end);
+    return {start, end};
+}
+
+[[nodiscard]] inline auto char_at(std::string_view s, std::int64_t idx,
+                                  std::string_view file, int line) -> Char {
+    const std::size_t start = nth_boundary(s, idx, file, line, false);
+    if (start >= s.size()) [[unlikely]] {
+        const auto clen = count_chars(s);
+        assert_true_at(false, std::format("index {} out of bounds for length {}", idx, clen),
+            file, line, "index out of bounds");
+    }
+    std::size_t pos = start;
+    return Char{decode_one(s, pos)};
+}
+
+} // namespace utf8
 
 template <std::integral A, std::integral B>
 [[nodiscard]] inline auto slice(std::string_view sv CFIRE_LIFETIMEBOUND, A start, B end,
                                 std::source_location loc = std::source_location::current()) -> str_ref {
-    auto [s, e] = detail::checked_slice_bounds(start, end, sv.size(), loc);
-    detail::check_utf8_boundary(sv, s, loc);
-    detail::check_utf8_boundary(sv, e, loc);
-    return sv.substr(s, e - s);
+    if (std::cmp_less(start, 0) || std::cmp_less(end, 0) || std::cmp_greater(start, end)) [[unlikely]] {
+        assert_true_at(false, std::format("slice range {}..{} out of bounds", start, end),
+            loc.file_name(), static_cast<int>(loc.line()), "slice range out of bounds");
+    }
+    const auto s_cp = static_cast<std::int64_t>(start);
+    const auto e_cp = static_cast<std::int64_t>(end);
+    if (utf8::is_ascii(sv)) {
+        const auto u_s = static_cast<std::size_t>(s_cp);
+        const auto u_e = static_cast<std::size_t>(e_cp);
+        if (u_e > sv.size()) [[unlikely]] {
+            assert_true_at(false, std::format("slice range {}..{} out of bounds for length {}", s_cp, e_cp, sv.size()),
+                loc.file_name(), static_cast<int>(loc.line()), "slice range out of bounds");
+        }
+        return sv.substr(u_s, u_e - u_s);
+    }
+    const std::size_t s_off = utf8::nth_boundary(sv, s_cp, loc.file_name(), static_cast<int>(loc.line()), true);
+    const std::size_t e_rel = utf8::nth_boundary(sv.substr(s_off), e_cp - s_cp, loc.file_name(), static_cast<int>(loc.line()), true);
+    return sv.substr(s_off, e_rel);
+}
+
+template <std::integral A>
+[[nodiscard]] inline auto slice_from(std::string_view sv CFIRE_LIFETIMEBOUND, A start,
+                                     std::source_location loc = std::source_location::current()) -> str_ref {
+    if (std::cmp_less(start, 0)) [[unlikely]] {
+        assert_true_at(false, std::format("negative slice bound {} out of bounds", start),
+            loc.file_name(), static_cast<int>(loc.line()), "slice range out of bounds");
+    }
+    const auto s_cp = static_cast<std::int64_t>(start);
+    const std::size_t s_off = utf8::nth_boundary(sv, s_cp, loc.file_name(), static_cast<int>(loc.line()), true);
+    return sv.substr(s_off);
 }
 
 template <typename T, std::integral A, std::integral B>
 [[nodiscard]] inline auto slice(const std::vector<T>& vec CFIRE_LIFETIMEBOUND, A start, B end,
                                 std::source_location loc = std::source_location::current()) -> slice_ref<T> {
     auto [s, e] = detail::checked_slice_bounds(start, end, vec.size(), loc);
+    return slice_ref<T>(std::span<const T>(vec.data() + s, e - s));
+}
+
+template <typename T, std::integral A>
+[[nodiscard]] inline auto slice_from(const std::vector<T>& vec CFIRE_LIFETIMEBOUND, A start,
+                                     std::source_location loc = std::source_location::current()) -> slice_ref<T> {
+    auto [s, e] = detail::checked_slice_bounds(start, vec.size(), vec.size(), loc);
     return slice_ref<T>(std::span<const T>(vec.data() + s, e - s));
 }
 
@@ -938,10 +1382,24 @@ template <typename T, std::integral A, std::integral B>
     return slice_ref<T>(sp.subspan(s, e - s));
 }
 
+template <typename T, std::integral A>
+[[nodiscard]] inline auto slice_from(std::span<const T> sp CFIRE_LIFETIMEBOUND, A start,
+                                     std::source_location loc = std::source_location::current()) -> slice_ref<T> {
+    auto [s, e] = detail::checked_slice_bounds(start, sp.size(), sp.size(), loc);
+    return slice_ref<T>(sp.subspan(s, e - s));
+}
+
 template <typename T, std::size_t N, std::integral A, std::integral B>
 [[nodiscard]] inline auto slice(const std::array<T, N>& arr CFIRE_LIFETIMEBOUND, A start, B end,
                                 std::source_location loc = std::source_location::current()) -> slice_ref<T> {
     auto [s, e] = detail::checked_slice_bounds(start, end, N, loc);
+    return slice_ref<T>(std::span<const T>(arr.data() + s, e - s));
+}
+
+template <typename T, std::size_t N, std::integral A>
+[[nodiscard]] inline auto slice_from(const std::array<T, N>& arr CFIRE_LIFETIMEBOUND, A start,
+                                     std::source_location loc = std::source_location::current()) -> slice_ref<T> {
+    auto [s, e] = detail::checked_slice_bounds(start, N, N, loc);
     return slice_ref<T>(std::span<const T>(arr.data() + s, e - s));
 }
 
@@ -955,6 +1413,736 @@ template <typename T, typename... Args>
 [[nodiscard]] inline auto make_shared_ptr(Args&&... args) -> std::shared_ptr<T> {
     return std::make_shared<T>(std::forward<Args>(args)...);
 }
+
+namespace detail {
+
+[[nodiscard]] inline auto current_rss_bytes() noexcept -> std::uint64_t {
+#if defined(__APPLE__) && !CFIRE_TARGET_IOS
+    struct rusage_info_v2 ri{};
+    if (::proc_pid_rusage(::getpid(), RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t*>(&ri)) == 0) {
+        return ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size;
+    }
+    return 0;
+#elif defined(__linux__)
+    FILE* f = std::fopen("/proc/self/statm", "r");
+    if (!f) return 0;
+    unsigned long size_pages = 0;
+    unsigned long rss_pages = 0;
+    int scanned = std::fscanf(f, "%lu %lu", &size_pages, &rss_pages);
+    std::fclose(f);
+    if (scanned == 2) {
+        long ps = ::sysconf(_SC_PAGESIZE);
+        if (ps > 0) return static_cast<std::uint64_t>(rss_pages) * static_cast<std::uint64_t>(ps);
+    }
+    return 0;
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    pmc.cb = sizeof(pmc);
+    if (::K32GetProcessMemoryInfo(::GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        return static_cast<std::uint64_t>(pmc.WorkingSetSize);
+    }
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+inline void write_fd_raw(int fd, const char* s, std::size_t n) noexcept {
+    if (!s || n == 0) return;
+#if defined(_WIN32)
+    (void)::_write(fd, s, static_cast<unsigned>(n));
+#else
+    (void)!::write(fd, s, n);
+#endif
+}
+
+inline void write_stderr_raw(const char* s, std::size_t n) noexcept { write_fd_raw(2, s, n); }
+inline void write_stderr_cstr(const char* s) noexcept {
+    if (s) write_stderr_raw(s, std::strlen(s));
+}
+
+inline char g_active_test_name[192]{};
+inline std::size_t g_active_test_name_len = 0;
+inline std::atomic<bool> g_supervised_meta_handed_off{false};
+inline std::atomic<bool> g_watchdog_trace_done{false};
+inline std::atomic<int> g_watchdog_bt_fd{2};
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+inline pthread_t g_main_thread_id{};
+inline std::atomic<bool> g_has_main_thread_id{false};
+#endif
+
+inline void set_active_test_name(std::string_view name) noexcept {
+    if (name.empty()) {
+        g_active_test_name_len = 0;
+        g_active_test_name[0] = '\0';
+        return;
+    }
+    std::size_t n = std::min(name.size(), sizeof(g_active_test_name) - 1);
+    std::memcpy(g_active_test_name, name.data(), n);
+    g_active_test_name[n] = '\0';
+    g_active_test_name_len = n;
+}
+
+[[nodiscard]] inline auto fmt_hex_u64(char* buf, std::size_t cap, std::uintptr_t val) noexcept -> std::size_t {
+    static constexpr char kHex[] = "0123456789abcdef";
+    if (cap < 4) return 0;
+    buf[0] = '0';
+    buf[1] = 'x';
+    if (val == 0) {
+        buf[2] = '0';
+        buf[3] = '\0';
+        return 3;
+    }
+    char tmp[20]{};
+    int len = 0;
+    while (val > 0 && len < 16) {
+        tmp[len++] = kHex[val & 0xFU];
+        val >>= 4;
+    }
+    std::size_t pos = 2;
+    for (int i = len - 1; i >= 0 && pos + 1 < cap; --i) {
+        buf[pos++] = tmp[i];
+    }
+    buf[pos] = '\0';
+    return pos;
+}
+
+[[nodiscard]] inline auto fmt_dec_u64(char* buf, std::size_t cap, std::size_t val) noexcept -> std::size_t {
+    if (cap < 2) return 0;
+    if (val == 0) {
+        buf[0] = '0';
+        buf[1] = '\0';
+        return 1;
+    }
+    char tmp[24]{};
+    int len = 0;
+    while (val > 0 && len < 22) {
+        tmp[len++] = static_cast<char>('0' + (val % 10));
+        val /= 10;
+    }
+    std::size_t pos = 0;
+    for (int i = len - 1; i >= 0 && pos + 1 < cap; --i) {
+        buf[pos++] = tmp[i];
+    }
+    buf[pos] = '\0';
+    return pos;
+}
+
+[[nodiscard]] inline auto executable_load_base(std::uintptr_t* out_pe_image_base = nullptr) noexcept -> std::uintptr_t {
+    if (out_pe_image_base) *out_pe_image_base = 0;
+#if defined(_WIN32)
+    HMODULE hmod = ::GetModuleHandleA(nullptr);
+    if (out_pe_image_base && hmod) {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(hmod);
+        if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+                reinterpret_cast<const char*>(hmod) + dos->e_lfanew);
+            if (nt->Signature == IMAGE_NT_SIGNATURE) {
+                *out_pe_image_base = static_cast<std::uintptr_t>(nt->OptionalHeader.ImageBase);
+            }
+        }
+    }
+    return reinterpret_cast<std::uintptr_t>(hmod);
+#elif defined(__APPLE__) && !CFIRE_TARGET_IOS && defined(CFIRE_PRELUDE_HAS_DLADDR)
+    Dl_info info{};
+    if (::dladdr(reinterpret_cast<const void*>(&executable_load_base), &info) && info.dli_fbase) {
+        return reinterpret_cast<std::uintptr_t>(info.dli_fbase);
+    }
+    return 0;
+#elif defined(CFIRE_PRELUDE_HAS_LINK_H)
+    struct BaseFind {
+        std::uintptr_t addr = 0;
+        bool done = false;
+    } bf;
+    ::dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
+        auto* r = static_cast<BaseFind*>(data);
+        if (!r->done && (!info->dlpi_name || !info->dlpi_name[0])) {
+            r->addr = static_cast<std::uintptr_t>(info->dlpi_addr);
+            r->done = true;
+            return 1;
+        }
+        return 0;
+    }, &bf);
+    return bf.addr;
+#else
+    return 0;
+#endif
+}
+
+struct CapturedBtFrame {
+    void* pc = nullptr;
+    char name[192]{};
+    bool is_internal = false;
+    bool in_main_exe = false;
+};
+
+#if defined(_WIN32)
+struct Win32DbgHelpApi {
+    using SymInitFn = BOOL(__stdcall*)(HANDLE, PCSTR, BOOL);
+    using SymFromAddrFn = BOOL(__stdcall*)(HANDLE, DWORD64, PDWORD64, void*);
+    using StackWalk64Fn = BOOL(__stdcall*)(DWORD, HANDLE, HANDLE, void*, void*, void*, void*, void*, void*);
+    SymInitFn sym_init = nullptr;
+    SymFromAddrFn sym_from_addr = nullptr;
+    StackWalk64Fn stack_walk = nullptr;
+    void* sym_fn_table_access = nullptr;
+    void* sym_get_mod_base = nullptr;
+    bool ready = false;
+};
+
+[[nodiscard]] inline auto get_win32_dbghelp() noexcept -> Win32DbgHelpApi& {
+    static Win32DbgHelpApi api{};
+    static std::atomic<int> state{0}; // 0=uninit, 1=initing, 2=done
+    if (state.load(std::memory_order_acquire) == 2) return api;
+    int expected = 0;
+    if (!state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        return api;
+    }
+    if (HMODULE mod = ::LoadLibraryA("dbghelp.dll")) {
+        api.sym_init = reinterpret_cast<Win32DbgHelpApi::SymInitFn>(
+            reinterpret_cast<void*>(::GetProcAddress(mod, "SymInitialize")));
+        api.sym_from_addr = reinterpret_cast<Win32DbgHelpApi::SymFromAddrFn>(
+            reinterpret_cast<void*>(::GetProcAddress(mod, "SymFromAddr")));
+        api.stack_walk = reinterpret_cast<Win32DbgHelpApi::StackWalk64Fn>(
+            reinterpret_cast<void*>(::GetProcAddress(mod, "StackWalk64")));
+        api.sym_fn_table_access = reinterpret_cast<void*>(::GetProcAddress(mod, "SymFunctionTableAccess64"));
+        api.sym_get_mod_base = reinterpret_cast<void*>(::GetProcAddress(mod, "SymGetModuleBase64"));
+        if (api.sym_init && api.sym_from_addr) {
+            api.sym_init(::GetCurrentProcess(), nullptr, TRUE);
+            api.ready = true;
+        }
+    }
+    state.store(2, std::memory_order_release);
+    return api;
+}
+
+inline auto capture_win32_frames_dbghelp(void* ep_ptr, void** out_frames, int max_frames) noexcept -> int {
+#if defined(CFIRE_PRELUDE_HAS_DBGHELP_H)
+    if (!ep_ptr || !out_frames || max_frames <= 0) return 0;
+    auto& api = get_win32_dbghelp();
+    if (!api.stack_walk || !api.sym_fn_table_access || !api.sym_get_mod_base) return 0;
+    auto* ep = static_cast<EXCEPTION_POINTERS*>(ep_ptr);
+    if (!ep || !ep->ContextRecord) return 0;
+
+    CONTEXT ctx = *ep->ContextRecord;
+    STACKFRAME64 sf{};
+#if defined(_M_AMD64) || defined(__x86_64__)
+    const DWORD mach = IMAGE_FILE_MACHINE_AMD64;
+    sf.AddrPC.Offset = ctx.Rip;
+    sf.AddrFrame.Offset = ctx.Rsp;
+    sf.AddrStack.Offset = ctx.Rsp;
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    const DWORD mach = IMAGE_FILE_MACHINE_ARM64;
+    sf.AddrPC.Offset = ctx.Pc;
+    sf.AddrFrame.Offset = ctx.Fp;
+    sf.AddrStack.Offset = ctx.Sp;
+#else
+    return 0;
+#endif
+    sf.AddrPC.Mode = AddrModeFlat;
+    sf.AddrFrame.Mode = AddrModeFlat;
+    sf.AddrStack.Mode = AddrModeFlat;
+    int count = 0;
+    HANDLE hProc = ::GetCurrentProcess();
+    HANDLE hThr = ::GetCurrentThread();
+    while (count < max_frames) {
+        if (!api.stack_walk(mach, hProc, hThr, &sf, &ctx, nullptr, api.sym_fn_table_access, api.sym_get_mod_base, nullptr)) {
+            break;
+        }
+        if (sf.AddrPC.Offset == 0) break;
+        out_frames[count++] = reinterpret_cast<void*>(static_cast<std::uintptr_t>(sf.AddrPC.Offset));
+    }
+    return count;
+#else
+    (void)ep_ptr; (void)out_frames; (void)max_frames;
+    return 0;
+#endif
+}
+#endif
+
+#if defined(_WIN32)
+// Lock-free, loader-free unwind from an exception CONTEXT using RtlLookupFunctionEntry + RtlVirtualUnwind.
+// Safe inside EXCEPTION_STACK_OVERFLOW (never calls LoadLibraryA or allocates large stack frames).
+inline auto capture_win32_frames_fast_unwind(
+    void* ep_ptr, void** out_frames, int max_frames
+) noexcept -> int {
+    if (!ep_ptr || !out_frames || max_frames <= 0) return 0;
+    auto* ep = static_cast<EXCEPTION_POINTERS*>(ep_ptr);
+    if (!ep->ContextRecord) return 0;
+
+    static CONTEXT s_unwind_ctx{};
+    s_unwind_ctx = *ep->ContextRecord;
+
+    int count = 0;
+#if defined(_M_AMD64) || defined(__x86_64__)
+    while (count < max_frames) {
+        DWORD64 pc = s_unwind_ctx.Rip;
+        if (pc == 0) break;
+        out_frames[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(pc));
+
+        DWORD64 image_base = 0;
+        PRUNTIME_FUNCTION fn = ::RtlLookupFunctionEntry(pc, &image_base, nullptr);
+        if (fn != nullptr) {
+            const DWORD64 prev_rsp = s_unwind_ctx.Rsp;
+            PVOID handler_data = nullptr;
+            DWORD64 establisher_frame = 0;
+            ::RtlVirtualUnwind(
+                UNW_FLAG_NHANDLER, image_base, pc, fn,
+                &s_unwind_ctx, &handler_data, &establisher_frame, nullptr);
+            if (s_unwind_ctx.Rip == pc && s_unwind_ctx.Rsp <= prev_rsp) break;
+        } else if (count <= 2 && s_unwind_ctx.Rsp != 0) {
+            // Leaf / asm prolog helpers (e.g. MinGW ___chkstk_ms) lack .pdata unwind entries
+            // and push registers before probing the guard page; scan bounded committed stack
+            // slots for the first return address belonging to a registered function.
+            MEMORY_BASIC_INFORMATION mbi{};
+            std::uintptr_t sp = static_cast<std::uintptr_t>(s_unwind_ctx.Rsp);
+            bool found = false;
+            if (::VirtualQuery(reinterpret_cast<LPCVOID>(sp), &mbi, sizeof(mbi)) == sizeof(mbi) &&
+                mbi.State == MEM_COMMIT && !(mbi.Protect & PAGE_GUARD) &&
+                (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_READONLY |
+                                PAGE_EXECUTE_READ | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY))) {
+                std::uintptr_t region_end =
+                    reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+                for (int slot_idx = 0; slot_idx < 16 && (sp + 8) <= region_end; ++slot_idx, sp += 8) {
+                    DWORD64 cand = *reinterpret_cast<const DWORD64*>(sp);
+                    if (cand < 0x10000ULL) continue;
+                    DWORD64 cand_base = 0;
+                    if (::RtlLookupFunctionEntry(cand, &cand_base, nullptr) != nullptr) {
+                        s_unwind_ctx.Rip = cand;
+                        s_unwind_ctx.Rsp = static_cast<DWORD64>(sp + 8);
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) break;
+        } else {
+            break;
+        }
+    }
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    while (count < max_frames) {
+        DWORD64 pc = s_unwind_ctx.Pc;
+        if (pc == 0) break;
+        out_frames[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(pc));
+
+        DWORD64 image_base = 0;
+        PRUNTIME_FUNCTION fn = ::RtlLookupFunctionEntry(pc, &image_base, nullptr);
+        if (fn != nullptr) {
+            const DWORD64 prev_sp = s_unwind_ctx.Sp;
+            PVOID handler_data = nullptr;
+            DWORD64 establisher_frame = 0;
+            ::RtlVirtualUnwind(
+                UNW_FLAG_NHANDLER, image_base, pc, fn,
+                &s_unwind_ctx, &handler_data, &establisher_frame, nullptr);
+            if (s_unwind_ctx.Pc == pc && s_unwind_ctx.Sp <= prev_sp) break;
+        } else if (count == 1 && s_unwind_ctx.Lr != 0) {
+            s_unwind_ctx.Pc = s_unwind_ctx.Lr;
+            s_unwind_ctx.Lr = 0;
+        } else {
+            break;
+        }
+    }
+#endif
+    return count;
+}
+#endif
+
+[[nodiscard]] inline auto detect_repeating_frame_and_dump_bt(
+    int fd,
+    bool check_stack_overflow = true,
+    bool is_test_crash = false,
+    void* win_ep = nullptr
+) noexcept -> bool {
+    g_supervised_meta_handed_off.store(false, std::memory_order_release);
+
+    static std::atomic<bool> s_in_bt{false};
+    if (s_in_bt.exchange(true, std::memory_order_acq_rel)) return false;
+
+    void* raw_pcs[64] = {nullptr};
+    int raw_n = 0;
+#if defined(_WIN32)
+    if (win_ep) {
+        // Walk ep->ContextRecord directly so EXCEPTION_STACK_OVERFLOW and SEH faults capture user frames.
+        raw_n = capture_win32_frames_fast_unwind(win_ep, raw_pcs, 64);
+        // Never invoke dbghelp/LoadLibraryA inside EXCEPTION_STACK_OVERFLOW: NT loader exceeds 32KB emergency stack.
+        if (raw_n <= 0 && !check_stack_overflow) {
+            raw_n = capture_win32_frames_dbghelp(win_ep, raw_pcs, 64);
+        }
+    }
+    if (raw_n <= 0) {
+        raw_n = static_cast<int>(::RtlCaptureStackBackTrace(0, 64, raw_pcs, nullptr));
+    }
+#elif defined(CFIRE_PRELUDE_HAS_BACKTRACE)
+    (void)win_ep;
+    raw_n = ::backtrace(raw_pcs, 64);
+#else
+    (void)fd;
+    (void)check_stack_overflow;
+    (void)is_test_crash;
+    (void)win_ep;
+    s_in_bt.store(false, std::memory_order_release);
+    return false;
+#endif
+
+    if (raw_n <= 0) {
+        s_in_bt.store(false, std::memory_order_release);
+        return false;
+    }
+
+    std::uintptr_t pe_image_base = 0;
+    const std::uintptr_t load_base = executable_load_base(&pe_image_base);
+#if defined(CFIRE_PRELUDE_HAS_DLADDR)
+    Dl_info self_dl{};
+    const void* main_exe_fbase = nullptr;
+    if (::dladdr(reinterpret_cast<const void*>(&executable_load_base), &self_dl)) {
+        main_exe_fbase = self_dl.dli_fbase;
+    }
+#elif defined(_WIN32)
+    HMODULE main_hmod = ::GetModuleHandleA(nullptr);
+    std::uintptr_t main_start = reinterpret_cast<std::uintptr_t>(main_hmod);
+    std::uintptr_t main_end = 0;
+    if (main_hmod) {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(main_hmod);
+        if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+                reinterpret_cast<const char*>(main_hmod) + dos->e_lfanew);
+            if (nt->Signature == IMAGE_NT_SIGNATURE) {
+                main_end = main_start + static_cast<std::uintptr_t>(nt->OptionalHeader.SizeOfImage);
+            }
+        }
+    }
+    static const Win32DbgHelpApi kEmptyDbg{};
+    const Win32DbgHelpApi& dbg_api = check_stack_overflow ? kEmptyDbg : get_win32_dbghelp();
+#endif
+
+    std::string_view active_test_sv(g_active_test_name, g_active_test_name_len);
+    static CapturedBtFrame frames[64]{};
+    const int n = std::min(raw_n, 64);
+    for (int i = 0; i < n; ++i) {
+        frames[i].pc = raw_pcs[i];
+        frames[i].name[0] = '\0';
+        frames[i].is_internal = false;
+        frames[i].in_main_exe = false;
+        const char* raw_sym = nullptr;
+        bool in_main = false;
+#if defined(CFIRE_PRELUDE_HAS_DLADDR)
+        Dl_info info{};
+        if (raw_pcs[i] && ::dladdr(raw_pcs[i], &info)) {
+            raw_sym = info.dli_sname;
+            if (main_exe_fbase && info.dli_fbase == main_exe_fbase) {
+                in_main = true;
+            }
+        }
+#elif defined(_WIN32)
+        if (raw_pcs[i]) {
+            const auto pc_val = reinterpret_cast<std::uintptr_t>(raw_pcs[i]);
+            if (main_start != 0 && main_end > main_start) {
+                in_main = (pc_val >= main_start && pc_val < main_end);
+            } else {
+                HMODULE frm_mod = nullptr;
+                if (::GetModuleHandleExA(
+                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                        reinterpret_cast<LPCSTR>(raw_pcs[i]), &frm_mod)) {
+                    in_main = (frm_mod == main_hmod);
+                }
+            }
+            if (!check_stack_overflow && dbg_api.ready) {
+#if defined(CFIRE_PRELUDE_HAS_DBGHELP_H)
+                alignas(8) char sym_storage[sizeof(SYMBOL_INFO) + 256]{};
+                auto* sym = reinterpret_cast<SYMBOL_INFO*>(sym_storage);
+                sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+                sym->MaxNameLen = 255;
+                DWORD64 disp = 0;
+                if (dbg_api.sym_from_addr(::GetCurrentProcess(),
+                        reinterpret_cast<DWORD64>(raw_pcs[i]), &disp, sym)) {
+                    sym->Name[255] = '\0';
+                    static thread_local char s_win_sym_copy[256];
+                    std::size_t cp_len = std::min<std::size_t>(std::strlen(sym->Name), sizeof(s_win_sym_copy) - 1);
+                    std::memcpy(s_win_sym_copy, sym->Name, cp_len);
+                    s_win_sym_copy[cp_len] = '\0';
+                    raw_sym = s_win_sym_copy;
+                }
+#endif
+            }
+        }
+#endif
+        frames[i].in_main_exe = in_main;
+        if (raw_sym && *raw_sym) {
+            (void)demangle::demangle_cfire_symbol(raw_sym, frames[i].name, sizeof(frames[i].name), active_test_sv);
+        } else {
+            (void)fmt_hex_u64(frames[i].name, sizeof(frames[i].name), reinterpret_cast<std::uintptr_t>(raw_pcs[i]));
+        }
+        frames[i].is_internal = demangle::is_internal_bt_frame(frames[i].name);
+    }
+
+    // Repeating-frame detection (prefer user non-internal frames)
+    int repeat_count = 0;
+    int repeat_idx = -1;
+    if (check_stack_overflow) {
+        for (int i = 0; i < n; ++i) {
+            if (!frames[i].pc) continue;
+            int cnt = 0;
+            for (int j = 0; j < n; ++j) {
+                if (frames[j].pc == frames[i].pc) ++cnt;
+            }
+            if (cnt > repeat_count || (cnt == repeat_count && repeat_idx >= 0 && frames[repeat_idx].is_internal && !frames[i].is_internal)) {
+                repeat_count = cnt;
+                repeat_idx = i;
+            }
+        }
+    }
+    const bool stack_overflow_likely = check_stack_overflow && (repeat_count >= 6);
+    if (stack_overflow_likely && repeat_idx >= 0) {
+        static constexpr char hdr[] = "fatal: stack overflow (likely infinite recursion";
+        write_fd_raw(fd, hdr, sizeof(hdr) - 1);
+        std::size_t nlen = std::strlen(frames[repeat_idx].name);
+        if (nlen > 0 && frames[repeat_idx].name[0] != '0') {
+            static constexpr char in_s[] = " in '";
+            write_fd_raw(fd, in_s, sizeof(in_s) - 1);
+            write_fd_raw(fd, frames[repeat_idx].name, nlen);
+            static constexpr char close_s[] = "')\n";
+            write_fd_raw(fd, close_s, sizeof(close_s) - 1);
+        } else {
+            static constexpr char end_s[] = ")\n";
+            write_fd_raw(fd, end_s, sizeof(end_s) - 1);
+        }
+    }
+
+    // Supervised meta-file handoff (allows cfire supervisor to resolve DWARF .cf file:line)
+#if defined(_WIN32)
+    static char s_meta_path[512]{};
+    static char s_sup_val[16]{};
+    DWORD mp_len = ::GetEnvironmentVariableA("CFIRE_BT_META_FILE", s_meta_path, sizeof(s_meta_path));
+    const char* meta_path = (mp_len > 0 && mp_len < sizeof(s_meta_path)) ? s_meta_path : nullptr;
+    DWORD sp_len = ::GetEnvironmentVariableA("CFIRE_SUPERVISED", s_sup_val, sizeof(s_sup_val));
+    const char* supervised_env = (sp_len > 0 && sp_len < sizeof(s_sup_val)) ? s_sup_val : nullptr;
+#else
+    const char* meta_path = std::getenv("CFIRE_BT_META_FILE");
+    const char* supervised_env = std::getenv("CFIRE_SUPERVISED");
+#endif
+    if (meta_path && *meta_path) {
+        static char line_buf[256]{};
+        auto emit_meta_body = [&](auto&& write_raw) {
+            auto write_kv = [&](const char* k, const char* v, std::size_t vlen) {
+                write_raw(k, std::strlen(k));
+                write_raw(v, vlen);
+                write_raw("\n", 1);
+            };
+            std::size_t hlen = fmt_hex_u64(line_buf, sizeof(line_buf), load_base);
+            write_kv("base=", line_buf, hlen);
+            hlen = fmt_hex_u64(line_buf, sizeof(line_buf), pe_image_base);
+            write_kv("image_base=", line_buf, hlen);
+            write_kv("test_crashed=", is_test_crash ? "1" : "0", 1);
+            if (g_active_test_name_len > 0) {
+                write_kv("active_test=", g_active_test_name, g_active_test_name_len);
+            }
+            for (int i = 0; i < n; ++i) {
+                write_raw("frame=", 6);
+                std::size_t flen = fmt_hex_u64(line_buf, sizeof(line_buf), reinterpret_cast<std::uintptr_t>(frames[i].pc));
+                write_raw(line_buf, flen);
+                write_raw(frames[i].in_main_exe ? " 1 " : " 0 ", 3);
+                write_raw(frames[i].name, std::strlen(frames[i].name));
+                write_raw("\n", 1);
+            }
+        };
+        bool meta_written = false;
+#if defined(_WIN32)
+        HANDLE mh = ::CreateFileA(
+            meta_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (mh != INVALID_HANDLE_VALUE) {
+            emit_meta_body([&](const char* p, std::size_t len) {
+                if (!p || len == 0) return;
+                DWORD written = 0;
+                (void)::WriteFile(mh, p, static_cast<DWORD>(len), &written, nullptr);
+            });
+            ::CloseHandle(mh);
+            meta_written = true;
+        }
+#else
+        int mfd = ::open(meta_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (mfd >= 0) {
+            emit_meta_body([&](const char* p, std::size_t len) {
+                write_fd_raw(mfd, p, len);
+            });
+            ::close(mfd);
+            meta_written = true;
+        }
+#endif
+        if (meta_written && supervised_env && supervised_env[0] == '1' && supervised_env[1] == '\0') {
+            g_supervised_meta_handed_off.store(true, std::memory_order_release);
+            s_in_bt.store(false, std::memory_order_release);
+            return stack_overflow_likely;
+        }
+    }
+
+    // Standalone / fallback: print cleaned, collapsed backtrace directly to fd.
+    static constexpr char bt_hdr[] = "backtrace:\n";
+    write_fd_raw(fd, bt_hdr, sizeof(bt_hdr) - 1);
+
+    int kept[64];
+    int kept_n = 0;
+    for (int i = 0; i < n; ++i) {
+        if (!frames[i].is_internal) kept[kept_n++] = i;
+    }
+    if (kept_n == 0) {
+        for (int i = 0; i < n && kept_n < 20; ++i) kept[kept_n++] = i;
+    }
+
+    int display_idx = 0;
+    int k = 0;
+    while (k < kept_n && display_idx < 24) {
+        const int idx = kept[k];
+        // Check consecutive identical frame name
+        int rep = 1;
+        while (k + rep < kept_n && std::strcmp(frames[kept[k + rep]].name, frames[idx].name) == 0) {
+            ++rep;
+        }
+        if (rep > 1) {
+            char ln[320];
+            std::size_t pos = 0;
+            ln[pos++] = ' '; ln[pos++] = ' '; ln[pos++] = '#';
+            pos += fmt_dec_u64(ln + pos, sizeof(ln) - pos, static_cast<std::size_t>(display_idx++));
+            ln[pos++] = ' '; ln[pos++] = ' ';
+            std::size_t sn = std::min(std::strlen(frames[idx].name), std::size_t{160});
+            std::memcpy(ln + pos, frames[idx].name, sn);
+            pos += sn;
+            if (frames[idx].in_main_exe && load_base > 0 && reinterpret_cast<std::uintptr_t>(frames[idx].pc) >= load_base) {
+                static constexpr char off_p[] = " [+";
+                std::memcpy(ln + pos, off_p, sizeof(off_p) - 1);
+                pos += sizeof(off_p) - 1;
+                pos += fmt_hex_u64(ln + pos, sizeof(ln) - pos,
+                    reinterpret_cast<std::uintptr_t>(frames[idx].pc) - load_base);
+                ln[pos++] = ']';
+            }
+            static constexpr char rep_p[] = "  (repeated ";
+            std::memcpy(ln + pos, rep_p, sizeof(rep_p) - 1);
+            pos += sizeof(rep_p) - 1;
+            pos += fmt_dec_u64(ln + pos, sizeof(ln) - pos, static_cast<std::size_t>(rep));
+            static constexpr char rep_s[] = "x)\n";
+            std::memcpy(ln + pos, rep_s, sizeof(rep_s) - 1);
+            pos += sizeof(rep_s) - 1;
+            write_fd_raw(fd, ln, pos);
+            k += rep;
+            continue;
+        }
+
+        // Check 2-frame mutual cycle (A, B, A, B, ...)
+        if (k + 3 < kept_n &&
+            std::strcmp(frames[kept[k]].name, frames[kept[k + 2]].name) == 0 &&
+            std::strcmp(frames[kept[k + 1]].name, frames[kept[k + 3]].name) == 0 &&
+            std::strcmp(frames[kept[k]].name, frames[kept[k + 1]].name) != 0) {
+            int cyc = 2;
+            while (k + cyc * 2 + 1 < kept_n &&
+                   std::strcmp(frames[kept[k]].name, frames[kept[k + cyc * 2]].name) == 0 &&
+                   std::strcmp(frames[kept[k + 1]].name, frames[kept[k + cyc * 2 + 1]].name) == 0) {
+                ++cyc;
+            }
+            for (int c = 0; c < 2; ++c) {
+                const int fi = kept[k + c];
+                char ln[320];
+                std::size_t pos = 0;
+                ln[pos++] = ' '; ln[pos++] = ' '; ln[pos++] = '#';
+                pos += fmt_dec_u64(ln + pos, sizeof(ln) - pos, static_cast<std::size_t>(display_idx++));
+                ln[pos++] = ' '; ln[pos++] = ' ';
+                std::size_t sn = std::min(std::strlen(frames[fi].name), std::size_t{160});
+                std::memcpy(ln + pos, frames[fi].name, sn);
+                pos += sn;
+                if (frames[fi].in_main_exe && load_base > 0 && reinterpret_cast<std::uintptr_t>(frames[fi].pc) >= load_base) {
+                    static constexpr char off_p[] = " [+";
+                    std::memcpy(ln + pos, off_p, sizeof(off_p) - 1);
+                    pos += sizeof(off_p) - 1;
+                    pos += fmt_hex_u64(ln + pos, sizeof(ln) - pos,
+                        reinterpret_cast<std::uintptr_t>(frames[fi].pc) - load_base);
+                    ln[pos++] = ']';
+                }
+                if (c == 1) {
+                    static constexpr char cyc_p[] = "  (cycle repeated ";
+                    std::memcpy(ln + pos, cyc_p, sizeof(cyc_p) - 1);
+                    pos += sizeof(cyc_p) - 1;
+                    pos += fmt_dec_u64(ln + pos, sizeof(ln) - pos, static_cast<std::size_t>(cyc));
+                    static constexpr char cyc_s[] = "x)";
+                    std::memcpy(ln + pos, cyc_s, sizeof(cyc_s) - 1);
+                    pos += sizeof(cyc_s) - 1;
+                }
+                ln[pos++] = '\n';
+                write_fd_raw(fd, ln, pos);
+            }
+            k += cyc * 2;
+            continue;
+        }
+
+        char ln[320];
+        std::size_t pos = 0;
+        ln[pos++] = ' '; ln[pos++] = ' '; ln[pos++] = '#';
+        pos += fmt_dec_u64(ln + pos, sizeof(ln) - pos, static_cast<std::size_t>(display_idx++));
+        ln[pos++] = ' '; ln[pos++] = ' ';
+        std::size_t sn = std::min(std::strlen(frames[idx].name), std::size_t{180});
+        std::memcpy(ln + pos, frames[idx].name, sn);
+        pos += sn;
+        if (frames[idx].in_main_exe && load_base > 0 && reinterpret_cast<std::uintptr_t>(frames[idx].pc) >= load_base) {
+            static constexpr char off_p[] = " [+";
+            std::memcpy(ln + pos, off_p, sizeof(off_p) - 1);
+            pos += sizeof(off_p) - 1;
+            pos += fmt_hex_u64(ln + pos, sizeof(ln) - pos,
+                reinterpret_cast<std::uintptr_t>(frames[idx].pc) - load_base);
+            ln[pos++] = ']';
+        }
+        ln[pos++] = '\n';
+        write_fd_raw(fd, ln, pos);
+        ++k;
+    }
+
+    s_in_bt.store(false, std::memory_order_release);
+    return stack_overflow_likely;
+}
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !CFIRE_TARGET_IOS
+inline void watchdog_usr2_signal_handler(int) noexcept {
+    const int fd = g_watchdog_bt_fd.load(std::memory_order_relaxed);
+    (void)detect_repeating_frame_and_dump_bt(fd, false, false, nullptr);
+    g_watchdog_trace_done.store(true, std::memory_order_release);
+}
+
+inline void install_watchdog_usr2_handler(int fd) noexcept {
+    g_watchdog_bt_fd.store(fd, std::memory_order_relaxed);
+    g_main_thread_id = ::pthread_self();
+    g_has_main_thread_id.store(true, std::memory_order_release);
+    const char* sup = std::getenv("CFIRE_SUPERVISED");
+    const char* to = std::getenv("CFIRE_TIMEOUT_SEC");
+    const char* ml = std::getenv("CFIRE_MEM_LIMIT_MB");
+    if ((sup && sup[0] == '1') || (to && *to) || (ml && *ml)) {
+        struct sigaction old_sa{};
+        if (::sigaction(SIGUSR2, nullptr, &old_sa) == 0 && old_sa.sa_handler == SIG_DFL) {
+            struct sigaction sa{};
+            sa.sa_handler = watchdog_usr2_signal_handler;
+            sigemptyset(&sa.sa_mask);
+            sa.sa_flags = SA_RESTART | SA_ONSTACK;
+            (void)::sigaction(SIGUSR2, &sa, nullptr);
+        }
+    }
+}
+#else
+inline void install_watchdog_usr2_handler(int) noexcept {}
+#endif
+
+inline void install_posix_altstack_once() noexcept {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !CFIRE_TARGET_IOS
+    static std::atomic<bool> installed{false};
+    if (installed.exchange(true, std::memory_order_acq_rel)) return;
+    alignas(16) static char alt_buf[65536];
+    stack_t ss{};
+    ss.ss_sp = alt_buf;
+    ss.ss_size = sizeof(alt_buf);
+    ss.ss_flags = 0;
+    (void)::sigaltstack(&ss, nullptr);
+#elif defined(_WIN32)
+    ULONG guarantee = 32768;
+    (void)::SetThreadStackGuarantee(&guarantee);
+#endif
+}
+
+} // namespace detail
 
 } // namespace cfire
 
@@ -972,26 +2160,52 @@ namespace detail {
 template <typename T>
 [[nodiscard]] constexpr auto as_byte_elem(T&& v) noexcept -> T&& { return std::forward<T>(v); }
 
-// The bytes of a string as a `u8` range, for `for b in s`.
-struct ByteRange {
-    const std::uint8_t* b = nullptr;
-    const std::uint8_t* e = nullptr;
-    [[nodiscard]] auto begin() const noexcept { return b; }
-    [[nodiscard]] auto end() const noexcept { return e; }
-    [[nodiscard]] auto size() const noexcept -> std::size_t { return static_cast<std::size_t>(e - b); }
+// Zero-alloc Unicode code-point iterator for `for ch in s`.
+struct CharIterator {
+    std::string_view sv;
+    std::size_t pos = 0;
+    Char cur{};
+
+    constexpr CharIterator() noexcept = default;
+    explicit CharIterator(std::string_view s, std::size_t p) noexcept : sv(s), pos(p) {
+        advance_decode();
+    }
+    void advance_decode() noexcept {
+        if (pos >= sv.size()) return;
+        const auto b0 = static_cast<unsigned char>(sv[pos]);
+        if (b0 < 0x80u) {
+            cur = Char{b0};
+            next_pos = pos + 1;
+        } else {
+            std::size_t np = pos;
+            cur = Char{utf8::decode_one(sv, np)};
+            next_pos = np;
+        }
+    }
+    [[nodiscard]] constexpr auto operator==(const CharIterator& o) const noexcept -> bool { return pos == o.pos; }
+    [[nodiscard]] constexpr auto operator!=(const CharIterator& o) const noexcept -> bool { return pos != o.pos; }
+    auto operator++() noexcept -> CharIterator& {
+        pos = next_pos;
+        advance_decode();
+        return *this;
+    }
+    [[nodiscard]] constexpr auto operator*() const noexcept -> Char { return cur; }
+    std::size_t next_pos = 0;
 };
-struct OwnedByteRange {  // `for b in make_text()`: the temporary string lives as long as the loop
+
+struct CharRange {
+    std::string_view sv;
+    [[nodiscard]] auto begin() const noexcept { return CharIterator{sv, 0}; }
+    [[nodiscard]] auto end() const noexcept { return CharIterator{sv, sv.size()}; }
+};
+struct OwnedCharRange {  // `for ch in make_text()`: temporary string lives for the loop
     std::string s;
-    [[nodiscard]] auto begin() const noexcept { return reinterpret_cast<const std::uint8_t*>(s.data()); }
-    [[nodiscard]] auto end() const noexcept { return reinterpret_cast<const std::uint8_t*>(s.data()) + s.size(); }
-    [[nodiscard]] auto size() const noexcept -> std::size_t { return s.size(); }
+    [[nodiscard]] auto begin() const noexcept { return CharIterator{std::string_view(s), 0}; }
+    [[nodiscard]] auto end() const noexcept { return CharIterator{std::string_view(s), s.size()}; }
 };
-[[nodiscard]] inline auto iter_items(std::string_view sv) noexcept -> ByteRange {
-    const auto* p = reinterpret_cast<const std::uint8_t*>(sv.data());
-    return {p, p + sv.size()};
-}
-[[nodiscard]] inline auto iter_items(const std::string& s) noexcept -> ByteRange { return iter_items(std::string_view(s)); }
-[[nodiscard]] inline auto iter_items(std::string&& s) -> OwnedByteRange { return {std::move(s)}; }
+[[nodiscard]] inline auto iter_items(std::string_view sv) noexcept -> CharRange { return {sv}; }
+[[nodiscard]] inline auto iter_items(const std::string& s) noexcept -> CharRange { return {std::string_view(s)}; }
+[[nodiscard]] inline auto iter_items(std::string&& s) -> OwnedCharRange { return {std::move(s)}; }
 // Any other range: an lvalue is iterated in place, a temporary is moved into the loop so it outlives it.
 template <typename C>
     requires(!std::is_convertible_v<C, std::string_view>)
@@ -1002,11 +2216,52 @@ template <typename C>
 
 // --- Zero-Overhead Inline Bounds-Checked Indexing (`arr[i]`, `slice[i]`, `str[i]`) (SAFE-P0-03) ---
 template <typename Container>
-concept CfireIndexableSeq = requires(Container& c, std::size_t i) {
-    c.size();
-    c.data();
-    c[i];
-};
+concept CfireIndexableSeq =
+    (!std::is_convertible_v<Container, std::string_view>) &&
+    requires(Container& c, std::size_t i) {
+        c.size();
+        c.data();
+        c[i];
+    };
+
+template <std::integral Idx>
+[[nodiscard]] inline auto index_at(
+    std::string_view sv,
+    Idx idx,
+    std::string_view file = "",
+    int line = 0
+) -> Char {
+    if constexpr (std::is_signed_v<Idx>) {
+        if (idx < 0) [[unlikely]] {
+            assert_true_at(false, std::format("negative index {} out of bounds", idx), file, line, "index out of bounds");
+        }
+    }
+    return utf8::char_at(sv, static_cast<std::int64_t>(idx), file, line);
+}
+
+template <std::integral Idx>
+inline void str_set_at(
+    std::string& s,
+    Idx idx,
+    Char ch,
+    std::string_view file = "",
+    int line = 0
+) {
+    if constexpr (std::is_signed_v<Idx>) {
+        if (idx < 0) [[unlikely]] {
+            assert_true_at(false, std::format("negative index {} out of bounds", idx), file, line, "index out of bounds");
+        }
+    }
+    const auto [start, end] = utf8::nth_char_span(std::string_view(s), static_cast<std::int64_t>(idx), file, line);
+    const std::size_t old_len = end - start;
+    char buf[4];
+    const std::size_t new_len = utf8::encode(ch.value, buf);
+    if (old_len == new_len) {
+        std::memcpy(s.data() + start, buf, new_len);
+    } else {
+        s.replace(start, old_len, buf, new_len);
+    }
+}
 
 template <CfireIndexableSeq Container, std::integral Idx>
 [[nodiscard]] inline decltype(auto) index_at(
@@ -1040,7 +2295,7 @@ template <CfireIndexableSeq Container, std::integral Idx>
 }
 
 template <typename Container, typename Key>
-    requires (!CfireIndexableSeq<Container>)
+    requires (!CfireIndexableSeq<Container> && !std::is_convertible_v<Container, std::string_view>)
 [[nodiscard]] inline decltype(auto) index_at(
     Container&& c,
     Key&& k,
@@ -1058,6 +2313,19 @@ template <typename Container, typename Key>
     } else {
         return std::forward<Container>(c)[std::forward<Key>(k)];
     }
+}
+
+template <typename MapT, typename KeyArg>
+    requires requires { requires MapT::is_cfire_map; }
+[[nodiscard]] inline auto map_at(
+    const MapT& m,
+    const KeyArg& k,
+    std::string_view file = "",
+    int line = 0
+) -> const typename MapT::mapped_type& {
+    if (const auto* p = m.find_ptr(k)) return *p;
+    assert_true_at(false, "map key not found", file, line, "map key not found");
+    std::abort();
 }
 
 // --- String / Path / C-String Boundary Coercions ---
@@ -1278,6 +2546,42 @@ template <typename T, std::size_t E>
     return std::string(reinterpret_cast<const char*>(sp.data()), sp.size());
 }
 
+[[nodiscard]] inline auto str_from_utf8(std::span<const std::uint8_t> sp) -> std::expected<std::string, Error> {
+    std::string_view sv(reinterpret_cast<const char*>(sp.data()), sp.size());
+    std::size_t i = 0;
+    const std::size_t n = sv.size();
+    while (i < n) {
+        if (static_cast<unsigned char>(sv[i]) < 0x80u) {
+            ++i;
+            continue;
+        }
+        const std::size_t prev = i;
+        const std::uint32_t cp = utf8::decode_one(sv, i);
+        if (cp == 0xFFFDu && (i - prev != 3 || sv.substr(prev, 3) != "\xEF\xBF\xBD")) {
+            return make_error(std::format("invalid UTF-8 byte sequence at offset {}", prev));
+        }
+    }
+    return std::string(sv);
+}
+
+[[nodiscard]] inline auto str_from_utf8_lossy(std::span<const std::uint8_t> sp) -> std::string {
+    std::string_view sv(reinterpret_cast<const char*>(sp.data()), sp.size());
+    if (utf8::is_ascii(sv)) return std::string(sv);
+    std::string out;
+    out.reserve(sv.size());
+    for (std::size_t i = 0; i < sv.size();) {
+        char buf[4];
+        const std::uint32_t cp = utf8::decode_one(sv, i);
+        out.append(buf, utf8::encode(cp, buf));
+    }
+    return out;
+}
+
+inline void vec_push(std::string& s, Char ch) {
+    char buf[4];
+    s.append(buf, utf8::encode(ch.value, buf));
+}
+
 template <typename T, typename U = T>
 inline void vec_push(std::vector<T>& vec, U&& val) {
     if constexpr (std::is_same_v<T, std::uint8_t> && std::is_integral_v<std::remove_cvref_t<U>>) {
@@ -1300,10 +2604,11 @@ inline void vec_push(C& c, U&& val) {
 
 template <typename T>
 [[nodiscard]] inline auto str_ctor(const T& val) -> std::string {
-    if constexpr (std::is_convertible_v<T, std::string_view>) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<T>, Char>) {
+        char buf[4];
+        return std::string(buf, utf8::encode(val.value, buf));
+    } else if constexpr (std::is_convertible_v<T, std::string_view>) {
         return std::string(val);
-    } else if constexpr (std::is_convertible_v<T, std::span<const std::uint8_t>>) {
-        return to_str(std::span<const std::uint8_t>(val));
     } else if constexpr (std::is_convertible_v<T, std::span<const std::uint8_t>>) {
         return to_str(std::span<const std::uint8_t>(val));
     } else {
@@ -1751,6 +3056,203 @@ inline void set_process_args(int argc, char** argv) {
     }
 }
 
+inline void set_filtered_process_args(int argc, char** argv) {
+    set_process_args(argc, argv);
+    auto& out = process_args_storage();
+    if (out.size() > 1) {
+        auto is_internal_flag = [](std::string_view a) {
+            return a == "--cfire-test-json" || a == "--cfire-bench" ||
+                   a.starts_with("--cfire-test-filter=") || a.starts_with("--cfire-fuzz-runs=") ||
+                   a.starts_with("--cfire-seed=") || a.starts_with("--cfire-bench-time=") ||
+                   a.starts_with("--cfire-arg=");
+        };
+        out.erase(std::remove_if(out.begin() + 1, out.end(), is_internal_flag), out.end());
+    }
+}
+
+#if defined(_WIN32)
+inline LONG WINAPI main_win32_exception_filter(EXCEPTION_POINTERS* ep) noexcept {
+    const DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+    if (code == EXCEPTION_STACK_OVERFLOW) {
+        write_stderr_cstr("fatal: stack overflow (likely infinite recursion)\n");
+        (void)detect_repeating_frame_and_dump_bt(2, true, false, ep);
+        std::fflush(nullptr);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+    if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_ILLEGAL_INSTRUCTION) {
+        if (code == EXCEPTION_INT_DIVIDE_BY_ZERO) write_stderr_cstr("fatal: integer division by zero\n");
+        else if (code == EXCEPTION_ILLEGAL_INSTRUCTION) write_stderr_cstr("fatal: illegal instruction / sanitizer trap\n");
+        else write_stderr_cstr("fatal: invalid memory access (access violation)\n");
+        (void)detect_repeating_frame_and_dump_bt(2, false, false, ep);
+        std::fflush(nullptr);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#else
+inline void main_crash_signal_handler(int sig) noexcept {
+    static constexpr char prefix[] = "fatal: process terminated by signal: ";
+    write_stderr_raw(prefix, sizeof(prefix) - 1);
+    switch (sig) {
+#if defined(SIGTRAP)
+        case SIGTRAP:
+#endif
+        case SIGILL: write_stderr_cstr("sanitizer trap or illegal instruction\n"); break;
+        case SIGSEGV: write_stderr_cstr("SIGSEGV (invalid memory access or stack overflow)\n"); break;
+#if defined(SIGBUS)
+        case SIGBUS: write_stderr_cstr("SIGBUS (invalid memory access or stack guard)\n"); break;
+#endif
+        case SIGFPE: write_stderr_cstr("SIGFPE (arithmetic exception)\n"); break;
+        case SIGABRT: write_stderr_cstr("SIGABRT (aborted)\n"); break;
+        default: write_stderr_cstr("fatal signal\n"); break;
+    }
+    (void)detect_repeating_frame_and_dump_bt(2, true, false, nullptr);
+    struct sigaction sa{};
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    (void)::sigaction(sig, &sa, nullptr);
+    (void)::raise(sig);
+    std::_Exit(128 + sig);
+}
+#endif
+
+inline void install_main_crash_guards() noexcept {
+    install_posix_altstack_once();
+    install_watchdog_usr2_handler(2);
+#if defined(_WIN32)
+    ::SetUnhandledExceptionFilter(main_win32_exception_filter);
+#elif !defined(__EMSCRIPTEN__)
+    const int sigs[] = {
+#if defined(SIGTRAP)
+        SIGTRAP,
+#endif
+#if defined(SIGBUS)
+        SIGBUS,
+#endif
+        SIGILL, SIGSEGV, SIGFPE, SIGABRT};
+    for (int sig : sigs) {
+        struct sigaction sa{};
+        sa.sa_handler = main_crash_signal_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESETHAND | SA_ONSTACK;
+        (void)::sigaction(sig, &sa, nullptr);
+    }
+#endif
+    std::set_new_handler([]() {
+        static constexpr char p1[] = "fatal: out of memory (allocation failed, rss=";
+        write_stderr_raw(p1, sizeof(p1) - 1);
+        char mb_buf[32]{};
+        std::size_t mb_len = fmt_dec_u64(mb_buf, sizeof(mb_buf),
+            static_cast<std::size_t>(current_rss_bytes() / (1024ULL * 1024ULL)));
+        write_stderr_raw(mb_buf, mb_len);
+        static constexpr char p2[] = " MB)\n";
+        write_stderr_raw(p2, sizeof(p2) - 1);
+        (void)detect_repeating_frame_and_dump_bt(2, false, false, nullptr);
+        std::fflush(nullptr);
+        std::_Exit(137);
+    });
+}
+
+template <typename Fn>
+inline auto run_main_guarded(int argc, char** argv, Fn&& body) -> int {
+    set_process_args(argc, argv);
+    install_main_crash_guards();
+
+    auto read_env_u64 = [](const char* name) noexcept -> std::uint64_t {
+        const char* val = std::getenv(name);
+        if (!val || !*val) return 0;
+        std::uint64_t out = 0;
+        auto [p, ec] = std::from_chars(val, val + std::strlen(val), out);
+        return ec == std::errc{} ? out : 0;
+    };
+    const std::uint64_t timeout_sec = read_env_u64("CFIRE_TIMEOUT_SEC");
+    const std::uint64_t mem_limit_mb = read_env_u64("CFIRE_MEM_LIMIT_MB");
+
+#if !defined(__EMSCRIPTEN__)
+    struct WatchdogGuard {
+        std::atomic<bool> stop{false};
+        std::mutex mtx{};
+        std::condition_variable cv{};
+        std::thread thr{};
+        ~WatchdogGuard() {
+            stop.store(true, std::memory_order_release);
+            cv.notify_all();
+            if (thr.joinable()) thr.join();
+        }
+    };
+    std::unique_ptr<WatchdogGuard> wd;
+    if (timeout_sec > 0 || mem_limit_mb > 0) {
+        wd = std::make_unique<WatchdogGuard>();
+        auto start_tp = std::chrono::steady_clock::now();
+        wd->thr = std::thread([w = wd.get(), start_tp, timeout_sec, mem_limit_mb]() {
+            std::unique_lock<std::mutex> lk(w->mtx);
+            while (!w->stop.load(std::memory_order_acquire)) {
+                w->cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
+                    return w->stop.load(std::memory_order_acquire);
+                });
+                if (w->stop.load(std::memory_order_acquire)) break;
+                if (timeout_sec > 0) {
+                    auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::steady_clock::now() - start_tp).count();
+                    if (elapsed >= static_cast<long long>(timeout_sec)) {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !CFIRE_TARGET_IOS
+                        if (g_has_main_thread_id.load(std::memory_order_acquire)) {
+                            g_watchdog_trace_done.store(false, std::memory_order_release);
+                            (void)::pthread_kill(g_main_thread_id, SIGUSR2);
+                            for (int wi = 0; wi < 20 && !g_watchdog_trace_done.load(std::memory_order_acquire); ++wi) {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                            }
+                        }
+#endif
+                        std::println(stderr, "fatal: execution timed out after {}s (CFIRE_TIMEOUT_SEC)", timeout_sec);
+                        std::fflush(nullptr);
+                        std::_Exit(124);
+                    }
+                }
+                if (mem_limit_mb > 0) {
+                    std::uint64_t rss_mb = current_rss_bytes() / (1024ULL * 1024ULL);
+                    if (rss_mb > mem_limit_mb) {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !CFIRE_TARGET_IOS
+                        if (g_has_main_thread_id.load(std::memory_order_acquire)) {
+                            g_watchdog_trace_done.store(false, std::memory_order_release);
+                            (void)::pthread_kill(g_main_thread_id, SIGUSR2);
+                            for (int wi = 0; wi < 20 && !g_watchdog_trace_done.load(std::memory_order_acquire); ++wi) {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                            }
+                        }
+#endif
+                        std::println(stderr, "fatal: memory limit exceeded (rss={} MB > limit={} MB, CFIRE_MEM_LIMIT_MB)",
+                            rss_mb, mem_limit_mb);
+                        std::fflush(nullptr);
+                        std::_Exit(137);
+                    }
+                }
+            }
+        });
+    }
+#else
+    (void)timeout_sec;
+    (void)mem_limit_mb;
+#endif
+
+    try {
+        return body();
+    } catch (const std::bad_alloc&) {
+        std::println(stderr, "fatal: out of memory (std::bad_alloc, rss={} MB)",
+            current_rss_bytes() / (1024ULL * 1024ULL));
+        std::fflush(nullptr);
+        return 137;
+    } catch (const std::exception& ex) {
+        std::println(stderr, "fatal: unhandled exception: {}", ex.what());
+        std::fflush(nullptr);
+        return 1;
+    } catch (...) {
+        std::println(stderr, "fatal: unknown unhandled exception");
+        std::fflush(nullptr);
+        return 1;
+    }
+}
+
 template <typename T>
 [[nodiscard]] constexpr auto cfire_scalar_type_name() noexcept -> std::string_view {
     if constexpr (std::same_as<T, bool>) return "bool";
@@ -2029,12 +3531,12 @@ inline constexpr bool is_map_like_v = is_map_like<C>::value;
 
 template <typename Iter>
 struct EnumerateIterator {
-    std::size_t index = 0;
+    std::int64_t index = 0;
     Iter it;
     bool operator!=(const EnumerateIterator& o) const { return it != o.it; }
     EnumerateIterator& operator++() { ++index; ++it; return *this; }
     auto operator*() const {
-        return std::pair<std::size_t, decltype(*it)>(index, *it);
+        return std::pair<std::int64_t, decltype(*it)>(index, *it);
     }
 };
 
@@ -2047,10 +3549,11 @@ struct EnumerateView {
     auto end() const { return EnumerateIterator<decltype(std::end(c))>{0, std::end(c)}; }
 };
 
-struct EnumerateBytes {
-    ByteRange r;
-    auto begin() const { return EnumerateIterator<const std::uint8_t*>{0, r.begin()}; }
-    auto end() const { return EnumerateIterator<const std::uint8_t*>{0, r.end()}; }
+template <typename Iter>
+struct EnumerateChars {
+    Iter r;
+    auto begin() const noexcept { return EnumerateIterator<decltype(r.begin())>{0, r.begin()}; }
+    auto end() const noexcept { return EnumerateIterator<decltype(r.end())>{0, r.end()}; }
 };
 
 template <typename C>
@@ -2058,7 +3561,8 @@ decltype(auto) iter_pairs(C& c) {
     if constexpr (is_map_like_v<C>) {
         return (c);
     } else if constexpr (std::is_convertible_v<C&, std::string_view>) {
-        return EnumerateBytes{iter_items(std::string_view(c))};  // `for i, b in s`
+        auto r = iter_items(std::string_view(c));
+        return EnumerateChars<decltype(r)>{r};  // `for i, ch in s`
     } else {
         return EnumerateView<C>{c};
     }
@@ -2689,6 +4193,9 @@ template <typename To, typename From>
     template <CfireScalarCastable T>                                                            \
     [[nodiscard]] constexpr auto NAME(T val, std::source_location loc = std::source_location::current()) -> TYPE { \
         return detail::checked_numeric_cast<TYPE>(val, loc);                                   \
+    }                                                                                           \
+    [[nodiscard]] constexpr auto NAME(Char ch, std::source_location loc = std::source_location::current()) -> TYPE { \
+        return detail::checked_numeric_cast<TYPE>(ch.value, loc);                               \
     }
 CFIRE_CHECKED_SCALAR_CTOR(i8, std::int8_t)
 CFIRE_CHECKED_SCALAR_CTOR(i16, std::int16_t)
@@ -2705,6 +4212,9 @@ CFIRE_CHECKED_SCALAR_CTOR(isize, std::ptrdiff_t)
 template <CfireScalarCastable T>
 [[nodiscard]] constexpr auto byte(T val, std::source_location loc = std::source_location::current()) -> std::uint8_t {
     return static_cast<std::uint8_t>(detail::checked_numeric_cast<std::uint8_t>(val, loc));
+}
+[[nodiscard]] constexpr auto byte(Char ch, std::source_location loc = std::source_location::current()) -> std::uint8_t {
+    return static_cast<std::uint8_t>(detail::checked_numeric_cast<std::uint8_t>(ch.value, loc));
 }
 template <CfireScalarCastable T>
 [[nodiscard]] constexpr auto f32(T val) noexcept -> float {
@@ -2885,6 +4395,15 @@ inline auto instantiate_libstdcxx_format_sinks_(double d, cfire::str_ref s) -> s
     auto CFIRE_CONCAT(_cf_try_, __LINE__) = (expr);                      \
     if (!CFIRE_CONCAT(_cf_try_, __LINE__).has_value()) {                 \
         return std::unexpected(std::move(CFIRE_CONCAT(_cf_try_, __LINE__).error())); \
+    }                                                                    \
+    lhs = std::move(*CFIRE_CONCAT(_cf_try_, __LINE__))
+
+#define CFIRE_TRY_ASSIGN_AT(lhs, expr, err_file, err_line, err_fn)       \
+    auto CFIRE_CONCAT(_cf_try_, __LINE__) = (expr);                      \
+    if (!CFIRE_CONCAT(_cf_try_, __LINE__).has_value()) {                 \
+        return cfire::detail::push_error_frame_unexp(                    \
+            std::unexpected(std::move(CFIRE_CONCAT(_cf_try_, __LINE__).error())), \
+            err_file, err_line, err_fn);                                 \
     }                                                                    \
     lhs = std::move(*CFIRE_CONCAT(_cf_try_, __LINE__))
 

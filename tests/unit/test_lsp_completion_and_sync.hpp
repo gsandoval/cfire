@@ -424,19 +424,19 @@ inline void test_sync_and_brace_config(const std::filesystem::path& rt_dir) {
         std::ostringstream out;
         cfire::lsp::Server srv;
         std::string uri = "file:///tmp/sync_utf16.cf";
-        std::string init_doc = "package main\nfn main() {\n    s := \"😀\"; s.le\n}\n";
+        std::string init_doc = "package main\nfn main() {\n    s := \"😀\"; s.len\n}\n";
         srv.handle_message(
             R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":"file:///tmp","capabilities":{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}}})",
             out);
         srv.handle_message(make_did_open_rpc(uri, init_doc), out);
-        // "    s := \"😀\"; s.le" -> 4 + 5 + 1 + 2 (emoji) + 1 + 4 = 17 UTF-16 code units before "le" -> end is col 19
-        auto list = srv.compute_completions_list(uri, 2, 19);
+        // "    s := \"😀\"; s.len" -> 4 + 5 + 1 + 2 (emoji) + 1 + 5 = 18 UTF-16 code units before "len" -> end is col 20
+        auto list = srv.compute_completions_list(uri, 2, 20);
         auto items = split_json_array_objects(list.items_json);
-        std::string len_item = find_item_by_label(items, "len");
-        require(!len_item.empty(), "UTF-16 emoji before s.le must still resolve str.len()");
+        std::string len_item = find_item_by_label(items, "length");
+        require(!len_item.empty(), "UTF-16 emoji before s.len must still resolve str.length()");
         std::string applied = apply_completion_edits(init_doc, len_item);
-        require(applied.contains("s := \"😀\"; s.len()$0"),
-            "UTF-16 completion textEdit must preserve surrogate pair and replace 'le': got\n" + applied);
+        require(applied.contains("s := \"😀\"; s.length()$0"),
+            "UTF-16 completion textEdit must preserve surrogate pair and replace 'len': got\n" + applied);
 
         // Apply incremental edit right after the emoji in didChange (col 12 is closing quote)
         srv.handle_message(
@@ -534,12 +534,12 @@ inline void test_method_discoverability() {
         };
         for (const auto& [name, src] : str_cases) {
             auto run = complete_at_cursor(src);
-            std::string len_item = find_item_by_label(run.items, "len");
+            std::string len_item = find_item_by_label(run.items, "length");
             std::string split_item = find_item_by_label(run.items, "split");
-            require(!len_item.empty(), "str case '" + name + "' must include .len()");
+            require(!len_item.empty(), "str case '" + name + "' must include .length()");
             require(!split_item.empty(), "str case '" + name + "' must include .split()");
-            require(find_json_str(find_json_field_raw(len_item, "textEdit"), "newText") == "len()$0",
-                "str case '" + name + "' len snippet must be len()$0");
+            require(find_json_str(find_json_field_raw(len_item, "textEdit"), "newText") == "length()$0",
+                "str case '" + name + "' length snippet must be length()$0");
             require(find_json_str(find_json_field_raw(split_item, "textEdit"), "newText") == "split($0)",
                 "str case '" + name + "' split snippet must be split($0)");
         }
@@ -558,8 +558,8 @@ inline void test_method_discoverability() {
         };
         for (const auto& [name, src] : slice_cases) {
             auto run = complete_at_cursor(src);
-            std::string len_item = find_item_by_label(run.items, "len");
-            require(!len_item.empty(), "slice/array case '" + name + "' must include .len()");
+            std::string len_item = find_item_by_label(run.items, "length");
+            require(!len_item.empty(), "slice/array case '" + name + "' must include .length()");
         }
     }
 
@@ -567,7 +567,7 @@ inline void test_method_discoverability() {
     {
         auto run_map = complete_at_cursor(
             "package main\nfn main() {\n    m := make(map[str]i64)\n    m.@CURSOR@\n}\n");
-        require(!find_item_by_label(run_map.items, "len").empty(), "map[str]i64 must include .len()");
+        require(!find_item_by_label(run_map.items, "length").empty(), "map[str]i64 must include .length()");
         require(!find_item_by_label(run_map.items, "contains").empty(), "map[str]i64 must include .contains()");
 
         auto run_k = complete_at_cursor(
@@ -586,27 +586,27 @@ inline void test_method_discoverability() {
     {
         auto set_run = complete_at_cursor(
             "package main\nimport \"core:collections\"\nfn f(s: collections.Set[str]) {\n    s.@CURSOR@\n}\n");
-        require(!find_item_by_label(set_run.items, "len").empty() &&
+        require(!find_item_by_label(set_run.items, "length").empty() &&
                     !find_item_by_label(set_run.items, "contains").empty(),
-            "collections.Set must complete len and contains");
+            "collections.Set must complete length and contains");
 
         auto dq_run = complete_at_cursor(
             "package main\nimport \"core:collections\"\nfn f(d: collections.Deque[i32]) {\n    d.@CURSOR@\n}\n");
-        require(!find_item_by_label(dq_run.items, "len").empty() &&
+        require(!find_item_by_label(dq_run.items, "length").empty() &&
                     !find_item_by_label(dq_run.items, "push_back").empty(),
-            "collections.Deque must complete len and push_back");
+            "collections.Deque must complete length and push_back");
 
         auto pq_run = complete_at_cursor(
             "package main\nimport \"core:collections\"\nfn f(q: collections.PriorityQueue[i32]) {\n    q.@CURSOR@\n}\n");
-        require(!find_item_by_label(pq_run.items, "len").empty() &&
+        require(!find_item_by_label(pq_run.items, "length").empty() &&
                     !find_item_by_label(pq_run.items, "push").empty(),
-            "collections.PriorityQueue must complete len and push");
+            "collections.PriorityQueue must complete length and push");
 
         auto mq_run = complete_at_cursor(
             "package main\nimport \"core:collections\"\nfn f(q: collections.MinQueue[i32]) {\n    q.@CURSOR@\n}\n");
-        require(!find_item_by_label(mq_run.items, "len").empty() &&
+        require(!find_item_by_label(mq_run.items, "length").empty() &&
                     !find_item_by_label(mq_run.items, "pop").empty(),
-            "collections.MinQueue must complete len and pop");
+            "collections.MinQueue must complete length and pop");
     }
 
     // 5. Numeric/char + static type methods + custom import aliases
@@ -658,32 +658,32 @@ inline void test_method_discoverability() {
         // mut ranking & annotation on immutable slice
         auto mut_run = complete_at_cursor(
             "package main\nfn main() {\n    xs := [1, 2]\n    xs.@CURSOR@\n}\n");
-        std::string len_it = find_item_by_label(mut_run.items, "len");
+        std::string len_it = find_item_by_label(mut_run.items, "length");
         std::string push_it = find_item_by_label(mut_run.items, "push");
         require(!len_it.empty() && !push_it.empty(),
             "immutable slice still lists mutating push for discoverability (Q83)");
         require(push_it.contains("requires mut"),
             "mutating method on immutable receiver must note requires mut: " + push_it);
         require(find_json_str(len_it, "sortText") < find_json_str(push_it, "sortText"),
-            "non-mutating len must rank ahead of requires-mut push on immutable receiver");
+            "non-mutating length must rank ahead of requires-mut push on immutable receiver");
 
         // Optional & fallible unwrap hints (postfix ? and ! syntax)
         auto opt_run = complete_at_cursor(
             "package main\nfn f(maybe: str?) {\n    maybe.@CURSOR@\n}\n");
-        std::string opt_len = find_item_by_label(opt_run.items, "len");
+        std::string opt_len = find_item_by_label(opt_run.items, "length");
         require(!opt_len.empty() && opt_len.contains("unwrap ? first"),
-            "optional str? must list .len() annotated with 'unwrap ? first'");
+            "optional str? must list .length() annotated with 'unwrap ? first'");
 
         auto fall_run = complete_at_cursor(
             "package main\nfn f(res: str!) {\n    res.@CURSOR@\n}\n");
-        std::string fall_len = find_item_by_label(fall_run.items, "len");
+        std::string fall_len = find_item_by_label(fall_run.items, "length");
         require(!fall_len.empty() && fall_len.contains("unwrap ! first"),
-            "fallible str! must list .len() annotated with 'unwrap ! first'");
+            "fallible str! must list .length() annotated with 'unwrap ! first'");
 
         // Unknown-type fallback
         auto unk_run = complete_at_cursor(
             "package main\nfn main() {\n    x := mystery_fn()\n    x.@CURSOR@\n}\n");
-        std::string unk_len = find_item_by_label(unk_run.items, "len");
+        std::string unk_len = find_item_by_label(unk_run.items, "length");
         require(!unk_len.empty() &&
                     find_json_str(unk_len, "sortText").starts_with("9_") &&
                     unk_len.contains("type unresolved"),
@@ -927,7 +927,7 @@ inline void test_builtin_signature_help() {
 
     auto sig_insert = signature_at_cursor(
         "package main\nfn main() {\n    mut xs := [1, 2]\n    xs.insert(0, @CURSOR@)\n}\n");
-    require(sig_insert.contains("fn insert(idx: usize, val: T)") &&
+    require(sig_insert.contains("fn insert(idx: i64, val: T)") &&
                 sig_insert.contains(R"("activeParameter":1)"),
         "builtin signatureHelp on xs.insert(0, ) must show semantic params & activeParameter 1, got: " +
             sig_insert);

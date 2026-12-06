@@ -8,6 +8,7 @@
         if (top->contains(name)) return;
         SavedVarDeclState st;
         if (auto it = var_scope_depth_.find(name); it != var_scope_depth_.end()) st.scope_depth = it->second;
+        if (auto it = var_decl_line_.find(name); it != var_decl_line_.end()) st.decl_line = it->second;
         st.was_local_defined = local_defined_vars_.contains(name);
         st.was_mut = mut_vars_.contains(name);
         st.was_imm = imm_vars_.contains(name);
@@ -178,8 +179,31 @@
 
     CFIRE_SEMA_INLINE void SemaFnChecker::bind_scoped_var(const std::string& name, bool is_mut, int line, int col, bool track) {
         if (name.empty() || name == "_") return;
+        bool is_dup = false;
+        if (auto sit = var_scope_depth_.find(name); sit != var_scope_depth_.end()) {
+            const int prev_depth = sit->second;
+            if (prev_depth == scope_depth_ || (scope_depth_ == 1 && prev_depth == 0)) {
+                is_dup = true;
+                int prev_line = 0;
+                if (auto lit = var_decl_line_.find(name); lit != var_decl_line_.end()) prev_line = lit->second;
+                std::string msg;
+                if (prev_depth == 0) {
+                    msg = prev_line > 0
+                        ? std::format("duplicate declaration of variable '{}' (conflicts with parameter declared at line {}); use '=' to reassign or choose a different name", name, prev_line)
+                        : std::format("duplicate declaration of variable '{}' (conflicts with parameter); use '=' to reassign or choose a different name", name);
+                } else {
+                    msg = prev_line > 0
+                        ? std::format("duplicate declaration of variable '{}'; previously declared at line {} (use '=' to reassign or choose a different name)", name, prev_line)
+                        : std::format("duplicate declaration of variable '{}' in the same scope (use '=' to reassign or choose a different name)", name);
+                }
+                (void)emit_error(diag_at(line, col, "cfire/DUPLICATE-DECLARATION", std::move(msg), {{"name", name}}));
+            }
+        }
         save_var_before_redecl(name);
-        var_scope_depth_[name] = scope_depth_;
+        if (!is_dup) {
+            var_scope_depth_[name] = scope_depth_;
+            var_decl_line_[name] = line;
+        }
         local_defined_vars_.insert(name);
         moved_at_line_.erase(name);
         invalidated_loans_.erase(name);
@@ -191,7 +215,7 @@
             mut_vars_.erase(name);
             imm_vars_.insert(name);
         }
-        if (track) {
+        if (track && !is_dup) {
             register_tracked_binding(name, line, col, false, false, false);
         }
     }
@@ -554,6 +578,10 @@
             if ((bd.kind == TypeKind::Borrow || bd.kind == TypeKind::MutBorrow) && bd.elem_type == TypeId::Str()) {
                 bound_tid = TypeId::Str();
                 inferred_t = "str";
+            } else if (bd.kind == TypeKind::SeqView && bd.elem_type.is_valid()) {
+                bound_tid = cf_.type_table.make_slice(bd.elem_type);
+                inferred_t = cf_.type_table.to_string(bound_tid);
+                cf_.owned_slice_decls.insert(&vd);
             }
         }
         if (bound_tid.is_foreign() || cf_.type_table.contains_foreign(bound_tid)) {
@@ -595,7 +623,7 @@
         } else if (!is_opt_var && !is_fallible_var && !init_was_unhandled_fallible && !is_raw_or_smart_ptr && !is_byte_slice && vd.init) {
             if (const auto* lit = std::get_if<LiteralExpr>(&vd.init->node)) {
                 is_scalar_prim = (lit->kind == TokenKind::Int || lit->kind == TokenKind::Float || lit->kind == TokenKind::Char ||
-                                  lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse);
+                                  lit->kind == TokenKind::Byte || lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse);
             } else if (std::holds_alternative<BinaryExpr>(vd.init->node) || std::holds_alternative<UnaryExpr>(vd.init->node)) {
                 is_scalar_prim = is_scalar_primitive_type_name(inferred_t);
             } else {
@@ -668,7 +696,8 @@
         }
 
         if (vd.type) {
-            if (vd.type->is_map) {
+            if (vd.type->is_map || is_collections_type_name(vd.type->name, "Map") ||
+                is_collections_type_name(vd.type->name, "SortedMap")) {
                 map_vars_.insert(vd.name);
             }
             if (vd.type->is_array && !vd.type->array_len.empty()) {
@@ -684,7 +713,10 @@
         if (vd.init) {
             if (const auto* call_ex = std::get_if<CallExpr>(&vd.init->node)) {
                 if (const auto* cid = std::get_if<IdentExpr>(&call_ex->callee->node);
-                    cid && cid->name == "make" && call_ex->type_args.size() == 1 && call_ex->type_args[0].is_map) {
+                    cid && cid->name == "make" && call_ex->type_args.size() == 1 &&
+                    (call_ex->type_args[0].is_map ||
+                     is_collections_type_name(call_ex->type_args[0].name, "Map") ||
+                     is_collections_type_name(call_ex->type_args[0].name, "SortedMap"))) {
                     map_vars_.insert(vd.name);
                 }
             }
@@ -988,6 +1020,23 @@
                 if (is_byte_slice_expr(idx->object) && is_non_byte_int_or_u8_expr(as.value)) {
                     if (auto r = emit_error(diag_at(as.line, 0, "cfire/TYPE-MISMATCH", std::format("cannot assign integer/u8 value to '[]byte' element without explicit 'byte(...)' conversion"))); !r) return r;
                 }
+                if (idx->object) {
+                    TypeId obj_t = unwrap_receiver_type(infer_expr_type_id_sema(idx->object), /*unwrap_opt=*/false);
+                    if (obj_t == TypeId::Str()) {
+                        if (as.op != "=") {
+                            return emit_error(diag_at(as.line, 1, "cfire/TYPE-MISMATCH",
+                                std::format("compound assignment '{}' cannot be used on 'str' character index", as.op)));
+                        }
+                        if (as.value) {
+                            TypeId rhs_t = infer_expr_type_id_sema(as.value);
+                            if (rhs_t.is_valid() && !rhs_t.is_unknown() && !rhs_t.is_error() && !rhs_t.is_foreign() &&
+                                rhs_t != TypeId::Char() && !rhs_t.is_never()) {
+                                return emit_error(diag_at(as.value->line > 0 ? as.value->line : as.line, as.value->col, "cfire/TYPE-MISMATCH",
+                                    std::format("assigning to a 'str' character index requires 'char', got '{}'", cf_.type_table.to_string(rhs_t))));
+                            }
+                        }
+                    }
+                }
             }
             if (as.op == "=") {
                 if (auto r = check_expr(as.target); !r) return r;
@@ -999,6 +1048,9 @@
         // Type & operator compatibility check for assignment and compound assignments.
         if (as.target && as.value) {
             TypeId dest_t = infer_expr_type_id_sema(as.target);
+            if (as.target->resolved_type_id == 0 && dest_t.is_valid() && !dest_t.is_unknown()) {
+                as.target->resolved_type_id = dest_t.index;
+            }
             TypeId src_t = infer_expr_type_id_sema(as.value);
             if (as.op != "=") {
                 if (!dest_t.is_unknown() && !dest_t.is_error() && !dest_t.is_foreign() &&
@@ -1051,6 +1103,15 @@
                     }
                 }
                 if (as.op != "<<=" && as.op != ">>=" && cf_.type_table.is_integer(dest_t) && !const_int_value(as.value)) {
+                    if (!cf_.type_table.is_type_param(dest_t) && !cf_.type_table.is_type_param(src_t)) {
+                        const auto [db, ds] = cf_.type_table.int_shape(dest_t);
+                        const auto [sb, ss] = cf_.type_table.int_shape(src_t);
+                        if (db > 0 && sb > 0 && ds != ss && !cf_.type_table.int_widens(dest_t, src_t) && !cf_.type_table.int_widens(src_t, dest_t)) {
+                            return emit_error(diag_at(as.line, 1, "cfire/MIXED-SIGN-ARITH",
+                                std::format("mixed signed/unsigned compound assignment '{}' between '{}' and '{}' can wrap silently; convert explicitly with '{}(...)'",
+                                    as.op, cf_.type_table.to_string(dest_t), cf_.type_table.to_string(src_t), cf_.type_table.to_string(dest_t))));
+                        }
+                    }
                     bool handled = false;
                     if (auto r = check_value_for(dest_t, as.value, handled); !r) return r;
                 }
@@ -1140,7 +1201,7 @@
                 const TypeDesc& wd = cf_.type_table.get(want_t);
                 returns_borrow_or_ptr = (wd.kind == TypeKind::Borrow || wd.kind == TypeKind::MutBorrow ||
                                          wd.kind == TypeKind::RawPtr || wd.kind == TypeKind::MutPtr ||
-                                         want_t.is_foreign());
+                                         wd.kind == TypeKind::SeqView || want_t.is_foreign());
             }
             if (returns_borrow_or_ptr || !fn_ret_tid_.is_valid() || fn_ret_tid_.is_unknown()) {
                 bool is_direct = false;
@@ -1384,11 +1445,11 @@
             if (cf_.type_table.is_integer_or_constrained(t) || cf_.type_table.is_float(t) || cf_.type_table.is_numeric_or_constrained(t)) {
                 fix = "compare explicitly: 'x != 0'";
             } else if (t == TypeId::Str() || (d.kind == TypeKind::Borrow && d.elem_type == TypeId::Str())) {
-                fix = "compare explicitly: 's.len() > 0'";
+                fix = "compare explicitly: 's.length() > 0'";
             } else if (d.kind == TypeKind::RawPtr || d.kind == TypeKind::MutPtr || d.kind == TypeKind::Optional) {
                 fix = "compare explicitly: 'p != none'";
             } else if (d.kind == TypeKind::Slice || d.kind == TypeKind::Array || d.kind == TypeKind::Map) {
-                fix = "compare explicitly: 'xs.len() > 0'";
+                fix = "compare explicitly: 'xs.length() > 0'";
             } else {
                 fix = "use a boolean expression";
             }
@@ -1535,51 +1596,10 @@
                 var_types_[fs.item_var] = cf_.type_table.to_string(idx_tid);
             } else if (!fs.item_var.empty()) {
                 TypeId raw_ct = infer_expr_type_id_sema(fs.iter_expr);
-                TypeId idx_tid = TypeId::Usize();
-                TypeId item_tid = TypeId::Unknown();
-                if (raw_ct.is_valid() && !raw_ct.is_unknown() && !raw_ct.is_error() && !raw_ct.is_foreign()) {
-                    if (cf_.type_table.is_optional(raw_ct)) {
-                        if (auto r = emit_error(diag_at(fs.iter_expr->line, fs.iter_expr->col, "cfire/UNWRAPPED-OPTIONAL",
-                            std::format("cannot iterate over optional value '{}' without unwrapping; use 'or' or 'if v :='",
-                                cf_.type_table.to_string(raw_ct)))); !r) return r;
-                    } else if (cf_.type_table.is_fallible(raw_ct)) {
-                        if (auto r = emit_error(diag_at(fs.iter_expr->line, fs.iter_expr->col, "cfire/UNHANDLED-RESULT",
-                            std::format("cannot iterate over fallible result '{}' without unwrapping with 'try' or 'or'",
-                                cf_.type_table.to_string(raw_ct)))); !r) return r;
-                    } else {
-                        TypeId ct = unwrap_receiver_type(raw_ct, false);
-                        const auto& cd = cf_.type_table.get(ct);
-                        if (ct == TypeId::Str()) {
-                            idx_tid = TypeId::Usize();
-                            item_tid = TypeId::Byte();
-                        } else if (cd.kind == TypeKind::Slice || cd.kind == TypeKind::Array) {
-                            idx_tid = TypeId::Usize();
-                            item_tid = cd.elem_type;
-                        } else if (cd.kind == TypeKind::Map) {
-                            idx_tid = cd.key_type;
-                            item_tid = cd.elem_type;
-                        } else if (cd.kind == TypeKind::GenericInst) {
-                            if (cd.base_name.ends_with("BTreeMap") && cd.type_args.size() == 2) {
-                                idx_tid = cd.type_args[0];
-                                item_tid = cd.type_args[1];
-                            } else if ((cd.base_name.ends_with("Set") || cd.base_name.ends_with("Deque") ||
-                                        cd.base_name.ends_with("Channel") || cd.base_name.ends_with("Vector")) &&
-                                       !cd.type_args.empty()) {
-                                idx_tid = TypeId::Usize();
-                                item_tid = cd.type_args[0];
-                            } else if (cd.base_name.ends_with("BitSet")) {
-                                idx_tid = TypeId::Usize();
-                                item_tid = TypeId::Usize();
-                            } else {
-                                if (auto r = emit_error(diag_at(fs.iter_expr->line, fs.iter_expr->col, "cfire/TYPE-MISMATCH",
-                                    std::format("cannot iterate over value of type '{}'", cf_.type_table.to_string(raw_ct)))); !r) return r;
-                            }
-                        } else if (!ct.is_unknown() && !ct.is_foreign() && !ct.is_error()) {
-                            if (auto r = emit_error(diag_at(fs.iter_expr->line, fs.iter_expr->col, "cfire/TYPE-MISMATCH",
-                                std::format("cannot iterate over non-iterable type '{}'", cf_.type_table.to_string(raw_ct)))); !r) return r;
-                        }
-                    }
-                }
+                auto iter_res = resolve_iterable_types(fs.iter_expr, raw_ct);
+                if (!iter_res) return std::unexpected(iter_res.error());
+                TypeId idx_tid = iter_res->first;
+                TypeId item_tid = iter_res->second;
                 if (!fs.index_var.empty()) {
                     bind_scoped_var(fs.index_var, false, fs.line, 1);
                     fs.resolved_index_type_id = idx_tid.index;
@@ -1712,6 +1732,209 @@
                     "this task owns only '{0}[{1}]'; other tasks write the rest of '{0}' at the same time, so it cannot use '{0}' any other way", name, iv->name)));
             }
             slot_captured_vars_.insert(name);
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_iterable_types(const ExprPtr& iter_expr, TypeId raw_ct)
+        -> std::expected<std::pair<TypeId, TypeId>, std::string> {
+        TypeId idx_tid = TypeId::Int64();
+        TypeId item_tid = TypeId::Unknown();
+        if (raw_ct.is_valid() && !raw_ct.is_unknown() && !raw_ct.is_error() && !raw_ct.is_foreign()) {
+            if (cf_.type_table.is_optional(raw_ct)) {
+                if (auto r = emit_error(diag_at(iter_expr->line, iter_expr->col, "cfire/UNWRAPPED-OPTIONAL",
+                    std::format("cannot iterate over optional value '{}' without unwrapping; use 'or' or 'if v :='",
+                        cf_.type_table.to_string(raw_ct)))); !r) return std::unexpected(r.error());
+            } else if (cf_.type_table.is_fallible(raw_ct)) {
+                if (auto r = emit_error(diag_at(iter_expr->line, iter_expr->col, "cfire/UNHANDLED-RESULT",
+                    std::format("cannot iterate over fallible result '{}' without unwrapping with 'try' or 'or'",
+                        cf_.type_table.to_string(raw_ct)))); !r) return std::unexpected(r.error());
+            } else {
+                TypeId ct = unwrap_receiver_type(raw_ct, false);
+                const auto& cd = cf_.type_table.get(ct);
+                if (ct == TypeId::Str()) {
+                    idx_tid = TypeId::Int64();
+                    item_tid = TypeId::Char();
+                } else if (cd.kind == TypeKind::Slice || cd.kind == TypeKind::SeqView || cd.kind == TypeKind::Array) {
+                    idx_tid = TypeId::Int64();
+                    item_tid = cd.elem_type;
+                } else if (cd.kind == TypeKind::Map) {
+                    idx_tid = cd.key_type;
+                    item_tid = cd.elem_type;
+                } else if (is_map_like_tid(raw_ct, &idx_tid, &item_tid)) {
+                } else if (cd.kind == TypeKind::GenericInst) {
+                    if (cd.base_name.ends_with("BTreeMap") && cd.type_args.size() == 2) {
+                        idx_tid = cd.type_args[0];
+                        item_tid = cd.type_args[1];
+                    } else if ((cd.base_name.ends_with("Set") || cd.base_name.ends_with("Deque") ||
+                                cd.base_name.ends_with("Channel") || cd.base_name.ends_with("Vector")) &&
+                               !cd.type_args.empty()) {
+                        idx_tid = TypeId::Int64();
+                        item_tid = cd.type_args[0];
+                    } else if (cd.base_name.ends_with("BitSet")) {
+                        idx_tid = TypeId::Int64();
+                        item_tid = TypeId::Int64();
+                    } else {
+                        if (auto r = emit_error(diag_at(iter_expr->line, iter_expr->col, "cfire/TYPE-MISMATCH",
+                            std::format("cannot iterate over value of type '{}'", cf_.type_table.to_string(raw_ct)))); !r) return std::unexpected(r.error());
+                    }
+                } else if (!ct.is_unknown() && !ct.is_foreign() && !ct.is_error()) {
+                    if (auto r = emit_error(diag_at(iter_expr->line, iter_expr->col, "cfire/TYPE-MISMATCH",
+                        std::format("cannot iterate over non-iterable type '{}'", cf_.type_table.to_string(raw_ct)))); !r) return std::unexpected(r.error());
+                }
+            }
+        }
+        return std::pair<TypeId, TypeId>{idx_tid, item_tid};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::type_id_to_typeref(TypeId tid) const -> TypeRef {
+        if (!tid.is_valid() || tid.is_unknown() || tid.is_error()) return TypeRef{"i64"};
+        const auto& d = cf_.type_table.get(tid);
+        TypeRef tr;
+        switch (d.kind) {
+            case TypeKind::Slice:
+                tr.is_slice = true;
+                tr.elem_type = std::make_shared<TypeRef>(type_id_to_typeref(d.elem_type));
+                return tr;
+            case TypeKind::Array:
+                tr.is_array = true;
+                tr.array_len = std::to_string(d.array_len);
+                tr.elem_type = std::make_shared<TypeRef>(type_id_to_typeref(d.elem_type));
+                return tr;
+            case TypeKind::Map:
+                tr.is_map = true;
+                tr.key_type = std::make_shared<TypeRef>(type_id_to_typeref(d.key_type));
+                tr.elem_type = std::make_shared<TypeRef>(type_id_to_typeref(d.elem_type));
+                return tr;
+            case TypeKind::Optional:
+                tr = type_id_to_typeref(d.elem_type);
+                tr.is_optional = true;
+                return tr;
+            case TypeKind::Fallible:
+                tr = type_id_to_typeref(d.elem_type);
+                tr.is_fallible = true;
+                return tr;
+            case TypeKind::Tuple:
+                tr.is_tuple = true;
+                for (const auto& pt : d.param_types) tr.tuple_types.push_back(type_id_to_typeref(pt));
+                return tr;
+            case TypeKind::Borrow:
+                if (d.elem_type == TypeId::Str()) return TypeRef{"&str"};
+                tr = type_id_to_typeref(d.elem_type);
+                tr.is_borrow = true;
+                return tr;
+            case TypeKind::GenericInst:
+                tr.name = d.base_name;
+                for (const auto& ta : d.type_args) tr.type_args.push_back(type_id_to_typeref(ta));
+                return tr;
+            default:
+                tr.name = cf_.type_table.to_string(tid);
+                return tr;
+        }
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_test_header(TestDecl& td) -> std::expected<void, std::string> {
+        for (const auto& p : td.params) {
+            TypeId ptid = resolve_typeref(p.type);
+            if (ptid.is_void()) {
+                if (auto r = emit_error(diag_at(p.line, p.col, "cfire/TYPE-MISMATCH",
+                    std::format("test parameter '{}' cannot have type 'void'", p.name))); !r) return r;
+            } else if (ptid.is_valid() && cf_.type_table.get(ptid).kind == TypeKind::SeqView) {
+                if (auto r = emit_error(diag_at(p.line, p.col, "cfire/TYPE-MISMATCH",
+                    std::format("test parameter '{}' cannot have lazy view type '{}'; use '[]...' instead",
+                        p.name, cf_.type_table.to_string(ptid)))); !r) return r;
+            }
+            if (p.default_val) {
+                if (auto r = check_expr(p.default_val, ptid); !r) return r;
+                if (ptid.is_valid() && !ptid.is_unknown() && !ptid.is_error()) {
+                    if (!p.type.is_slice && !p.type.is_array && !p.type.is_optional && !p.type.is_ptr) {
+                        if (auto r = check_int_literal_fits(p.default_val, p.type.name, p.line, p.col); !r) return r;
+                    }
+                    TypeId def_t = infer_expr_type_id_sema(p.default_val);
+                    if (auto r = check_type_compatible(ptid, def_t, p.default_val,
+                        std::format("default value for test parameter '{}'", p.name), p.line, p.col); !r) return r;
+                    if (auto r = check_view_of_temporary(p.default_val, std::format("parameter '{}'", p.name), p.line, p.col); !r) return r;
+                }
+            }
+        }
+        for (auto& bv : td.bench_variations) {
+            TypeId elem_tid = TypeId::Unknown();
+            if (bv.source_expr) {
+                if (auto r = check_expr(bv.source_expr); !r) return r;
+                TypeId raw_ct = infer_expr_type_id_sema(bv.source_expr);
+                if (raw_ct.is_valid() && !raw_ct.is_unknown() && !raw_ct.is_error() && !raw_ct.is_foreign()) {
+                    TypeId uc = unwrap_receiver_type(raw_ct, false);
+                    if (cf_.type_table.get(uc).kind == TypeKind::Map) {
+                        if (auto r = emit_error(diag_at(bv.source_expr->line, bv.source_expr->col, "cfire/TYPE-MISMATCH",
+                            std::format("cannot bind single test variation '{}' directly to map '{}'; use '.entries()'",
+                                bv.name, cf_.type_table.to_string(raw_ct)))); !r) return r;
+                    } else {
+                        auto iter_res = resolve_iterable_types(bv.source_expr, raw_ct);
+                        if (!iter_res) return std::unexpected(iter_res.error());
+                        elem_tid = iter_res->second;
+                    }
+                }
+            } else if (bv.range_start && bv.range_end) {
+                if (auto r = check_expr(bv.range_start); !r) return r;
+                if (auto r = check_expr(bv.range_end); !r) return r;
+                TypeId a = infer_expr_type_id_sema(bv.range_start);
+                TypeId b = infer_expr_type_id_sema(bv.range_end);
+                auto validate_b = [&](const ExprPtr& be, TypeId bt, std::string_view side) -> std::expected<bool, std::string> {
+                    if (!be || bt.is_unknown() || bt.is_error() || bt.is_foreign() || bt.is_never()) return true;
+                    if (cf_.type_table.is_optional(bt)) {
+                        if (auto r = emit_error(diag_at(be->line, be->col, "cfire/UNWRAPPED-OPTIONAL",
+                            std::format("variation range {} bound has optional type '{}' and must be unwrapped",
+                                side, cf_.type_table.to_string(bt)))); !r) return std::unexpected(r.error());
+                        return false;
+                    }
+                    if (cf_.type_table.is_fallible(bt)) {
+                        if (auto r = emit_error(diag_at(be->line, be->col, "cfire/UNHANDLED-RESULT",
+                            std::format("variation range {} bound has fallible type '{}' and must be unwrapped with 'try' or 'or'",
+                                side, cf_.type_table.to_string(bt)))); !r) return std::unexpected(r.error());
+                        return false;
+                    }
+                    if (!cf_.type_table.is_integer_or_constrained(bt)) {
+                        if (auto r = emit_error(diag_at(be->line, be->col, "cfire/TYPE-MISMATCH",
+                            std::format("variation range {} bound must be an integer type, got '{}'",
+                                side, cf_.type_table.to_string(bt)))); !r) return std::unexpected(r.error());
+                        return false;
+                    }
+                    return true;
+                };
+                auto a_ok = validate_b(bv.range_start, a, "start");
+                if (!a_ok) return std::unexpected(a_ok.error());
+                auto b_ok = validate_b(bv.range_end, b, "end");
+                if (!b_ok) return std::unexpected(b_ok.error());
+                elem_tid = TypeId::Int64();
+                if (*a_ok && *b_ok && cf_.type_table.is_integer(a) && !is_numeric_literal_expr(bv.range_start)) elem_tid = a;
+                else if (*a_ok && *b_ok && cf_.type_table.is_integer(b) && !is_numeric_literal_expr(bv.range_end)) elem_tid = b;
+            } else {
+                for (std::size_t i = 0; i < bv.values.size(); ++i) {
+                    const auto& vex = bv.values[i];
+                    if (!vex) continue;
+                    if (auto r = check_expr(vex); !r) return r;
+                    TypeId vt = infer_expr_type_id_sema(vex);
+                    if (i == 0) {
+                        if (vt.is_void()) {
+                            if (auto r = emit_error(diag_at(vex->line, vex->col, "cfire/TYPE-MISMATCH",
+                                std::format("variation '{}' element cannot be 'void'", bv.name))); !r) return r;
+                        } else if (cf_.type_table.is_fallible(vt)) {
+                            if (auto r = emit_error(diag_at(vex->line, vex->col, "cfire/UNHANDLED-RESULT",
+                                std::format("variation '{}' element has fallible type '{}' and must be unwrapped with 'try' or 'or'",
+                                    bv.name, cf_.type_table.to_string(vt)))); !r) return r;
+                        } else if (vt.is_valid() && !vt.is_unknown() && !vt.is_error()) {
+                            elem_tid = vt;
+                        }
+                    } else if (elem_tid.is_valid() && !elem_tid.is_unknown() && !elem_tid.is_error()) {
+                        if (auto r = check_type_compatible(elem_tid, vt, vex,
+                            std::format("element of variation '{}'", bv.name), vex->line, vex->col); !r) return r;
+                    }
+                }
+            }
+            if (elem_tid.is_valid() && !elem_tid.is_unknown() && !elem_tid.is_error()) {
+                bv.resolved_elem_type_id = elem_tid.index;
+                bv.inferred_type = type_id_to_typeref(elem_tid);
+            }
         }
         return {};
     }

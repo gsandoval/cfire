@@ -74,7 +74,7 @@ fn main() {
     mut xs: []i32 = [3, 1, 2]
     xs.sort()
     p := math.PI
-    k := xs.len()
+    k := xs.length()
     e := xs.is_empty()
     ch := make(sync.Channel[i32], 4)
     mu := make(sync.Mutex[i64], 0)
@@ -132,8 +132,106 @@ fn main() {
         auto wchk = run_cfire(std::format("check \"{}\"", wrap_file.string()));
         require(wchk.exit_code == 0, std::format("migrated wrapper file type-checks cleanly, got:\n{}", wchk.output));
     }
+
+    // Length & property spelling migrations (`.len()`, `.len`, `.length`, and `collections.Set` `.len()`).
+    auto len_file = dir.file("len_forms.cf", R"(package main
+import "core:collections"
+
+fn main() {
+    s := "abc"
+    xs := [1, 2, 3]
+    mut m := make(map[str]i64)
+    m["a"] = 1
+    mut set := make(collections.Set[i64])
+    set.insert(1)
+    a := s.len()
+    b := s.len
+    c := s.length
+    d := xs.len()
+    e := xs.length
+    f := m.len()
+    g := set.len()
+    _ = a + b + c + d + e + f + g
+}
+)");
+    auto lfix = run_cfire(std::format("fix --only cfire/RETIRED-API \"{}\"", len_file.string()));
+    require(lfix.exit_code == 0, std::format("cfire fix length migrations exit 0, got: {}", lfix.output));
+    auto lfixed = cfire::build::read_file_text(len_file);
+    require(lfixed.has_value(), "migrated length file readable");
+    if (lfixed) {
+        const std::string want_len = R"(package main
+import "core:collections"
+
+fn main() {
+    s := "abc"
+    xs := [1, 2, 3]
+    mut m := make(map[str]i64)
+    m["a"] = 1
+    mut set := make(collections.Set[i64])
+    set.insert(1)
+    a := s.length()
+    b := s.length()
+    c := s.length()
+    d := xs.length()
+    e := xs.length()
+    f := m.length()
+    g := set.length()
+    _ = a + b + c + d + e + f + g
+}
+)";
+        require(*lfixed == want_len, std::format("length migrations match expected output, got:\n{}", *lfixed));
+        auto lchk = run_cfire(std::format("check \"{}\"", len_file.string()));
+        require(lchk.exit_code == 0, std::format("migrated length file type-checks cleanly, got:\n{}", lchk.output));
+    }
+
+    // `.rune_count()` -> `.length()` and `.runes()` -> `.chars()` migrations.
+    auto rune_file = dir.file("rune_forms.cf", R"(package main
+fn main() {
+    s := "héllo 🔥"
+    n := s.rune_count()
+    _ = n
+    rs := s.runes()
+    _ = rs.length()
+}
+)");
+    auto rfix = run_cfire(std::format("fix --only cfire/RETIRED-API \"{}\"", rune_file.string()));
+    require(rfix.exit_code == 0, std::format("cfire fix rune migrations exit 0, got: {}", rfix.output));
+    auto rfixed = cfire::build::read_file_text(rune_file);
+    require(rfixed.has_value(), "migrated rune file readable");
+    if (rfixed) {
+        const std::string want_rune = R"(package main
+fn main() {
+    s := "héllo 🔥"
+    n := s.length()
+    _ = n
+    rs := s.chars()
+    _ = rs.length()
+}
+)";
+        require(*rfixed == want_rune, std::format("rune migrations match expected output, got:\n{}", *rfixed));
+        auto rchk = run_cfire(std::format("check \"{}\"", rune_file.string()));
+        require(rchk.exit_code == 0, std::format("migrated rune file type-checks cleanly, got:\n{}", rchk.output));
+    }
     std::println("--- PASS: test_retired_api_migration_rewrites");
 }
+
+struct Wave3TrackAlloc {
+    inline static std::size_t allocs = 0;
+};
+template <typename T>
+struct Wave3CountingAlloc {
+    using value_type = T;
+    Wave3CountingAlloc() = default;
+    template <typename U>
+    constexpr Wave3CountingAlloc(const Wave3CountingAlloc<U>&) noexcept {}
+    [[nodiscard]] T* allocate(std::size_t n) {
+        ++Wave3TrackAlloc::allocs;
+        return std::allocator<T>{}.allocate(n);
+    }
+    void deallocate(T* p, std::size_t n) noexcept { std::allocator<T>{}.deallocate(p, n); }
+    template <typename U>
+    bool operator==(const Wave3CountingAlloc<U>&) const noexcept { return true; }
+};
 
 // The table is the single source: runtime overloads behave as documented, including the UB-free edges.
 void test_builtin_runtime_semantics([[maybe_unused]] const std::filesystem::path& rt_dir) {
@@ -153,11 +251,23 @@ void test_builtin_runtime_semantics([[maybe_unused]] const std::filesystem::path
     const double nan = std::numeric_limits<double>::quiet_NaN();
     require(bm::min(nan, 3.0) == 3.0 && bm::max(2.0, nan) == 2.0 && std::signbit(bm::signum(-0.0)) && bm::fract(-2.75) == -0.75, "float edges");
     require(cfire::mod(5.5, 2.0) == 1.5 && std::isnan(cfire::mod(1.0, 0.0)), "float % is fmod");
-    // str: views, optional positions, UTF-8.
+    // str: views, optional code-point positions, UTF-8, SWAR/SIMD fast paths, and char methods.
     std::string s = "  héllo  ";
-    require(bm::trim(s) == "héllo" && bm::index_of(s, "l") == std::optional<std::size_t>{5} && !bm::index_of(s, "z"), "trim / index_of");
-    require(bm::index_of(std::string_view("abcabc"), "b", 2) == std::optional<std::size_t>{4} && !bm::index_of(std::string_view("ab"), "a", 9), "index_of start");
+    require(bm::trim(s) == "héllo" && bm::index_of(s, std::string_view("l")) == std::optional<std::int64_t>{4} && !bm::index_of(s, std::string_view("z")), "trim / index_of");
+    require(bm::index_of(std::string_view("abcabc"), std::string_view("b"), 2) == std::optional<std::int64_t>{4} && !bm::index_of(std::string_view("ab"), std::string_view("a"), 9), "index_of start");
+    require(bm::length(std::string_view("héllo")) == 5 && bm::chars("hé") == std::vector<cfire::Char>{cfire::Char{'h'}, cfire::Char{0xE9u}}, "utf8 length & chars");
     require(bm::rune_count("héllo") == 5 && bm::runes("\xff" "a") == std::vector<std::uint32_t>{0xFFFD, 'a'}, "runes decode with U+FFFD");
+    std::string long_ascii(129, 'a');
+    require(cfire::utf8::is_ascii(long_ascii) && bm::length(long_ascii) == 129, "long SIMD/SWAR ASCII length");
+    std::string long_u8 = long_ascii + "é🦀";
+    require(!cfire::utf8::is_ascii(long_u8) && bm::length(long_u8) == 131, "long mixed ASCII + UTF-8 length");
+    require(cfire::utf8::char_at(long_u8, 129, "t", 1) == cfire::Char{0xE9u} &&
+            cfire::utf8::char_at(long_u8, 130, "t", 1) == cfire::Char{0x1F980u}, "long UTF-8 indexing");
+    std::string mut_u8 = "hé🦀";
+    cfire::str_set_at(mut_u8, 1, cfire::Char{'a'}, "t", 1);
+    require(mut_u8 == "ha🦀" && bm::pop(mut_u8) == std::optional<cfire::Char>{cfire::Char{0x1F980u}} && mut_u8 == "ha", "in-place str_set_at & pop");
+    bm::replace_range(mut_u8, 1, 2, "éllo");
+    require(mut_u8 == "héllo" && bm::is_digit(cfire::Char{'7'}) && bm::len_utf8(cfire::Char{0x1F980u}) == 4, "replace_range & char helpers");
     require(bm::split_n("a=b=c", "=", 2) == std::vector<std::string>{"a", "b=c"} && bm::split("", ",") == std::vector<std::string>{""}, "split edges");
     require(bm::lines("a\r\nb\n") == std::vector<std::string>{"a", "b"}, "lines drops \\r and the final empty line");
     require(bm::strip_prefix(std::string_view("--x"), "--") == std::optional<std::string_view>{"x"} && !bm::strip_suffix(std::string_view("a.c"), ".cf"), "strip_*");
@@ -182,6 +292,71 @@ void test_builtin_runtime_semantics([[maybe_unused]] const std::filesystem::path
     cfire::Map<std::string, int> m;
     require(!bm::insert(m, std::string("k"), 1) && bm::insert(m, std::string("k"), 2) == std::optional<int>{1} &&
             bm::remove(m, std::string("k")) == std::optional<int>{2} && !bm::remove(m, std::string("k")), "map insert/remove return previous");
+    // Wave 3 (CF-277): .get, sort_by_key, sorted_by_key, map.entries, and zero-alloc lazy pipelines & reducers.
+    {
+        std::vector<int, Wave3CountingAlloc<int>> tracked_nums{{1, 2, 3, 4, 5, 6}};
+        Wave3TrackAlloc::allocs = 0;
+        auto pipe_res = bm::max(bm::map(bm::filter(tracked_nums, [](int x) { return x % 2 == 0; }), [](int x) { return x * 10; }));
+        int loop_acc = 0;
+        for (int y : bm::filter(tracked_nums, [](int x) { return x > 3; })) loop_acc += y;
+        require(pipe_res == std::optional<int>{60} && loop_acc == 15 && Wave3TrackAlloc::allocs == 0,
+                "lazy pipeline allocates zero vectors at runtime");
+        struct Item { int id = 0; int score = 0; };
+        std::vector<Item> items{{1, 30}, {2, 10}, {3, 20}};
+        auto by_score = bm::sorted_by_key(items, [](const Item& it) { return it.score; });
+        require(by_score[0].id == 2 && items[0].id == 1, "sorted_by_key preserves receiver");
+        bm::sort_by_key(items, [](const Item& it) { return it.score; });
+        require(items[0].id == 2 && items[2].id == 1, "sort_by_key sorts in place");
+        require(bm::get(items, 1).has_value() && bm::get(items, 1)->id == 3 && !bm::get(items, -1).has_value() && !bm::get(items, 99).has_value(), "seq get");
+        require(bm::get(std::string_view("a🦀b"), 1) == std::optional<cfire::Char>{cfire::Char{0x1F980u}} &&
+                !bm::get(std::string_view("a🦀b"), -1).has_value() && !bm::get(std::string_view("a🦀b"), 3).has_value(), "str UTF-8 get");
+        cfire::Map<std::string, int> hm;
+        hm["b"] = 2;
+        hm["a"] = 1;
+        auto ents = bm::entries(hm);
+        bm::sort_by_key(ents, [](const cfire::MapEntry<std::string, int>& e) { return e.key; });
+        require(ents.size() == 2 && ents[0].key == "a" && ents[0].value == 1 && ents[1].key == "b" && ents[1].value == 2, "map entries");
+
+        std::vector<int> nums{1, 2, 3, 4, 5, 6};
+        std::size_t map_evals = 0;
+        auto pipe = bm::filter(bm::map(nums, [&](int x) { ++map_evals; return x * 10; }), [](int y) { return y >= 40; });
+        int loop_sum = 0;
+        for (int y : pipe) loop_sum += y;
+        require(loop_sum == 150 && map_evals == 6, "map().filter() evaluates map once per element");
+        require(bm::sum(bm::filter(nums, [](int x) { return x % 2 == 0; })) == 12, "fused sum");
+        require(bm::fold(bm::map(nums, [](int x) { return x * 2; }), 0, [](int a, int b) { return a + b; }) == 42, "fused fold");
+        require(bm::min(bm::filter(nums, [](int x) { return x > 3; })) == std::optional<int>{4} &&
+                bm::max(bm::filter(nums, [](int x) { return x < 5; })) == std::optional<int>{4} &&
+                bm::count(bm::filter(nums, [](int x) { return x % 2 == 1; })) == 3 &&
+                bm::any(nums, [](int x) { return x == 5; }) &&
+                bm::all(nums, [](int x) { return x > 0; }) &&
+                bm::first(bm::filter(nums, [](int x) { return x > 4; })) == std::optional<int>{5}, "fused reducers");
+
+        // Zero intermediate heap allocation check in emitted C++ for chained lazy pipelines
+        const std::string src = R"(package main
+fn run_pipe(xs: []i64) -> i64 {
+    a := xs.filter(|x| x > 1).map(|x| x * 2).max() or 0
+    b := xs.filter(|x| x % 2 == 0).sum()
+    c := xs.map(|x| x + 1).fold(0, |acc, x| acc + x)
+    mut d: i64 = 0
+    for v in xs.filter(|x| x > 2) {
+        d += v
+    }
+    return a + b + c + d
+}
+)";
+        auto pr = cfire::frontend::parse_source("zero_alloc_pipe.cf", src);
+        require(pr.has_value(), "zero_alloc_pipe parses");
+        if (pr) {
+            auto ar = cfire::frontend::analyze(std::move(*pr));
+            require(ar.has_value(), std::format("zero_alloc_pipe analyzes: {}", ar ? "" : ar.error()));
+            if (ar) {
+                std::string cpp = cfire::frontend::emit_cpp(*ar, false);
+                require(!cpp.contains("cfire::bm::collect"), "chained lazy pipeline + reducers emit zero collect() calls");
+                require(!cpp.contains("std::vector<"), "chained lazy pipeline emits zero intermediate std::vector types");
+            }
+        }
+    }
     // math module.
     require(cfire::math::gcd(12, 18) == 6 && cfire::math::lcm(4, 6) == 12 && cfire::math::gcd(0, 0) == 0, "gcd / lcm");
     // Every table row that names a receiver kind has a summary and an example (the reference is generated from it),
@@ -253,7 +428,7 @@ fn main() {
     freq[20] = Pair{a: 20, b: 5}
     freq[30] = Pair{a: 30, b: 3}
     top := freq.values().sorted_by(|a, b| a.b > b.b)
-    assert(top.len() == 3 && top[0].a == 20 && top[1].a == 30 && top[2].a == 10, "sorted_by on rvalue")
+    assert(top.length() == 3 && top[0].a == 20 && top[1].a == 30 && top[2].a == 10, "sorted_by on rvalue")
 
     mut orig: []i64 = [4, 1, 3, 2]
     asc := orig.sorted()
@@ -270,7 +445,7 @@ fn main() {
     mut side: []i64 = []
     bump := |d: i64| side.push(d)
     bump(11)
-    assert(side.len() == 1 && side[0] == 11, "void expr closure")
+    assert(side.length() == 1 && side[0] == 11, "void expr closure")
     println("ok:{}:{}:{}", top[0].a, asc[0], v)
 }
 )CF";

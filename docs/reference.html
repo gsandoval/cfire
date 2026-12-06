@@ -2053,10 +2053,10 @@ syncCfireThemeBtn();
         </button>
         <select class="mobile-topic-select" id="ref-mobile-pane-select" aria-label="Jump to module" onchange="if(this.value)navigateToRefPane(this.value)">
           <option value="overview">Overview (38 Modules)</option>
-          <option value="mod-builtin">builtin (164 fns)</option>
-          <option value="mod-build">core:build (22 fns)</option>
+          <option value="mod-builtin">builtin (212 fns)</option>
+          <option value="mod-build">core:build (23 fns)</option>
           <option value="mod-cli">core:cli (6 fns)</option>
-          <option value="mod-collections">core:collections (31 fns)</option>
+          <option value="mod-collections">core:collections (74 fns)</option>
           <option value="mod-aes">core:crypto/aes (8 fns)</option>
           <option value="mod-blake3">core:crypto/blake3 (1 fns)</option>
           <option value="mod-hmac">core:crypto/hmac (7 fns)</option>
@@ -2105,13 +2105,13 @@ syncCfireThemeBtn();
         </ul>
         <h4>Builtin Types</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
-          <li class="nav-item"><a href="#mod-builtin" id="nav-pane-mod-builtin" onclick="navigateToRefPane('mod-builtin'); return false;"><code>Builtin Types: Methods, Associated Items & make</code> <span style="color:var(--muted);font-size:0.75rem;">(164)</span></a></li>
+          <li class="nav-item"><a href="#mod-builtin" id="nav-pane-mod-builtin" onclick="navigateToRefPane('mod-builtin'); return false;"><code>Builtin Types: Methods, Associated Items & make</code> <span style="color:var(--muted);font-size:0.75rem;">(212)</span></a></li>
         </ul>
         <h4>Foundational Core (28)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
-          <li class="nav-item"><a href="#mod-build" id="nav-pane-mod-build" onclick="navigateToRefPane('mod-build'); return false;"><code>core:build</code> <span style="color:var(--muted);font-size:0.75rem;">(22)</span></a></li>
+          <li class="nav-item"><a href="#mod-build" id="nav-pane-mod-build" onclick="navigateToRefPane('mod-build'); return false;"><code>core:build</code> <span style="color:var(--muted);font-size:0.75rem;">(23)</span></a></li>
           <li class="nav-item"><a href="#mod-cli" id="nav-pane-mod-cli" onclick="navigateToRefPane('mod-cli'); return false;"><code>core:cli</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
-          <li class="nav-item"><a href="#mod-collections" id="nav-pane-mod-collections" onclick="navigateToRefPane('mod-collections'); return false;"><code>core:collections</code> <span style="color:var(--muted);font-size:0.75rem;">(31)</span></a></li>
+          <li class="nav-item"><a href="#mod-collections" id="nav-pane-mod-collections" onclick="navigateToRefPane('mod-collections'); return false;"><code>core:collections</code> <span style="color:var(--muted);font-size:0.75rem;">(74)</span></a></li>
           <li class="nav-item"><a href="#mod-aes" id="nav-pane-mod-aes" onclick="navigateToRefPane('mod-aes'); return false;"><code>core:crypto/aes</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
           <li class="nav-item"><a href="#mod-blake3" id="nav-pane-mod-blake3" onclick="navigateToRefPane('mod-blake3'); return false;"><code>core:crypto/blake3</code> <span style="color:var(--muted);font-size:0.75rem;">(1)</span></a></li>
           <li class="nav-item"><a href="#mod-hmac" id="nav-pane-mod-hmac" onclick="navigateToRefPane('mod-hmac'); return false;"><code>core:crypto/hmac</code> <span style="color:var(--muted);font-size:0.75rem;">(7)</span></a></li>
@@ -2238,7 +2238,7 @@ syncCfireThemeBtn();
               <span class="ref-mod-card-count">6 fns</span>
             </div>
             <div class="ref-mod-card-title">UTF-8 Decoding, Rune Counting &amp; Unicode Manipulation</div>
-            <div class="ref-mod-card-desc">RFC 3629 compliant branchless UTF-8 decoding, codepoint extraction, rune validation, and Unicode case transformation.</div>
+            <div class="ref-mod-card-desc">RFC 3629 UTF-8 validation and Unicode case folding (<code>unicode.to_lower</code>/<code>to_upper</code>). For everyday code-point counts and iteration, prefer built-in <code>s.length()</code> and <code>for ch in s</code> / <code>s.chars()</code>.</div>
           </a>
           <a href="#mod-regex" class="ref-mod-card" onclick="navigateToRefPane('mod-regex'); return false;">
             <div class="ref-mod-card-head">
@@ -2251,10 +2251,10 @@ syncCfireThemeBtn();
           <a href="#mod-collections" class="ref-mod-card" onclick="navigateToRefPane('mod-collections'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:collections</span>
-              <span class="ref-mod-card-count">31 fns</span>
+              <span class="ref-mod-card-count">74 fns</span>
             </div>
-            <div class="ref-mod-card-title">Generic Containers (Set, PriorityQueue, MinQueue, Deque)</div>
-            <div class="ref-mod-card-desc">Standard generic containers backed by STL unordered_set, priority_queue, and deque.</div>
+            <div class="ref-mod-card-title">Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</div>
+            <div class="ref-mod-card-desc">Standard generic containers supporting custom ordering (<code>less:</code>, <code>by:</code>) and custom uniqueness (<code>unique_by:</code>, <code>eq:</code>, <code>hash:</code>), constructed uniformly via <code>make(...)</code>.</div>
           </a>
           <a href="#mod-math" class="ref-mod-card" onclick="navigateToRefPane('mod-math'); return false;">
             <div class="ref-mod-card-head">
@@ -2374,7 +2374,7 @@ syncCfireThemeBtn();
           <a href="#mod-build" class="ref-mod-card" onclick="navigateToRefPane('mod-build'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:build</span>
-              <span class="ref-mod-card-count">22 fns</span>
+              <span class="ref-mod-card-count">23 fns</span>
             </div>
             <div class="ref-mod-card-title">Declarative Project &amp; Cross-Platform Build System (`build.cf`)</div>
             <div class="ref-mod-card-desc">Declarative build manifest module (<code>build.cf</code>) for configuring packages (<code>build.Package</code>), native/GUI/WebAssembly/iOS executables (<code>build.Executable</code>, <code>build.App</code>), static/shared libraries (<code>build.Library</code>), pre-build codegen steps (<code>build.Step</code>, <code>build.Command</code>), C/C++ source targets (<code>build.CC</code>), external CMake/Make/Ninja/Git/Archive dependencies (<code>build.CMake</code>, <code>build.Make</code>, <code>build.Ninja</code>, <code>build.Git</code>, <code>build.Archive</code>), native pkg-config/library/include/define/framework settings (<code>build.PkgConfig</code>, <code>build.Link</code>, <code>build.Libraries</code>, <code>build.Include</code>, <code>build.Includes</code>, <code>build.Define</code>, <code>build.Defines</code>, <code>build.Frameworks</code>), and compile-time host/target queries (<code>build.os()</code>, <code>build.arch()</code>).</div>
@@ -2562,7 +2562,7 @@ syncCfireThemeBtn();
       </article>
       <article class="ref-pane" id="ref-pane-mod-builtin" data-pane-id="mod-builtin" data-pane-short="builtin" data-pane-title="builtin — Builtin Types: Methods, Associated Items &amp; make">
         <h2 id="mod-builtin" style="margin-top:0.25rem;"><code>import "builtin"</code> &mdash; Builtin Types: Methods, Associated Items &amp; make</h2>
-        <p>Operations on values of builtin types are methods on the value: <code>s.trim()</code>, <code>xs.sort()</code>, <code>m.keys()</code>, <code>x.abs()</code>, <code>f.sqrt()</code>. Searches return <code>T?</code>, never <code>-1</code>. Limits and parsing belong to the type: <code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s) -&gt; i32!</code>. Bridge wrappers explicitly via <code>opt.or_error(msg[, code]) -&gt; T!</code> and <code>res.ignore_error() -&gt; T?</code>. <code>make</code> is the one construction builtin, and the type decides where memory lives: <code>make(T, args)</code> is a value, <code>make(own[T], args)</code> / <code>make(shared[T], args)</code> are heap-owned, and <code>make([]T, len[, cap])</code> is a slice. In the table, <code>Self</code> is the receiver type, <code>T</code> the element type and <code>K</code>/<code>V</code> the map key/value types. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(always available)</code> &bull; Namespace: <code>builtin.*</code> &bull; 164 exported functions</small></p>
+        <p>Operations on values of builtin types are methods on the value: <code>s.trim()</code>, <code>xs.sort()</code>, <code>m.keys()</code>, <code>x.abs()</code>, <code>f.sqrt()</code>. Searches return <code>T?</code>, never <code>-1</code>. Limits and parsing belong to the type: <code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s) -&gt; i32!</code>. Bridge wrappers explicitly via <code>opt.or_error(msg[, code]) -&gt; T!</code> and <code>res.ignore_error() -&gt; T?</code>. <code>make</code> is the one construction builtin, and the type decides where memory lives: <code>make(T, args)</code> is a value, <code>make(own[T], args)</code> / <code>make(shared[T], args)</code> are heap-owned, and <code>make([]T, len[, cap])</code> is a slice. In the table, <code>Self</code> is the receiver type, <code>T</code> the element type and <code>K</code>/<code>V</code> the map key/value types. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(always available)</code> &bull; Namespace: <code>builtin.*</code> &bull; 212 exported functions</small></p>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
@@ -2638,15 +2638,23 @@ syncCfireThemeBtn();
             <tr><td><code>fn (f: f64) is_nan() -&gt; bool</code></td><td><code>cfire::bm::is_nan(f, ...)</code></td><td><code>true</code> for NaN.<br/><code>if x.is_nan() { return }</code></td></tr>
             <tr><td><code>fn (f: f64) is_inf() -&gt; bool</code></td><td><code>cfire::bm::is_inf(f, ...)</code></td><td><code>true</code> for <code>+inf</code> or <code>-inf</code>.<br/><code>if x.is_inf() { return }</code></td></tr>
             <tr><td><code>fn (f: f64) is_finite() -&gt; bool</code></td><td><code>cfire::bm::is_finite(f, ...)</code></td><td><code>true</code> unless NaN or infinite.<br/><code>ok := x.is_finite()</code></td></tr>
-            <tr><td><code>fn (s: str) len() -&gt; usize</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (bytes for <code>str</code>).<br/><code>n := xs.len()</code></td></tr>
-            <tr><td><code>fn (s: str) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>len() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
-            <tr><td><code>fn (s: str) contains(sub: str) -&gt; bool</code></td><td><code>cfire::bm::contains(s, ...)</code></td><td><code>true</code> if the substring occurs.<br/><code>if path.contains(&quot;..&quot;) { return }</code></td></tr>
+            <tr><td><code>fn (ch: char) is_ascii() -&gt; bool</code></td><td><code>cfire::bm::is_ascii(ch, ...)</code></td><td><code>true</code> when the code point is <code>&lt;= 0x7F</code>.<br/><code>if ch.is_ascii() { ... }</code></td></tr>
+            <tr><td><code>fn (ch: char) is_whitespace() -&gt; bool</code></td><td><code>cfire::bm::is_whitespace(ch, ...)</code></td><td><code>true</code> for ASCII or Unicode space whitespace.<br/><code>if ch.is_whitespace() { continue }</code></td></tr>
+            <tr><td><code>fn (ch: char) is_alphabetic() -&gt; bool</code></td><td><code>cfire::bm::is_alphabetic(ch, ...)</code></td><td><code>true</code> for ASCII alphabetic letters (<code>a-z</code>, <code>A-Z</code>).<br/><code>if ch.is_alphabetic() { ... }</code></td></tr>
+            <tr><td><code>fn (ch: char) is_digit() -&gt; bool</code></td><td><code>cfire::bm::is_digit(ch, ...)</code></td><td><code>true</code> for ASCII decimal digits (<code>0-9</code>).<br/><code>if ch.is_digit() { ... }</code></td></tr>
+            <tr><td><code>fn (ch: char) is_alphanumeric() -&gt; bool</code></td><td><code>cfire::bm::is_alphanumeric(ch, ...)</code></td><td><code>true</code> for ASCII letters or digits.<br/><code>if ch.is_alphanumeric() { ... }</code></td></tr>
+            <tr><td><code>fn (ch: char) len_utf8() -&gt; i64</code></td><td><code>cfire::bm::len_utf8(ch, ...)</code></td><td>Number of bytes needed to encode this character in UTF-8 (1..=4).<br/><code>n := ch.len_utf8()</code></td></tr>
+            <tr><td><code>fn (ch: char) to_lower() -&gt; char</code></td><td><code>cfire::bm::to_lower(ch, ...)</code></td><td>ASCII lower-case character.<br/><code>lo := ch.to_lower()</code></td></tr>
+            <tr><td><code>fn (ch: char) to_upper() -&gt; char</code></td><td><code>cfire::bm::to_upper(ch, ...)</code></td><td>ASCII upper-case character.<br/><code>hi := ch.to_upper()</code></td></tr>
+            <tr><td><code>fn (s: str) length() -&gt; i64</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (Unicode code points for <code>str</code>).<br/><code>n := xs.length()</code></td></tr>
+            <tr><td><code>fn (s: str) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>length() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
+            <tr><td><code>fn (s: str) contains(sub: str|char) -&gt; bool</code></td><td><code>cfire::bm::contains(s, ...)</code></td><td><code>true</code> if the substring or character occurs.<br/><code>if path.contains(&quot;..&quot;) { return }</code></td></tr>
             <tr><td><code>fn (s: str) starts_with(prefix: str) -&gt; bool</code></td><td><code>cfire::bm::starts_with(s, ...)</code></td><td><code>true</code> if <code>s</code> begins with <code>prefix</code>.<br/><code>if line.starts_with(&quot;#&quot;) { continue }</code></td></tr>
             <tr><td><code>fn (s: str) ends_with(suffix: str) -&gt; bool</code></td><td><code>cfire::bm::ends_with(s, ...)</code></td><td><code>true</code> if <code>s</code> ends with <code>suffix</code>.<br/><code>if name.ends_with(&quot;.cf&quot;) { ... }</code></td></tr>
-            <tr><td><code>fn (s: str) index_of(needle: str, start: usize = default) -&gt; usize?</code></td><td><code>cfire::bm::index_of(s, ...)</code></td><td>Byte position of the first occurrence at or after <code>start</code> (default 0), or <code>none</code>.<br/><code>dot := path.index_of(&quot;.&quot;) or { return }</code></td></tr>
-            <tr><td><code>fn (s: str) last_index_of(needle: str) -&gt; usize?</code></td><td><code>cfire::bm::last_index_of(s, ...)</code></td><td>Byte position of the last occurrence, or <code>none</code>.<br/><code>slash := path.last_index_of(&quot;/&quot;) or 0</code></td></tr>
+            <tr><td><code>fn (s: str) index_of(needle: str|char, start: i64 = default) -&gt; i64?</code></td><td><code>cfire::bm::index_of(s, ...)</code></td><td>Code-point position of the first occurrence at or after <code>start</code> (default 0; panics if negative), or <code>none</code>.<br/><code>dot := path.index_of(&quot;.&quot;) or { return }</code></td></tr>
+            <tr><td><code>fn (s: str) last_index_of(needle: str|char) -&gt; i64?</code></td><td><code>cfire::bm::last_index_of(s, ...)</code></td><td>Code-point position of the last occurrence, or <code>none</code>.<br/><code>slash := path.last_index_of(&quot;/&quot;) or 0</code></td></tr>
             <tr><td><code>fn (s: str) split(sep: str) -&gt; []str</code></td><td><code>cfire::bm::split(s, ...)</code></td><td>Splits on every occurrence of <code>sep</code> (an empty <code>s</code> gives one empty part).<br/><code>parts := line.split(&quot;,&quot;)</code></td></tr>
-            <tr><td><code>fn (s: str) split_n(sep: str, n: usize) -&gt; []str</code></td><td><code>cfire::bm::split_n(s, ...)</code></td><td>Splits into at most <code>n</code> parts; the last part holds the rest.<br/><code>kv := line.split_n(&quot;=&quot;, 2)</code></td></tr>
+            <tr><td><code>fn (s: str) split_n(sep: str, n: i64) -&gt; []str</code></td><td><code>cfire::bm::split_n(s, ...)</code></td><td>Splits into at most <code>n</code> parts (panics if <code>n &lt; 0</code>); the last part holds the rest.<br/><code>kv := line.split_n(&quot;=&quot;, 2)</code></td></tr>
             <tr><td><code>fn (s: str) lines() -&gt; []str</code></td><td><code>cfire::bm::lines(s, ...)</code></td><td>Splits on <code>\n</code>, dropping a trailing <code>\r</code> from each line and a final empty line.<br/><code>for line in text.lines() { ... }</code></td></tr>
             <tr><td><code>fn (s: str) trim() -&gt; str</code></td><td><code>cfire::bm::trim(s, ...)</code></td><td>View without leading and trailing ASCII whitespace.<br/><code>name := raw.trim()</code></td></tr>
             <tr><td><code>fn (s: str) trim_start() -&gt; str</code></td><td><code>cfire::bm::trim_start(s, ...)</code></td><td>View without leading ASCII whitespace.<br/><code>body := text.trim_start()</code></td></tr>
@@ -2655,19 +2663,22 @@ syncCfireThemeBtn();
             <tr><td><code>fn (s: str) strip_suffix(suffix: str) -&gt; str?</code></td><td><code>cfire::bm::strip_suffix(s, ...)</code></td><td>View before <code>suffix</code>, or <code>none</code> if <code>s</code> does not end with it.<br/><code>stem := file.strip_suffix(&quot;.cf&quot;) or file</code></td></tr>
             <tr><td><code>fn (s: str) replace(from: str, to: str) -&gt; str</code></td><td><code>cfire::bm::replace(s, ...)</code></td><td>Copy with the first occurrence of <code>from</code> replaced.<br/><code>s2 := s.replace(&quot;a&quot;, &quot;b&quot;)</code></td></tr>
             <tr><td><code>fn (s: str) replace_all(from: str, to: str) -&gt; str</code></td><td><code>cfire::bm::replace_all(s, ...)</code></td><td>Copy with every occurrence of <code>from</code> replaced.<br/><code>s2 := s.replace_all(&quot;\t&quot;, &quot;    &quot;)</code></td></tr>
-            <tr><td><code>fn (s: str) repeat(n: usize) -&gt; str</code></td><td><code>cfire::bm::repeat(s, ...)</code></td><td><code>s</code> concatenated <code>n</code> times.<br/><code>rule := &quot;-&quot;.repeat(40)</code></td></tr>
+            <tr><td><code>fn (s: str) replace_range(start: i64, end: i64, repl: str)</code></td><td><code>cfire::bm::replace_range(s, ...)</code></td><td>Replaces code-point range <code>start..end</code> in place with <code>repl</code>.<br/><code>s.replace_range(0, 1, &quot;H&quot;)</code></td></tr>
+            <tr><td><code>fn (s: str) repeat(n: i64) -&gt; str</code></td><td><code>cfire::bm::repeat(s, ...)</code></td><td><code>s</code> concatenated <code>n</code> times.<br/><code>rule := &quot;-&quot;.repeat(40)</code></td></tr>
             <tr><td><code>fn (s: str) to_upper() -&gt; str</code></td><td><code>cfire::bm::to_upper(s, ...)</code></td><td>ASCII upper-case copy.<br/><code>tag := name.to_upper()</code></td></tr>
             <tr><td><code>fn (s: str) to_lower() -&gt; str</code></td><td><code>cfire::bm::to_lower(s, ...)</code></td><td>ASCII lower-case copy.<br/><code>key := header.to_lower()</code></td></tr>
-            <tr><td><code>fn (s: str) runes() -&gt; []u32</code></td><td><code>cfire::bm::runes(s, ...)</code></td><td>Unicode code points (invalid UTF-8 bytes decode as U+FFFD).<br/><code>for r in s.runes() { ... }</code></td></tr>
-            <tr><td><code>fn (s: str) rune_count() -&gt; usize</code></td><td><code>cfire::bm::rune_count(s, ...)</code></td><td>Number of Unicode code points.<br/><code>n := s.rune_count()</code></td></tr>
-            <tr><td><code>fn (s: str) bytes() -&gt; []byte</code></td><td><code>(dedicated lowering)</code></td><td>The UTF-8 bytes of <code>s</code>.<br/><code>raw := s.bytes()</code></td></tr>
-            <tr><td><code>fn (s: str) pop() -&gt; T?</code></td><td><code>cfire::bm::pop(s, ...)</code></td><td>Removes and returns the last element (last byte for <code>str</code>), or <code>none</code> when empty.<br/><code>last := stack.pop() or { break }</code></td></tr>
+            <tr><td><code>fn (s: str) chars() -&gt; []char</code></td><td><code>cfire::bm::chars(s, ...)</code></td><td>Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD).<br/><code>for ch in s.chars() { ... }</code></td></tr>
+            <tr><td><code>fn (s: str) bytes() -&gt; []byte</code></td><td><code>(dedicated lowering)</code></td><td>The raw UTF-8 bytes of <code>s</code> (O(1) zero-copy view).<br/><code>raw := s.bytes()</code></td></tr>
+            <tr><td><code>fn (s: str) pop() -&gt; T?</code></td><td><code>cfire::bm::pop(s, ...)</code></td><td>Removes and returns the last element (last <code>char</code> for <code>str</code>), or <code>none</code> when empty.<br/><code>last := stack.pop() or { break }</code></td></tr>
+            <tr><td><code>fn (s: str) get(idx: i64) -&gt; T?</code></td><td><code>cfire::bm::get(s, ...)</code></td><td>Element at <code>i</code> (code point for <code>str</code>), or <code>none</code> when <code>i &lt; 0</code> or out of range.<br/><code>x := xs.get(0) or 0</code></td></tr>
+            <tr><td><code>fn (s: str) push(val: T)</code></td><td><code>(dedicated lowering)</code></td><td>Appends <code>v</code> (encodes and appends <code>char</code> for <code>str</code>).<br/><code>xs.push(4)</code></td></tr>
             <tr><td><code>fn (s: str) with_ext(ext: str) -&gt; str</code></td><td><code>(dedicated lowering)</code></td><td>Path with its extension replaced.<br/><code>out := path.with_ext(&quot;.o&quot;)</code></td></tr>
-            <tr><td><code>fn (xs: []T) len() -&gt; usize</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (bytes for <code>str</code>).<br/><code>n := xs.len()</code></td></tr>
-            <tr><td><code>fn (xs: []T) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>len() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
-            <tr><td><code>fn (xs: []T) pop() -&gt; T?</code></td><td><code>cfire::bm::pop(xs, ...)</code></td><td>Removes and returns the last element (last byte for <code>str</code>), or <code>none</code> when empty.<br/><code>last := stack.pop() or { break }</code></td></tr>
+            <tr><td><code>fn (xs: []T) length() -&gt; i64</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (Unicode code points for <code>str</code>).<br/><code>n := xs.length()</code></td></tr>
+            <tr><td><code>fn (xs: []T) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>length() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
+            <tr><td><code>fn (xs: []T) pop() -&gt; T?</code></td><td><code>cfire::bm::pop(xs, ...)</code></td><td>Removes and returns the last element (last <code>char</code> for <code>str</code>), or <code>none</code> when empty.<br/><code>last := stack.pop() or { break }</code></td></tr>
             <tr><td><code>fn (xs: []T) contains(val: T) -&gt; bool</code></td><td><code>cfire::bm::contains(xs, ...)</code></td><td><code>true</code> if an element equals <code>v</code>.<br/><code>if xs.contains(3) { ... }</code></td></tr>
-            <tr><td><code>fn (xs: []T) index_of(val: T) -&gt; usize?</code></td><td><code>cfire::bm::index_of(xs, ...)</code></td><td>Position of the first element equal to <code>v</code>, or <code>none</code>.<br/><code>i := xs.index_of(v) or { return }</code></td></tr>
+            <tr><td><code>fn (xs: []T) index_of(val: T) -&gt; i64?</code></td><td><code>cfire::bm::index_of(xs, ...)</code></td><td>Position of the first element equal to <code>v</code>, or <code>none</code>.<br/><code>i := xs.index_of(v) or { return }</code></td></tr>
+            <tr><td><code>fn (xs: []T) get(idx: i64) -&gt; T?</code></td><td><code>cfire::bm::get(xs, ...)</code></td><td>Element at <code>i</code> (code point for <code>str</code>), or <code>none</code> when <code>i &lt; 0</code> or out of range.<br/><code>x := xs.get(0) or 0</code></td></tr>
             <tr><td><code>fn (xs: []T) first() -&gt; T?</code></td><td><code>cfire::bm::first(xs, ...)</code></td><td>Copy of the first element, or <code>none</code> when empty.<br/><code>head := xs.first() or 0</code></td></tr>
             <tr><td><code>fn (xs: []T) last() -&gt; T?</code></td><td><code>cfire::bm::last(xs, ...)</code></td><td>Copy of the last element, or <code>none</code> when empty.<br/><code>tail := xs.last() or 0</code></td></tr>
             <tr><td><code>fn (xs: []T) reverse()</code></td><td><code>cfire::bm::reverse(xs, ...)</code></td><td>Reverses the elements in place.<br/><code>xs.reverse()</code></td></tr>
@@ -2676,21 +2687,34 @@ syncCfireThemeBtn();
             <tr><td><code>fn (xs: []T) sorted() -&gt; []T</code></td><td><code>cfire::bm::sorted(xs, ...)</code></td><td>Returns a new slice sorted ascending.<br/><code>asc := xs.sorted()</code></td></tr>
             <tr><td><code>fn (xs: []T) sort_by(cmp: fn(T, T) -&gt; bool)</code></td><td><code>cfire::bm::sort_by(xs, ...)</code></td><td>Sorts in place with a strict <code>less(a, b)</code> comparator.<br/><code>xs.sort_by(|a, b| a.score &gt; b.score)</code></td></tr>
             <tr><td><code>fn (xs: []T) sorted_by(cmp: fn(T, T) -&gt; bool) -&gt; []T</code></td><td><code>cfire::bm::sorted_by(xs, ...)</code></td><td>Returns a new slice sorted with a strict <code>less(a, b)</code> comparator.<br/><code>top := xs.sorted_by(|a, b| a.score &gt; b.score)</code></td></tr>
+            <tr><td><code>fn (xs: []T) sort_by_key(key: fn(T) -&gt; K)</code></td><td><code>cfire::bm::sort_by_key(xs, ...)</code></td><td>Sorts in place ascending by <code>key(item)</code>.<br/><code>xs.sort_by_key(|x| x.score)</code></td></tr>
+            <tr><td><code>fn (xs: []T) sorted_by_key(key: fn(T) -&gt; K) -&gt; []T</code></td><td><code>cfire::bm::sorted_by_key(xs, ...)</code></td><td>Returns a new slice sorted ascending by <code>key(item)</code>.<br/><code>top := xs.sorted_by_key(|x| x.score)</code></td></tr>
             <tr><td><code>fn (xs: []T) is_sorted() -&gt; bool</code></td><td><code>cfire::bm::is_sorted(xs, ...)</code></td><td><code>true</code> if the elements are in ascending order.<br/><code>assert(xs.is_sorted())</code></td></tr>
-            <tr><td><code>fn (xs: []T) binary_search(val: T) -&gt; usize?</code></td><td><code>cfire::bm::binary_search(xs, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
+            <tr><td><code>fn (xs: []T) binary_search(val: T) -&gt; i64?</code></td><td><code>cfire::bm::binary_search(xs, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
+            <tr><td><code>fn (xs: []T) filter(pred: fn(T) -&gt; bool) -&gt; SeqView[T]</code></td><td><code>cfire::bm::filter(xs, ...)</code></td><td>Lazy zero-alloc view of elements where <code>pred(x)</code> is <code>true</code>.<br/><code>evens := xs.filter(|x| x % 2 == 0)</code></td></tr>
+            <tr><td><code>fn (xs: []T) map(fn: fn(T) -&gt; U) -&gt; SeqView[T]</code></td><td><code>cfire::bm::map(xs, ...)</code></td><td>Lazy zero-alloc view transforming each element via <code>f(x)</code>.<br/><code>doubled := xs.map(|x| x * 2)</code></td></tr>
+            <tr><td><code>fn (xs: []T) collect() -&gt; []T</code></td><td><code>cfire::bm::collect(xs, ...)</code></td><td>Materializes a sequence or lazy view into an owned slice <code>[]T</code>.<br/><code>items := xs.filter(|x| x &gt; 0).collect()</code></td></tr>
+            <tr><td><code>fn (xs: []T) any(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::any(xs, ...)</code></td><td><code>true</code> if any element satisfies <code>pred(x)</code> (short-circuits).<br/><code>if xs.any(|x| x &gt; 10) { ... }</code></td></tr>
+            <tr><td><code>fn (xs: []T) all(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::all(xs, ...)</code></td><td><code>true</code> if all elements satisfy <code>pred(x)</code> (short-circuits).<br/><code>ok := xs.all(|x| x &gt;= 0)</code></td></tr>
+            <tr><td><code>fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -&gt; Acc) -&gt; Acc</code></td><td><code>cfire::bm::fold(xs, ...)</code></td><td>Reduces the sequence left-to-right starting from <code>init</code>.<br/><code>total := xs.fold(0, |acc, x| acc + x)</code></td></tr>
+            <tr><td><code>fn (xs: []T) sum() -&gt; T</code></td><td><code>cfire::bm::sum(xs, ...)</code></td><td>Sum of all numeric elements (returns <code>0</code> when empty).<br/><code>total := xs.sum()</code></td></tr>
+            <tr><td><code>fn (xs: []T) min() -&gt; T?</code></td><td><code>cfire::bm::min(xs, ...)</code></td><td>Smallest element in ascending order, or <code>none</code> when empty.<br/><code>lo := xs.min() or 0</code></td></tr>
+            <tr><td><code>fn (xs: []T) max() -&gt; T?</code></td><td><code>cfire::bm::max(xs, ...)</code></td><td>Largest element in ascending order, or <code>none</code> when empty.<br/><code>hi := xs.max() or 0</code></td></tr>
+            <tr><td><code>fn (xs: []T) count() -&gt; i64</code></td><td><code>cfire::bm::count(xs, ...)</code></td><td>Number of elements yielded by the sequence or lazy view.<br/><code>n := xs.filter(|x| x &gt; 0).count()</code></td></tr>
             <tr><td><code>fn (xs: []T) join(sep: str) -&gt; str</code></td><td><code>cfire::bm::join(xs, ...)</code></td><td>Concatenates a <code>[]str</code> with <code>sep</code> between elements.<br/><code>csv := fields.join(&quot;,&quot;)</code></td></tr>
-            <tr><td><code>fn (xs: []T) push(val: T)</code></td><td><code>(dedicated lowering)</code></td><td>Appends <code>v</code>.<br/><code>xs.push(4)</code></td></tr>
-            <tr><td><code>fn (xs: []T) insert(idx: usize, val: T)</code></td><td><code>cfire::bm::insert(xs, ...)</code></td><td>Inserts <code>v</code> at <code>i</code>, shifting later elements; panics when <code>i &gt; len()</code>.<br/><code>xs.insert(0, head)</code></td></tr>
-            <tr><td><code>fn (xs: []T) remove(idx: usize) -&gt; T</code></td><td><code>cfire::bm::remove(xs, ...)</code></td><td>Removes and returns the element at <code>i</code>, shifting later elements; panics when out of range.<br/><code>x := xs.remove(0)</code></td></tr>
-            <tr><td><code>fn (xs: []T) swap_remove(idx: usize) -&gt; T</code></td><td><code>cfire::bm::swap_remove(xs, ...)</code></td><td>Removes the element at <code>i</code> by moving the last one into its place (O(1)); panics when out of range.<br/><code>x := xs.swap_remove(i)</code></td></tr>
-            <tr><td><code>fn (xs: []T) truncate(n: usize)</code></td><td><code>cfire::bm::truncate(xs, ...)</code></td><td>Keeps the first <code>n</code> elements (no effect when <code>n &gt;= len()</code>).<br/><code>xs.truncate(10)</code></td></tr>
+            <tr><td><code>fn (xs: []T) push(val: T)</code></td><td><code>(dedicated lowering)</code></td><td>Appends <code>v</code> (encodes and appends <code>char</code> for <code>str</code>).<br/><code>xs.push(4)</code></td></tr>
+            <tr><td><code>fn (xs: []T) insert(idx: i64, val: T)</code></td><td><code>cfire::bm::insert(xs, ...)</code></td><td>Inserts <code>v</code> at <code>i</code>, shifting later elements; panics when <code>i &lt; 0</code> or <code>i &gt; length()</code>.<br/><code>xs.insert(0, head)</code></td></tr>
+            <tr><td><code>fn (xs: []T) remove(idx: i64) -&gt; T</code></td><td><code>cfire::bm::remove(xs, ...)</code></td><td>Removes and returns the element at <code>i</code>, shifting later elements; panics when out of range.<br/><code>x := xs.remove(0)</code></td></tr>
+            <tr><td><code>fn (xs: []T) swap_remove(idx: i64) -&gt; T</code></td><td><code>cfire::bm::swap_remove(xs, ...)</code></td><td>Removes the element at <code>i</code> by moving the last one into its place (O(1)); panics when out of range.<br/><code>x := xs.swap_remove(i)</code></td></tr>
+            <tr><td><code>fn (xs: []T) truncate(n: i64)</code></td><td><code>cfire::bm::truncate(xs, ...)</code></td><td>Keeps the first <code>n</code> elements (no effect when <code>n &gt;= length()</code>; panics when <code>n &lt; 0</code>).<br/><code>xs.truncate(10)</code></td></tr>
             <tr><td><code>fn (xs: []T) extend(other: []T)</code></td><td><code>cfire::bm::extend(xs, ...)</code></td><td>Appends a copy of every element of <code>other</code>.<br/><code>xs.extend(more)</code></td></tr>
             <tr><td><code>fn (xs: []T) clear()</code></td><td><code>cfire::bm::clear(xs, ...)</code></td><td>Removes every element.<br/><code>xs.clear()</code></td></tr>
             <tr><td><code>fn (xs: []T) bytes() -&gt; []byte</code></td><td><code>(dedicated lowering)</code></td><td>Byte view of the slice's storage.<br/><code>raw := xs.bytes()</code></td></tr>
-            <tr><td><code>fn (arr: [N]T) len() -&gt; usize</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (bytes for <code>str</code>).<br/><code>n := xs.len()</code></td></tr>
-            <tr><td><code>fn (arr: [N]T) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>len() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) length() -&gt; i64</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (Unicode code points for <code>str</code>).<br/><code>n := xs.length()</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>length() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
             <tr><td><code>fn (arr: [N]T) contains(val: T) -&gt; bool</code></td><td><code>cfire::bm::contains(arr, ...)</code></td><td><code>true</code> if an element equals <code>v</code>.<br/><code>if xs.contains(3) { ... }</code></td></tr>
-            <tr><td><code>fn (arr: [N]T) index_of(val: T) -&gt; usize?</code></td><td><code>cfire::bm::index_of(arr, ...)</code></td><td>Position of the first element equal to <code>v</code>, or <code>none</code>.<br/><code>i := xs.index_of(v) or { return }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) index_of(val: T) -&gt; i64?</code></td><td><code>cfire::bm::index_of(arr, ...)</code></td><td>Position of the first element equal to <code>v</code>, or <code>none</code>.<br/><code>i := xs.index_of(v) or { return }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) get(idx: i64) -&gt; T?</code></td><td><code>cfire::bm::get(arr, ...)</code></td><td>Element at <code>i</code> (code point for <code>str</code>), or <code>none</code> when <code>i &lt; 0</code> or out of range.<br/><code>x := xs.get(0) or 0</code></td></tr>
             <tr><td><code>fn (arr: [N]T) first() -&gt; T?</code></td><td><code>cfire::bm::first(arr, ...)</code></td><td>Copy of the first element, or <code>none</code> when empty.<br/><code>head := xs.first() or 0</code></td></tr>
             <tr><td><code>fn (arr: [N]T) last() -&gt; T?</code></td><td><code>cfire::bm::last(arr, ...)</code></td><td>Copy of the last element, or <code>none</code> when empty.<br/><code>tail := xs.last() or 0</code></td></tr>
             <tr><td><code>fn (arr: [N]T) reverse()</code></td><td><code>cfire::bm::reverse(arr, ...)</code></td><td>Reverses the elements in place.<br/><code>xs.reverse()</code></td></tr>
@@ -2699,18 +2723,42 @@ syncCfireThemeBtn();
             <tr><td><code>fn (arr: [N]T) sorted() -&gt; []T</code></td><td><code>cfire::bm::sorted(arr, ...)</code></td><td>Returns a new slice sorted ascending.<br/><code>asc := xs.sorted()</code></td></tr>
             <tr><td><code>fn (arr: [N]T) sort_by(cmp: fn(T, T) -&gt; bool)</code></td><td><code>cfire::bm::sort_by(arr, ...)</code></td><td>Sorts in place with a strict <code>less(a, b)</code> comparator.<br/><code>xs.sort_by(|a, b| a.score &gt; b.score)</code></td></tr>
             <tr><td><code>fn (arr: [N]T) sorted_by(cmp: fn(T, T) -&gt; bool) -&gt; []T</code></td><td><code>cfire::bm::sorted_by(arr, ...)</code></td><td>Returns a new slice sorted with a strict <code>less(a, b)</code> comparator.<br/><code>top := xs.sorted_by(|a, b| a.score &gt; b.score)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) sort_by_key(key: fn(T) -&gt; K)</code></td><td><code>cfire::bm::sort_by_key(arr, ...)</code></td><td>Sorts in place ascending by <code>key(item)</code>.<br/><code>xs.sort_by_key(|x| x.score)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) sorted_by_key(key: fn(T) -&gt; K) -&gt; []T</code></td><td><code>cfire::bm::sorted_by_key(arr, ...)</code></td><td>Returns a new slice sorted ascending by <code>key(item)</code>.<br/><code>top := xs.sorted_by_key(|x| x.score)</code></td></tr>
             <tr><td><code>fn (arr: [N]T) is_sorted() -&gt; bool</code></td><td><code>cfire::bm::is_sorted(arr, ...)</code></td><td><code>true</code> if the elements are in ascending order.<br/><code>assert(xs.is_sorted())</code></td></tr>
-            <tr><td><code>fn (arr: [N]T) binary_search(val: T) -&gt; usize?</code></td><td><code>cfire::bm::binary_search(arr, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) binary_search(val: T) -&gt; i64?</code></td><td><code>cfire::bm::binary_search(arr, ...)</code></td><td>Position of <code>v</code> in an ascending sequence, or <code>none</code>.<br/><code>i := xs.binary_search(42) or { return }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) filter(pred: fn(T) -&gt; bool) -&gt; SeqView[T]</code></td><td><code>cfire::bm::filter(arr, ...)</code></td><td>Lazy zero-alloc view of elements where <code>pred(x)</code> is <code>true</code>.<br/><code>evens := xs.filter(|x| x % 2 == 0)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) map(fn: fn(T) -&gt; U) -&gt; SeqView[T]</code></td><td><code>cfire::bm::map(arr, ...)</code></td><td>Lazy zero-alloc view transforming each element via <code>f(x)</code>.<br/><code>doubled := xs.map(|x| x * 2)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) collect() -&gt; []T</code></td><td><code>cfire::bm::collect(arr, ...)</code></td><td>Materializes a sequence or lazy view into an owned slice <code>[]T</code>.<br/><code>items := xs.filter(|x| x &gt; 0).collect()</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) any(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::any(arr, ...)</code></td><td><code>true</code> if any element satisfies <code>pred(x)</code> (short-circuits).<br/><code>if xs.any(|x| x &gt; 10) { ... }</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) all(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::all(arr, ...)</code></td><td><code>true</code> if all elements satisfy <code>pred(x)</code> (short-circuits).<br/><code>ok := xs.all(|x| x &gt;= 0)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -&gt; Acc) -&gt; Acc</code></td><td><code>cfire::bm::fold(arr, ...)</code></td><td>Reduces the sequence left-to-right starting from <code>init</code>.<br/><code>total := xs.fold(0, |acc, x| acc + x)</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) sum() -&gt; T</code></td><td><code>cfire::bm::sum(arr, ...)</code></td><td>Sum of all numeric elements (returns <code>0</code> when empty).<br/><code>total := xs.sum()</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) min() -&gt; T?</code></td><td><code>cfire::bm::min(arr, ...)</code></td><td>Smallest element in ascending order, or <code>none</code> when empty.<br/><code>lo := xs.min() or 0</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) max() -&gt; T?</code></td><td><code>cfire::bm::max(arr, ...)</code></td><td>Largest element in ascending order, or <code>none</code> when empty.<br/><code>hi := xs.max() or 0</code></td></tr>
+            <tr><td><code>fn (arr: [N]T) count() -&gt; i64</code></td><td><code>cfire::bm::count(arr, ...)</code></td><td>Number of elements yielded by the sequence or lazy view.<br/><code>n := xs.filter(|x| x &gt; 0).count()</code></td></tr>
             <tr><td><code>fn (arr: [N]T) join(sep: str) -&gt; str</code></td><td><code>cfire::bm::join(arr, ...)</code></td><td>Concatenates a <code>[]str</code> with <code>sep</code> between elements.<br/><code>csv := fields.join(&quot;,&quot;)</code></td></tr>
-            <tr><td><code>fn (m: map[K]V) len() -&gt; usize</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (bytes for <code>str</code>).<br/><code>n := xs.len()</code></td></tr>
-            <tr><td><code>fn (m: map[K]V) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>len() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) first() -&gt; T?</code></td><td><code>cfire::bm::first(view, ...)</code></td><td>Copy of the first element, or <code>none</code> when empty.<br/><code>head := xs.first() or 0</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) filter(pred: fn(T) -&gt; bool) -&gt; SeqView[T]</code></td><td><code>cfire::bm::filter(view, ...)</code></td><td>Lazy zero-alloc view of elements where <code>pred(x)</code> is <code>true</code>.<br/><code>evens := xs.filter(|x| x % 2 == 0)</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) map(fn: fn(T) -&gt; U) -&gt; SeqView[T]</code></td><td><code>cfire::bm::map(view, ...)</code></td><td>Lazy zero-alloc view transforming each element via <code>f(x)</code>.<br/><code>doubled := xs.map(|x| x * 2)</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) collect() -&gt; []T</code></td><td><code>cfire::bm::collect(view, ...)</code></td><td>Materializes a sequence or lazy view into an owned slice <code>[]T</code>.<br/><code>items := xs.filter(|x| x &gt; 0).collect()</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) any(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::any(view, ...)</code></td><td><code>true</code> if any element satisfies <code>pred(x)</code> (short-circuits).<br/><code>if xs.any(|x| x &gt; 10) { ... }</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) all(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td><code>cfire::bm::all(view, ...)</code></td><td><code>true</code> if all elements satisfy <code>pred(x)</code> (short-circuits).<br/><code>ok := xs.all(|x| x &gt;= 0)</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -&gt; Acc) -&gt; Acc</code></td><td><code>cfire::bm::fold(view, ...)</code></td><td>Reduces the sequence left-to-right starting from <code>init</code>.<br/><code>total := xs.fold(0, |acc, x| acc + x)</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) sum() -&gt; T</code></td><td><code>cfire::bm::sum(view, ...)</code></td><td>Sum of all numeric elements (returns <code>0</code> when empty).<br/><code>total := xs.sum()</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) min() -&gt; T?</code></td><td><code>cfire::bm::min(view, ...)</code></td><td>Smallest element in ascending order, or <code>none</code> when empty.<br/><code>lo := xs.min() or 0</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) max() -&gt; T?</code></td><td><code>cfire::bm::max(view, ...)</code></td><td>Largest element in ascending order, or <code>none</code> when empty.<br/><code>hi := xs.max() or 0</code></td></tr>
+            <tr><td><code>fn (view: SeqView[T]) count() -&gt; i64</code></td><td><code>cfire::bm::count(view, ...)</code></td><td>Number of elements yielded by the sequence or lazy view.<br/><code>n := xs.filter(|x| x &gt; 0).count()</code></td></tr>
+            <tr><td><code>fn (m: map[K]V) length() -&gt; i64</code></td><td><code>(dedicated lowering)</code></td><td>Number of elements (Unicode code points for <code>str</code>).<br/><code>n := xs.length()</code></td></tr>
+            <tr><td><code>fn (m: map[K]V) is_empty() -&gt; bool</code></td><td><code>(dedicated lowering)</code></td><td><code>true</code> when <code>length() == 0</code>.<br/><code>if s.is_empty() { return }</code></td></tr>
             <tr><td><code>fn (m: map[K]V) clear()</code></td><td><code>cfire::bm::clear(m, ...)</code></td><td>Removes every element.<br/><code>xs.clear()</code></td></tr>
             <tr><td><code>fn (m: map[K]V) contains(key: K) -&gt; bool</code></td><td><code>cfire::bm::contains(m, ...)</code></td><td><code>true</code> if the key is present.<br/><code>if m.contains(&quot;id&quot;) { ... }</code></td></tr>
             <tr><td><code>fn (m: map[K]V) get(key: K) -&gt; V?</code></td><td><code>cfire::bm::get(m, ...)</code></td><td>Copy of the value for <code>k</code>, or <code>none</code>.<br/><code>port := cfg.get(&quot;port&quot;) or 8080</code></td></tr>
             <tr><td><code>fn (m: map[K]V) insert(key: K, val: V) -&gt; V?</code></td><td><code>cfire::bm::insert(m, ...)</code></td><td>Sets <code>k</code> to <code>v</code>; returns the previous value, or <code>none</code>.<br/><code>old := m.insert(k, v)</code></td></tr>
             <tr><td><code>fn (m: map[K]V) remove(key: K) -&gt; V?</code></td><td><code>cfire::bm::remove(m, ...)</code></td><td>Removes <code>k</code>; returns its value, or <code>none</code> if absent.<br/><code>gone := m.remove(k)</code></td></tr>
             <tr><td><code>fn (m: map[K]V) keys() -&gt; []K</code></td><td><code>cfire::bm::keys(m, ...)</code></td><td>Copy of the keys, in unspecified order.<br/><code>for k in m.keys() { ... }</code></td></tr>
-            <tr><td><code>fn (m: map[K]V) values() -&gt; []V</code></td><td><code>cfire::bm::values(m, ...)</code></td><td>Copy of the values, in unspecified order.<br/><code>total := m.values().len()</code></td></tr>
+            <tr><td><code>fn (m: map[K]V) values() -&gt; []V</code></td><td><code>cfire::bm::values(m, ...)</code></td><td>Copy of the values, in unspecified order.<br/><code>total := m.values().length()</code></td></tr>
+            <tr><td><code>fn (m: map[K]V) entries() -&gt; []MapEntry[K, V]</code></td><td><code>cfire::bm::entries(m, ...)</code></td><td>Copy of <code>{ key, value }</code> entries, in unspecified order.<br/><code>for e in m.entries() { ... }</code></td></tr>
             <tr><td><code>fn (opt: T?) or_error(msg: str, code: i32 = default) -&gt; T!</code></td><td><code>cfire::bm::or_error(opt, ...)</code></td><td>Promote <code>none</code> into an error value lazily, unwrapping <code>some</code>.<br/><code>user := find_user(id).or_error(&quot;not found&quot;)</code></td></tr>
             <tr><td><code>fn (res: T!) ignore_error() -&gt; T?</code></td><td><code>cfire::bm::ignore_error(res)</code></td><td>Discard the error of a non-void fallible value, yielding <code>T?</code>.<br/><code>age := i32.parse(raw).ignore_error()</code></td></tr>
             <tr><td><code>const &lt;int&gt;.MAX: Self</code></td><td><code>std::numeric_limits&lt;std::int64_t&gt;::max()</code></td><td>Largest value of the type.<br/><code>v := i32.MAX</code></td></tr>
@@ -2745,7 +2793,7 @@ syncCfireThemeBtn();
       </article>
       <article class="ref-pane" id="ref-pane-mod-build" data-pane-id="mod-build" data-pane-short="core:build" data-pane-title="core:build — Declarative Project &amp; Cross-Platform Build System (`build.cf`)">
         <h2 id="mod-build" style="margin-top:0.25rem;"><code>import "core:build"</code> &mdash; Declarative Project &amp; Cross-Platform Build System (`build.cf`)</h2>
-        <p>Declarative build manifest module (<code>build.cf</code>) for configuring packages (<code>build.Package</code>), native/GUI/WebAssembly/iOS executables (<code>build.Executable</code>, <code>build.App</code>), static/shared libraries (<code>build.Library</code>), pre-build codegen steps (<code>build.Step</code>, <code>build.Command</code>), C/C++ source targets (<code>build.CC</code>), external CMake/Make/Ninja/Git/Archive dependencies (<code>build.CMake</code>, <code>build.Make</code>, <code>build.Ninja</code>, <code>build.Git</code>, <code>build.Archive</code>), native pkg-config/library/include/define/framework settings (<code>build.PkgConfig</code>, <code>build.Link</code>, <code>build.Libraries</code>, <code>build.Include</code>, <code>build.Includes</code>, <code>build.Define</code>, <code>build.Defines</code>, <code>build.Frameworks</code>), and compile-time host/target queries (<code>build.os()</code>, <code>build.arch()</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(compiler-integrated)</code> &bull; Namespace: <code>build.*</code> &bull; 22 exported functions</small></p>
+        <p>Declarative build manifest module (<code>build.cf</code>) for configuring packages (<code>build.Package</code>), native/GUI/WebAssembly/iOS executables (<code>build.Executable</code>, <code>build.App</code>), static/shared libraries (<code>build.Library</code>), pre-build codegen steps (<code>build.Step</code>, <code>build.Command</code>), C/C++ source targets (<code>build.CC</code>), external CMake/Make/Ninja/Git/Archive dependencies (<code>build.CMake</code>, <code>build.Make</code>, <code>build.Ninja</code>, <code>build.Git</code>, <code>build.Archive</code>), native pkg-config/library/include/define/framework settings (<code>build.PkgConfig</code>, <code>build.Link</code>, <code>build.Libraries</code>, <code>build.Include</code>, <code>build.Includes</code>, <code>build.Define</code>, <code>build.Defines</code>, <code>build.Frameworks</code>), and compile-time host/target queries (<code>build.os()</code>, <code>build.arch()</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(compiler-integrated)</code> &bull; Namespace: <code>build.*</code> &bull; 23 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -2771,6 +2819,7 @@ fn main() {
             <tr><td><code>build.Executable</code></td><td>manifest</td><td>In <code>build.cf</code>: declares an executable target (<code>build.Executable(name, { Entry: ... })</code>).</td></tr>
             <tr><td><code>build.App</code></td><td>manifest</td><td>In <code>build.cf</code>: alias for <code>build.Executable(...)</code>.</td></tr>
             <tr><td><code>build.Library</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a static or shared library target.</td></tr>
+            <tr><td><code>build.Test</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a parameterized test/benchmark suite (<code>Entry</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code>, <code>Filter</code>, <code>FuzzRuns</code>, <code>Seed</code>, <code>BenchTime</code>, <code>Release</code>, <code>Sanitize</code>).</td></tr>
             <tr><td><code>build.Step</code></td><td>manifest</td><td>In <code>build.cf</code>: a code-generation step run when its inputs are newer than its outputs.</td></tr>
             <tr><td><code>build.CC</code></td><td>manifest</td><td>In <code>build.cf</code>: compiles C or C++ sources into the project (<code>build.CC({ Sources: [...] })</code>).</td></tr>
             <tr><td><code>build.CMake</code></td><td>manifest</td><td>In <code>build.cf</code>: an external CMake project built as a dependency.</td></tr>
@@ -2788,6 +2837,7 @@ fn main() {
             <tr><td><code>build.Includes</code></td><td>manifest</td><td>In <code>build.cf</code>: adds one or more header search directories.</td></tr>
             <tr><td><code>build.Frameworks</code></td><td>manifest</td><td>In <code>build.cf</code>: adds one or more Apple frameworks.</td></tr>
             <tr><td><code>build.Target</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Executable</code> and <code>build.Library</code> return.</td></tr>
+            <tr><td><code>build.TestTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Test</code> returns.</td></tr>
             <tr><td><code>build.StepTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Step</code> and <code>build.Command</code> return.</td></tr>
             <tr><td><code>build.DepTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.CC</code>, <code>build.CMake</code>, <code>build.Make</code>, <code>build.Ninja</code>, <code>build.Git</code>, and <code>build.Archive</code> return.</td></tr>
             <tr><td><code>build.PackageTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Package</code> returns.</td></tr>
@@ -2800,6 +2850,7 @@ fn main() {
             <tr><td><code>fn Executable(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Declares an executable build target with <code>Entry</code>, <code>Subsystem</code> (<code>&quot;cli&quot;</code> or <code>&quot;gui&quot;</code>), <code>OutDir</code>, <code>Targets</code> (<code>[&quot;native&quot;, &quot;wasm&quot;, &quot;ios-sim&quot;]</code>), <code>WebProfile</code>, <code>BundleId</code>, <code>AppName</code>, <code>Icon</code> (<code>.png</code>/<code>.svg</code>/<code>.icns</code>/<code>.ico</code>), <code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>PkgConfig</code>, <code>Libraries</code>, <code>Frameworks</code>, <code>Portable</code>, <code>Static</code>, <code>Universal</code>, <code>UrlSchemes</code>, and <code>SignIdentity</code>.<br/><code>app := build.Executable(&quot;Flint&quot;, { Entry: &quot;src/main.cf&quot;, Subsystem: &quot;gui&quot;, BundleId: &quot;dev.flint.app&quot;, Icon: &quot;assets/icon.png&quot; })</code></td></tr>
             <tr><td><code>fn App(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Alias for <code>build.Executable</code> declaring an application executable target.<br/><code>app := build.App(&quot;Flint&quot;, { Entry: &quot;src/main.cf&quot;, Subsystem: &quot;gui&quot; })</code></td></tr>
             <tr><td><code>fn Library(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Declares a static or shared C/C++/cfire library target with <code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>PkgConfig</code>, <code>Libraries</code>, and <code>Frameworks</code>.<br/><code>lib := build.Library(&quot;corelib&quot;, { Sources: [&quot;native/bridge.cpp&quot;], Includes: [&quot;native&quot;] })</code></td></tr>
+            <tr><td><code>fn Test(name_or_cfg: any, cfg: any = {}) -&gt; TestTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares a parameterized test/benchmark configuration in <code>build.cf</code> with <code>Entry</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code> (globs/paths tracked by <code>cfire test</code> result cache), <code>Filter</code>, <code>FuzzRuns</code>, <code>Seed</code>, <code>BenchTime</code>, <code>Timeout</code>, <code>MemLimit</code>, <code>Release</code>, <code>Sanitize</code>, and native flags.<br/><code>day5 := build.Test(&quot;day5&quot;, { Entry: &quot;day5.cf&quot;, Timeout: 10, MemLimit: 512, Params: { path: [&quot;day5_sample.txt&quot;, &quot;day5_input.txt&quot;] }, Inputs: [&quot;day5_*.txt&quot;] })</code></td></tr>
             <tr><td><code>fn Step(name_or_cfg: any, cfg: any = {}) -&gt; StepTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares a custom build step executing <code>Command</code> and <code>Args</code> in <code>WorkDir</code> whenever <code>Inputs</code> are newer than <code>Outputs</code>.<br/><code>gen := build.Step(&quot;assets&quot;, { Command: &quot;python3&quot;, Args: [&quot;scripts/bundle.py&quot;], Inputs: [&quot;ui/index.html&quot;], Outputs: [&quot;ui/bundle.js&quot;] })</code></td></tr>
             <tr><td><code>fn CC(name_or_cfg: any, cfg: any = {}) -&gt; DepTarget</code></td><td><code>(buildsys manifest)</code></td><td>Compiles C or C++ <code>Sources</code> with <code>Includes</code>, <code>Defines</code>, and <code>Flags</code> directly into the native build.<br/><code>native_c := build.CC({ Sources: [&quot;csrc/helper.c&quot;], Includes: [&quot;csrc&quot;] })</code></td></tr>
             <tr><td><code>fn CMake(name_or_cfg: any, cfg: any = {}) -&gt; DepTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares an external CMake dependency (<code>Url</code>, <code>Commit</code>/<code>Branch</code>/<code>Tag</code>, <code>Sha256</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>Target</code>, <code>Static</code>, <code>Driver</code>).<br/><code>dep := build.CMake(&quot;zstd&quot;, { Url: &quot;https://github.com/facebook/zstd.git&quot;, Branch: &quot;v1.5.6&quot; })</code></td></tr>
@@ -2870,34 +2921,42 @@ fn main() {
           </a>
           <a href="#mod-collections" class="pager-card next" onclick="navigateToRefPane('mod-collections'); return false;">
             <span class="pager-dir">Next Module (4/38) &rarr;</span>
-            <span class="pager-title">core:collections &mdash; Generic Containers (Set, PriorityQueue, MinQueue, Deque)</span>
+            <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</span>
           </a>
         </nav>
       </article>
-      <article class="ref-pane" id="ref-pane-mod-collections" data-pane-id="mod-collections" data-pane-short="core:collections" data-pane-title="core:collections — Generic Containers (Set, PriorityQueue, MinQueue, Deque)">
-        <h2 id="mod-collections" style="margin-top:0.25rem;"><code>import "core:collections"</code> &mdash; Generic Containers (Set, PriorityQueue, MinQueue, Deque)</h2>
-        <p>Standard generic containers backed by STL unordered_set, priority_queue, and deque. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>collections.*</code> &bull; 31 exported functions</small></p>
+      <article class="ref-pane" id="ref-pane-mod-collections" data-pane-id="mod-collections" data-pane-short="core:collections" data-pane-title="core:collections — Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)">
+        <h2 id="mod-collections" style="margin-top:0.25rem;"><code>import "core:collections"</code> &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</h2>
+        <p>Standard generic containers supporting custom ordering (<code>less:</code>, <code>by:</code>) and custom uniqueness (<code>unique_by:</code>, <code>eq:</code>, <code>hash:</code>), constructed uniformly via <code>make(...)</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>collections.*</code> &bull; 74 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
 import &quot;core:collections&quot;
 
 fn main() {
-    // 1. Generic Hash Set
-    mut set := collections.Set[str]{}
+    // 1. Generic Hash Set &amp; Hash Map (constructed with make)
+    mut set := make(collections.Set[str])
     set.insert(&quot;alpha&quot;)
     set.insert(&quot;beta&quot;)
     println(&quot;Set contains 'alpha': {}&quot;, set.contains(&quot;alpha&quot;))
 
-    // 2. Generic Max-Heap Priority Queue
-    mut pq := collections.PriorityQueue[i64]{}
+    mut counts := make(collections.Map[str, i64])
+    counts[&quot;alpha&quot;] = 2
+
+    // 2. Sorted Set with Custom Ordering
+    mut ranked := make(collections.SortedSet[i64], less: |a, b| a &gt; b)
+    ranked.insert(10)
+    ranked.insert(95)
+    println(&quot;Highest ranked: {}&quot;, ranked.first() or 0)
+
+    // 3. Generic Max-Heap Priority Queue &amp; Deque
+    mut pq := make(collections.PriorityQueue[i64])
     pq.push(10)
     pq.push(95)
     pq.push(42)
     println(&quot;Highest priority element: {}&quot;, pq.top()) // 95
 
-    // 3. Double-Ended Queue (Deque)
-    mut dq := collections.Deque[str]{}
+    mut dq := make(collections.Deque[str])
     dq.push_back(&quot;item_2&quot;)
     dq.push_front(&quot;item_1&quot;)
     println(&quot;Front: {}, Back: {}&quot;, dq.pop_front(), dq.pop_back())
@@ -2905,7 +2964,10 @@ fn main() {
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>collections.Set[T]</code></td><td>handle</td><td>An unordered set of unique values.</td></tr>
+            <tr><td><code>collections.Set[T]</code></td><td>handle</td><td>An unordered set of unique values (supports <code>unique_by:</code> or <code>eq:</code> + <code>hash:</code>).</td></tr>
+            <tr><td><code>collections.Map[K, V]</code></td><td>handle</td><td>An unordered hash map of key-value pairs (supports <code>unique_by:</code> or <code>eq:</code> + <code>hash:</code>).</td></tr>
+            <tr><td><code>collections.SortedSet[T]</code></td><td>handle</td><td>An ordered set of unique values (supports <code>less:</code> or <code>by:</code>, plus <code>unique_by:</code> or <code>eq:</code> + <code>hash:</code>).</td></tr>
+            <tr><td><code>collections.SortedMap[K, V]</code></td><td>handle</td><td>An ordered key-value map (supports <code>less:</code> or <code>by:</code>, plus <code>unique_by:</code> or <code>eq:</code> + <code>hash:</code>).</td></tr>
             <tr><td><code>collections.Deque[T]</code></td><td>handle</td><td>A double-ended queue: push and pop at both ends in constant time.</td></tr>
             <tr><td><code>collections.PriorityQueue[T]</code></td><td>handle</td><td>A max-heap: <code>pop()</code> returns the largest value first, or <code>none</code> when empty.</td></tr>
             <tr><td><code>collections.MinQueue[T]</code></td><td>handle</td><td>A min-heap: <code>pop()</code> returns the smallest value first, or <code>none</code> when empty.</td></tr>
@@ -2914,35 +2976,78 @@ fn main() {
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
-            <tr><td><code>type Set[T] struct</code></td><td><code>cfire::collections::Set&lt;T&gt;</code></td><td>Generic hash set container.<br/><code>mut s := collections.Set[str]{}</code></td></tr>
-            <tr><td><code>fn (mut s: Set[T]) insert(val: T) -&gt; bool</code></td><td><code>s.insert(val)</code></td><td>Inserts <code>val</code> into the set; returns <code>true</code> if <code>val</code> was newly inserted.<br/><code>added := s.insert(&quot;alpha&quot;)</code></td></tr>
+            <tr><td><code>type Set[T] struct</code></td><td><code>cfire::collections::Set&lt;T&gt;</code></td><td>Generic hash set container (<code>make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)</code>).<br/><code>mut s := make(collections.Set[str])</code></td></tr>
+            <tr><td><code>fn make[T](unique_by: fn(T) -&gt; U = ..., eq: fn(T, T) -&gt; bool = ..., hash: fn(T) -&gt; u64 = ...) -&gt; Set[T]</code></td><td><code>cfire::collections::make_set&lt;T&gt;(...)</code></td><td>Constructs an unordered hash <code>Set[T]</code> with optional <code>unique_by:</code> key extractor or <code>eq:</code> / <code>hash:</code> equality hooks.<br/><code>mut s := make(collections.Set[User], unique_by: |u| u.email)</code></td></tr>
+            <tr><td><code>fn (mut s: Set[T]) insert(val: T) -&gt; bool</code></td><td><code>s.insert(val)</code></td><td>Inserts <code>val</code> into the set; returns <code>true</code> if <code>val</code> was newly inserted (no-op if equivalent entry already exists).<br/><code>added := s.insert(&quot;alpha&quot;)</code></td></tr>
+            <tr><td><code>fn (mut s: Set[T]) upsert(val: T) -&gt; bool</code></td><td><code>s.upsert(val)</code></td><td>Inserts <code>val</code> or replaces an existing equivalent element; returns <code>true</code> if newly inserted.<br/><code>created := s.upsert(item)</code></td></tr>
             <tr><td><code>fn (s: Set[T]) contains(val: T) -&gt; bool</code></td><td><code>s.contains(val)</code></td><td>Returns <code>true</code> if <code>val</code> is present in the set.<br/><code>if s.contains(&quot;alpha&quot;) { ... }</code></td></tr>
             <tr><td><code>fn (mut s: Set[T]) remove(val: T) -&gt; bool</code></td><td><code>s.remove(val)</code></td><td>Removes <code>val</code> from the set; returns <code>true</code> if it was present.<br/><code>removed := s.remove(&quot;alpha&quot;)</code></td></tr>
-            <tr><td><code>fn (s: Set[T]) len() -&gt; usize</code></td><td><code>s.len()</code></td><td>Returns the number of elements in the set.<br/><code>n := s.len()</code></td></tr>
+            <tr><td><code>fn (s: Set[T]) length() -&gt; i64</code></td><td><code>s.length()</code></td><td>Returns the number of elements in the set.<br/><code>n := s.length()</code></td></tr>
             <tr><td><code>fn (s: Set[T]) empty() -&gt; bool</code></td><td><code>s.empty()</code></td><td>Returns <code>true</code> when the set has no elements.<br/><code>if s.empty() { return }</code></td></tr>
             <tr><td><code>fn (mut s: Set[T]) clear()</code></td><td><code>s.clear()</code></td><td>Removes every element from the set.<br/><code>s.clear()</code></td></tr>
             <tr><td><code>fn (s: Set[T]) to_slice() -&gt; []T</code></td><td><code>s.to_slice()</code></td><td>Returns a newly allocated slice containing a copy of every element in unspecified order.<br/><code>items := s.to_slice()</code></td></tr>
-            <tr><td><code>type PriorityQueue[T] struct</code></td><td><code>cfire::collections::PriorityQueue&lt;T&gt;</code></td><td>Max-first priority queue: <code>push(v)</code>, <code>pop() -&gt; T?</code>, <code>peek() -&gt; T?</code>, <code>len()</code>, <code>empty()</code>.<br/><code>mut pq := collections.PriorityQueue[i32]{}</code></td></tr>
+            <tr><td><code>type Map[K, V] struct</code></td><td><code>cfire::collections::Map&lt;K, V&gt;</code></td><td>Generic hash map container (<code>make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)</code>).<br/><code>mut m := make(collections.Map[str, i64])</code></td></tr>
+            <tr><td><code>fn make[K, V](unique_by: fn(K) -&gt; U = ..., eq: fn(K, K) -&gt; bool = ..., hash: fn(K) -&gt; u64 = ...) -&gt; Map[K, V]</code></td><td><code>cfire::collections::make_map&lt;K, V&gt;(...)</code></td><td>Constructs a hash <code>Map[K, V]</code> with optional <code>unique_by:</code> key extractor or <code>eq:</code> / <code>hash:</code> equality hooks.<br/><code>mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) contains(k: K) -&gt; bool</code></td><td><code>m.contains(k)</code></td><td>Returns <code>true</code> if <code>k</code> is present in the map.<br/><code>if m.contains(&quot;id&quot;) { ... }</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) get(k: K) -&gt; V?</code></td><td><code>m.get(k)</code></td><td>Returns a copy of the value for <code>k</code>, or <code>none</code> if absent.<br/><code>v := m.get(&quot;port&quot;) or 8080</code></td></tr>
+            <tr><td><code>fn (mut m: Map[K, V]) insert(k: K, v: V) -&gt; V?</code></td><td><code>m.insert(k, v)</code></td><td>Sets <code>k</code> to <code>v</code>; returns the previous value or <code>none</code>.<br/><code>old := m.insert(&quot;port&quot;, 9090)</code></td></tr>
+            <tr><td><code>fn (mut m: Map[K, V]) remove(k: K) -&gt; V?</code></td><td><code>m.remove(k)</code></td><td>Removes <code>k</code>; returns its previous value or <code>none</code>.<br/><code>gone := m.remove(&quot;port&quot;)</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) keys() -&gt; []K</code></td><td><code>m.keys()</code></td><td>Returns a copy of all keys.<br/><code>for k in m.keys() { ... }</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) values() -&gt; []V</code></td><td><code>m.values()</code></td><td>Returns a copy of all values.<br/><code>vs := m.values()</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) entries() -&gt; []MapEntry[K, V]</code></td><td><code>m.entries()</code></td><td>Returns a copy of <code>{ key, value }</code> entries.<br/><code>for e in m.entries() { ... }</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) length() -&gt; i64</code></td><td><code>m.length()</code></td><td>Returns the number of entries in the map.<br/><code>n := m.length()</code></td></tr>
+            <tr><td><code>fn (m: Map[K, V]) empty() -&gt; bool</code></td><td><code>m.empty()</code></td><td>Returns <code>true</code> when the map is empty.<br/><code>if m.empty() { return }</code></td></tr>
+            <tr><td><code>fn (mut m: Map[K, V]) clear()</code></td><td><code>m.clear()</code></td><td>Removes every entry from the map.<br/><code>m.clear()</code></td></tr>
+            <tr><td><code>type SortedSet[T] struct</code></td><td><code>cfire::collections::SortedSet&lt;T&gt;</code></td><td>Ordered set container (<code>make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)</code>).<br/><code>mut s := make(collections.SortedSet[i64])</code></td></tr>
+            <tr><td><code>fn make[T](less: fn(T, T) -&gt; bool = ..., by: fn(T) -&gt; U = ..., unique_by: fn(T) -&gt; V = ..., eq: fn(T, T) -&gt; bool = ..., hash: fn(T) -&gt; u64 = ...) -&gt; SortedSet[T]</code></td><td><code>cfire::collections::make_sorted_set&lt;T&gt;(...)</code></td><td>Constructs an ordered <code>SortedSet[T]</code> sorted by natural <code>&lt;</code>, <code>less:</code>, or <code>by:</code>, with optional independent uniqueness via <code>unique_by:</code> or <code>eq:</code> / <code>hash:</code>.<br/><code>mut board := make(collections.SortedSet[Player], less: |a, b| a.score &gt; b.score, unique_by: |p| p.id)</code></td></tr>
+            <tr><td><code>fn (mut s: SortedSet[T]) insert(val: T) -&gt; bool</code></td><td><code>s.insert(val)</code></td><td>Inserts <code>val</code> in sorted position if no equivalent entry exists; returns <code>true</code> if inserted.<br/><code>added := s.insert(item)</code></td></tr>
+            <tr><td><code>fn (mut s: SortedSet[T]) upsert(val: T) -&gt; bool</code></td><td><code>s.upsert(val)</code></td><td>Inserts <code>val</code> or updates an existing unique entry and repositions it in sorted order; returns <code>true</code> if newly inserted.<br/><code>created := s.upsert(item)</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) contains(val: T) -&gt; bool</code></td><td><code>s.contains(val)</code></td><td>Returns <code>true</code> if <code>val</code> is present in the sorted set.<br/><code>if s.contains(item) { ... }</code></td></tr>
+            <tr><td><code>fn (mut s: SortedSet[T]) remove(val: T) -&gt; bool</code></td><td><code>s.remove(val)</code></td><td>Removes <code>val</code> from the sorted set; returns <code>true</code> if it was present.<br/><code>removed := s.remove(item)</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) first() -&gt; T?</code></td><td><code>s.first()</code></td><td>Returns the first element in sorted order, or <code>none</code> when empty.<br/><code>head := s.first()</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) last() -&gt; T?</code></td><td><code>s.last()</code></td><td>Returns the last element in sorted order, or <code>none</code> when empty.<br/><code>tail := s.last()</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) length() -&gt; i64</code></td><td><code>s.length()</code></td><td>Returns the number of elements in the sorted set.<br/><code>n := s.length()</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) empty() -&gt; bool</code></td><td><code>s.empty()</code></td><td>Returns <code>true</code> when the sorted set is empty.<br/><code>if s.empty() { return }</code></td></tr>
+            <tr><td><code>fn (mut s: SortedSet[T]) clear()</code></td><td><code>s.clear()</code></td><td>Removes every element from the sorted set.<br/><code>s.clear()</code></td></tr>
+            <tr><td><code>fn (s: SortedSet[T]) to_slice() -&gt; []T</code></td><td><code>s.to_slice()</code></td><td>Returns a newly allocated slice of elements in sorted order.<br/><code>items := s.to_slice()</code></td></tr>
+            <tr><td><code>type SortedMap[K, V] struct</code></td><td><code>cfire::collections::SortedMap&lt;K, V&gt;</code></td><td>Ordered map container (<code>make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)</code>).<br/><code>mut m := make(collections.SortedMap[str, i64])</code></td></tr>
+            <tr><td><code>fn make[K, V](less: fn(K, K) -&gt; bool = ..., by: fn(K) -&gt; U = ..., unique_by: fn(K) -&gt; W = ..., eq: fn(K, K) -&gt; bool = ..., hash: fn(K) -&gt; u64 = ...) -&gt; SortedMap[K, V]</code></td><td><code>cfire::collections::make_sorted_map&lt;K, V&gt;(...)</code></td><td>Constructs an ordered <code>SortedMap[K, V]</code> with keys sorted by natural <code>&lt;</code>, <code>less:</code>, or <code>by:</code>, plus optional independent key uniqueness via <code>unique_by:</code> or <code>eq:</code> / <code>hash:</code>.<br/><code>mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() &lt; b.length(), unique_by: |k| k.to_lower())</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) contains(k: K) -&gt; bool</code></td><td><code>m.contains(k)</code></td><td>Returns <code>true</code> if <code>k</code> is present in the sorted map.<br/><code>if m.contains(&quot;id&quot;) { ... }</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) get(k: K) -&gt; V?</code></td><td><code>m.get(k)</code></td><td>Returns a copy of the value for <code>k</code>, or <code>none</code> if absent.<br/><code>v := m.get(&quot;port&quot;)</code></td></tr>
+            <tr><td><code>fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -&gt; V?</code></td><td><code>m.insert(k, v)</code></td><td>Sets <code>k</code> to <code>v</code> preserving sorted order; returns previous value or <code>none</code>.<br/><code>old := m.insert(&quot;port&quot;, 9090)</code></td></tr>
+            <tr><td><code>fn (mut m: SortedMap[K, V]) remove(k: K) -&gt; V?</code></td><td><code>m.remove(k)</code></td><td>Removes <code>k</code>; returns its previous value or <code>none</code>.<br/><code>gone := m.remove(&quot;port&quot;)</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) first() -&gt; MapEntry[K, V]?</code></td><td><code>m.first()</code></td><td>Returns the first <code>{ key, value }</code> entry in sorted key order, or <code>none</code> when empty.<br/><code>head := m.first()</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) last() -&gt; MapEntry[K, V]?</code></td><td><code>m.last()</code></td><td>Returns the last <code>{ key, value }</code> entry in sorted key order, or <code>none</code> when empty.<br/><code>tail := m.last()</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) keys() -&gt; []K</code></td><td><code>m.keys()</code></td><td>Returns a copy of all keys in sorted order.<br/><code>for k in m.keys() { ... }</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) values() -&gt; []V</code></td><td><code>m.values()</code></td><td>Returns a copy of all values in sorted key order.<br/><code>vs := m.values()</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) entries() -&gt; []MapEntry[K, V]</code></td><td><code>m.entries()</code></td><td>Returns a copy of <code>{ key, value }</code> entries in sorted key order.<br/><code>for e in m.entries() { ... }</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) length() -&gt; i64</code></td><td><code>m.length()</code></td><td>Returns the number of entries in the sorted map.<br/><code>n := m.length()</code></td></tr>
+            <tr><td><code>fn (m: SortedMap[K, V]) empty() -&gt; bool</code></td><td><code>m.empty()</code></td><td>Returns <code>true</code> when the sorted map is empty.<br/><code>if m.empty() { return }</code></td></tr>
+            <tr><td><code>fn (mut m: SortedMap[K, V]) clear()</code></td><td><code>m.clear()</code></td><td>Removes every entry from the sorted map.<br/><code>m.clear()</code></td></tr>
+            <tr><td><code>type PriorityQueue[T] struct</code></td><td><code>cfire::collections::PriorityQueue&lt;T&gt;</code></td><td>Max-first priority queue (<code>make(collections.PriorityQueue[T])</code>).<br/><code>mut pq := make(collections.PriorityQueue[i32])</code></td></tr>
+            <tr><td><code>fn make[T]() -&gt; PriorityQueue[T]</code></td><td><code>cfire::collections::make_priority_queue&lt;T&gt;()</code></td><td>Constructs a max-first <code>PriorityQueue[T]</code>.<br/><code>mut pq := make(collections.PriorityQueue[i32])</code></td></tr>
             <tr><td><code>fn (mut pq: PriorityQueue[T]) push(val: T)</code></td><td><code>pq.push(val)</code></td><td>Pushes <code>val</code> into the max-first priority queue.<br/><code>pq.push(42)</code></td></tr>
             <tr><td><code>fn (pq: PriorityQueue[T]) peek() -&gt; T?</code></td><td><code>pq.peek()</code></td><td>Returns a copy of the largest element without removing it, or <code>none</code> when empty.<br/><code>top := pq.peek() or 0</code></td></tr>
             <tr><td><code>fn (pq: PriorityQueue[T]) top() -&gt; T</code></td><td><code>pq.top()</code></td><td>Returns the largest element (panics when empty).<br/><code>best := pq.top()</code></td></tr>
             <tr><td><code>fn (mut pq: PriorityQueue[T]) pop() -&gt; T?</code></td><td><code>pq.pop()</code></td><td>Removes and returns the largest element, or <code>none</code> when empty.<br/><code>next := pq.pop() or { break }</code></td></tr>
-            <tr><td><code>fn (pq: PriorityQueue[T]) len() -&gt; usize</code></td><td><code>pq.len()</code></td><td>Returns the number of queued elements.<br/><code>n := pq.len()</code></td></tr>
+            <tr><td><code>fn (pq: PriorityQueue[T]) length() -&gt; i64</code></td><td><code>pq.length()</code></td><td>Returns the number of queued elements.<br/><code>n := pq.length()</code></td></tr>
             <tr><td><code>fn (pq: PriorityQueue[T]) empty() -&gt; bool</code></td><td><code>pq.empty()</code></td><td>Returns <code>true</code> when the priority queue is empty.<br/><code>if pq.empty() { break }</code></td></tr>
-            <tr><td><code>type MinQueue[T] struct</code></td><td><code>cfire::collections::MinQueue&lt;T&gt;</code></td><td>Min-first priority queue (smallest element pops first), with the same methods as <code>PriorityQueue[T]</code>. Tuples order element by element, so <code>MinQueue[(i64, i64)]</code> pops the lowest cost first.<br/><code>mut open := collections.MinQueue[i64]{}</code></td></tr>
+            <tr><td><code>type MinQueue[T] struct</code></td><td><code>cfire::collections::MinQueue&lt;T&gt;</code></td><td>Min-first priority queue (<code>make(collections.MinQueue[T])</code>), smallest pops first.<br/><code>mut open := make(collections.MinQueue[i64])</code></td></tr>
+            <tr><td><code>fn make[T]() -&gt; MinQueue[T]</code></td><td><code>cfire::collections::make_min_queue&lt;T&gt;()</code></td><td>Constructs a min-first <code>MinQueue[T]</code>.<br/><code>mut open := make(collections.MinQueue[i64])</code></td></tr>
             <tr><td><code>fn (mut q: MinQueue[T]) push(val: T)</code></td><td><code>q.push(val)</code></td><td>Pushes <code>val</code> into the min-first priority queue.<br/><code>q.push(10)</code></td></tr>
             <tr><td><code>fn (q: MinQueue[T]) peek() -&gt; T?</code></td><td><code>q.peek()</code></td><td>Returns a copy of the smallest element without removing it, or <code>none</code> when empty.<br/><code>lo := q.peek() or 0</code></td></tr>
             <tr><td><code>fn (q: MinQueue[T]) top() -&gt; T</code></td><td><code>q.top()</code></td><td>Returns the smallest element (panics when empty).<br/><code>best := q.top()</code></td></tr>
             <tr><td><code>fn (mut q: MinQueue[T]) pop() -&gt; T?</code></td><td><code>q.pop()</code></td><td>Removes and returns the smallest element, or <code>none</code> when empty.<br/><code>next := q.pop() or { break }</code></td></tr>
-            <tr><td><code>fn (q: MinQueue[T]) len() -&gt; usize</code></td><td><code>q.len()</code></td><td>Returns the number of queued elements.<br/><code>n := q.len()</code></td></tr>
+            <tr><td><code>fn (q: MinQueue[T]) length() -&gt; i64</code></td><td><code>q.length()</code></td><td>Returns the number of queued elements.<br/><code>n := q.length()</code></td></tr>
             <tr><td><code>fn (q: MinQueue[T]) empty() -&gt; bool</code></td><td><code>q.empty()</code></td><td>Returns <code>true</code> when the min-queue is empty.<br/><code>if q.empty() { break }</code></td></tr>
-            <tr><td><code>type Deque[T] struct</code></td><td><code>cfire::collections::Deque&lt;T&gt;</code></td><td>Generic double-ended queue.<br/><code>mut dq := collections.Deque[i32]{}</code></td></tr>
+            <tr><td><code>type Deque[T] struct</code></td><td><code>cfire::collections::Deque&lt;T&gt;</code></td><td>Generic double-ended queue (<code>make(collections.Deque[T])</code>).<br/><code>mut dq := make(collections.Deque[i32])</code></td></tr>
+            <tr><td><code>fn make[T]() -&gt; Deque[T]</code></td><td><code>cfire::collections::make_deque&lt;T&gt;()</code></td><td>Constructs an empty <code>Deque[T]</code>.<br/><code>mut dq := make(collections.Deque[i32])</code></td></tr>
             <tr><td><code>fn (mut d: Deque[T]) push_back(val: T)</code></td><td><code>d.push_back(val)</code></td><td>Appends <code>val</code> to the back of the deque.<br/><code>dq.push_back(1)</code></td></tr>
             <tr><td><code>fn (mut d: Deque[T]) push_front(val: T)</code></td><td><code>d.push_front(val)</code></td><td>Prepends <code>val</code> to the front of the deque.<br/><code>dq.push_front(0)</code></td></tr>
             <tr><td><code>fn (mut d: Deque[T]) pop_back() -&gt; T</code></td><td><code>d.pop_back()</code></td><td>Removes and returns the back element.<br/><code>back := dq.pop_back()</code></td></tr>
             <tr><td><code>fn (mut d: Deque[T]) pop_front() -&gt; T</code></td><td><code>d.pop_front()</code></td><td>Removes and returns the front element.<br/><code>front := dq.pop_front()</code></td></tr>
-            <tr><td><code>fn (d: Deque[T]) at(idx: usize) -&gt; T?</code></td><td><code>d.at(idx)</code></td><td>Returns the element at <code>idx</code>, or <code>none</code> when <code>idx &gt;= len()</code>.<br/><code>v := dq.at(0) or 0</code></td></tr>
-            <tr><td><code>fn (d: Deque[T]) len() -&gt; usize</code></td><td><code>d.len()</code></td><td>Returns the number of elements in the deque.<br/><code>n := dq.len()</code></td></tr>
+            <tr><td><code>fn (d: Deque[T]) at(idx: usize) -&gt; T?</code></td><td><code>d.at(idx)</code></td><td>Returns the element at <code>idx</code>, or <code>none</code> when <code>idx &gt;= length()</code>.<br/><code>v := dq.at(0) or 0</code></td></tr>
+            <tr><td><code>fn (d: Deque[T]) length() -&gt; i64</code></td><td><code>d.length()</code></td><td>Returns the number of elements in the deque.<br/><code>n := dq.length()</code></td></tr>
             <tr><td><code>fn (d: Deque[T]) empty() -&gt; bool</code></td><td><code>d.empty()</code></td><td>Returns <code>true</code> when the deque is empty.<br/><code>if dq.empty() { return }</code></td></tr>
             <tr><td><code>fn (mut d: Deque[T]) clear()</code></td><td><code>d.clear()</code></td><td>Removes every element from the deque.<br/><code>dq.clear()</code></td></tr>
           </tbody>
@@ -2975,7 +3080,7 @@ fn main() {
 
     // Authenticated Encryption with Associated Data (GCM AEAD)
     res := try aes.encrypt_gcm(key, nonce, secret, aad)
-    println(&quot;Ciphertext length: {} bytes, Tag: {:02x}&quot;, res.ciphertext.len(), res.tag[0])
+    println(&quot;Ciphertext length: {} bytes, Tag: {:02x}&quot;, res.ciphertext.length(), res.tag[0])
 
     // Decrypt and verify cryptographic authenticity tag
     plain := try aes.decrypt_gcm(key, nonce, res.ciphertext, res.tag, aad)
@@ -3003,7 +3108,7 @@ fn main() {
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-collections" class="pager-card prev" onclick="navigateToRefPane('mod-collections'); return false;">
             <span class="pager-dir">&larr; Previous Module (4/38)</span>
-            <span class="pager-title">core:collections &mdash; Generic Containers (Set, PriorityQueue, MinQueue, Deque)</span>
+            <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</span>
           </a>
           <a href="#mod-blake3" class="pager-card next" onclick="navigateToRefPane('mod-blake3'); return false;">
             <span class="pager-dir">Next Module (6/38) &rarr;</span>
@@ -3206,7 +3311,7 @@ fn main() {
     println(&quot;Hexadecimal string: 0x{}&quot;, hex_str)
 
     restored := try hex.decode(hex_str)
-    println(&quot;Restored byte length: {}&quot;, restored.len())
+    println(&quot;Restored byte length: {}&quot;, restored.length())
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
@@ -3284,7 +3389,7 @@ fn main() {
             <tr><td><code>fn (f: File) is_open() -&gt; bool</code></td><td><code>f.is_open()</code></td><td>Returns <code>true</code> if the file handle holds a valid open file descriptor.<br/><code>if f.is_open() { ... }</code></td></tr>
             <tr><td><code>fn (f: File) is_tty() -&gt; bool</code></td><td><code>f.is_tty()</code></td><td>Returns <code>true</code> if the file stream refers to an interactive terminal.<br/><code>if os.stdout().is_tty() { ... }</code></td></tr>
             <tr><td><code>fn (f: File) poll(timeout_ms: i64 = 0) -&gt; bool</code></td><td><code>f.poll(timeout_ms)</code></td><td>Polls the file stream for readability up to <code>timeout_ms</code> milliseconds (<code>EINTR</code>-safe).<br/><code>if r.poll(50) { ... }</code></td></tr>
-            <tr><td><code>fn (mut f: File) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>f.read_into(buf)</code></td><td>Reads up to <code>buf.len()</code> bytes from the file stream into <code>buf</code>.<br/><code>n := try f.read_into(mut buf)</code></td></tr>
+            <tr><td><code>fn (mut f: File) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>f.read_into(buf)</code></td><td>Reads up to <code>buf.length()</code> bytes from the file stream into <code>buf</code>.<br/><code>n := try f.read_into(mut buf)</code></td></tr>
             <tr><td><code>fn (mut f: File) read_exact(exact_bytes: usize) -&gt; []byte!</code></td><td><code>f.read_exact(exact_bytes)</code></td><td>Reads exactly <code>exact_bytes</code> from the file stream or returns an error on premature EOF.<br/><code>hdr := try f.read_exact(8)</code></td></tr>
             <tr><td><code>fn (mut f: File) read_bytes(max_bytes: usize = 67108864) -&gt; []byte!</code></td><td><code>f.read_bytes(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> from the file stream into a new byte slice.<br/><code>chunk := try f.read_bytes(4096)</code></td></tr>
             <tr><td><code>fn (mut f: File) read_text(max_bytes: usize = 67108864) -&gt; str!</code></td><td><code>f.read_text(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> from the file stream as a UTF-8 string.<br/><code>body := try f.read_text()</code></td></tr>
@@ -3388,7 +3493,7 @@ import &quot;core:keychain&quot;
 fn main() {
     try keychain.set(&quot;dev.flint.ssh&quot;, &quot;vault-key&quot;, &quot;super-secret-token&quot;)
     secret := try keychain.get(&quot;dev.flint.ssh&quot;, &quot;vault-key&quot;)
-    println(&quot;Retrieved secret length: {}&quot;, secret.len())
+    println(&quot;Retrieved secret length: {}&quot;, secret.length())
     try keychain.delete_password(&quot;dev.flint.ssh&quot;, &quot;vault-key&quot;)
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
@@ -3542,7 +3647,7 @@ fn main() {
             <tr><td><code>fn (c: TcpConn) poll(timeout_ms: i64 = 0) -&gt; bool</code></td><td><code>c.poll(timeout_ms)</code></td><td>Polls the socket for readability up to <code>timeout_ms</code> milliseconds (<code>EINTR</code>-safe).<br/><code>if conn.poll(50) { ... }</code></td></tr>
             <tr><td><code>fn (mut c: TcpConn) write_bytes(payload: []byte) -&gt; usize!</code></td><td><code>c.write_bytes(payload)</code></td><td>Writes all bytes in <code>payload</code> to the TCP/TLS connection, looping across partial sends and <code>EINTR</code>.<br/><code>_ = try c.write_bytes(raw)</code></td></tr>
             <tr><td><code>fn (mut c: TcpConn) write_text(text: str) -&gt; usize!</code></td><td><code>c.write_text(text)</code></td><td>Writes a UTF-8 string to the TCP/TLS connection, looping across partial sends and <code>EINTR</code>.<br/><code>_ = try c.write_text(&quot;PING\n&quot;)</code></td></tr>
-            <tr><td><code>fn (mut c: TcpConn) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>c.read_into(buf)</code></td><td>Reads up to <code>buf.len()</code> bytes from the socket into <code>buf</code> (<code>EINTR</code>-safe).<br/><code>n := try conn.read_into(mut buf)</code></td></tr>
+            <tr><td><code>fn (mut c: TcpConn) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>c.read_into(buf)</code></td><td>Reads up to <code>buf.length()</code> bytes from the socket into <code>buf</code> (<code>EINTR</code>-safe).<br/><code>n := try conn.read_into(mut buf)</code></td></tr>
             <tr><td><code>fn (mut c: TcpConn) read_bytes(max_bytes: usize = 4096) -&gt; []byte!</code></td><td><code>c.read_bytes(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> from the socket into a new byte slice.<br/><code>pkt := try conn.read_bytes(256)</code></td></tr>
             <tr><td><code>fn (mut c: TcpConn) read_exact(exact_bytes: usize) -&gt; []byte!</code></td><td><code>c.read_exact(exact_bytes)</code></td><td>Reads exactly <code>exact_bytes</code> from the socket or returns an error on premature EOF.<br/><code>hdr := try conn.read_exact(8)</code></td></tr>
             <tr><td><code>fn (mut c: TcpConn) read_text(max_bytes: usize = 4096) -&gt; str!</code></td><td><code>c.read_text(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> from the socket as a UTF-8 string.<br/><code>msg := try conn.read_text(64)</code></td></tr>
@@ -3704,7 +3809,7 @@ fn main() {
             <tr><td><code>fn (mut c: Conn) set_timeout_ms(ms: i32) -&gt; void</code></td><td><code>c.set_timeout_ms(ms)</code></td><td>Sets read/write I/O timeout in milliseconds (<code>0</code> for blocking).<br/><code>conn.set_timeout_ms(2000)</code></td></tr>
             <tr><td><code>fn (mut c: Conn) write_bytes(payload: []byte) -&gt; usize!</code></td><td><code>c.write_bytes(payload)</code></td><td>Writes all bytes in <code>payload</code> to the IPC stream.<br/><code>_ = try conn.write_bytes(raw)</code></td></tr>
             <tr><td><code>fn (mut c: Conn) write_text(text: str) -&gt; usize!</code></td><td><code>c.write_text(text)</code></td><td>Writes a UTF-8 string to the IPC stream.<br/><code>_ = try conn.write_text(&quot;PING\n&quot;)</code></td></tr>
-            <tr><td><code>fn (mut c: Conn) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>c.read_into(buf)</code></td><td>Reads up to <code>buf.len()</code> bytes from the IPC stream into <code>buf</code>.<br/><code>n := try conn.read_into(mut buf)</code></td></tr>
+            <tr><td><code>fn (mut c: Conn) read_into(mut buf: []byte) -&gt; usize!</code></td><td><code>c.read_into(buf)</code></td><td>Reads up to <code>buf.length()</code> bytes from the IPC stream into <code>buf</code>.<br/><code>n := try conn.read_into(mut buf)</code></td></tr>
             <tr><td><code>fn (mut c: Conn) read_bytes(max_bytes: usize = 4096) -&gt; []byte!</code></td><td><code>c.read_bytes(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> bytes from the IPC stream.<br/><code>pkt := try conn.read_bytes(256)</code></td></tr>
             <tr><td><code>fn (mut c: Conn) read_exact(exact_bytes: usize) -&gt; []byte!</code></td><td><code>c.read_exact(exact_bytes)</code></td><td>Reads exactly <code>exact_bytes</code> from the IPC stream or fails on premature EOF.<br/><code>hdr := try conn.read_exact(8)</code></td></tr>
             <tr><td><code>fn (mut c: Conn) read_text(max_bytes: usize = 4096) -&gt; str!</code></td><td><code>c.read_text(max_bytes)</code></td><td>Reads up to <code>max_bytes</code> from the IPC stream as a UTF-8 string.<br/><code>msg := try conn.read_text(64)</code></td></tr>
@@ -3967,7 +4072,7 @@ fn main() {
     uid := rand.u64()
     dice_roll := rand.range_i64(1, 6)
     token_bytes := rand.bytes(16)
-    println(&quot;ID: {}, Roll: {}, Entropy bytes: {}&quot;, uid, dice_roll, token_bytes.len())
+    println(&quot;ID: {}, Roll: {}, Entropy bytes: {}&quot;, uid, dice_roll, token_bytes.length())
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
@@ -4093,7 +4198,7 @@ fn main() {
             <tr><td><code>fn (ch: Channel[T]) try_recv() -&gt; T?</code></td><td><code>ch.try_recv()</code></td><td>Attempts a non-blocking receive from the channel, returning <code>none</code> immediately if the queue is empty.<br/><code>v := ch.try_recv() or { return }</code></td></tr>
             <tr><td><code>fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -&gt; T?</code></td><td><code>ch.recv_timeout(timeout_ms)</code></td><td>Waits up to <code>timeout_ms</code> milliseconds for a value from the channel, returning <code>none</code> on timeout or closed empty channel.<br/><code>v := ch.recv_timeout(50) or { return }</code></td></tr>
             <tr><td><code>fn (ch: Channel[T]) recv_ctx(ctx: Context) -&gt; T!</code></td><td><code>ch.recv_ctx(ctx)</code></td><td>Receives from the channel or aborts immediately with an error if <code>ctx</code> is cancelled.<br/><code>v := try ch.recv_ctx(ctx)</code></td></tr>
-            <tr><td><code>fn (ch: Channel[T]) len() -&gt; usize</code></td><td><code>ch.len()</code></td><td>Returns the number of buffered items currently queued in the channel.<br/><code>n := ch.len()</code></td></tr>
+            <tr><td><code>fn (ch: Channel[T]) length() -&gt; i64</code></td><td><code>ch.length()</code></td><td>Returns the number of buffered items currently queued in the channel.<br/><code>n := ch.length()</code></td></tr>
             <tr><td><code>fn (mut ch: Channel[T]) close()</code></td><td><code>ch.close()</code></td><td>Closes the channel and wakes all waiting receivers.<br/><code>ch.close()</code></td></tr>
             <tr><td><code>type Mutex[T] struct</code></td><td><code>cfire::sync::MutexT&lt;T&gt;</code></td><td>Mutual exclusion: <code>Mutex[T]</code> protects a value of type <code>T</code>; <code>Mutex[void]</code> is a pure lock. Copies share the same lock.<br/><code>mu := make(sync.Mutex[i64], 0)</code></td></tr>
             <tr><td><code>fn (m: Mutex[T]) lock() -&gt; MutexGuard[T]</code></td><td><code>m.lock()</code></td><td><code>Mutex[T]</code>: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. <code>Mutex[void]</code>: acquires the lock; pair it with <code>unlock()</code>.<br/><code>mut g := mu.lock()</code></td></tr>
@@ -4245,7 +4350,7 @@ fn main() {
       </article>
       <article class="ref-pane" id="ref-pane-mod-unicode" data-pane-id="mod-unicode" data-pane-short="core:unicode" data-pane-title="core:unicode — UTF-8 Decoding, Rune Counting &amp; Unicode Manipulation">
         <h2 id="mod-unicode" style="margin-top:0.25rem;"><code>import "core:unicode"</code> &mdash; UTF-8 Decoding, Rune Counting &amp; Unicode Manipulation</h2>
-        <p>RFC 3629 compliant branchless UTF-8 decoding, codepoint extraction, rune validation, and Unicode case transformation. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>unicode.*</code> &bull; 6 exported functions</small></p>
+        <p>RFC 3629 UTF-8 validation and Unicode case folding (<code>unicode.to_lower</code>/<code>to_upper</code>). For everyday code-point counts and iteration, prefer built-in <code>s.length()</code> and <code>for ch in s</code> / <code>s.chars()</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>unicode.*</code> &bull; 6 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4268,10 +4373,10 @@ fn main() {
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
-            <tr><td><code>fn rune_count(s: str) -&gt; usize</code></td><td><code>cfire::unicode::rune_count(s)</code></td><td>Counts the number of Unicode scalar values (codepoints) in a UTF-8 string.<br/><code>count := unicode.rune_count(&quot;Hello, 世界! 🚀&quot;)</code></td></tr>
-            <tr><td><code>fn runes(s: str) -&gt; []u32</code></td><td><code>cfire::unicode::runes(s)</code></td><td>Decodes all Unicode codepoints in <code>s</code> into a slice of 32-bit scalar values.<br/><code>cps := unicode.runes(&quot;cfire 🔥&quot;)</code></td></tr>
+            <tr><td><code>fn rune_count(s: str) -&gt; usize</code></td><td><code>cfire::unicode::rune_count(s)</code></td><td>Counts Unicode scalar values in <code>s</code> (prefer built-in <code>s.length()</code> returning <code>i64</code>).<br/><code>count := unicode.rune_count(&quot;Hello, 世界! 🚀&quot;)</code></td></tr>
+            <tr><td><code>fn runes(s: str) -&gt; []u32</code></td><td><code>cfire::unicode::runes(s)</code></td><td>Decodes UTF-8 codepoints in <code>s</code> into <code>[]u32</code> (prefer built-in <code>s.chars()</code> returning <code>[]char</code>).<br/><code>cps := unicode.runes(&quot;cfire 🔥&quot;)</code></td></tr>
             <tr><td><code>fn is_valid_utf8(s: str) -&gt; bool</code></td><td><code>cfire::unicode::is_valid_utf8(s)</code></td><td>Validates whether a string consists of strictly valid RFC 3629 UTF-8 byte sequences.<br/><code>ok := unicode.is_valid_utf8(payload)</code></td></tr>
-            <tr><td><code>fn encode_rune(r: u32) -&gt; str</code></td><td><code>cfire::unicode::encode_rune(r)</code></td><td>Encodes a 32-bit Unicode codepoint into its UTF-8 string representation.<br/><code>char := unicode.encode_rune(0x1F525)</code></td></tr>
+            <tr><td><code>fn encode_rune(r: u32) -&gt; str</code></td><td><code>cfire::unicode::encode_rune(r)</code></td><td>Encodes a 32-bit Unicode codepoint into its UTF-8 string representation.<br/><code>encoded := unicode.encode_rune(0x1F525)</code></td></tr>
             <tr><td><code>fn to_lower(s: str) -&gt; str</code></td><td><code>cfire::unicode::to_lower(s)</code></td><td>Converts Latin, Greek, and Cyrillic Unicode characters to lowercase.<br/><code>lower := unicode.to_lower(&quot;HELLO, СВЕТ!&quot;)</code></td></tr>
             <tr><td><code>fn to_upper(s: str) -&gt; str</code></td><td><code>cfire::unicode::to_upper(s)</code></td><td>Converts Latin, Greek, and Cyrillic Unicode characters to uppercase.<br/><code>upper := unicode.to_upper(&quot;hello, свет!&quot;)</code></td></tr>
           </tbody>
@@ -4517,11 +4622,11 @@ fn main() {
 
     // Hardware-accelerated Zstandard frame compression
     compressed := try zstd.compress(raw, level: 3)
-    println(&quot;Original size: {} bytes -&gt; Compressed: {} bytes&quot;, raw.len(), compressed.len())
+    println(&quot;Original size: {} bytes -&gt; Compressed: {} bytes&quot;, raw.length(), compressed.length())
 
     // Decompression using the embedded frame content size
     decompressed := try zstd.decompress(compressed)
-    println(&quot;Decompressed size: {} bytes&quot;, decompressed.len())
+    println(&quot;Decompressed size: {} bytes&quot;, decompressed.length())
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
@@ -4558,7 +4663,7 @@ fn main() {
 
     sealed := try sodium.xchacha20poly1305_encrypt(key, []byte(&quot;top-secret-vault-payload&quot;))
     opened := try sodium.xchacha20poly1305_decrypt(key, sealed)
-    println(&quot;Decrypted bytes: {}&quot;, opened.len())
+    println(&quot;Decrypted bytes: {}&quot;, opened.length())
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
@@ -5109,8 +5214,8 @@ fn main() {
         <h2 class="section-title" id="diagnostics" style="margin-top:0.25rem;">Compiler Semantic Diagnostics</h2>
         <p style="color:var(--muted); margin-bottom:1.25rem;">Deterministic compile-time diagnostics emitted by the single-pass type and effect checker (<code>src/sema.hpp</code>).</p>
         <div class="card" id="diag-cfire/RETIRED-API" style="margin-bottom:1.25rem;">
-          <h3><code>[cfire/RETIRED-API]</code> &mdash; API Retired in the 0.16 Uniform-API Migration</h3>
-          <p style="margin-bottom:0.85rem;">The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (<code>s.trim()</code>, <code>xs.sort()</code>, <code>x.abs()</code>), type-associated items (<code>i32.parse(s)</code>, <code>i32.MAX</code>, <code>math.PI</code>), <code>.len()</code>, <code>.is_empty()</code>, <code>make(T, ...)</code> construction, <code>connect</code> / <code>listen</code> verbs and <code>verify_peer: false</code>. Every retired form is a hard error with a fix-it; <code>cfire fix --only cfire/RETIRED-API</code> applies exactly these rewrites.</p>
+          <h3><code>[cfire/RETIRED-API]</code> &mdash; API Retired in Uniform-API Migrations</h3>
+          <p style="margin-bottom:0.85rem;">The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (<code>s.trim()</code>, <code>xs.sort()</code>, <code>x.abs()</code>), type-associated items (<code>i32.parse(s)</code>, <code>i32.MAX</code>, <code>math.PI</code>), <code>.length()</code>, <code>.is_empty()</code>, <code>make(T, ...)</code> construction, <code>connect</code> / <code>listen</code> verbs and <code>verify_peer: false</code>. Every retired form is a hard error with a fix-it; <code>cfire fix --only cfire/RETIRED-API</code> applies exactly these rewrites.</p>
           <div class="grid-2">
             <div><div class="code-header"><span style="color:var(--err);font-weight:700;">Rejected (.cf)</span></div><pre><code>import &quot;core:str&quot; // ERROR [cfire/RETIRED-API]
 fn main() {
@@ -5119,7 +5224,7 @@ fn main() {
 }</code></pre></div>
             <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>fn main() {
     t := &quot; x &quot;.trim() // OK
-    n := t.len() // OK
+    n := t.length() // OK
 }</code></pre></div>
           </div>
         </div>
@@ -5257,8 +5362,8 @@ fn main() {
           <p style="margin-bottom:0.85rem;">Once a variable is passed with <code>move x</code> (which lowers to <code>std::move(x)</code>), reading or passing <code>x</code> again in the same scope is rejected at compile time.</p>
           <div class="grid-2">
             <div><div class="code-header"><span style="color:var(--err);font-weight:700;">Rejected (.cf)</span></div><pre><code>consume(move buf)
-println(&quot;{}&quot;, buf.len()) // ERROR [cfire/USE-AFTER-MOVE]</code></pre></div>
-            <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>println(&quot;{}&quot;, buf.len())
+println(&quot;{}&quot;, buf.length()) // ERROR [cfire/USE-AFTER-MOVE]</code></pre></div>
+            <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>println(&quot;{}&quot;, buf.length())
 consume(move buf) // OK: moved on last use</code></pre></div>
           </div>
         </div>

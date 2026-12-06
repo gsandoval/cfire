@@ -133,7 +133,7 @@ auto main(int argc, char** argv) -> int {
     if (sub == "doc") {
         return cfire::cli::run_doc_command(eff_argc, eff_ptr, toolchain_layout);
     }
-    if (sub == "fmt" || sub == "outline" || sub == "inspect") {
+    if (sub == "fmt" || sub == "outline" || sub == "inspect" || sub == "demangle" || sub == "symbolize") {
         return cfire::cli::run_inspect_and_fmt_commands(sub, eff_argc, eff_ptr, runtime_dir);
     }
     if (sub == "init" || sub == "new" || sub == "eval" || sub == "refactor" || sub == "vendor" ||

@@ -836,7 +836,7 @@ int main() {
         auto ch = cfire::sync::make_channel<int>(4);
         require(!ch.try_recv().has_value(), "try_recv on empty channel returns nullopt");
         ch.send(77);
-        require(ch.len() == 1, "ch.len() == 1");
+        require(ch.length() == 1, "ch.length() == 1");
         require(ch.try_recv().value_or(0) == 77, "try_recv returns queued item");
         require(!ch.recv_timeout(5).has_value(), "recv_timeout(5ms) on empty channel times out cleanly");
 

@@ -5,5 +5,5 @@ fn main() {
     s := "a,b,c"
     parts := s.split(",")
     t := "  [a,b]  ".trim()
-    println("{} {} {} {} {}", s.contains("b"), s.starts_with("a"), s.index_of("b") or 99, parts.len(), t)
+    println("{} {} {} {} {}", s.contains("b"), s.starts_with("a"), s.index_of("b") or 99, parts.length(), t)
 }

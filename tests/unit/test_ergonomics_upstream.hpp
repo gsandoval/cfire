@@ -33,7 +33,7 @@ fn consume(move b: []u8) {}
 fn main() {
     mut buf: []u8 = []
     consume(move buf)
-    s := "len={buf.len() + 1}"
+    s := "len={buf.length() + 1}"
     println(s)
 }
 )", "cfire/USE-AFTER-MOVE", "bad_interp_move.cf");
@@ -178,7 +178,7 @@ fuzz "double_val algebraic property" |x: i64| {
 
 fuzz "struct arbitrary generation" |p: Packet| {
     s := json.stringify(p)
-    assert(s.len() > 0)
+    assert(s.length() > 0)
 }
 
 bench "double_val throughput" |size in [16, 64]| {
@@ -249,6 +249,177 @@ test "deliberate fd leak" {
             require(syms.contains("fuzz: double_val algebraic property") &&
                     syms.contains("bench: double_val throughput"),
                     std::format("TEST-06a: LSP documentSymbol includes fuzz and bench blocks: {}", syms));
+        }
+
+        // 5b. Verify TEST-07: Uniform test/bench/fuzz parameters, clean os.args(), build.Test, and cache-v2
+        {
+            ScopedTempDir utemp("cfire_uniform_test_params");
+            utemp.file("alpha.txt", "10\n20\n");
+            utemp.file("beta.txt", "30\n");
+            auto bcf = utemp.file("build.cf", R"CF(package build
+
+import "core:build"
+
+AlphaOnly := build.Test("alpha", {
+    Entry: "suite.cf",
+    Params: {
+        path: ["alpha.txt", "beta.txt"],
+    },
+    Args: ["pos-one", "pos-two"],
+    Env: {
+        AOC_MODE: "manifest",
+    },
+    Inputs: ["*.txt"],
+    BenchTime: 10,
+})
+)CF");
+            auto suite_path = utemp.file("suite.cf", R"CF(package main
+
+import "core:fs"
+import "core:os"
+
+fn load_inputs() -> []str! {
+    return (try fs.list_dir(".")).filter(|f| f.ends_with(".txt")).collect()
+}
+
+fn sum_file(path: str) -> i64! {
+    mut total: i64 = 0
+    for l in (try fs.read_text(path)).lines() {
+        if l.length() > 0 {
+            total += try i64.parse(l)
+        }
+    }
+    return total
+}
+
+test "from runtime helper" |path in try load_inputs()| {
+    total := try sum_file(path)
+    assert(total > 0)
+    println("helper:{}:{}", path, total)
+}
+
+test "typed param and clean args" |path: str = "./alpha.txt"| {
+    for a in os.args() {
+        assert(!a.starts_with("--cfire-"), "internal harness flag leaked into os.args()")
+    }
+    mode := os.getenv("AOC_MODE") or "unset"
+    total := try sum_file(path)
+    println("typed:{}:{}:argc={}:total={}", path, mode, os.args().length(), total)
+}
+
+fuzz "combo invariant" |tag in ["a", "b"], n: i64| {
+    assert(tag == "a" || tag == "b")
+    assert((n - n) == 0)
+}
+
+bench "helper bench" |path in try load_inputs()| {
+    total := try sum_file(path)
+    black_box(total)
+}
+
+fn main() {}
+)CF");
+
+            // Check build.cf & suite.cf pass `cfire check` cleanly (helper marked used)
+            run_cfire(std::format("check \"{}\"", bcf.string()))
+                .assert_ok("TEST-07a: cfire check build.cf with build.Test succeeds");
+            {
+                auto chk = run_cfire(std::format("check \"{}\"", suite_path.string()))
+                    .assert_ok("TEST-07b: cfire check on test using runtime helper succeeds cleanly");
+                require(!chk.output.contains("unused private function 'load_inputs'"),
+                    "TEST-07b: helper referenced only in test header is not flagged unused");
+            }
+
+            // Run manifest target via `build.Test` (`cfire test alpha` from temp dir)
+            {
+                const auto cfire_abs = std::filesystem::absolute(cfire_exe()).string();
+                struct CwdRestore {
+                    std::filesystem::path prev;
+                    explicit CwdRestore(const std::filesystem::path& next) : prev(std::filesystem::current_path()) {
+                        std::filesystem::current_path(next);
+                    }
+                    ~CwdRestore() { std::error_code ec; std::filesystem::current_path(prev, ec); }
+                } cwd_guard(utemp.path);
+                auto run_here = [&](std::string_view args) -> RunResult {
+                    RunResult rr;
+                    rr.output = cfire::bridge::run_command_capture(std::format("\"{}\" {}", cfire_abs, args), rr.exit_code);
+                    return rr;
+                };
+
+                run_here("test alpha --fuzz-runs 16 --seed 7")
+                    .assert_ok("TEST-07c: cfire test <manifest-target> succeeds")
+                    .assert_contains("PASS: from runtime helper/path=\"alpha.txt\"", "TEST-07c: subcase alpha")
+                    .assert_contains("PASS: from runtime helper/path=\"beta.txt\"", "TEST-07c: subcase beta")
+                    .assert_contains("typed:alpha.txt:manifest:argc=3:total=30", "TEST-07c: Params + Args + Env bound")
+                    .assert_contains("typed:beta.txt:manifest:argc=3:total=30", "TEST-07c: multi-value Params fanout")
+                    .assert_contains("PASS: combo invariant/tag=\"a\"", "TEST-07c: fuzz variation tag=a")
+                    .assert_contains("PASS: combo invariant/tag=\"b\"", "TEST-07c: fuzz variation tag=b");
+
+                run_here("bench alpha")
+                    .assert_ok("TEST-07d: cfire bench <manifest-target> succeeds")
+                    .assert_contains("helper bench/path=\"alpha.txt\"", "TEST-07d: bench runtime variation alpha")
+                    .assert_contains("helper bench/path=\"beta.txt\"", "TEST-07d: bench runtime variation beta");
+
+                // Verify CLI `--arg` overrides `Params` & `--` overrides `Args` while preserving manifest `Env`
+                {
+                    auto r_ov = run_here("test alpha --arg path=alpha.txt -- user1")
+                        .assert_ok("TEST-07e: --arg overrides variation and -- overrides Args")
+                        .assert_contains("typed:alpha.txt:manifest:argc=2:total=30", "TEST-07e: clean os.args() with -- user1");
+                    require(!r_ov.output.contains("path=\"beta.txt\""),
+                        std::format("TEST-07e: --arg path=alpha.txt isolates variation, got: {}", r_ov.output));
+                }
+
+                // Cache hit + invalidation on file edit & deletion (test-cache-v2)
+                auto cache_suite = utemp.file("cache_only.cf", R"CF(package main
+import "core:fs"
+test "open passed file" |path: str| {
+    txt := try fs.read_text(path)
+    println("read:{}", txt.length())
+}
+fn main() {}
+)CF");
+                utemp.file("sample_cache.txt", "abc");
+                {
+                    auto r1 = run_here("test cache_only.cf -- sample_cache.txt")
+                        .assert_ok("TEST-07f: initial run with sample_cache.txt succeeds");
+                    require(!r1.output.contains("(cached) PASS"),
+                        "TEST-07f: first run is not cached");
+                }
+
+                run_here("test cache_only.cf -- sample_cache.txt")
+                    .assert_ok("TEST-07g: unchanged input hits cache")
+                    .assert_contains("(cached) PASS", "TEST-07g: replays cached PASS");
+
+                // Modify file -> cache miss
+                utemp.file("sample_cache.txt", "abcdef");
+                {
+                    auto r3 = run_here("test cache_only.cf -- sample_cache.txt")
+                        .assert_ok("TEST-07h: modified input invalidates cache")
+                        .assert_contains("read:6", "TEST-07h: reads updated file contents");
+                    require(!r3.output.contains("(cached) PASS"),
+                        "TEST-07h: modified file does not return cached PASS");
+                }
+
+                // Delete file -> cache miss and fs.open/read fails!
+                std::filesystem::remove(utemp.path / "sample_cache.txt");
+                run_here("test cache_only.cf -- sample_cache.txt")
+                    .assert_fail("TEST-07i: deleted input invalidates cache and fails test instead of replaying cached PASS");
+
+                // Required param missing and invalid integer errors
+                (void)utemp.file("req_param.cf", "package main\ntest \"needs n\" |n: i64| { assert(n > 0) }\nfn main() {}\n");
+                run_here("test req_param.cf --no-cache")
+                    .assert_fail("TEST-07j: missing required param fails cleanly")
+                    .assert_contains("missing required test parameter 'n'", "TEST-07j: reports missing param name");
+                run_here("test req_param.cf --no-cache --arg n=not_an_int")
+                    .assert_fail("TEST-07k: invalid integer arg fails cleanly")
+                    .assert_contains("invalid integer 'not_an_int'", "TEST-07k: reports parse error");
+            }
+
+            // Invalid build.Test field rejected cleanly
+            auto bad_bcf = utemp.file("bad_build.cf", "package build\nimport \"core:build\"\nT := build.Test(\"t\", { BogusField: \"x\" })\n");
+            auto bad_res = cfire::build::parse_build_cf(bad_bcf);
+            require(!bad_res.has_value() && bad_res.error().contains("cfire/INVALID-BUILD-VALUE"),
+                "TEST-07l: unknown field in build.Test rejected with cfire/INVALID-BUILD-VALUE");
         }
 
         // 6. Verify Upstream Feedback Language & Codegen Fixes & Language Design Invariants (UPSTREAM-02)
@@ -428,10 +599,10 @@ test "upstream language and codegen fixes " {
     // UPSTREAM-02 Item 2: Canonical `[]byte(...)` and `[]u8(...)` slice type constructors
     mut b1: []byte = []byte("abc")
     b1.push(byte(100))
-    assert(b1.len() == 4)
+    assert(b1.length() == 4)
     assert(str(b1) == "abcd")
     u1 := []u8("xyz")
-    assert(u1.len() == 3)
+    assert(u1.length() == 3)
     assert(str(u1) == "xyz")
 
     // UPSTREAM-02 Item 7: Multi-package symbol hygiene & UFCS non-collision
@@ -467,9 +638,9 @@ test "upstream language and codegen fixes " {
 
     // `[][]str!` and `or` fallback values
     rows := make_rows(true) or []
-    assert(rows.len() == 2)
+    assert(rows.length() == 2)
     empty_rows := make_rows(false) or []
-    assert(empty_rows.len() == 0)
+    assert(empty_rows.length() == 0)
 
     num := i64.parse("not_a_number") or -1
     assert(num == -1)
@@ -509,7 +680,7 @@ test "upstream language and codegen fixes " {
     r2 = make_rows(true) or err {
         return
     }
-    assert(r2.len() == 2)
+    assert(r2.length() == 2)
 
     unwrapped_opt := maybe_child(true) or {
         return
@@ -819,20 +990,20 @@ fn main() {
                 require_sema_ok(R"(package main
 fn main() {
     b: []byte = [0x61, 0o142]
-    println("{}", b.len())
+    println("{}", b.length())
 }
 )", "ok_byte_slice_lit.cf");
                 require_sema_error(R"(package main
 fn main() {
     b: []byte = [0x100, 0x101]
-    println("{}", b.len())
+    println("{}", b.length())
 }
 )", "cfire/TYPE-MISMATCH", "bad_byte_slice_lit.cf");
 
                 // supersedes: a `s[a..b]` view passes to a read-only `str` parameter with no copy.
                 {
                     auto ast = cfire::frontend::parse_source("slice_view_to_str.cf", R"(package main
-fn consume(s: str) -> usize { return s.len() }
+fn consume(s: str) -> i64 { return s.length() }
 fn main() {
     full := "hello world"
     println("{}", consume(full[0..5]))
@@ -913,8 +1084,8 @@ fn (c: SharedCounter) doubled() -> i64 {
     return c.count * 2
 }
 
-fn borrow_slice(v: str) -> usize {
-    return v.len()
+fn borrow_slice(v: str) -> i64 {
+    return v.length()
 }
 
 test "upstream round 3 language, json, concurrency, and smart-ptr suite" {
@@ -957,7 +1128,7 @@ test "upstream round 3 language, json, concurrency, and smart-ptr suite" {
     mut rows: [][]str = []
     rows.push(["col1", "col2"])
     rows.push(["col3"])
-    assert_eq(rows.len(), 2)
+    assert_eq(rows.length(), 2)
     assert_eq(rows[0][1], "col2")
 
     // make(shared[T], v) and make(own[T], v) with auto-deref on.field and.method
@@ -978,7 +1149,7 @@ test "upstream round 3 language, json, concurrency, and smart-ptr suite" {
             ch.send(23)
         })
     }
-    assert_eq(ch.len(), 2)
+    assert_eq(ch.length(), 2)
     v1 := ch.try_recv() or 0
     v2 := ch.try_recv() or 0
     assert_eq(v1 + v2, 123)
@@ -1082,7 +1253,7 @@ test "validate struct tags and Agent self-correction" {
     mut step := 0
     client := ai.mock(|msgs: []ai.Message, tools: []ai.Tool| -> ai.ChatResponse! {
         step += 1
-        assert_eq(tools.len(), 2)
+        assert_eq(tools.length(), 2)
         if step == 1 {
             // First try calling lookup_service with empty service (triggers tool validation retry!)
             mut r1 := ai.ChatResponse{}
@@ -1091,7 +1262,7 @@ test "validate struct tags and Agent self-correction" {
         }
         if step == 2 {
             // Verify agent recorded error tool_result and now call with valid argument + action tool
-            assert(msgs[msgs.len() - 1].is_error)
+            assert(msgs[msgs.length() - 1].is_error)
             mut r2 := ai.ChatResponse{}
             r2.tool_calls.push(ai.ToolCall{id: "c2", name: "lookup_service", arguments_json: "{\"service\":\"payments\"}"})
             r2.tool_calls.push(ai.ToolCall{id: "c3", name: "cluster_region", arguments_json: "{}"})
@@ -1120,13 +1291,13 @@ test "validate struct tags and Agent self-correction" {
     assert_eq(ticket.severity, 1)
     assert_eq(ticket.env, "prod")
     assert_eq(step, 4)
-    assert(agent.history().len() >= 6)
+    assert(agent.history().length() >= 6)
 
     // 4.: Stateful ai.local default_model, embed(text), and detect_language(text)
     mut local_ai := ai.local()
     assert_eq(local_ai.model(), "local")
     vec := try local_ai.embed("stateful client embedding")
-    assert(vec.len() >= 128)
+    assert(vec.length() >= 128)
     assert_eq(local_ai.detect_language("Bonjour tout le monde"), "fr")
 }
 )CF");
@@ -1219,7 +1390,7 @@ test "unified fs, os.pipe, net.socketpair, and fail-closed tcp" {
     assert(pr.poll(20))
     plines := try pr.read_lines()
     pr.close()
-    assert_eq(plines.len(), 2)
+    assert_eq(plines.length(), 2)
     assert_eq(plines[0], "pipe-line-1")
     assert_eq(plines[1], "pipe-line-2")
 
@@ -1263,6 +1434,338 @@ fn main() {}
                                 fixed_io_src.contains("f.write_text(\"hi\")") &&
                                 fixed_io_src.contains("c.read_text(64)"),
                                 std::format("expected auto-fixed I/O methods, got:\n{}", fixed_io_src));
+
+                        // COLL-01: `cfire fix` migrates `map[K]V` -> `collections.Map[K, V]` (+ auto import)
+                        // and `collections.Set[str]{}` -> `make(collections.Set[str])`.
+                        {
+                            auto coll_fix_cf = cf_tmp.file("coll_fix/main.cf", R"CF(package main
+
+fn main() {
+    mut m: map[str]i64 = make(map[str]i64)
+    m["a"] = 1
+    mut s := collections.Set[str]{}
+    s.insert("x")
+    assert_eq(m["a"] + s.length(), 2)
+}
+)CF");
+                            run_cfire(std::format("fix \"{}\"", coll_fix_cf.string()))
+                                .assert_ok("COLL-01: cfire fix rewrites deprecated map and brace container syntax");
+                            auto fixed_coll = cfire::fs::read_text(coll_fix_cf).value_or("");
+                            require(fixed_coll.contains("import \"core:collections\"") &&
+                                    fixed_coll.contains("collections.Map[str, i64]") &&
+                                    fixed_coll.contains("make(collections.Map[str, i64])") &&
+                                    fixed_coll.contains("make(collections.Set[str])") &&
+                                    !fixed_coll.contains("map["),
+                                    std::format("COLL-01: expected migrated collections source, got:\n{}", fixed_coll));
+                            run_cfire(std::format("check \"{}\"", coll_fix_cf.string()))
+                                .assert_ok("COLL-01: fixed source checks cleanly");
+                        }
+
+                        // GUARD-01: Unbounded recursion caught cleanly by stack-overflow / crash guard (default `cfire run` + `cfire test`, unmangled + relative .cf file:line)
+                        {
+                            auto stack_cf = cf_tmp.file("guard_stack/main.cf", R"CF(package main
+
+fn blow_stack(n: i64) -> i64 {
+    if n < 0 { return 0 }
+    mut buf: [512]i64
+    buf[0] = n
+    black_box(buf[0])
+    return n + blow_stack(n + 1)
+}
+
+test "stack overflow" {
+    v := blow_stack(1)
+    assert(v > 0)
+}
+
+fn main() {
+    v := blow_stack(1)
+    println("{}", v)
+}
+)CF");
+                            auto r_run = run_cfire(std::format("run \"{}\"", stack_cf.string()));
+                            require(r_run.exit_code != 0 &&
+                                    r_run.output.contains("blow_stack") &&
+                                    r_run.output.contains("backtrace:") &&
+                                    !r_run.output.contains("_Z10blow_stack") &&
+                                    !r_run.output.contains("_sigtramp"),
+                                    std::format("GUARD-01 run: expected unmangled blow_stack backtrace (rc={}), got:\n{}", r_run.exit_code, r_run.output));
+                            require(!r_run.output.contains(cf_tmp.path.string()),
+                                    std::format("GUARD-01 run: full temp path leaked in output:\n{}", r_run.output));
+
+                            auto r_test = run_cfire(std::format("test --no-cache \"{}\"", stack_cf.string()));
+                            require(r_test.exit_code != 0 &&
+                                    r_test.output.contains("blow_stack") &&
+                                    r_test.output.contains("backtrace:") &&
+                                    !r_test.output.contains("_Z10blow_stack") &&
+                                    !r_test.output.contains("_sigtramp"),
+                                    std::format("GUARD-01 test: expected unmangled blow_stack backtrace (rc={}), got:\n{}", r_test.exit_code, r_test.output));
+                            require(!r_test.output.contains(cf_tmp.path.string()),
+                                    std::format("GUARD-01 test: full temp path leaked in output:\n{}", r_test.output));
+                        }
+
+                        // GUARD-02: Watchdog enforces `--timeout` on infinite loops for both `cfire test` and `cfire run`, capturing live backtrace
+                        {
+                            auto hang_cf = cf_tmp.file("guard_timeout/main.cf", R"CF(package main
+
+fn spin_forever() -> i64 {
+    mut x: i64 = 0
+    for {
+        x += 1
+        black_box(x)
+    }
+    return x
+}
+
+test "hang" {
+    assert(spin_forever() > 0)
+}
+
+fn main() {
+    println("{}", spin_forever())
+}
+)CF");
+                            auto r_test = run_cfire(std::format("test --no-cache --timeout 1 \"{}\"", hang_cf.string()));
+                            require(r_test.exit_code == 124 &&
+                                    r_test.output.contains("timed out") &&
+                                    r_test.output.contains("hang"),
+                                    std::format("GUARD-02 test: expected timeout exit 124 + active test 'hang' (rc={}), got:\n{}", r_test.exit_code, r_test.output));
+#if !defined(__SANITIZE_THREAD__)
+                            require(!r_test.output.contains("_Z12spin_forever") && !r_test.output.contains("_sigtramp"),
+                                    std::format("GUARD-02 test: expected unmangled backtrace without raw _Z/_sigtramp:\n{}", r_test.output));
+#endif
+
+                            auto r_run = run_cfire(std::format("run --timeout 1 \"{}\"", hang_cf.string()));
+                            require(r_run.exit_code == 124 &&
+                                    r_run.output.contains("timed out"),
+                                    std::format("GUARD-02 run: expected timeout exit 124 (rc={}), got:\n{}", r_run.exit_code, r_run.output));
+                        }
+
+                        // GUARD-03: Watchdog enforces `--mem-limit` on runaway physical allocations and emits clean trace
+                        {
+                            auto oom_cf = cf_tmp.file("guard_oom/main.cf", R"CF(package main
+
+fn eat_mem() {
+    mut chunks := make([][]byte)
+    for i in 0..2048 {
+        mut b := make([]byte, 1024 * 1024)
+        mut j := 0
+        for j < b.length() {
+            b[j] = byte(1)
+            j += 4096
+        }
+        chunks.push(b)
+        black_box(i + chunks.length())
+    }
+}
+
+test "oom" {
+    eat_mem()
+}
+
+fn main() {}
+)CF");
+                            auto r_oom = run_cfire(std::format("test --no-cache --mem-limit 48 --timeout 15 \"{}\"", oom_cf.string()));
+                            require(r_oom.exit_code != 0 &&
+                                    (r_oom.exit_code == 137 || r_oom.output.contains("memory limit") || r_oom.output.contains("out of memory") || r_oom.output.contains("oom")),
+                                    std::format("GUARD-03: expected OOM / mem-limit failure (rc={}), got:\n{}", r_oom.exit_code, r_oom.output));
+                            require(!r_oom.output.contains("_Z7eat_mem") && !r_oom.output.contains("_sigtramp"),
+                                    std::format("GUARD-03: expected unmangled backtrace without raw _Z/_sigtramp:\n{}", r_oom.output));
+                        }
+
+                        // GUARD-04: Zero-alloc cfire symbol demangler covers functions, packages, methods, ctors, closures, and test fns
+                        {
+                            using cfire::detail::demangle::demangle_cfire_symbol_str;
+                            require(demangle_cfire_symbol_str("_Z25generate_all_sequences_p2RKNSt3__16vectorIxNS_9allocatorIxEEEE") == "generate_all_sequences_p2",
+                                    "GUARD-04: basic top-level Itanium symbol");
+                            require(demangle_cfire_symbol_str("__Z20cfire_pkg_math__stepx") == "math.step",
+                                    "GUARD-04: Mach-O prefixed package fn");
+                            require(demangle_cfire_symbol_str("_Z31cfire_pkg_math__cfire_ctor_Gridi") == "math.Grid.make",
+                                    "GUARD-04: package ctor");
+                            require(demangle_cfire_symbol_str("_Z17cfire_method_stepR4Gridi") == "Grid.step",
+                                    "GUARD-04: method with receiver type");
+                            require(demangle_cfire_symbol_str("_Z14cfire_ctor_Fooi") == "Foo.make",
+                                    "GUARD-04: top-level ctor");
+                            require(demangle_cfire_symbol_str("_ZZ5part2ENK3$_0clEv") == "part2 (closure)",
+                                    "GUARD-04: closure inside cfire fn");
+                            require(demangle_cfire_symbol_str("_Z14__cfire_test_0v", "part 2") == "test \"part 2\"",
+                                    "GUARD-04: test runner block symbol");
+                            require(cfire::detail::demangle::is_internal_bt_frame("_sigtramp") &&
+                                    cfire::detail::demangle::is_internal_bt_frame("main (closure)"),
+                                    "GUARD-04: internal frame filter");
+                        }
+
+                        // ERRTRACE-01: Error propagation prints collapsed relative `.cf` origin + `try` stack trace without full temp prefix
+                        {
+                            auto trace_cf = cf_tmp.file("err_trace/main.cf", R"CF(package main
+
+fn leaf() -> i64! {
+    return error("trace boom")
+}
+
+fn middle() -> i64! {
+    v := try leaf()
+    return v + 1
+}
+
+test "trace test" {
+    v := try middle()
+    assert(v > 0)
+}
+
+fn main() {
+    v := try middle()
+    println("{}", v)
+}
+)CF");
+                            auto r_run = run_cfire(std::format("run \"{}\"", trace_cf.string()));
+                            require(r_run.exit_code != 0 &&
+                                    r_run.output.contains("trace boom") &&
+                                    r_run.output.contains("in leaf") &&
+                                    r_run.output.contains("in middle") &&
+                                    r_run.output.contains("in main") &&
+                                    r_run.output.contains("at main.cf:") &&
+                                    !r_run.output.contains(cf_tmp.path.string()),
+                                    std::format("ERRTRACE-01 run: expected collapsed relative trace (rc={}), got:\n{}", r_run.exit_code, r_run.output));
+
+                            auto r_test = run_cfire(std::format("test --no-cache \"{}\"", trace_cf.string()));
+                            require(r_test.exit_code != 0 &&
+                                    r_test.output.contains("trace boom") &&
+                                    r_test.output.contains("in leaf") &&
+                                    r_test.output.contains("in middle") &&
+                                    r_test.output.contains("main.cf:") &&
+                                    !r_test.output.contains(cf_tmp.path.string()),
+                                    std::format("ERRTRACE-01 test: expected collapsed relative trace (rc={}), got:\n{}", r_test.exit_code, r_test.output));
+                        }
+
+                        // ERRTRACE-02: Multi-file project (build.cf + subdirs + vendor/ + external sibling lib + std::source_location slice panic) collapses paths
+                        {
+                            cf_tmp.file("err_proj/extlib/build.cf", R"CF(package build
+)CF");
+                            cf_tmp.file("err_proj/extlib/util.cf", R"CF(package extlib
+
+pub fn ext_fail() -> i64! {
+    return error("extlib failure")
+}
+)CF");
+                            cf_tmp.file("err_proj/app/build.cf", R"CF(package build
+
+import "core:build"
+
+App := build.Executable("app", {
+    Entry: "main.cf",
+})
+)CF");
+                            cf_tmp.file("err_proj/app/src/helper/helper.cf", R"CF(package helper
+
+import "../../../extlib" as extlib
+import "../../vendor/myvend" as myvend
+
+pub fn run_helper(mode: i64) -> i64! {
+    if mode == 1 {
+        return try extlib.ext_fail()
+    }
+    return try myvend.vend_fail()
+}
+)CF");
+                            cf_tmp.file("err_proj/app/vendor/myvend/v.cf", R"CF(package myvend
+
+pub fn vend_fail() -> i64! {
+    return error("vendored failure")
+}
+)CF");
+                            auto app_main = cf_tmp.file("err_proj/app/main.cf", R"CF(package main
+
+import "core:os"
+import "./src/helper" as helper
+
+fn main() {
+    args := os.args()
+    if args.length() > 1 && args[1] == "vend" {
+        _ = try helper.run_helper(2)
+    } else if args.length() > 1 && args[1] == "slice" {
+        xs := [10, 20]
+        _ = xs[1..5]
+    } else {
+        _ = try helper.run_helper(1)
+    }
+}
+)CF");
+                            auto r_ext = run_cfire(std::format("run \"{}\"", app_main.string()));
+                            require(r_ext.exit_code != 0 &&
+                                    r_ext.output.contains("extlib/util.cf:") &&
+                                    r_ext.output.contains("src/helper/helper.cf:") &&
+                                    r_ext.output.contains("main.cf:") &&
+                                    !r_ext.output.contains(cf_tmp.path.string()) &&
+                                    !r_ext.output.contains("../"),
+                                    std::format("ERRTRACE-02 ext: expected extlib/util.cf + src/helper/helper.cf + main.cf (rc={}), got:\n{}", r_ext.exit_code, r_ext.output));
+
+                            auto r_vend = run_cfire(std::format("run \"{}\" -- vend", app_main.string()));
+                            require(r_vend.exit_code != 0 &&
+                                    r_vend.output.contains("vendor/myvend/v.cf:") &&
+                                    r_vend.output.contains("src/helper/helper.cf:") &&
+                                    !r_vend.output.contains(cf_tmp.path.string()),
+                                    std::format("ERRTRACE-02 vend: expected vendor/myvend/v.cf (rc={}), got:\n{}", r_vend.exit_code, r_vend.output));
+
+                            auto r_slice = run_cfire(std::format("run \"{}\" -- slice", app_main.string()));
+                            require(r_slice.exit_code != 0 &&
+                                    r_slice.output.contains("main.cf:") &&
+                                    !r_slice.output.contains(cf_tmp.path.string()),
+                                    std::format("ERRTRACE-02 slice source_location: expected collapsed main.cf (rc={}), got:\n{}", r_slice.exit_code, r_slice.output));
+                        }
+
+                        // DEMANGLE-01: Post-hoc `cfire demangle` decodes mangled symbols, pasted logs, and `--bin <exe>` offsets
+                        {
+                            run_cfire("demangle \"_Z25generate_all_sequences_p2RKNSt3__16vectorIxNS_9allocatorIxEEEE\"")
+                                .assert_ok("DEMANGLE-01 single symbol")
+                                .assert_contains("generate_all_sequences_p2", "DEMANGLE-01 demangles symbol arg");
+
+                            auto log_file = cf_tmp.file("demangle_test/crash.log",
+                                "0   app  0x0000000102a418bc __Z20cfire_pkg_math__stepx + 44\n"
+                                "1   app  0x0000000102a41900 _Z17cfire_method_stepR4Gridi + 12\n");
+                            run_cfire(std::format("demangle \"{}\"", log_file.string()))
+                                .assert_ok("DEMANGLE-01 log file")
+                                .assert_contains("math.step", "DEMANGLE-01 demangles package fn inside crash log")
+                                .assert_contains("Grid.step", "DEMANGLE-01 demangles method inside crash log");
+
+                            auto dm_cf = cf_tmp.file("demangle_test/crash.cf", R"CF(package main
+
+fn inner_boom(x: i64) -> i64 {
+    if x < 0 { return 0 }
+    return 1 + inner_boom(x + 1)
+}
+
+fn main() {
+    println("{}", inner_boom(1))
+}
+)CF");
+                            const char* bin_ext =
+#if defined(_WIN32)
+                                ".exe";
+#else
+                                "";
+#endif
+                            auto built_exe = cf_tmp.path / std::format("demangle_test/crash_app{}", bin_ext);
+                            run_cfire(std::format("build --debug -o \"{}\" \"{}\"", built_exe.string(), dm_cf.string()))
+                                .assert_ok("DEMANGLE-01 build debug exe");
+
+                            int app_rc = -1;
+                            std::string app_out = cfire::bridge::run_argv_capture({built_exe.string()}, app_rc);
+                            require(app_rc != 0 && app_out.contains("backtrace:"),
+                                    std::format("DEMANGLE-01 standalone binary should print backtrace (rc={}), got:\n{}", app_rc, app_out));
+#if !defined(_WIN32)
+                            require(app_out.contains("inner_boom"),
+                                    std::format("DEMANGLE-01 standalone binary should print clean cfire name (rc={}), got:\n{}", app_rc, app_out));
+#endif
+                            require(app_out.contains("[+0x"),
+                                    std::format("DEMANGLE-01 standalone binary should include [+0x...] main-exe offset, got:\n{}", app_out));
+                            auto standalone_log = cf_tmp.file("demangle_test/standalone.log", app_out);
+                            auto r_dm = run_cfire(std::format("demangle --bin \"{}\" --project-root \"{}\" \"{}\"",
+                                built_exe.string(), dm_cf.parent_path().string(), standalone_log.string()));
+                            r_dm.assert_ok("DEMANGLE-01 --bin resolution");
+                            require(r_dm.output.contains("crash.cf:") && r_dm.output.contains("inner_boom"),
+                                    std::format("DEMANGLE-01 --bin should resolve inner_boom (crash.cf:line) from [+0x...] offset, got:\n{}", r_dm.output));
+                        }
                     }
                 }
             }

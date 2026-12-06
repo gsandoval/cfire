@@ -1,6 +1,5 @@
 package main
 fn main() {
-    s := "ñ"
-    ok := s[0] == 'ñ' //~ error cfire/SYNTAX
+    ok := b'ñ' == byte(0) //~ error cfire/SYNTAX
     println("{}", ok)
 }

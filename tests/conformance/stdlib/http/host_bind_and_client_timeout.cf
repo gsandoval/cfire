@@ -62,5 +62,5 @@ fn main() -> void! {
         evs.push("{ev.event}={ev.data}")
         return true
         }, timeout_ms: 5000)
-    println("sse={}:{},{}", evs.len(), evs[0], evs[1])
+    println("sse={}:{},{}", evs.length(), evs[0], evs[1])
 }

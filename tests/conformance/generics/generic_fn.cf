@@ -2,7 +2,7 @@
 // | 3 b
 package main
 fn last_of[T](xs: []T) -> T {
-    return xs[xs.len() - 1]
+    return xs[xs.length() - 1]
 }
 fn main() {
     a: []i32 = [1, 2, 3]

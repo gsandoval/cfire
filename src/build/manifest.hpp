@@ -96,10 +96,43 @@ struct ExecutableSpec {
     std::unordered_set<std::string> info_plist_bool_keys{};
 };
 
+struct TestSpec {
+    std::string var_name{};
+    std::string name{};
+    std::string entry{};
+    std::vector<std::string> args{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> params{};
+    std::vector<std::pair<std::string, std::string>> env{};
+    std::vector<std::string> inputs{};
+    std::string filter{};
+    std::uint64_t fuzz_runs{0};
+    std::uint64_t seed{0};
+    std::uint64_t bench_time_ms{0};
+    std::optional<bool> release{};
+    std::optional<bool> sanitize{};
+    std::optional<std::uint64_t> timeout_sec{};
+    std::optional<std::uint64_t> mem_limit_mb{};
+    std::vector<std::string> pkg_config{};
+    std::vector<std::string> libraries{};
+    std::vector<std::string> frameworks{};
+    std::vector<std::string> includes{};
+    std::vector<std::string> defines{};
+    std::vector<std::string> cflags{};
+    std::vector<std::string> ldflags{};
+    std::vector<std::string> sources{};
+};
+
+struct TestTargetResolution {
+    std::filesystem::path build_cf_path{};
+    std::filesystem::path manifest_dir{};
+    std::vector<TestSpec> tests{};
+};
+
 struct ParsedBuildCf {
     std::vector<ExternalDepSpec> external_deps{};
     std::vector<PreBuildCommandSpec> pre_build_commands{};
     std::vector<ExecutableSpec> executables{};
+    std::vector<TestSpec> tests{};
     std::vector<std::string> pkg_config{};
     std::vector<std::string> libraries{};
     std::vector<std::string> frameworks{};
@@ -207,6 +240,12 @@ struct TargetResolution {
     std::string_view target_name = "",
     bool prefer_wasm = false
 ) -> std::optional<TargetResolution>;
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto resolve_test_targets(
+    const std::filesystem::path& base_dir_or_build_cf,
+    std::string_view target_name = "",
+    std::string* out_err = nullptr
+) -> std::optional<TestTargetResolution>;
 
 CFIRE_INFRA_INLINE void parse_cmake_manifest(
     const std::filesystem::path& cmake_lists,
@@ -349,7 +388,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             }
             if (lit->kind == frontend::TokenKind::String || lit->kind == frontend::TokenKind::RawString ||
                 lit->kind == frontend::TokenKind::Int || lit->kind == frontend::TokenKind::Float ||
-                lit->kind == frontend::TokenKind::Char) {
+                lit->kind == frontend::TokenKind::Char || lit->kind == frontend::TokenKind::Byte) {
                 return ManifestVal{ManifestVal::Kind::Str, false, lit->value, {}, {}};
             }
             return invalid_val(expr.line, "unsupported literal kind in build.cf manifest value");
@@ -787,6 +826,111 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
     };
 
+    auto eval_u64 = [&](const frontend::Expr& expr, std::string_view field_name) -> std::uint64_t {
+        if (!eval_err.empty()) return 0;
+        std::string s = eval_str(expr);
+        if (!eval_err.empty()) return 0;
+        std::uint64_t out_v = 0;
+        auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out_v);
+        if (s.empty() || ec != std::errc{} || ptr != s.data() + s.size()) {
+            eval_err = invalid_val(expr.line, std::format("field '{}' in build.cf must be a non-negative integer", field_name)).error();
+            return 0;
+        }
+        return out_v;
+    };
+
+    auto populate_test_fields = [&](TestSpec& ts, const frontend::StructLitExpr& st_lit) {
+        static const std::unordered_set<std::string_view> kPkgFields = {
+            "Frameworks", "frameworks", "Libraries", "libraries", "Libs", "libs",
+            "PkgConfig", "pkg_config", "Includes", "includes", "Defines", "defines",
+            "CFlags", "cflags", "Flags", "flags", "LDFlags", "ldflags", "Sources", "sources"
+        };
+        populate_pkg_fields(
+            st_lit, ts.pkg_config, ts.libraries, ts.frameworks,
+            ts.includes, ts.defines, ts.cflags, ts.ldflags, ts.sources);
+        if (!eval_err.empty() || !def_err.empty()) return;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (kPkgFields.contains(fld.name)) continue;
+            if (fld.name == "Name" || fld.name == "name") {
+                std::string nm = eval_str(*fld.value);
+                if (!nm.empty()) ts.name = nm;
+            } else if (fld.name == "Entry" || fld.name == "entry") {
+                ts.entry = eval_str(*fld.value);
+            } else if (fld.name == "Args" || fld.name == "args") {
+                collect_str_or_arr(*fld.value, ts.args, true);
+            } else if (fld.name == "Inputs" || fld.name == "inputs") {
+                collect_str_or_arr(*fld.value, ts.inputs);
+            } else if (fld.name == "Filter" || fld.name == "filter") {
+                ts.filter = eval_str(*fld.value);
+            } else if (fld.name == "FuzzRuns" || fld.name == "fuzz_runs") {
+                ts.fuzz_runs = eval_u64(*fld.value, fld.name);
+            } else if (fld.name == "Seed" || fld.name == "seed") {
+                ts.seed = eval_u64(*fld.value, fld.name);
+            } else if (fld.name == "BenchTime" || fld.name == "bench_time") {
+                ts.bench_time_ms = eval_u64(*fld.value, fld.name);
+            } else if (fld.name == "Release" || fld.name == "release") {
+                ts.release = eval_bool(*fld.value);
+            } else if (fld.name == "Sanitize" || fld.name == "sanitize") {
+                ts.sanitize = eval_bool(*fld.value);
+            } else if (fld.name == "Timeout" || fld.name == "timeout") {
+                ts.timeout_sec = eval_u64(*fld.value, fld.name);
+            } else if (fld.name == "MemLimit" || fld.name == "mem_limit") {
+                ts.mem_limit_mb = eval_u64(*fld.value, fld.name);
+            } else if (fld.name == "Env" || fld.name == "env") {
+                auto r = eval_expr(eval_expr, *fld.value);
+                if (!r) { eval_err = r.error(); return; }
+                if (r->kind != ManifestVal::Kind::Map) {
+                    eval_err = invalid_val(fld.value->line, "Env field in build.Test must be a map literal").error();
+                    return;
+                }
+                for (const auto& [k, vp] : r->map_entries) {
+                    ts.env.emplace_back(k, vp.second);
+                }
+            } else if (fld.name == "Params" || fld.name == "params") {
+                const auto* pst = std::get_if<frontend::StructLitExpr>(&fld.value->node);
+                if (!pst || !pst->type_name.empty()) {
+                    eval_err = invalid_val(fld.value->line, "Params field in build.Test must be an anonymous key-value map literal").error();
+                    return;
+                }
+                for (const auto& mf : pst->fields) {
+                    if (!mf.value) continue;
+                    std::vector<std::string> vals;
+                    if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&mf.value->node)) {
+                        for (const auto& el : arr->elements) {
+                            if (!el) continue;
+                            auto ev = eval_expr(eval_expr, *el);
+                            if (!ev) { eval_err = ev.error(); return; }
+                            if (ev->kind == ManifestVal::Kind::Bool) vals.push_back(ev->b ? "true" : "false");
+                            else if (ev->kind == ManifestVal::Kind::Str) vals.push_back(std::move(ev->s));
+                            else {
+                                eval_err = invalid_val(el->line, std::format("Params['{}'] list elements in build.Test must be scalars", mf.name)).error();
+                                return;
+                            }
+                        }
+                    } else {
+                        auto fv = eval_expr(eval_expr, *mf.value);
+                        if (!fv) { eval_err = fv.error(); return; }
+                        if (fv->kind == ManifestVal::Kind::Bool) vals.push_back(fv->b ? "true" : "false");
+                        else if (fv->kind == ManifestVal::Kind::Str) vals.push_back(std::move(fv->s));
+                        else if (fv->kind == ManifestVal::Kind::List) vals = std::move(fv->list);
+                        else {
+                            eval_err = invalid_val(mf.value->line, std::format("Params['{}'] in build.Test must be a scalar or list of scalars", mf.name)).error();
+                            return;
+                        }
+                    }
+                    ts.params.emplace_back(mf.name, std::move(vals));
+                }
+            } else {
+                eval_err = invalid_val(fld.value->line,
+                    std::format("unknown field '{}' in build.Test (allowed: Name, Entry, Args, Params, Env, Inputs, Filter, FuzzRuns, Seed, BenchTime, Timeout, MemLimit, Release, Sanitize, PkgConfig, Libraries, Frameworks, Includes, Defines, Flags, LDFlags, Sources)",
+                        fld.name)).error();
+                return;
+            }
+            if (!eval_err.empty() || !def_err.empty()) return;
+        }
+    };
+
     auto is_manifest_builder_call = [](const frontend::Expr& expr, std::string& field_out) -> const frontend::CallExpr* {
         const auto* call = std::get_if<frontend::CallExpr>(&expr.node);
         if (!call || !call->callee) return nullptr;
@@ -825,6 +969,16 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 if (exe_spec.app_name.empty()) exe_spec.app_name = exe_spec.name;
                 if (exe_spec.bundle_id.empty()) exe_spec.bundle_id = "com.cfire." + exe_spec.name;
                 parsed.executables.push_back(std::move(exe_spec));
+                continue;
+            }
+            if (st_lit->type_name == "Test" || st_lit->type_name == "build.Test") {
+                TestSpec ts;
+                ts.var_name = gv.name;
+                populate_test_fields(ts, *st_lit);
+                if (!eval_err.empty()) return std::unexpected(eval_err);
+                if (ts.name.empty()) ts.name = gv.name;
+                if (ts.entry.empty()) ts.entry = ".";
+                parsed.tests.push_back(std::move(ts));
                 continue;
             }
             if (st_lit->type_name == "Step" || st_lit->type_name == "build.Step" ||
@@ -969,6 +1123,31 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 exe_spec.bundle_id = "com.cfire." + exe_spec.name;
             }
             parsed.executables.push_back(std::move(exe_spec));
+            continue;
+        }
+
+        if (builder_field == "Test") {
+            TestSpec ts;
+            ts.var_name = gv.name;
+            if (!call->args.empty() && call->args[0].value) {
+                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
+                    populate_test_fields(ts, *st_lit);
+                } else {
+                    ts.name = eval_str(*call->args[0].value);
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            if (ts.name.empty()) ts.name = gv.name;
+            if (call->args.size() > 1 && call->args[1].value) {
+                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
+                    populate_test_fields(ts, *st_lit);
+                } else {
+                    return invalid_val(call->args[1].value->line, "expected configuration struct literal as second argument to build.Test");
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            if (ts.entry.empty()) ts.entry = ".";
+            parsed.tests.push_back(std::move(ts));
             continue;
         }
 
@@ -1216,6 +1395,44 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         res.macos_app_bundle = res.native_bin.parent_path() / (chosen->name + ".app");
     }
 
+    return res;
+}
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto resolve_test_targets(
+    const std::filesystem::path& base_dir_or_build_cf,
+    std::string_view target_name,
+    std::string* out_err
+) -> std::optional<TestTargetResolution> {
+    std::filesystem::path bcf = base_dir_or_build_cf;
+    std::error_code ec;
+    if (std::filesystem::is_directory(bcf, ec)) {
+        bcf = bcf / "build.cf";
+    }
+    if (!std::filesystem::exists(bcf, ec)) {
+        return std::nullopt;
+    }
+    auto parsed = parse_build_cf(bcf);
+    if (!parsed) {
+        if (out_err) *out_err = parsed.error();
+        return std::nullopt;
+    }
+    if (parsed->tests.empty()) {
+        return std::nullopt;
+    }
+    TestTargetResolution res;
+    auto canon = std::filesystem::canonical(bcf, ec);
+    res.build_cf_path = (!ec && !canon.empty()) ? canon : std::filesystem::absolute(bcf, ec);
+    res.manifest_dir = res.build_cf_path.parent_path();
+    if (!target_name.empty() && target_name != "all" && target_name != ".") {
+        for (const auto& ts : parsed->tests) {
+            if (ts.var_name == target_name || ts.name == target_name) {
+                res.tests.push_back(ts);
+            }
+        }
+        if (res.tests.empty()) return std::nullopt;
+    } else {
+        res.tests = parsed->tests;
+    }
     return res;
 }
 

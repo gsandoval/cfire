@@ -42,5 +42,5 @@ fn main() {
     b := keep(nums[1..4])
     g := grown(nums)
     f := first_two(nums)
-    println("{} {} {}", b.items.len(), g.len() - 1, f[1])
+    println("{} {} {}", b.items.length(), g.length() - 1, f[1])
 }

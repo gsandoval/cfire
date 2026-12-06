@@ -5,8 +5,8 @@ fn main() {
     n := 3
     xs: []i32 = [1, 2]
     mut k := 0
-    if n != 0 && xs.len() > 0 && !(n == 4) {
-        println("yes {}", xs.len())
+    if n != 0 && xs.length() > 0 && !(n == 4) {
+        println("yes {}", xs.length())
     }
     for k < 2 {
         k += 1

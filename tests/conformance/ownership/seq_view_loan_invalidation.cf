@@ -1,0 +1,12 @@
+package main
+
+fn main() {
+    mut xs: []i64 = [1, 2, 3, 4]
+    // Owned materialized copy detaches cleanly from `xs`:
+    owned_even: []i64 = xs.filter(|x| x % 2 == 0)
+    // Lazy bound view borrows from `xs` across chained operations:
+    view := xs.filter(|x| x > 1).map(|x| x * 2)
+    xs.push(5)
+    assert_eq(owned_even.length(), 2)
+    println("{}", view.count()) //~ error cfire/USE-AFTER-FREE
+}

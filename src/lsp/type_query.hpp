@@ -143,7 +143,8 @@ struct StrippedTypeInfo {
     if (n == "f64") return "double";
     if (n == "bool") return "bool";
     if (n == "void" || n == "c_void") return "void";
-    if (n == "c_char" || n == "char") return "char";
+    if (n == "c_char") return "char";
+    if (n == "char") return "cfire::Char";
     if (n == "str") return param_borrow ? "std::string_view" : "std::string";
     if (n == "path") return param_borrow ? "const std::filesystem::path&" : "std::filesystem::path";
     if (n == "fs.FileInfo" || n == "FileInfo") return "cfire::fs::FileInfo";
@@ -196,6 +197,7 @@ struct StrippedTypeInfo {
             case TypeKind::Never:
                 return false;
             case TypeKind::Slice:
+            case TypeKind::SeqView:
             case TypeKind::Array:
             case TypeKind::Optional:
             case TypeKind::Fallible:
@@ -260,6 +262,7 @@ struct StrippedTypeInfo {
             case TypeKind::Int64: return "std::int64_t";
             case TypeKind::Uint8:
             case TypeKind::Byte: return "std::uint8_t";
+            case TypeKind::Char: return "cfire::Char";
             case TypeKind::Uint16: return "std::uint16_t";
             case TypeKind::Uint32: return "std::uint32_t";
             case TypeKind::Uint64: return "std::uint64_t";
@@ -589,8 +592,11 @@ struct StrippedTypeInfo {
          (qualifier.front() == '`' && qualifier.back() == '`'))) {
         return "str";
     }
-    if (qualifier.size() >= 2 && qualifier.front() == '\'' && qualifier.back() == '\'') {
+    if (qualifier.size() >= 3 && qualifier.starts_with("b'") && qualifier.back() == '\'') {
         return "byte";
+    }
+    if (qualifier.size() >= 2 && qualifier.front() == '\'' && qualifier.back() == '\'') {
+        return "char";
     }
     if (qualifier == "true" || qualifier == "false") {
         return "bool";
@@ -746,7 +752,8 @@ struct StrippedTypeInfo {
     }
     if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) {
         if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return "str";
-        if (lit->kind == TokenKind::Char) return "byte";
+        if (lit->kind == TokenKind::Char) return "char";
+        if (lit->kind == TokenKind::Byte) return "byte";
         if (lit->kind == TokenKind::Float) return "f64";
         if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return "bool";
         return "i64";
@@ -822,7 +829,7 @@ struct StrippedTypeInfo {
     }
     if (const auto* idx = std::get_if<IndexExpr>(&e->node)) {
         std::string obj_t = strip_wrappers(infer_expr_cf_type(idx->object, ast, ws, env, sema_types));
-        if (obj_t == "str") return "byte";
+        if (obj_t == "str") return "char";
         if (obj_t.starts_with("[]")) return obj_t.substr(2);
         if (obj_t.starts_with("[")) {
             if (auto rb = obj_t.find(']'); rb != std::string::npos) return obj_t.substr(rb + 1);
@@ -864,7 +871,7 @@ struct StrippedTypeInfo {
         if (const auto* cid = std::get_if<IdentExpr>(&call->callee->node)) {
             if (cid->name == "[]byte" || cid->name == "[]u8" || cid->name == "str" ||
                 cid->name == "i8" || cid->name == "i16" || cid->name == "i32" || cid->name == "i64" ||
-                cid->name == "u8" || cid->name == "byte" || cid->name == "u16" || cid->name == "u32" ||
+                cid->name == "u8" || cid->name == "byte" || cid->name == "char" || cid->name == "u16" || cid->name == "u32" ||
                 cid->name == "u64" || cid->name == "usize" || cid->name == "isize" ||
                 cid->name == "f32" || cid->name == "f64" || cid->name == "bool") {
                 return cid->name;
@@ -968,8 +975,10 @@ struct StrippedTypeInfo {
                         std::string elem = "u8";
                         std::string key;
                         std::string val;
-                        if (self == "str") elem = "byte";
-                        else if (self.starts_with("map[")) {
+                        if (self == "str") elem = "char";
+                        else if (self.starts_with("SeqView[") && self.ends_with("]")) {
+                            elem = self.substr(8, self.size() - 9);
+                        } else if (self.starts_with("map[")) {
                             if (auto rb = self.find(']'); rb != std::string::npos) {
                                 key = self.substr(4, rb - 4);
                                 val = self.substr(rb + 1);
@@ -1114,7 +1123,7 @@ struct StrippedTypeInfo {
         }
     }
     if (const auto* mem = std::get_if<MemberExpr>(&e->node)) {
-        if (mem->field == "len") return "usize";
+        if (mem->field == "length") return "i64";
         if (const auto* oid = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
             oid && !env.contains(oid->name)) {
             if (const auto* mod = resolve_stdlib_module_by_alias(oid->name, &ast)) {

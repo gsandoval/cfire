@@ -34,8 +34,10 @@
                     return BmInt;
                 case TypeKind::Float32: case TypeKind::Float64: return BmFloat;
                 case TypeKind::Bool: return BmBool;
+                case TypeKind::Char: return BmChar;
                 case TypeKind::Str: return BmStr;
                 case TypeKind::Slice: return BmSlice;
+                case TypeKind::SeqView: return BmSeqView;
                 case TypeKind::Array: return BmArray;
                 case TypeKind::Map: return BmMap;
                 case TypeKind::Optional: return BmOptional;
@@ -73,6 +75,30 @@
             }
             return TypeId::Unknown();
         }
+        if (spec == "fn_pred") {
+            TypeId elem = resolve_builtin_type("T", self);
+            if (elem.is_valid() && !elem.is_unknown()) {
+                return cf_.type_table.make_function({elem}, TypeId::Bool());
+            }
+            return TypeId::Unknown();
+        }
+        if (spec == "fn_key" || spec == "fn_map") {
+            TypeId elem = resolve_builtin_type("T", self);
+            if (elem.is_valid() && !elem.is_unknown()) {
+                return cf_.type_table.make_function({elem}, TypeId::Unknown());
+            }
+            return TypeId::Unknown();
+        }
+        if (spec == "SeqView[T]") {
+            TypeId elem = resolve_builtin_type("T", self);
+            return (elem.is_valid() && !elem.is_unknown()) ? cf_.type_table.make_seq_view(elem) : TypeId::Unknown();
+        }
+        if (spec == "MapEntry[K, V]") {
+            const auto& sd = cf_.type_table.get(self);
+            return (sd.kind == TypeKind::Map && sd.key_type.is_valid() && sd.elem_type.is_valid())
+                ? cf_.type_table.make_generic_inst("MapEntry", {sd.key_type, sd.elem_type})
+                : TypeId::Unknown();
+        }
         if (spec.ends_with('?')) {
             TypeId inner = resolve_builtin_type(spec.substr(0, spec.size() - 1), self);
             return inner.is_valid() ? cf_.type_table.make_optional(inner) : inner;
@@ -90,8 +116,8 @@
         const auto& sd = cf_.type_table.get(self);
         if (spec == "Self") return self;
         if (spec == "T") {
-            if (self == TypeId::Str()) return TypeId::Byte();
-            if (sd.kind == TypeKind::Slice || sd.kind == TypeKind::Array ||
+            if (self == TypeId::Str()) return TypeId::Char();
+            if (sd.kind == TypeKind::Slice || sd.kind == TypeKind::SeqView || sd.kind == TypeKind::Array ||
                 sd.kind == TypeKind::Optional || sd.kind == TypeKind::Fallible) return sd.elem_type;
             return TypeId::Unknown();
         }
@@ -153,8 +179,43 @@
         for (std::size_t i = 0; i < call.args.size() && i < params.size(); ++i) {
             std::string_view pspec = params[i];
             while (!pspec.empty() && pspec.front() == ' ') pspec.remove_prefix(1);
-            if (pspec == "fn") continue;
+            if (pspec == "fn" || pspec == "fn_key" || pspec == "fn_pred" ||
+                pspec == "fn_map" || pspec == "fn_fold" || pspec == "Acc") continue;
             const auto& arg = call.args[i];
+            if (pspec.find('|') != std::string_view::npos) {
+                TypeId got_t = infer_expr_type_id_sema(arg.value);
+                if (!got_t.is_unknown() && !got_t.is_error() && !got_t.is_foreign() && !got_t.is_never()) {
+                    if (cf_.type_table.is_optional(got_t)) {
+                        return emit_error(diag_at(arg.line, arg.col, "cfire/UNWRAPPED-OPTIONAL",
+                            std::format("argument {} of '{}.{}' expects unwrapped value, got optional '{}'", i + 1, self_name, bm->name, cf_.type_table.to_string(got_t))));
+                    }
+                    if (cf_.type_table.is_fallible(got_t)) {
+                        return emit_error(diag_at(arg.line, arg.col, "cfire/UNHANDLED-RESULT",
+                            std::format("argument {} of '{}.{}' expects unwrapped value, got fallible '{}'", i + 1, self_name, bm->name, cf_.type_table.to_string(got_t))));
+                    }
+                    bool matched = false;
+                    std::string expected_names;
+                    for (std::string_view rem = pspec; !rem.empty();) {
+                        auto bar = rem.find('|');
+                        std::string_view alt = rem.substr(0, bar);
+                        TypeId alt_t = resolve_builtin_type(alt, self);
+                        if (!expected_names.empty()) expected_names += "' or '";
+                        expected_names += cf_.type_table.to_string(alt_t);
+                        if (cf_.type_table.is_assignable(alt_t, got_t)) {
+                            matched = true;
+                            break;
+                        }
+                        if (bar == std::string_view::npos) break;
+                        rem.remove_prefix(bar + 1);
+                    }
+                    if (!matched) {
+                        return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                            std::format("argument {} of '{}.{}' expects '{}', got '{}'",
+                                i + 1, self_name, bm->name, expected_names, cf_.type_table.to_string(got_t))));
+                    }
+                }
+                continue;
+            }
             TypeId want_t = resolve_builtin_type(params[i], self);
             if (arg.value && std::holds_alternative<ArrayLitExpr>(arg.value->node) && !is_concrete_checkable_type(want_t)) continue;
             // Float literals adapt to the receiver's width too (`x.min(0.5)` on an `f32`).
@@ -168,6 +229,19 @@
         if (bm->mutates) {
             if (auto r = check_mutable_place(mem.object, "cfire/MUT-RECEIVER", std::format("call mutating method '{}'", bm->name), line, col); !r) {
                 return r;
+            }
+        }
+        if (bm->name == "sum" && (bm->recv & BmSeqPipe) != 0) {
+            TypeId elem_t = resolve_builtin_type("T", self);
+            if (is_concrete_checkable_type(elem_t) && !cf_.type_table.is_numeric_or_constrained(elem_t)) {
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    std::format("'.sum()' requires numeric elements, got '{}'", cf_.type_table.to_string(elem_t))));
+            }
+        } else if ((bm->name == "min" || bm->name == "max") && (bm->recv & BmSeqPipe) != 0) {
+            TypeId elem_t = resolve_builtin_type("T", self);
+            if (is_concrete_checkable_type(elem_t) && !is_type_ordered_sema(elem_t)) {
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    std::format("'.{}()' requires ordered elements supporting '<', got '{}'", bm->name, cf_.type_table.to_string(elem_t))));
             }
         }
         return {};
@@ -356,21 +430,75 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_builtin_callback_arg(
         const CallExpr& call, const MemberExpr& mem, const BuiltinMethod& bm, int line, int col
     ) -> std::expected<void, std::string> {
-        if (bm.params != "fn") return {};
+        const bool is_fold = (bm.params == "Acc, fn_fold");
+        const bool is_cb = is_fold || bm.params == "fn" || bm.params == "fn_key" || bm.params == "fn_pred" || bm.params == "fn_map";
+        if (!is_cb) return {};
         TypeId self_tid = builtin_self_type(mem.object);
-        TypeId want_fn = resolve_builtin_type("fn", self_tid);
-        if (!want_fn.is_valid() || want_fn.is_unknown()) return {};
+        TypeId elem_tid = resolve_builtin_type("T", self_tid);
         std::string self_name = self_tid.is_valid() ? cf_.type_table.to_string(self_tid) : std::string("value");
-        std::string ctx = std::format("argument 1 of '{}.{}'", self_name, bm.name);
-        if (!call.args.empty() && call.args[0].value) {
-            TypeId got_fn = infer_expr_type_id_sema(call.args[0].value);
-            const auto* cl = std::get_if<ClosureExpr>(&call.args[0].value->node);
-            return check_fn_arg_compatible(want_fn, got_fn, call.args[0].value, cl, ctx, call.args[0].line, call.args[0].col);
+        if (is_fold) {
+            if (call.args.empty() || !call.args[0].value) return {};
+            TypeId acc_tid = infer_expr_type_id_sema(call.args[0].value);
+            if (acc_tid.is_void()) {
+                return emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH",
+                    std::format("initial accumulator of '{}.fold' cannot be 'void'", self_name)));
+            }
+            if (!elem_tid.is_valid() || elem_tid.is_unknown() || !acc_tid.is_valid() || acc_tid.is_unknown()) return {};
+            TypeId want_fn = cf_.type_table.make_function({acc_tid, elem_tid}, acc_tid);
+            std::string ctx = std::format("argument 2 of '{}.fold'", self_name);
+            if (call.args.size() >= 2 && call.args[1].value) {
+                TypeId got_fn = infer_expr_type_id_sema(call.args[1].value);
+                const auto* cl = std::get_if<ClosureExpr>(&call.args[1].value->node);
+                return check_fn_arg_compatible(want_fn, got_fn, call.args[1].value, cl, ctx, call.args[1].line, call.args[1].col);
+            }
+            if (call.block_arg) {
+                TypeId got_fn = infer_closure_type_id_sema(*call.block_arg);
+                int cl_line = !call.block_arg->body.empty() && call.block_arg->body[0] ? call.block_arg->body[0]->line : line;
+                return check_fn_arg_compatible(want_fn, got_fn, nullptr, &*call.block_arg, ctx, cl_line, col);
+            }
+            return {};
         }
-        if (call.block_arg) {
-            TypeId got_fn = infer_closure_type_id_sema(*call.block_arg);
-            int cl_line = !call.block_arg->body.empty() && call.block_arg->body[0] ? call.block_arg->body[0]->line : line;
-            return check_fn_arg_compatible(want_fn, got_fn, nullptr, &*call.block_arg, ctx, cl_line, col);
+        ExprPtr arg_expr = (!call.args.empty() && call.args[0].value) ? call.args[0].value : nullptr;
+        const ClosureExpr* cl = arg_expr ? std::get_if<ClosureExpr>(&arg_expr->node) : (call.block_arg ? &*call.block_arg : nullptr);
+        if (!arg_expr && !cl) return {};
+        int arg_line = arg_expr ? call.args[0].line : (!cl->body.empty() && cl->body[0] ? cl->body[0]->line : line);
+        int arg_col = arg_expr ? call.args[0].col : col;
+        std::string ctx = std::format("argument 1 of '{}.{}'", self_name, bm.name);
+        if (bm.params == "fn" || bm.params == "fn_pred") {
+            TypeId want_fn = resolve_builtin_type(bm.params, self_tid);
+            if (!want_fn.is_valid() || want_fn.is_unknown()) return {};
+            TypeId got_fn = arg_expr ? infer_expr_type_id_sema(arg_expr) : infer_closure_type_id_sema(*cl);
+            return check_fn_arg_compatible(want_fn, got_fn, arg_expr, cl, ctx, arg_line, arg_col);
+        }
+        if (!elem_tid.is_valid() || elem_tid.is_unknown()) return {};
+        TypeId got_fn = arg_expr ? infer_expr_type_id_sema(arg_expr) : infer_closure_type_id_sema(*cl);
+        if (!got_fn.is_valid() || got_fn.is_unknown() || got_fn.is_error() || got_fn.is_foreign()) return {};
+        const auto& gd = cf_.type_table.get(got_fn);
+        if (gd.kind != TypeKind::Function || gd.param_types.size() != 1) {
+            return emit_error(diag_at(arg_line, arg_col, "cfire/TYPE-MISMATCH",
+                std::format("type mismatch for {}: expected 'fn({}) -> R', got '{}'",
+                    ctx, cf_.type_table.to_string(elem_tid), cf_.type_table.to_string(got_fn))));
+        }
+        const TypeId str_view = type_id_of("&str");
+        auto is_str_like = [&](TypeId t) { return t == TypeId::Str() || (str_view.is_valid() && t == str_view); };
+        TypeId gp = gd.param_types[0];
+        if (gp.is_valid() && !gp.is_unknown() && !gp.is_error() && !gp.is_foreign() &&
+            !cf_.type_table.contains_type_param(gp) && gp != elem_tid && !(is_str_like(elem_tid) && is_str_like(gp))) {
+            return emit_error(diag_at(arg_line, arg_col, "cfire/TYPE-MISMATCH",
+                std::format("type mismatch for {}: parameter 1 expects '{}', got '{}'",
+                    ctx, cf_.type_table.to_string(elem_tid), cf_.type_table.to_string(gp))));
+        }
+        TypeId gr = gd.ret_type;
+        if (gr.is_void()) {
+            return emit_error(diag_at(arg_line, arg_col, "cfire/TYPE-MISMATCH",
+                std::format("callback for '{}.{}' cannot return 'void'", self_name, bm.name)));
+        }
+        if (bm.params == "fn_key" && gr.is_valid() && !gr.is_unknown() && !gr.is_error() && !gr.is_foreign()) {
+            if (cf_.type_table.is_optional(gr) || cf_.type_table.is_fallible(gr) || !is_type_ordered_sema(gr)) {
+                return emit_error(diag_at(arg_line, arg_col, "cfire/TYPE-MISMATCH",
+                    std::format("sort key type '{}' returned by '{}.{}' callback does not support ascending order ('<')",
+                        cf_.type_table.to_string(gr), self_name, bm.name)));
+            }
         }
         return {};
     }
@@ -378,7 +506,7 @@
 
     // Canonical cfire spelling for raw C++ members, used for the diagnostic hint and `cfire fix`.
     CFIRE_SEMA_INLINE auto SemaFnChecker::builtin_method_replacement(BuiltinReceiver k, std::string_view m) -> std::string_view {
-        if (m == "size" || m == "length") return "len";
+        if (m == "size" || m == "len") return "length";
         if (k != BuiltinReceiver::Map && (m == "push_back" || m == "emplace_back")) return "push";
         if (k != BuiltinReceiver::Map && m == "pop_back") return "pop";
         if (k == BuiltinReceiver::Map && m == "erase") return "remove";
@@ -402,7 +530,20 @@
             return {};
         }
         const std::uint16_t bits = builtin_recv_bits(mem.object);
-        if (bits == 0 || find_builtin_method(bits, mem.field)) return {};
+        if (bits == 0) {
+            if (mem.field == "len") {
+                TypeId recv_t = unwrap_receiver_type(infer_expr_type_id_sema(mem.object), /*unwrap_opt=*/true);
+                const auto& rd = cf_.type_table.get(recv_t);
+                if (rd.kind == TypeKind::GenericInst &&
+                    (rd.base_name.ends_with("Set") || rd.base_name.ends_with("Map") ||
+                     rd.base_name.ends_with("PriorityQueue") || rd.base_name.ends_with("MinQueue") ||
+                     rd.base_name.ends_with("Deque") || rd.base_name.ends_with("Channel"))) {
+                    return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.len()' has been renamed; use '.length()' instead", {{"from", ".len("}, {"to", ".length("}}));
+                }
+            }
+            return {};
+        }
+        if (find_builtin_method(bits, mem.field)) return {};
         std::string_view type_name = bm_kind_name(bits);
         for (const auto& r : kRetiredBuiltinMethods) {
             if ((r.recv & bits) && r.name == mem.field) {
@@ -442,8 +583,8 @@
                 std::format("unknown {} method '{}'{}", type_name, mem.field, hint),
                 {{"method", std::string(mem.field)}, {"replacement", ""}}));
         }
-        if ((bits & (BmInt | BmFloat | BmBool)) && mem.field.size() > 0) {
-            // Numbers, floats and bool have a closed method set too; anything else is a typo or a C++ member.
+        if ((bits & (BmInt | BmFloat | BmBool | BmChar)) && mem.field.size() > 0) {
+            // Numbers, floats, bool and char have a closed method set too; anything else is a typo or a C++ member.
             return emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD", std::format("unknown {} method '{}'", type_name, mem.field), {{"method", std::string(mem.field)}, {"replacement", ""}}));
         }
         auto kind = classify_builtin_receiver(type_name_of(mem.object));
@@ -516,6 +657,11 @@
                     return emit_error(diag_at(line, col, "cfire/UNDECLARED-TYPE", why, {{"name", tr.raw_name}}));
                 }
             }
+        }
+        if (tr.is_map) {
+            emit_warning_once(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
+                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
+                {{"rewrite", "map_to_collections"}}));
         }
         if (tr.elem_type) {
             if (auto r = check_type_ref_separators(*tr.elem_type, line, col, local_decl); !r) return r;
@@ -1141,6 +1287,28 @@
                     }
                 }
             }
+            if (owner_type == "MapEntry" && (mem.field == "key" || mem.field == "value")) {
+                res.kind = SymbolKind::Field;
+                res.owner_type = owner_type;
+                res.canonical_name = mem.field;
+                std::uint8_t deref_depth = 0;
+                if (raw_obj_t.is_valid() && !raw_obj_t.is_unknown() && !raw_obj_t.is_error() && !raw_obj_t.is_foreign()) {
+                    TypeId cur = raw_obj_t;
+                    for (int step = 0; step < 8 && cur.is_valid(); ++step) {
+                        const auto& cd = cf_.type_table.get(cur);
+                        if (cd.kind == TypeKind::Borrow || cd.kind == TypeKind::MutBorrow) { cur = cd.elem_type; continue; }
+                        if (cd.kind == TypeKind::Own || cd.kind == TypeKind::Shared ||
+                            cd.kind == TypeKind::RawPtr || cd.kind == TypeKind::MutPtr ||
+                            cd.kind == TypeKind::Optional) {
+                            ++deref_depth; cur = cd.elem_type; continue;
+                        }
+                        break;
+                    }
+                }
+                res.auto_deref_depth = deref_depth;
+                res.is_auto_deref = (deref_depth > 0);
+                return res;
+            }
             if (cf_.methods.contains(owner_type + "::" + mem.field) || cf_.methods.contains(owner_type + "." + mem.field)) {
                 res.kind = SymbolKind::Method;
                 res.owner_type = owner_type;
@@ -1326,6 +1494,15 @@
                     }
                 }
                 const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
+                if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                    if (obj_id->name == "str" && mem->field == "from_utf8") {
+                        if (out_callee) *out_callee = "str.from_utf8";
+                        if (out_ret) *out_ret = "str!";
+                        return true;
+                    }
+                    if (obj_id->name == "str" && mem->field == "from_utf8_lossy") return false;
+                    if (obj_id->name == "char" && mem->field == "from_u32") return false;
+                }
                 const auto& idx = StdlibCatalogIndex::instance();
                 const std::string resolved_ns = obj_id ? resolve_stdlib_ns_sema(obj_id->name) : std::string{};
                 if (obj_id && !resolved_ns.empty() && !is_ident_in_scope_sema(obj_id->name)) {
@@ -1975,6 +2152,11 @@
                 if (auto r = check_expr(f.value); !r) return finalize(std::move(r));
                 if (auto r = reject_void_value(f.value, std::format("struct field '{}'", f.name), e->line, e->col); !r) return finalize(std::move(r));
             }
+            if (st->fields.empty() && !st->type_name.empty() && is_collections_type_name(st->type_name)) {
+                emit_warning_once(diag_at(e->line, e->col, "cfire/PREFER-MAKE",
+                    std::format("construct '{}' with 'make(...)' instead of empty braces '{{}}'", st->type_name),
+                    {{"rewrite", "container_brace_to_make"}}));
+            }
             if (auto r = check_struct_literal_fields(*st, e->line, e->col); !r) return finalize(std::move(r));
             for (const auto& f : st->fields) {
                 if (f.value) {
@@ -2141,7 +2323,7 @@
             }
             if (is_literal) continue;
             TypeId t = infer_expr_type_id_sema(es->expr);
-            if (t.is_unknown() || t.index < TypeId::Bool().index || t.index > TypeId::Str().index) return "";
+            if (t.is_unknown() || ((t.index < TypeId::Bool().index || t.index > TypeId::Str().index) && t != TypeId::Char())) return "";
             std::string n = cf_.type_table.to_string(t);
             if (!result.empty() && result != n) return "";
             result = n;
@@ -2333,6 +2515,7 @@
                 if (str_view || ot == TypeId::Str()) {
                     if (auto r = emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH", "cannot dereference a 'str' value with '*'; remove the '*' (a 'str' slice is copied automatically where owned text is needed)")); !r) return r;
                 } else if (cf_.type_table.is_numeric(ot) || ot == TypeId::Bool() || ot == TypeId::Byte() ||
+                           ot == TypeId::Char() ||
                            od.kind == TypeKind::Slice || od.kind == TypeKind::Array || od.kind == TypeKind::Map) {
                     if (auto r = emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH", std::format("cannot dereference a value of type '{}' with '*'; only pointers, borrows and own/shared handles can be dereferenced", cf_.type_table.to_string(ot)))); !r) return r;
                 }
@@ -2374,7 +2557,7 @@
         if (bin.op == "<<" || bin.op == ">>") {
             if (auto r = check_const_shift_count(bin.left, bin.right, line, col); !r) return r;
         }
-        // `s[0] == "L"` compares a byte with text; it used to reach clang as a pointer/integer comparison.
+        // Comparing `char` or `byte` against text `str` is a type error with clear guidance.
         if (bin.op == "==" || bin.op == "!=" || bin.op == "<" || bin.op == "<=" || bin.op == ">" || bin.op == ">=") {
             TypeId lt = infer_expr_type_id_sema(bin.left);
             TypeId rt = infer_expr_type_id_sema(bin.right);
@@ -2382,12 +2565,31 @@
             auto is_text = [&](TypeId t) { return t == TypeId::Str() || (str_view.is_valid() && t == str_view); };
             if ((lt == TypeId::Byte() && is_text(rt)) || (rt == TypeId::Byte() && is_text(lt))) {
                 const ExprPtr& text_side = lt == TypeId::Byte() ? bin.right : bin.left;
-                std::string hint = "compare with a byte literal such as 'a', or slice the string (s[i..i + 1])";
+                std::string hint = "compare with a byte literal such as b'a', or convert with byte(...)";
                 if (const auto* lit = text_side ? std::get_if<LiteralExpr>(&text_side->node) : nullptr;
                     lit && lit->kind == TokenKind::String && lit->value.size() == 1 && static_cast<unsigned char>(lit->value[0]) < 0x80 && lit->value[0] != '\\') {
-                    hint = std::format("use the byte literal '{}'", lit->value == "'" ? std::string("\\'") : lit->value);
+                    hint = std::format("use the byte literal b'{}'", lit->value == "'" ? std::string("\\'") : lit->value);
                 }
                 return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH", std::format("cannot compare 'byte' with '{}' using '{}'; {}", cf_.type_table.to_string(lt == TypeId::Byte() ? rt : lt), bin.op, hint)));
+            }
+            if ((lt == TypeId::Char() && is_text(rt)) || (rt == TypeId::Char() && is_text(lt))) {
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    std::format("cannot compare 'char' with '{}' using '{}'; compare with another 'char' (e.g. 'a') or convert with 'str(ch)'",
+                        cf_.type_table.to_string(lt == TypeId::Char() ? rt : lt), bin.op)));
+            }
+            if ((lt == TypeId::Char() && rt == TypeId::Byte()) || (rt == TypeId::Char() && lt == TypeId::Byte()) ||
+                (lt == TypeId::Char() && cf_.type_table.is_integer(rt)) || (rt == TypeId::Char() && cf_.type_table.is_integer(lt))) {
+                const ExprPtr& ch_side = (lt == TypeId::Char()) ? bin.left : bin.right;
+                TypeId other_t = (lt == TypeId::Char()) ? rt : lt;
+                if (const auto* ch_lit = ch_side ? std::get_if<LiteralExpr>(&ch_side->node) : nullptr;
+                    ch_lit && ch_lit->kind == TokenKind::Char && decode_byte_literal("b" + ch_lit->value).has_value() && other_t == TypeId::Byte()) {
+                    return emit_error(diag_at(ch_side->line, ch_side->col, "cfire/TYPE-MISMATCH",
+                        std::format("cannot compare 'char' and 'byte' with '{}'; use byte literal b{}", bin.op, ch_lit->value),
+                        {{"rewrite", "char_lit_to_byte"}, {"from", ch_lit->value}, {"to", "b" + ch_lit->value}}));
+                }
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    std::format("cannot compare 'char' with '{}' using '{}'; convert with 'u32(ch)' or 'char(b)'",
+                        cf_.type_table.to_string(other_t), bin.op)));
             }
         }
         // arithmetic / ordering on `T?` needs an explicit unwrap (`x or default`); `==`/`!=` stay legal
@@ -2461,6 +2663,21 @@
                 const bool r_tp = cf_.type_table.is_type_param(rt);
                 const bool tp_lit_compat = (l_tp && is_numeric_literal_expr(bin.right)) ||
                                            (r_tp && is_numeric_literal_expr(bin.left));
+                auto check_mixed_sign_arith = [&]() -> std::expected<void, std::string> {
+                    if (l_tp || r_tp || const_int_value(bin.left).has_value() || const_int_value(bin.right).has_value()) {
+                        return {};
+                    }
+                    const auto [lb, ls] = cf_.type_table.int_shape(lt);
+                    const auto [rb, rs] = cf_.type_table.int_shape(rt);
+                    if (lb > 0 && rb > 0 && ls != rs &&
+                        !cf_.type_table.int_widens(lt, rt) && !cf_.type_table.int_widens(rt, lt)) {
+                        return emit_error(diag_at(line, col, "cfire/MIXED-SIGN-ARITH",
+                            std::format("mixed signed/unsigned arithmetic '{}' between '{}' and '{}' can wrap silently; convert explicitly with '{}(...)' or '{}(...)'",
+                                bin.op, cf_.type_table.to_string(lt), cf_.type_table.to_string(rt),
+                                cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
+                    }
+                    return {};
+                };
                 if (bin.op == "+") {
                     if (lt == TypeId::Str() || rt == TypeId::Str()) {
                         if (lt != rt) {
@@ -2474,14 +2691,29 @@
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("binary operator '+' cannot be applied to expressions of type '{}' and '{}'",
                                 cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
+                    } else {
+                        if (auto r = check_mixed_sign_arith(); !r) return r;
                     }
                 } else if (bin.op == "-" || bin.op == "*" || bin.op == "/") {
+                    if ((lt == TypeId::Char() && (cf_.type_table.is_integer(rt))) ||
+                        (rt == TypeId::Char() && (cf_.type_table.is_integer(lt)))) {
+                        const ExprPtr& ch_side = (lt == TypeId::Char()) ? bin.left : bin.right;
+                        TypeId other_t = (lt == TypeId::Char()) ? rt : lt;
+                        if (const auto* ch_lit = ch_side ? std::get_if<LiteralExpr>(&ch_side->node) : nullptr;
+                            ch_lit && ch_lit->kind == TokenKind::Char && decode_byte_literal("b" + ch_lit->value).has_value() && other_t == TypeId::Byte()) {
+                            return emit_error(diag_at(ch_side->line, ch_side->col, "cfire/TYPE-MISMATCH",
+                                std::format("cannot apply '{}' to 'byte' and 'char'; use byte literal b{}", bin.op, ch_lit->value),
+                                {{"rewrite", "char_lit_to_byte"}, {"from", ch_lit->value}, {"to", "b" + ch_lit->value}}));
+                        }
+                    }
                     if (!cf_.type_table.is_numeric_or_constrained(lt) ||
                         !cf_.type_table.is_numeric_or_constrained(rt) ||
                         ((l_tp || r_tp) && lt != rt && !tp_lit_compat)) {
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("binary operator '{}' cannot be applied to expressions of type '{}' and '{}'",
                                 bin.op, cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
+                    } else {
+                        if (auto r = check_mixed_sign_arith(); !r) return r;
                     }
                 } else if (bin.op == "%") {
                     const bool float_mod =
@@ -2494,6 +2726,8 @@
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("modulo operator '%' requires integer or float operands, got '{}' and '{}'",
                                 cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
+                    } else if (!float_mod) {
+                        if (auto r = check_mixed_sign_arith(); !r) return r;
                     }
                 } else if (bin.op == "&" || bin.op == "|" || bin.op == "^" || bin.op == "<<" || bin.op == ">>") {
                     const bool enum_flags = (bin.op == "|" || bin.op == "&") &&
@@ -2508,6 +2742,8 @@
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("bitwise operator '{}' requires integer operands, got '{}' and '{}'",
                                 bin.op, cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
+                    } else if (!enum_flags && bin.op != "<<" && bin.op != ">>") {
+                        if (auto r = check_mixed_sign_arith(); !r) return r;
                     }
                 } else if (bin.op == "<" || bin.op == "<=" || bin.op == ">" || bin.op == ">=") {
                     const bool l_num = cf_.type_table.is_numeric_or_constrained(lt);
@@ -2520,6 +2756,30 @@
                             std::format("comparison operator '{}' cannot compare expressions of type '{}' and '{}'",
                                 bin.op, cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
                     }
+                    auto check_unsigned_cmp = [&](TypeId u_t, const ExprPtr& u_expr, const ExprPtr& c_expr, bool u_on_left) -> std::expected<void, std::string> {
+                        if (cf_.type_table.is_type_param(u_t)) return {};
+                        const auto [ub, us] = cf_.type_table.int_shape(u_t);
+                        if (ub == 0 || us || const_int_value(u_expr).has_value()) return {};
+                        auto cv = const_int_value(c_expr);
+                        if (!cv) return {};
+                        std::string_view op = bin.op;
+                        if (!u_on_left) {
+                            if (op == "<") op = ">";
+                            else if (op == "<=") op = ">=";
+                            else if (op == ">") op = "<";
+                            else if (op == ">=") op = "<=";
+                        }
+                        const bool always_false = (op == "<" && *cv <= 0) || (op == "<=" && *cv < 0);
+                        const bool always_true = (op == ">=" && *cv <= 0) || (op == ">" && *cv < 0);
+                        if (always_false || always_true) {
+                            return emit_error(diag_at(line, col, "cfire/UNSIGNED-COMPARE",
+                                std::format("comparison '{}' is always {} because '{}' is unsigned",
+                                    bin.op, always_false ? "false" : "true", cf_.type_table.to_string(u_t))));
+                        }
+                        return {};
+                    };
+                    if (auto r = check_unsigned_cmp(lt, bin.left, bin.right, true); !r) return r;
+                    if (auto r = check_unsigned_cmp(rt, bin.right, bin.left, false); !r) return r;
                 }
             }
         }
@@ -2583,8 +2843,14 @@
         std::string owner = (owner_d.kind == TypeKind::GenericInst) ? owner_d.base_name
             : (owner_tid.is_valid() && !owner_tid.is_unknown() ? owner_d.name : type_name_of(mem.object));
         if (owner == "Error") {
-            if (mem.field == "code" || mem.field == "message") return {};
-            return emit_error(diag_at(line, col + 1, "cfire/UNKNOWN-FIELD", std::format("type 'Error' has no field or method '{}' (methods: code, message)", mem.field)));
+            if (mem.field == "code" || mem.field == "message" || mem.field == "trace" ||
+                mem.field == "file" || mem.field == "line") return {};
+            return emit_error(diag_at(line, col + 1, "cfire/UNKNOWN-FIELD", std::format("type 'Error' has no field or method '{}' (methods: code, message, trace, file, line)", mem.field)));
+        }
+        if (owner == "MapEntry") {
+            if (mem.field == "key" || mem.field == "value") return {};
+            return emit_error(diag_at(line, col + 1, "cfire/UNKNOWN-FIELD",
+                std::format("type '{}' has no field '{}' (fields: key, value)", cf_.type_table.to_string(owner_tid), mem.field)));
         }
         if (owner_d.kind == TypeKind::TypeParam) {
             for (const auto& bound : owner_d.constraints) {
@@ -2835,9 +3101,19 @@
             if (mem.field == "from_raw" && own_t.starts_with("own[")) return {};
             return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD", std::format("'{}' has no associated function '{}'; the only one is 'own[T].from_raw(p)'", own_t, mem.field)));
         }
-        // length is a method on every builtin container; the property form `xs.len` is retired.
-        if (mem.field == "len" && !callee_members_.contains(&mem) && mem.object && (builtin_recv_bits(mem.object) & BmSized)) {
-            return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.len' is a method; write '.len()'", {{"from", ".len"}, {"to", ".len()"}, {"rewrite", "len_call"}}));
+        // length is a method on every builtin container; `.len` and `.length` property forms are retired.
+        if ((mem.field == "len" || mem.field == "length") && !callee_members_.contains(&mem) && mem.object && (builtin_recv_bits(mem.object) & BmSized)) {
+            if (mem.field == "len") {
+                return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.len' has been replaced by '.length()'", {{"from", ".len"}, {"to", ".length()"}, {"rewrite", "len_prop_to_length"}}));
+            }
+            return emit_error(diag_at(line, col, "cfire/RETIRED-API", "'.length' is a method; write '.length()'", {{"from", ".length"}, {"to", ".length()"}, {"rewrite", "length_call"}}));
+        }
+        if (mem.object) {
+            if (const auto* id = std::get_if<IdentExpr>(&mem.object->node);
+                id && !is_ident_in_scope_sema(id->name)) {
+                if (id->name == "str" && (mem.field == "from_utf8" || mem.field == "from_utf8_lossy")) return {};
+                if (id->name == "char" && mem.field == "from_u32") return {};
+            }
         }
         if (TypeId prim = primitive_type_prefix(mem.object); prim.is_valid()) {
             if (mem.field == "parse" || find_builtin_assoc_const(primitive_bits(prim), mem.field)) return {};
@@ -2920,14 +3196,14 @@
             }
             if (const auto* id = std::get_if<IdentExpr>(&mem.object->node)) {
                 if (optional_vars_.contains(id->name) && !raw_or_smart_ptr_vars_.contains(id->name) &&
-                    (mem.field == "len" || mem.field == "empty" || mem.field == "data")) {
+                    (mem.field == "len" || mem.field == "length" || mem.field == "empty" || mem.field == "data")) {
                     return emit_error(diag_at(line, col, "cfire/UNWRAPPED-OPTIONAL", std::format("cannot access '.{}' on optional value '{}' without unwrapping; use 'or' to provide a fallback", mem.field, id->name)));
                 }
                 if (fallible_vars_.contains(id->name) && !reported_unhandled_vars_.contains(id->name) &&
                     mem.field != "ignore_error" && mem.field != "or_error") {
                     return emit_error(diag_at(line, col, "cfire/UNHANDLED-RESULT", std::format("cannot access '.{}' on fallible result '{}' without unwrapping with 'try' or 'or'", mem.field, id->name)));
                 }
-                if (scalar_primitive_vars_.contains(id->name) && mem.field == "len") {
+                if (scalar_primitive_vars_.contains(id->name) && (mem.field == "len" || mem.field == "length")) {
                     std::string tname = lookup_or(var_types_, id->name, "primitive");
                     return emit_error(diag_at(line, col, "cfire/INVALID-MEMBER", std::format("primitive type '{}' has no member '.{}'", tname, mem.field)));
                 }
@@ -3006,9 +3282,8 @@
                         }
                     }
                 }
-                if (uod.kind == TypeKind::Map) {
+                if (is_map_like_tid(uo, &map_key_t)) {
                     is_map_obj = true;
-                    map_key_t = uod.key_type;
                 } else if (uod.kind == TypeKind::GenericInst && uod.base_name.ends_with("BTreeMap") && uod.type_args.size() == 2) {
                     is_map_obj = true;
                     map_key_t = uod.type_args[0];
@@ -3353,17 +3628,48 @@
                 }
             }
             if (param_types.empty()) {
-                if (const BuiltinMethod* bm = lookup_builtin_method(*mem); bm && bm->params == "fn") {
+                if (const BuiltinMethod* bm = lookup_builtin_method(*mem)) {
                     TypeId elem = resolve_builtin_type("T", builtin_self_type(mem->object));
                     if (elem.is_valid() && !elem.is_unknown() && !elem.is_error()) {
                         std::string es = cf_.type_table.to_string(elem);
-                        param_types.push_back("fn(" + es + ", " + es + ") -> bool");
-                        param_names.push_back("cmp");
+                        if (bm->params == "fn") {
+                            param_types.push_back("fn(" + es + ", " + es + ") -> bool");
+                            param_names.push_back("cmp");
+                        } else if (bm->params == "fn_pred") {
+                            param_types.push_back("fn(" + es + ") -> bool");
+                            param_names.push_back("pred");
+                        } else if (bm->params == "fn_key" || bm->params == "fn_map") {
+                            param_types.push_back("fn(" + es + ") -> unknown");
+                            param_names.push_back(bm->params == "fn_key" ? "key" : "fn");
+                        } else if (bm->params == "Acc, fn_fold" && !call.args.empty() && call.args[0].value) {
+                            TypeId acc_t = infer_expr_type_id_sema(call.args[0].value);
+                            std::string acc_s = (acc_t.is_valid() && !acc_t.is_unknown() && !acc_t.is_error())
+                                ? cf_.type_table.to_string(acc_t) : std::string("unknown");
+                            param_types.push_back(acc_s);
+                            param_names.push_back("init");
+                            param_types.push_back("fn(" + acc_s + ", " + es + ") -> " + acc_s);
+                            param_names.push_back("step");
+                        }
                     }
                 }
             }
         } else if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node)) {
-            if (auto it = cf_.fn_sigs.find(cid->name); it != cf_.fn_sigs.end()) {
+            if (cid->name == "make" && call.type_args.size() == 1 && !is_ident_in_scope_sema("make")) {
+                const TypeRef& target = call.type_args[0];
+                if (is_collections_type_name(target.name) && !target.type_args.empty()) {
+                    std::string elem_s = cf_.type_table.to_string(resolve_typeref(target.type_args[0]));
+                    if (!elem_s.empty() && elem_s != "unknown") {
+                        param_names = {"less", "by", "unique_by", "eq", "hash"};
+                        param_types = {
+                            "fn(" + elem_s + ", " + elem_s + ") -> bool",
+                            "fn(" + elem_s + ") -> unknown",
+                            "fn(" + elem_s + ") -> unknown",
+                            "fn(" + elem_s + ", " + elem_s + ") -> bool",
+                            "fn(" + elem_s + ") -> u64",
+                        };
+                    }
+                }
+            } else if (auto it = cf_.fn_sigs.find(cid->name); it != cf_.fn_sigs.end()) {
                 for (const auto& p : it->second.params) {
                     param_types.push_back(format_type_ref_sema(p.type));
                     param_names.push_back(p.name);

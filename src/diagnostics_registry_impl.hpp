@@ -681,14 +681,52 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
             d.fixits.push_back(std::move(edit));
             return;
         }
-        if (kind == "len_call") {
-            // `hosts.len` -> `hosts.len()`; skip occurrences already followed by `(` or an identifier char.
+        if (kind == "char_lit_to_byte") {
+            // `'a'` in a `byte` context -> `b'a'`
+            std::string from = fact_of(d, "from");
+            std::string to = fact_of(d, "to");
+            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
+            std::size_t pos = !from.empty() ? ln.find(from, from_col) : std::string::npos;
+            if (pos == std::string::npos && !from.empty()) pos = ln.find(from);
+            if (pos != std::string::npos && (pos == 0 || ln[pos - 1] != 'b')) {
+                FixItEdit edit;
+                edit.title = std::format("Replace '{}' with '{}' ({})", from, to, d.code);
+                edit.start_line = d.line;
+                edit.start_col = static_cast<int>(pos) + 1;
+                edit.end_line = d.line;
+                edit.end_col = static_cast<int>(pos + from.size()) + 1;
+                edit.replacement = std::move(to);
+                edit.is_preferred = true;
+                d.fixits.push_back(std::move(edit));
+            }
+            return;
+        }
+        if (kind == "len_prop_to_length") {
+            // `hosts.len` -> `hosts.length()`; skip occurrences already followed by `(` or an identifier char.
             std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
             for (std::size_t pos = ln.find(".len", from_col); pos != std::string::npos; pos = ln.find(".len", pos + 1)) {
                 std::size_t after = pos + 4;
                 if (after < ln.size() && (ln[after] == '(' || std::isalnum(static_cast<unsigned char>(ln[after])) || ln[after] == '_')) continue;
                 FixItEdit edit;
-                edit.title = "Call '.len()' (cfire/RETIRED-API)";
+                edit.title = "Replace '.len' with '.length()' (cfire/RETIRED-API)";
+                edit.start_line = d.line;
+                edit.start_col = static_cast<int>(pos) + 1;
+                edit.end_line = d.line;
+                edit.end_col = static_cast<int>(after) + 1;
+                edit.replacement = ".length()";
+                d.fixits.push_back(std::move(edit));
+                break;
+            }
+            return;
+        }
+        if (kind == "length_call") {
+            // `hosts.length` -> `hosts.length()`; skip occurrences already followed by `(` or an identifier char.
+            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
+            for (std::size_t pos = ln.find(".length", from_col); pos != std::string::npos; pos = ln.find(".length", pos + 1)) {
+                std::size_t after = pos + 7;
+                if (after < ln.size() && (ln[after] == '(' || std::isalnum(static_cast<unsigned char>(ln[after])) || ln[after] == '_')) continue;
+                FixItEdit edit;
+                edit.title = "Call '.length()' (cfire/RETIRED-API)";
                 edit.start_line = d.line;
                 edit.start_col = static_cast<int>(after) + 1;
                 edit.end_line = d.line;
@@ -753,6 +791,173 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
             };
             if (std::string from = fact_of(d, "from"), to = fact_of(d, "to"); !from.empty() && !to.empty()) {
                 if (try_replace_token(from, to)) return;
+            }
+        }
+        return;
+    }
+
+    if (d.code == "cfire/PREFER-MAKE") {
+        if (d.line >= 1 && static_cast<std::size_t>(d.line - 1) < lines.size()) {
+            const std::string& ln = lines[static_cast<std::size_t>(d.line - 1)];
+            std::size_t start = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
+            if (start < ln.size()) {
+                int depth = 0;
+                std::size_t open_brace = std::string::npos;
+                for (std::size_t i = start; i < ln.size(); ++i) {
+                    char c = ln[i];
+                    if (c == '"') {
+                        for (++i; i < ln.size() && ln[i] != '"'; ++i) if (ln[i] == '\\') ++i;
+                        continue;
+                    }
+                    if (c == '[') ++depth;
+                    else if (c == ']' && depth > 0) --depth;
+                    else if (depth == 0 && c == '{') {
+                        open_brace = i;
+                        break;
+                    } else if (depth == 0 && (c == ';' || c == ',' || c == '=' || c == '(' || c == ')')) {
+                        break;
+                    }
+                }
+                if (open_brace != std::string::npos) {
+                    std::size_t j = open_brace + 1;
+                    while (j < ln.size() && (ln[j] == ' ' || ln[j] == '\t')) ++j;
+                    if (j < ln.size() && ln[j] == '}') {
+                        std::string type_text(rewrite_detail::trim_ws(std::string_view(ln).substr(start, open_brace - start)));
+                        if (!type_text.empty()) {
+                            FixItEdit edit;
+                            edit.replacement = std::format("make({})", type_text);
+                            edit.title = std::format("Use '{}' instead of empty braces '{{}}' (cfire/PREFER-MAKE)", edit.replacement);
+                            edit.start_line = d.line;
+                            edit.start_col = static_cast<int>(start) + 1;
+                            edit.end_line = d.line;
+                            edit.end_col = static_cast<int>(j) + 2;
+                            edit.is_preferred = true;
+                            d.fixits.push_back(std::move(edit));
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    if (d.code == "cfire/DEPRECATED-MAP-TYPE") {
+        if (d.line >= 1 && static_cast<std::size_t>(d.line - 1) < lines.size()) {
+            const std::string& ln = lines[static_cast<std::size_t>(d.line - 1)];
+            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
+            std::size_t pos = ln.find("map[", from_col);
+            if (pos == std::string::npos) pos = ln.find("map[");
+            if (pos != std::string::npos) {
+                int kdepth = 0;
+                std::size_t key_end = std::string::npos;
+                for (std::size_t i = pos + 3; i < ln.size(); ++i) {
+                    if (ln[i] == '"') {
+                        for (++i; i < ln.size() && ln[i] != '"'; ++i) if (ln[i] == '\\') ++i;
+                        continue;
+                    }
+                    if (ln[i] == '[') ++kdepth;
+                    else if (ln[i] == ']' && --kdepth == 0) {
+                        key_end = i;
+                        break;
+                    }
+                }
+                if (key_end != std::string::npos) {
+                    auto scan_type_end = [](const std::string& s, std::size_t p) -> std::size_t {
+                        while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) ++p;
+                        bool advanced_prefix = true;
+                        while (advanced_prefix && p < s.size()) {
+                            advanced_prefix = false;
+                            while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) ++p;
+                            if (s.compare(p, 4, "&mut") == 0 && (p + 4 == s.size() || !std::isalnum(static_cast<unsigned char>(s[p + 4])))) {
+                                p += 4;
+                                advanced_prefix = true;
+                            } else if (s.compare(p, 3, "mut") == 0 && p + 3 < s.size() && (s[p + 3] == ' ' || s[p + 3] == '\t')) {
+                                p += 3;
+                                advanced_prefix = true;
+                            } else if (s[p] == '&' || s[p] == '*') {
+                                ++p;
+                                advanced_prefix = true;
+                            } else if (s[p] == '[') {
+                                int depth = 0;
+                                while (p < s.size()) {
+                                    if (s[p] == '[') ++depth;
+                                    else if (s[p] == ']' && --depth == 0) { ++p; break; }
+                                    ++p;
+                                }
+                                if (depth != 0) return std::string::npos;
+                                advanced_prefix = true;
+                            } else if (s.compare(p, 4, "map[") == 0) {
+                                p += 3;
+                                int depth = 0;
+                                while (p < s.size()) {
+                                    if (s[p] == '[') ++depth;
+                                    else if (s[p] == ']' && --depth == 0) { ++p; break; }
+                                    ++p;
+                                }
+                                if (depth != 0) return std::string::npos;
+                                advanced_prefix = true;
+                            }
+                        }
+                        while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) ++p;
+                        if (p >= s.size()) return std::string::npos;
+                        if (s[p] == '(') {
+                            int depth = 0;
+                            while (p < s.size()) {
+                                if (s[p] == '(') ++depth;
+                                else if (s[p] == ')' && --depth == 0) { ++p; break; }
+                                ++p;
+                            }
+                            if (depth != 0) return std::string::npos;
+                        } else {
+                            std::size_t id_start = p;
+                            while (p < s.size()) {
+                                char c = s[p];
+                                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.') {
+                                    ++p;
+                                } else if (c == ':' && p + 1 < s.size() && s[p + 1] == ':') {
+                                    p += 2;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if (p == id_start) return std::string::npos;
+                            if (p < s.size() && s[p] == '[') {
+                                int depth = 0;
+                                while (p < s.size()) {
+                                    if (s[p] == '"') {
+                                        for (++p; p < s.size() && s[p] != '"'; ++p) if (s[p] == '\\') ++p;
+                                        if (p < s.size()) ++p;
+                                        continue;
+                                    }
+                                    if (s[p] == '[') ++depth;
+                                    else if (s[p] == ']' && --depth == 0) { ++p; break; }
+                                    ++p;
+                                }
+                                if (depth != 0) return std::string::npos;
+                            }
+                        }
+                        while (p < s.size() && (s[p] == '?' || s[p] == '!')) ++p;
+                        return p;
+                    };
+                    std::size_t v_start = key_end + 1;
+                    while (v_start < ln.size() && (ln[v_start] == ' ' || ln[v_start] == '\t')) ++v_start;
+                    std::size_t v_end = scan_type_end(ln, v_start);
+                    if (v_end != std::string::npos && v_end > v_start) {
+                        std::string k_txt(rewrite_detail::trim_ws(std::string_view(ln).substr(pos + 4, key_end - (pos + 4))));
+                        std::string v_txt(rewrite_detail::trim_ws(std::string_view(ln).substr(v_start, v_end - v_start)));
+                        if (!k_txt.empty() && !v_txt.empty()) {
+                            FixItEdit edit;
+                            edit.replacement = std::format("collections.Map[{}, {}]", k_txt, v_txt);
+                            edit.title = std::format("Rewrite 'map[{}]{}' as '{}' (cfire/DEPRECATED-MAP-TYPE)", k_txt, v_txt, edit.replacement);
+                            edit.start_line = d.line;
+                            edit.start_col = static_cast<int>(pos) + 1;
+                            edit.end_line = d.line;
+                            edit.end_col = static_cast<int>(v_end) + 1;
+                            edit.is_preferred = true;
+                            d.fixits.push_back(std::move(edit));
+                        }
+                    }
+                }
             }
         }
         return;
@@ -1458,7 +1663,7 @@ CFIRE_DIAG_IMPL_INLINE auto apply_fixits(
     replace_all(s, "cfire::try_unwrap", "'try' unwrap");
     replace_all(s, "cfire::slice", "slice '[a..b]'");
     replace_all(s, "cfire::index_at", "index '[i]'");
-    replace_all(s, "no member named 'size' in", "no member '.len' in");
+    replace_all(s, "no member named 'size' in", "no member '.length' in");
     replace_all(s, "does not provide a subscript operator", "does not support indexing '[i]'");
 
     // Strip Clang ` (aka '...')` type alias annotations

@@ -1,0 +1,68 @@
+// expect: stdout
+// | === RUN   literal list/v=10
+// | lit=10
+// | --- PASS: literal list/v=10
+// | === RUN   literal list/v=20
+// | lit=20
+// | --- PASS: literal list/v=20
+// | === RUN   runtime helper/s="alpha"
+// | rt=alpha
+// | --- PASS: runtime helper/s="alpha"
+// | === RUN   runtime helper/s="beta"
+// | rt=beta
+// | --- PASS: runtime helper/s="beta"
+// | === RUN   default param/k=7
+// | def=7
+// | --- PASS: default param/k=7
+// | === RUN   cartesian product/a=1/b="x"
+// | --- PASS: cartesian product/a=1/b="x"
+// | === RUN   cartesian product/a=1/b="y"
+// | --- PASS: cartesian product/a=1/b="y"
+// | === RUN   cartesian product/a=2/b="x"
+// | --- PASS: cartesian product/a=2/b="x"
+// | === RUN   cartesian product/a=2/b="y"
+// | --- PASS: cartesian product/a=2/b="y"
+// | === RUN   combo fuzz/tag="one"
+// | --- PASS: combo fuzz/tag="one"
+// | === RUN   combo fuzz/tag="two"
+// | --- PASS: combo fuzz/tag="two"
+// | === BENCH helper bench
+// | --- PASS: helper bench
+// | PASS (12 cfire tests succeeded)
+
+package main
+
+fn get_labels() -> []str! {
+    items := ["alpha", "skip", "beta"]
+    return items.filter(|s| s != "skip").collect()
+}
+
+test "literal list" |v in [10, 20]| {
+    println("lit={}", v)
+    assert(v >= 10)
+}
+
+test "runtime helper" |s in try get_labels()| {
+    println("rt={}", s)
+    assert(s.length() > 0)
+}
+
+test "default param" |k: i64 = 7| {
+    println("def={}", k)
+    assert_eq(k, 7)
+}
+
+test "cartesian product" |a in 1..=2, b in ["x", "y"]| {
+    assert(a >= 1 && (b == "x" || b == "y"))
+}
+
+fuzz "combo fuzz" |tag in ["one", "two"], n: i64| {
+    assert(tag.length() == 3)
+    assert(n - n == 0)
+}
+
+bench "helper bench" |s in try get_labels()| {
+    black_box(s.length())
+}
+
+fn main() {}

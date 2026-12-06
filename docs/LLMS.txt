@@ -41,7 +41,8 @@
   - `move`: transfers ownership with `move` at call site: `consume(move item)`
 - Types:
   - Primitives: `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `byte`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `void`
-  - Strings & Byte Slices: `str`, `[]byte`, `[]u8`
+  - Characters & Bytes: `'a'` / `'é'` / `'🦀'` / `'\u{1F980}'` are 32-bit Unicode scalars (`char`); `b'a'` / `b'\n'` / `b'\x41'` are ASCII byte literals (`byte` = `u8`); `char.from_u32(n) -> char?`, `char(b) -> char`, `byte(ch) -> byte`, `u32(ch) -> u32`, `str(ch) -> str`
+  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
   - Slices & Arrays: `[]T`, `[N]T`
   - Maps: `map[Key]Val`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
@@ -58,9 +59,10 @@
   - Exhaustive pattern match: `match val { pkg.Mode::Read(n) if n > 0 => ..., Shape::Circle(r) => 3.14 * r * r, Shape::Rect(w, h) => w * h }` (pattern bindings are in scope inside `if` guards; guarded arms do not satisfy exhaustiveness on their own)
   - Single-statement or multi-statement RAII scope cleanup: `defer resource.close()` or `defer { f.flush(); f.close() }` (`return` inside `defer { ... }` is rejected via `cfire/RETURN-IN-DEFER`)
 - Testing, Fuzzing & Benchmarks:
-  - Unit test blocks: `test "description" { ... }`
-  - Property-based fuzz blocks: `fuzz "description" |x: i64, s: str| { ... }` (or parameterized `test "name" |x: i64| { ... }`): runs dictionary seeds + deterministic PRNG iterations (`--fuzz-runs <N>`, `--seed <S>`) with automatic counterexample shrinking.
-  - Statistical benchmarks: `bench "description" { black_box(work()) }` and parameterized `bench "name" |size in [64, 1024, 16384]| { ... }` or `|k in 1..=4|`.
+  - Unit test blocks: `test "description" { ... }` (and parameterized `test "name" |x in expr| { ... }` or `|path: str = "./sample.txt"| { ... }`)
+  - Property-based fuzz blocks: `fuzz "description" |x: i64, s: str| { ... }` (also accepts `|mode in expr, x: i64|` variations): runs dictionary seeds + deterministic PRNG iterations (`--fuzz-runs <N>`, `--seed <S>`) with automatic counterexample shrinking.
+  - Statistical benchmarks: `bench "description" { black_box(work()) }` and parameterized `bench "name" |size in [64, 1024, 16384]| { ... }` or `|k in 1..=4|` or `|path in try get_inputs()|` or `|size: i64 = 64|`.
+  - Typed parameters (`|key: T [= default]|`) across `test`, `bench`, and `fuzz` bind from CLI (`--arg key=val` or `-- args...`) or `build.Test` `Params` / `Args` in `build.cf`.
   - Executable doc-tests & checks: fenced ` ```cf ` blocks inside `///` doc-comments with `assert(...)` / `assert_eq(...)`, open FD leak canary, and `[auto] json round-trip: <StructName>` tests.
 - Error (`T!`) & Optional (`T?`) Handling:
   - `val := try fallible()` (early return error on failure)
@@ -81,8 +83,8 @@
   - `cfire build [--target wasm|ios-sim|ios] [--portable] [--static] [--universal] [--pkg-config <name>] [--web-profile canvas|cli] [--subsystem gui|cli] [-o <out>] [target]`: Compile native binary, macOS/iOS `.app` bundle, or WebAssembly
   - `cfire clean [--cache] [--all] [--dry-run] [--json] [path|build.cf]`: Remove project `.cfire/` & manifest outputs (and marker-guarded OS/XDG user cache with `--cache`)
   - `cfire check [--json] [--fix] [--verify-cpp] [file|dir]`: Workspace-aware type & safety checker with fix-its
-  - `cfire test [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--bench] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [file|dir]`: Unit, fuzz, doc-test, and benchmark runner (caches unchanged suites, filters by changed dependency graph with `--changed`, bypasses result cache with `--no-cache`, and bypasses compiled binary cache with `--no-bin-cache`)
-  - `cfire bench [--json] [--filter <pat>] [--bench-time <ms>] [file|dir]`: Statistical benchmark runner
+  - `cfire test [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--arg <k=v>] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Unit, fuzz, doc-test, and benchmark runner (caches unchanged suites including declared `Inputs`/path args, filters by changed dependency graph with `--changed`, bypasses result cache with `--no-cache`, and bypasses compiled binary cache with `--no-bin-cache`)
+  - `cfire bench [--json] [--filter <pat>] [--arg <k=v>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Statistical benchmark runner
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
   - `cfire eject <file.cf> [out_dir]`: Export standalone ISO C++23 + `CMakeLists.txt`
@@ -172,15 +174,23 @@ Functions & Methods:
 - `fn (f: f64) is_nan() -> bool`: `true` for NaN.
 - `fn (f: f64) is_inf() -> bool`: `true` for `+inf` or `-inf`.
 - `fn (f: f64) is_finite() -> bool`: `true` unless NaN or infinite.
-- `fn (s: str) len() -> usize`: Number of elements (bytes for `str`).
-- `fn (s: str) is_empty() -> bool`: `true` when `len() == 0`.
-- `fn (s: str) contains(sub: str) -> bool`: `true` if the substring occurs.
+- `fn (ch: char) is_ascii() -> bool`: `true` when the code point is `<= 0x7F`.
+- `fn (ch: char) is_whitespace() -> bool`: `true` for ASCII or Unicode space whitespace.
+- `fn (ch: char) is_alphabetic() -> bool`: `true` for ASCII alphabetic letters (`a-z`, `A-Z`).
+- `fn (ch: char) is_digit() -> bool`: `true` for ASCII decimal digits (`0-9`).
+- `fn (ch: char) is_alphanumeric() -> bool`: `true` for ASCII letters or digits.
+- `fn (ch: char) len_utf8() -> i64`: Number of bytes needed to encode this character in UTF-8 (1..=4).
+- `fn (ch: char) to_lower() -> char`: ASCII lower-case character.
+- `fn (ch: char) to_upper() -> char`: ASCII upper-case character.
+- `fn (s: str) length() -> i64`: Number of elements (Unicode code points for `str`).
+- `fn (s: str) is_empty() -> bool`: `true` when `length() == 0`.
+- `fn (s: str) contains(sub: str|char) -> bool`: `true` if the substring or character occurs.
 - `fn (s: str) starts_with(prefix: str) -> bool`: `true` if `s` begins with `prefix`.
 - `fn (s: str) ends_with(suffix: str) -> bool`: `true` if `s` ends with `suffix`.
-- `fn (s: str) index_of(needle: str, start: usize = default) -> usize?`: Byte position of the first occurrence at or after `start` (default 0), or `none`.
-- `fn (s: str) last_index_of(needle: str) -> usize?`: Byte position of the last occurrence, or `none`.
+- `fn (s: str) index_of(needle: str|char, start: i64 = default) -> i64?`: Code-point position of the first occurrence at or after `start` (default 0; panics if negative), or `none`.
+- `fn (s: str) last_index_of(needle: str|char) -> i64?`: Code-point position of the last occurrence, or `none`.
 - `fn (s: str) split(sep: str) -> []str`: Splits on every occurrence of `sep` (an empty `s` gives one empty part).
-- `fn (s: str) split_n(sep: str, n: usize) -> []str`: Splits into at most `n` parts; the last part holds the rest.
+- `fn (s: str) split_n(sep: str, n: i64) -> []str`: Splits into at most `n` parts (panics if `n < 0`); the last part holds the rest.
 - `fn (s: str) lines() -> []str`: Splits on `\n`, dropping a trailing `\r` from each line and a final empty line.
 - `fn (s: str) trim() -> str`: View without leading and trailing ASCII whitespace.
 - `fn (s: str) trim_start() -> str`: View without leading ASCII whitespace.
@@ -189,19 +199,22 @@ Functions & Methods:
 - `fn (s: str) strip_suffix(suffix: str) -> str?`: View before `suffix`, or `none` if `s` does not end with it.
 - `fn (s: str) replace(from: str, to: str) -> str`: Copy with the first occurrence of `from` replaced.
 - `fn (s: str) replace_all(from: str, to: str) -> str`: Copy with every occurrence of `from` replaced.
-- `fn (s: str) repeat(n: usize) -> str`: `s` concatenated `n` times.
+- `fn (s: str) replace_range(start: i64, end: i64, repl: str)`: Replaces code-point range `start..end` in place with `repl`.
+- `fn (s: str) repeat(n: i64) -> str`: `s` concatenated `n` times.
 - `fn (s: str) to_upper() -> str`: ASCII upper-case copy.
 - `fn (s: str) to_lower() -> str`: ASCII lower-case copy.
-- `fn (s: str) runes() -> []u32`: Unicode code points (invalid UTF-8 bytes decode as U+FFFD).
-- `fn (s: str) rune_count() -> usize`: Number of Unicode code points.
-- `fn (s: str) bytes() -> []byte`: The UTF-8 bytes of `s`.
-- `fn (s: str) pop() -> T?`: Removes and returns the last element (last byte for `str`), or `none` when empty.
+- `fn (s: str) chars() -> []char`: Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD).
+- `fn (s: str) bytes() -> []byte`: The raw UTF-8 bytes of `s` (O(1) zero-copy view).
+- `fn (s: str) pop() -> T?`: Removes and returns the last element (last `char` for `str`), or `none` when empty.
+- `fn (s: str) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range.
+- `fn (s: str) push(val: T)`: Appends `v` (encodes and appends `char` for `str`).
 - `fn (s: str) with_ext(ext: str) -> str`: Path with its extension replaced.
-- `fn (xs: []T) len() -> usize`: Number of elements (bytes for `str`).
-- `fn (xs: []T) is_empty() -> bool`: `true` when `len() == 0`.
-- `fn (xs: []T) pop() -> T?`: Removes and returns the last element (last byte for `str`), or `none` when empty.
+- `fn (xs: []T) length() -> i64`: Number of elements (Unicode code points for `str`).
+- `fn (xs: []T) is_empty() -> bool`: `true` when `length() == 0`.
+- `fn (xs: []T) pop() -> T?`: Removes and returns the last element (last `char` for `str`), or `none` when empty.
 - `fn (xs: []T) contains(val: T) -> bool`: `true` if an element equals `v`.
-- `fn (xs: []T) index_of(val: T) -> usize?`: Position of the first element equal to `v`, or `none`.
+- `fn (xs: []T) index_of(val: T) -> i64?`: Position of the first element equal to `v`, or `none`.
+- `fn (xs: []T) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range.
 - `fn (xs: []T) first() -> T?`: Copy of the first element, or `none` when empty.
 - `fn (xs: []T) last() -> T?`: Copy of the last element, or `none` when empty.
 - `fn (xs: []T) reverse()`: Reverses the elements in place.
@@ -210,21 +223,34 @@ Functions & Methods:
 - `fn (xs: []T) sorted() -> []T`: Returns a new slice sorted ascending.
 - `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator.
 - `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator.
+- `fn (xs: []T) sort_by_key(key: fn(T) -> K)`: Sorts in place ascending by `key(item)`.
+- `fn (xs: []T) sorted_by_key(key: fn(T) -> K) -> []T`: Returns a new slice sorted ascending by `key(item)`.
 - `fn (xs: []T) is_sorted() -> bool`: `true` if the elements are in ascending order.
-- `fn (xs: []T) binary_search(val: T) -> usize?`: Position of `v` in an ascending sequence, or `none`.
+- `fn (xs: []T) binary_search(val: T) -> i64?`: Position of `v` in an ascending sequence, or `none`.
+- `fn (xs: []T) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`.
+- `fn (xs: []T) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`.
+- `fn (xs: []T) collect() -> []T`: Materializes a sequence or lazy view into an owned slice `[]T`.
+- `fn (xs: []T) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits).
+- `fn (xs: []T) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits).
+- `fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`.
+- `fn (xs: []T) sum() -> T`: Sum of all numeric elements (returns `0` when empty).
+- `fn (xs: []T) min() -> T?`: Smallest element in ascending order, or `none` when empty.
+- `fn (xs: []T) max() -> T?`: Largest element in ascending order, or `none` when empty.
+- `fn (xs: []T) count() -> i64`: Number of elements yielded by the sequence or lazy view.
 - `fn (xs: []T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements.
-- `fn (xs: []T) push(val: T)`: Appends `v`.
-- `fn (xs: []T) insert(idx: usize, val: T)`: Inserts `v` at `i`, shifting later elements; panics when `i > len()`.
-- `fn (xs: []T) remove(idx: usize) -> T`: Removes and returns the element at `i`, shifting later elements; panics when out of range.
-- `fn (xs: []T) swap_remove(idx: usize) -> T`: Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range.
-- `fn (xs: []T) truncate(n: usize)`: Keeps the first `n` elements (no effect when `n >= len()`).
+- `fn (xs: []T) push(val: T)`: Appends `v` (encodes and appends `char` for `str`).
+- `fn (xs: []T) insert(idx: i64, val: T)`: Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`.
+- `fn (xs: []T) remove(idx: i64) -> T`: Removes and returns the element at `i`, shifting later elements; panics when out of range.
+- `fn (xs: []T) swap_remove(idx: i64) -> T`: Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range.
+- `fn (xs: []T) truncate(n: i64)`: Keeps the first `n` elements (no effect when `n >= length()`; panics when `n < 0`).
 - `fn (xs: []T) extend(other: []T)`: Appends a copy of every element of `other`.
 - `fn (xs: []T) clear()`: Removes every element.
 - `fn (xs: []T) bytes() -> []byte`: Byte view of the slice's storage.
-- `fn (arr: [N]T) len() -> usize`: Number of elements (bytes for `str`).
-- `fn (arr: [N]T) is_empty() -> bool`: `true` when `len() == 0`.
+- `fn (arr: [N]T) length() -> i64`: Number of elements (Unicode code points for `str`).
+- `fn (arr: [N]T) is_empty() -> bool`: `true` when `length() == 0`.
 - `fn (arr: [N]T) contains(val: T) -> bool`: `true` if an element equals `v`.
-- `fn (arr: [N]T) index_of(val: T) -> usize?`: Position of the first element equal to `v`, or `none`.
+- `fn (arr: [N]T) index_of(val: T) -> i64?`: Position of the first element equal to `v`, or `none`.
+- `fn (arr: [N]T) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range.
 - `fn (arr: [N]T) first() -> T?`: Copy of the first element, or `none` when empty.
 - `fn (arr: [N]T) last() -> T?`: Copy of the last element, or `none` when empty.
 - `fn (arr: [N]T) reverse()`: Reverses the elements in place.
@@ -233,11 +259,34 @@ Functions & Methods:
 - `fn (arr: [N]T) sorted() -> []T`: Returns a new slice sorted ascending.
 - `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator.
 - `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator.
+- `fn (arr: [N]T) sort_by_key(key: fn(T) -> K)`: Sorts in place ascending by `key(item)`.
+- `fn (arr: [N]T) sorted_by_key(key: fn(T) -> K) -> []T`: Returns a new slice sorted ascending by `key(item)`.
 - `fn (arr: [N]T) is_sorted() -> bool`: `true` if the elements are in ascending order.
-- `fn (arr: [N]T) binary_search(val: T) -> usize?`: Position of `v` in an ascending sequence, or `none`.
+- `fn (arr: [N]T) binary_search(val: T) -> i64?`: Position of `v` in an ascending sequence, or `none`.
+- `fn (arr: [N]T) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`.
+- `fn (arr: [N]T) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`.
+- `fn (arr: [N]T) collect() -> []T`: Materializes a sequence or lazy view into an owned slice `[]T`.
+- `fn (arr: [N]T) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits).
+- `fn (arr: [N]T) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits).
+- `fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`.
+- `fn (arr: [N]T) sum() -> T`: Sum of all numeric elements (returns `0` when empty).
+- `fn (arr: [N]T) min() -> T?`: Smallest element in ascending order, or `none` when empty.
+- `fn (arr: [N]T) max() -> T?`: Largest element in ascending order, or `none` when empty.
+- `fn (arr: [N]T) count() -> i64`: Number of elements yielded by the sequence or lazy view.
 - `fn (arr: [N]T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements.
-- `fn (m: map[K]V) len() -> usize`: Number of elements (bytes for `str`).
-- `fn (m: map[K]V) is_empty() -> bool`: `true` when `len() == 0`.
+- `fn (view: SeqView[T]) first() -> T?`: Copy of the first element, or `none` when empty.
+- `fn (view: SeqView[T]) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`.
+- `fn (view: SeqView[T]) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`.
+- `fn (view: SeqView[T]) collect() -> []T`: Materializes a sequence or lazy view into an owned slice `[]T`.
+- `fn (view: SeqView[T]) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits).
+- `fn (view: SeqView[T]) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits).
+- `fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`.
+- `fn (view: SeqView[T]) sum() -> T`: Sum of all numeric elements (returns `0` when empty).
+- `fn (view: SeqView[T]) min() -> T?`: Smallest element in ascending order, or `none` when empty.
+- `fn (view: SeqView[T]) max() -> T?`: Largest element in ascending order, or `none` when empty.
+- `fn (view: SeqView[T]) count() -> i64`: Number of elements yielded by the sequence or lazy view.
+- `fn (m: map[K]V) length() -> i64`: Number of elements (Unicode code points for `str`).
+- `fn (m: map[K]V) is_empty() -> bool`: `true` when `length() == 0`.
 - `fn (m: map[K]V) clear()`: Removes every element.
 - `fn (m: map[K]V) contains(key: K) -> bool`: `true` if the key is present.
 - `fn (m: map[K]V) get(key: K) -> V?`: Copy of the value for `k`, or `none`.
@@ -245,6 +294,7 @@ Functions & Methods:
 - `fn (m: map[K]V) remove(key: K) -> V?`: Removes `k`; returns its value, or `none` if absent.
 - `fn (m: map[K]V) keys() -> []K`: Copy of the keys, in unspecified order.
 - `fn (m: map[K]V) values() -> []V`: Copy of the values, in unspecified order.
+- `fn (m: map[K]V) entries() -> []MapEntry[K, V]`: Copy of `{ key, value }` entries, in unspecified order.
 - `fn (opt: T?) or_error(msg: str, code: i32 = default) -> T!`: Promote `none` into an error value lazily, unwrapping `some`.
 - `fn (res: T!) ignore_error() -> T?`: Discard the error of a non-void fallible value, yielding `T?`.
 - `const <int>.MAX: Self`: Largest value of the type.
@@ -272,6 +322,7 @@ Types:
 - `Executable`: In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`).
 - `App`: In `build.cf`: alias for `build.Executable(...)`.
 - `Library`: In `build.cf`: declares a static or shared library target.
+- `Test`: In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`).
 - `Step`: In `build.cf`: a code-generation step run when its inputs are newer than its outputs.
 - `CC`: In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`).
 - `CMake`: In `build.cf`: an external CMake project built as a dependency.
@@ -289,6 +340,7 @@ Types:
 - `Includes`: In `build.cf`: adds one or more header search directories.
 - `Frameworks`: In `build.cf`: adds one or more Apple frameworks.
 - `Target`: In `build.cf`: what `build.Executable` and `build.Library` return.
+- `TestTarget`: In `build.cf`: what `build.Test` returns.
 - `StepTarget`: In `build.cf`: what `build.Step` and `build.Command` return.
 - `DepTarget`: In `build.cf`: what `build.CC`, `build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, and `build.Archive` return.
 - `PackageTarget`: In `build.cf`: what `build.Package` returns.
@@ -297,6 +349,7 @@ Functions & Methods:
 - `fn Executable(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.Executable`): Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.
 - `fn App(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.App`): Alias for `build.Executable` declaring an application executable target.
 - `fn Library(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.Library`): Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`.
+- `fn Test(name_or_cfg: any, cfg: any = {}) -> TestTarget` (call: `build.Test`): Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags.
 - `fn Step(name_or_cfg: any, cfg: any = {}) -> StepTarget` (call: `build.Step`): Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`.
 - `fn CC(name_or_cfg: any, cfg: any = {}) -> DepTarget` (call: `build.CC`): Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build.
 - `fn CMake(name_or_cfg: any, cfg: any = {}) -> DepTarget` (call: `build.CMake`): Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`).
@@ -327,42 +380,88 @@ Functions & Methods:
 - `fn prompt_password(message: str = "") -> str?` (call: `cli.prompt_password`): Prints `message` to stderr with terminal echo disabled (`termios` `~ECHO`) and reads a password line from stdin, or `none` on EOF.
 
 ### `import "core:collections"` (alias: `collections`)
-Standard generic containers backed by STL unordered_set, priority_queue, and deque.
+Standard generic containers supporting custom ordering (`less:`, `by:`) and custom uniqueness (`unique_by:`, `eq:`, `hash:`), constructed uniformly via `make(...)`.
 Types:
-- `Set[T]`: An unordered set of unique values.
+- `Set[T]`: An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`).
+- `Map[K, V]`: An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`).
+- `SortedSet[T]`: An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`).
+- `SortedMap[K, V]`: An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`).
 - `Deque[T]`: A double-ended queue: push and pop at both ends in constant time.
 - `PriorityQueue[T]`: A max-heap: `pop()` returns the largest value first, or `none` when empty.
 - `MinQueue[T]`: A min-heap: `pop()` returns the smallest value first, or `none` when empty.
 Functions & Methods:
-- `type Set[T] struct` (call: `collections.Set`): Generic hash set container.
-- `fn (mut s: Set[T]) insert(val: T) -> bool`: Inserts `val` into the set; returns `true` if `val` was newly inserted.
+- `type Set[T] struct` (call: `collections.Set`): Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`).
+- `fn make[T](unique_by: fn(T) -> U = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> Set[T]`: Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.
+- `fn (mut s: Set[T]) insert(val: T) -> bool`: Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists).
+- `fn (mut s: Set[T]) upsert(val: T) -> bool`: Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted.
 - `fn (s: Set[T]) contains(val: T) -> bool`: Returns `true` if `val` is present in the set.
 - `fn (mut s: Set[T]) remove(val: T) -> bool`: Removes `val` from the set; returns `true` if it was present.
-- `fn (s: Set[T]) len() -> usize`: Returns the number of elements in the set.
+- `fn (s: Set[T]) length() -> i64`: Returns the number of elements in the set.
 - `fn (s: Set[T]) empty() -> bool`: Returns `true` when the set has no elements.
 - `fn (mut s: Set[T]) clear()`: Removes every element from the set.
 - `fn (s: Set[T]) to_slice() -> []T`: Returns a newly allocated slice containing a copy of every element in unspecified order.
-- `type PriorityQueue[T] struct` (call: `collections.PriorityQueue`): Max-first priority queue: `push(v)`, `pop() -> T?`, `peek() -> T?`, `len()`, `empty()`.
+- `type Map[K, V] struct` (call: `collections.Map`): Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`).
+- `fn make[K, V](unique_by: fn(K) -> U = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> Map[K, V]`: Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.
+- `fn (m: Map[K, V]) contains(k: K) -> bool`: Returns `true` if `k` is present in the map.
+- `fn (m: Map[K, V]) get(k: K) -> V?`: Returns a copy of the value for `k`, or `none` if absent.
+- `fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?`: Sets `k` to `v`; returns the previous value or `none`.
+- `fn (mut m: Map[K, V]) remove(k: K) -> V?`: Removes `k`; returns its previous value or `none`.
+- `fn (m: Map[K, V]) keys() -> []K`: Returns a copy of all keys.
+- `fn (m: Map[K, V]) values() -> []V`: Returns a copy of all values.
+- `fn (m: Map[K, V]) entries() -> []MapEntry[K, V]`: Returns a copy of `{ key, value }` entries.
+- `fn (m: Map[K, V]) length() -> i64`: Returns the number of entries in the map.
+- `fn (m: Map[K, V]) empty() -> bool`: Returns `true` when the map is empty.
+- `fn (mut m: Map[K, V]) clear()`: Removes every entry from the map.
+- `type SortedSet[T] struct` (call: `collections.SortedSet`): Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).
+- `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ..., unique_by: fn(T) -> V = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> SortedSet[T]`: Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`.
+- `fn (mut s: SortedSet[T]) insert(val: T) -> bool`: Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted.
+- `fn (mut s: SortedSet[T]) upsert(val: T) -> bool`: Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted.
+- `fn (s: SortedSet[T]) contains(val: T) -> bool`: Returns `true` if `val` is present in the sorted set.
+- `fn (mut s: SortedSet[T]) remove(val: T) -> bool`: Removes `val` from the sorted set; returns `true` if it was present.
+- `fn (s: SortedSet[T]) first() -> T?`: Returns the first element in sorted order, or `none` when empty.
+- `fn (s: SortedSet[T]) last() -> T?`: Returns the last element in sorted order, or `none` when empty.
+- `fn (s: SortedSet[T]) length() -> i64`: Returns the number of elements in the sorted set.
+- `fn (s: SortedSet[T]) empty() -> bool`: Returns `true` when the sorted set is empty.
+- `fn (mut s: SortedSet[T]) clear()`: Removes every element from the sorted set.
+- `fn (s: SortedSet[T]) to_slice() -> []T`: Returns a newly allocated slice of elements in sorted order.
+- `type SortedMap[K, V] struct` (call: `collections.SortedMap`): Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).
+- `fn make[K, V](less: fn(K, K) -> bool = ..., by: fn(K) -> U = ..., unique_by: fn(K) -> W = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> SortedMap[K, V]`: Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`.
+- `fn (m: SortedMap[K, V]) contains(k: K) -> bool`: Returns `true` if `k` is present in the sorted map.
+- `fn (m: SortedMap[K, V]) get(k: K) -> V?`: Returns a copy of the value for `k`, or `none` if absent.
+- `fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?`: Sets `k` to `v` preserving sorted order; returns previous value or `none`.
+- `fn (mut m: SortedMap[K, V]) remove(k: K) -> V?`: Removes `k`; returns its previous value or `none`.
+- `fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?`: Returns the first `{ key, value }` entry in sorted key order, or `none` when empty.
+- `fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?`: Returns the last `{ key, value }` entry in sorted key order, or `none` when empty.
+- `fn (m: SortedMap[K, V]) keys() -> []K`: Returns a copy of all keys in sorted order.
+- `fn (m: SortedMap[K, V]) values() -> []V`: Returns a copy of all values in sorted key order.
+- `fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V]`: Returns a copy of `{ key, value }` entries in sorted key order.
+- `fn (m: SortedMap[K, V]) length() -> i64`: Returns the number of entries in the sorted map.
+- `fn (m: SortedMap[K, V]) empty() -> bool`: Returns `true` when the sorted map is empty.
+- `fn (mut m: SortedMap[K, V]) clear()`: Removes every entry from the sorted map.
+- `type PriorityQueue[T] struct` (call: `collections.PriorityQueue`): Max-first priority queue (`make(collections.PriorityQueue[T])`).
+- `fn make[T]() -> PriorityQueue[T]`: Constructs a max-first `PriorityQueue[T]`.
 - `fn (mut pq: PriorityQueue[T]) push(val: T)`: Pushes `val` into the max-first priority queue.
 - `fn (pq: PriorityQueue[T]) peek() -> T?`: Returns a copy of the largest element without removing it, or `none` when empty.
 - `fn (pq: PriorityQueue[T]) top() -> T`: Returns the largest element (panics when empty).
 - `fn (mut pq: PriorityQueue[T]) pop() -> T?`: Removes and returns the largest element, or `none` when empty.
-- `fn (pq: PriorityQueue[T]) len() -> usize`: Returns the number of queued elements.
+- `fn (pq: PriorityQueue[T]) length() -> i64`: Returns the number of queued elements.
 - `fn (pq: PriorityQueue[T]) empty() -> bool`: Returns `true` when the priority queue is empty.
-- `type MinQueue[T] struct` (call: `collections.MinQueue`): Min-first priority queue (smallest element pops first), with the same methods as `PriorityQueue[T]`. Tuples order element by element, so `MinQueue[(i64, i64)]` pops the lowest cost first.
+- `type MinQueue[T] struct` (call: `collections.MinQueue`): Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first.
+- `fn make[T]() -> MinQueue[T]`: Constructs a min-first `MinQueue[T]`.
 - `fn (mut q: MinQueue[T]) push(val: T)`: Pushes `val` into the min-first priority queue.
 - `fn (q: MinQueue[T]) peek() -> T?`: Returns a copy of the smallest element without removing it, or `none` when empty.
 - `fn (q: MinQueue[T]) top() -> T`: Returns the smallest element (panics when empty).
 - `fn (mut q: MinQueue[T]) pop() -> T?`: Removes and returns the smallest element, or `none` when empty.
-- `fn (q: MinQueue[T]) len() -> usize`: Returns the number of queued elements.
+- `fn (q: MinQueue[T]) length() -> i64`: Returns the number of queued elements.
 - `fn (q: MinQueue[T]) empty() -> bool`: Returns `true` when the min-queue is empty.
-- `type Deque[T] struct` (call: `collections.Deque`): Generic double-ended queue.
+- `type Deque[T] struct` (call: `collections.Deque`): Generic double-ended queue (`make(collections.Deque[T])`).
+- `fn make[T]() -> Deque[T]`: Constructs an empty `Deque[T]`.
 - `fn (mut d: Deque[T]) push_back(val: T)`: Appends `val` to the back of the deque.
 - `fn (mut d: Deque[T]) push_front(val: T)`: Prepends `val` to the front of the deque.
 - `fn (mut d: Deque[T]) pop_back() -> T`: Removes and returns the back element.
 - `fn (mut d: Deque[T]) pop_front() -> T`: Removes and returns the front element.
-- `fn (d: Deque[T]) at(idx: usize) -> T?`: Returns the element at `idx`, or `none` when `idx >= len()`.
-- `fn (d: Deque[T]) len() -> usize`: Returns the number of elements in the deque.
+- `fn (d: Deque[T]) at(idx: usize) -> T?`: Returns the element at `idx`, or `none` when `idx >= length()`.
+- `fn (d: Deque[T]) length() -> i64`: Returns the number of elements in the deque.
 - `fn (d: Deque[T]) empty() -> bool`: Returns `true` when the deque is empty.
 - `fn (mut d: Deque[T]) clear()`: Removes every element from the deque.
 
@@ -458,7 +557,7 @@ Functions & Methods:
 - `fn (f: File) is_open() -> bool`: Returns `true` if the file handle holds a valid open file descriptor.
 - `fn (f: File) is_tty() -> bool`: Returns `true` if the file stream refers to an interactive terminal.
 - `fn (f: File) poll(timeout_ms: i64 = 0) -> bool`: Polls the file stream for readability up to `timeout_ms` milliseconds (`EINTR`-safe).
-- `fn (mut f: File) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.len()` bytes from the file stream into `buf`.
+- `fn (mut f: File) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.length()` bytes from the file stream into `buf`.
 - `fn (mut f: File) read_exact(exact_bytes: usize) -> []byte!`: Reads exactly `exact_bytes` from the file stream or returns an error on premature EOF.
 - `fn (mut f: File) read_bytes(max_bytes: usize = 67108864) -> []byte!`: Reads up to `max_bytes` from the file stream into a new byte slice.
 - `fn (mut f: File) read_text(max_bytes: usize = 67108864) -> str!`: Reads up to `max_bytes` from the file stream as a UTF-8 string.
@@ -549,7 +648,7 @@ Functions & Methods:
 - `fn (c: TcpConn) poll(timeout_ms: i64 = 0) -> bool`: Polls the socket for readability up to `timeout_ms` milliseconds (`EINTR`-safe).
 - `fn (mut c: TcpConn) write_bytes(payload: []byte) -> usize!`: Writes all bytes in `payload` to the TCP/TLS connection, looping across partial sends and `EINTR`.
 - `fn (mut c: TcpConn) write_text(text: str) -> usize!`: Writes a UTF-8 string to the TCP/TLS connection, looping across partial sends and `EINTR`.
-- `fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.len()` bytes from the socket into `buf` (`EINTR`-safe).
+- `fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.length()` bytes from the socket into `buf` (`EINTR`-safe).
 - `fn (mut c: TcpConn) read_bytes(max_bytes: usize = 4096) -> []byte!`: Reads up to `max_bytes` from the socket into a new byte slice.
 - `fn (mut c: TcpConn) read_exact(exact_bytes: usize) -> []byte!`: Reads exactly `exact_bytes` from the socket or returns an error on premature EOF.
 - `fn (mut c: TcpConn) read_text(max_bytes: usize = 4096) -> str!`: Reads up to `max_bytes` from the socket as a UTF-8 string.
@@ -621,7 +720,7 @@ Functions & Methods:
 - `fn (mut c: Conn) set_timeout_ms(ms: i32) -> void`: Sets read/write I/O timeout in milliseconds (`0` for blocking).
 - `fn (mut c: Conn) write_bytes(payload: []byte) -> usize!`: Writes all bytes in `payload` to the IPC stream.
 - `fn (mut c: Conn) write_text(text: str) -> usize!`: Writes a UTF-8 string to the IPC stream.
-- `fn (mut c: Conn) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.len()` bytes from the IPC stream into `buf`.
+- `fn (mut c: Conn) read_into(mut buf: []byte) -> usize!`: Reads up to `buf.length()` bytes from the IPC stream into `buf`.
 - `fn (mut c: Conn) read_bytes(max_bytes: usize = 4096) -> []byte!`: Reads up to `max_bytes` bytes from the IPC stream.
 - `fn (mut c: Conn) read_exact(exact_bytes: usize) -> []byte!`: Reads exactly `exact_bytes` from the IPC stream or fails on premature EOF.
 - `fn (mut c: Conn) read_text(max_bytes: usize = 4096) -> str!`: Reads up to `max_bytes` from the IPC stream as a UTF-8 string.
@@ -757,7 +856,7 @@ Functions & Methods:
 - `fn (ch: Channel[T]) try_recv() -> T?`: Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty.
 - `fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -> T?`: Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel.
 - `fn (ch: Channel[T]) recv_ctx(ctx: Context) -> T!`: Receives from the channel or aborts immediately with an error if `ctx` is cancelled.
-- `fn (ch: Channel[T]) len() -> usize`: Returns the number of buffered items currently queued in the channel.
+- `fn (ch: Channel[T]) length() -> i64`: Returns the number of buffered items currently queued in the channel.
 - `fn (mut ch: Channel[T]) close()`: Closes the channel and wakes all waiting receivers.
 - `type Mutex[T] struct` (call: `sync.Mutex`): Mutual exclusion: `Mutex[T]` protects a value of type `T`; `Mutex[void]` is a pure lock. Copies share the same lock.
 - `fn (m: Mutex[T]) lock() -> MutexGuard[T]`: `Mutex[T]`: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. `Mutex[void]`: acquires the lock; pair it with `unlock()`.
@@ -828,10 +927,10 @@ Functions & Methods:
 - `fn (d: Duration) as_seconds() -> f64`: Returns duration in seconds as `f64`.
 
 ### `import "core:unicode"` (alias: `unicode`)
-RFC 3629 compliant branchless UTF-8 decoding, codepoint extraction, rune validation, and Unicode case transformation.
+RFC 3629 UTF-8 validation and Unicode case folding (`unicode.to_lower`/`to_upper`). For everyday code-point counts and iteration, prefer built-in `s.length()` and `for ch in s` / `s.chars()`.
 Functions & Methods:
-- `fn rune_count(s: str) -> usize` (call: `unicode.rune_count`): Counts the number of Unicode scalar values (codepoints) in a UTF-8 string.
-- `fn runes(s: str) -> []u32` (call: `unicode.runes`): Decodes all Unicode codepoints in `s` into a slice of 32-bit scalar values.
+- `fn rune_count(s: str) -> usize` (call: `unicode.rune_count`): Counts Unicode scalar values in `s` (prefer built-in `s.length()` returning `i64`).
+- `fn runes(s: str) -> []u32` (call: `unicode.runes`): Decodes UTF-8 codepoints in `s` into `[]u32` (prefer built-in `s.chars()` returning `[]char`).
 - `fn is_valid_utf8(s: str) -> bool` (call: `unicode.is_valid_utf8`): Validates whether a string consists of strictly valid RFC 3629 UTF-8 byte sequences.
 - `fn encode_rune(r: u32) -> str` (call: `unicode.encode_rune`): Encodes a 32-bit Unicode codepoint into its UTF-8 string representation.
 - `fn to_lower(s: str) -> str` (call: `unicode.to_lower`): Converts Latin, Greek, and Cyrillic Unicode characters to lowercase.
@@ -1280,9 +1379,10 @@ Functions & Methods:
 - `cfire/DEPRECATED-DISCARD` (Migration): `_ := expr` is not a discard form; write `_ = expr`.
 - `cfire/DEPRECATED-IN-PARAM` (Migration): Explicit `in` intent; parameters are read-only by default.
 - `cfire/DEPRECATED-INTENT-POS` (Migration): `x: mut T` intent placement; write `mut x: T`.
+- `cfire/DEPRECATED-MAP-TYPE` (Migration): Raw `map[K]V` type syntax is deprecated; use `make(collections.Map[K, V])` (warning; fixed by `cfire fix`).
 - `cfire/DEPRECATED-SEPARATOR` (Syntax): `::` used where `.` is required (only enum variants use `::`).
 - `cfire/DIVIDE-BY-ZERO` (Detailed rule): Compile-Time Division or Modulo by Constant Zero
-- `cfire/DUPLICATE-DECLARATION` (Declarations): Two declarations of the same type, function or method.
+- `cfire/DUPLICATE-DECLARATION` (Declarations): Two declarations of the same type, function, method, parameter, or local variable in the same scope.
 - `cfire/DYNAMIC-INTERFACE-UNSUPPORTED` (Types): A slice or array of interface values; interfaces lower to C++ concepts.
 - `cfire/ERROR` (Tooling): An internal error with no more specific code.
 - `cfire/ESCAPING-CAPTURE-MUT` (Concurrency): An escaping closure mutates a captured outer variable.
@@ -1310,6 +1410,7 @@ Functions & Methods:
 - `cfire/LITERAL-OUT-OF-RANGE` (Numbers): An integer literal that does not fit its target type.
 - `cfire/MISSING-IMPORT` (Imports): A stdlib module is used without being imported.
 - `cfire/MISSING-RETURN` (Control flow): A function with a return type can fall off its end.
+- `cfire/MIXED-SIGN-ARITH` (Numbers): Binary or compound arithmetic mixing signed and unsigned integers that do not safely widen.
 - `cfire/MOVE-CALLSITE` (Detailed rule): Missing Call-Site `move` Marker
 - `cfire/MOVE-REQUIRED` (Ownership): Copying a move-only `own[T]` value or struct containing `own[T]` without `move`.
 - `cfire/MUT-ALIAS` (Detailed rule): Mutable Aliasing Across Call-Site Arguments (Law of Exclusivity)
@@ -1323,6 +1424,7 @@ Functions & Methods:
 - `cfire/OPTIONAL-OR-ERR` (Detailed rule): Binding Error Variable `or err` on Optional `T?`
 - `cfire/OUT-CALLSITE` (Migration): A call-site `out` marker (retired with the `out` intent).
 - `cfire/PREFER-ENUM` (Style): A cluster of related integer constants that should be an enum (warning).
+- `cfire/PREFER-MAKE` (Migration): Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`).
 - `cfire/PRIVATE-SYMBOL` (Visibility): Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package.
 - `cfire/RAW-POINTER` (Ownership): Raw pointer syntax (`*T`, `&x`, `*p`, `.data()`) outside C++ interop.
 - `cfire/RECURSIVE-TYPE` (Types): A struct contains itself directly or through an optional without heap indirection.
@@ -1332,7 +1434,7 @@ Functions & Methods:
 - `cfire/REDUNDANT-PUB` (Visibility): `pub` on a declaration in `package main`, which cannot be imported (warning).
 - `cfire/REDUNDANT-TRY` (Detailed rule): Redundant `try` on Non-Fallible Expression
 - `cfire/REFERENCE-TYPE` (Ownership): A `&T` / `&mut T` type; parameters are views by default and `mut` by intent.
-- `cfire/RETIRED-API` (Detailed rule): API Retired in the 0.16 Uniform-API Migration
+- `cfire/RETIRED-API` (Detailed rule): API Retired in Uniform-API Migrations
 - `cfire/RETURN-IN-DEFER` (Detailed rule): `return` Statement Inside `defer { ... }` Block
 - `cfire/SCOPE-RESULT` (Concurrency): A value-producing `async.scope` whose spawned tasks return no value or different types.
 - `cfire/SEMA-ERROR` (Tooling): A semantic error with no more specific code.
@@ -1361,6 +1463,7 @@ Functions & Methods:
 - `cfire/UNREACHABLE-MATCH-ARM` (Detailed rule): Unreachable `match` Arm Shadowed by Earlier Pattern
 - `cfire/UNRESOLVED-PACKAGE` (Imports): A local package import that cannot be found.
 - `cfire/UNSATISFIED-CONSTRAINT` (Generics): A type argument that does not satisfy the interface constraint.
+- `cfire/UNSIGNED-COMPARE` (Numbers): A relational comparison against an unsigned value that is always true or always false (such as `u < 0` or `u >= 0`).
 - `cfire/UNUSED-IMPORT` (Hygiene): An import that is never referenced in its file (warning; removable with `cfire fix`).
 - `cfire/UNUSED-PARAM` (Hygiene): A parameter that is never read in its function or closure body; prefix with `_` to silence (warning).
 - `cfire/UNUSED-SYMBOL` (Hygiene): A private top-level type, function, global, or method that is never referenced; prefix with `_` or remove (warning).

@@ -5,12 +5,14 @@
 #include "../build/clean.hpp"
 #include "../build/package_loader.hpp"
 #include "../build/probe_cache.hpp"
+#include "../build/process_watchdog.hpp"
 #include "../build/test_cache.hpp"
 #include "../buildsys.hpp"
 #include "common_args.hpp"
 #include "dispatch.hpp"
 #include "usage.hpp"
 #include "../codegen.hpp"
+#include "../frontend/display_path.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -26,6 +28,204 @@
 #include <vector>
 
 namespace cfire::cli {
+
+namespace {
+
+struct ScopedProcessEnvGuard {
+    std::vector<std::pair<std::string, std::optional<std::string>>> saved{};
+
+    explicit ScopedProcessEnvGuard(const std::vector<std::pair<std::string, std::string>>& overrides) {
+        saved.reserve(overrides.size());
+        for (const auto& [k, v] : overrides) {
+            const char* cur = std::getenv(k.c_str());
+            saved.emplace_back(k, cur ? std::optional<std::string>(cur) : std::nullopt);
+            cfire::build::set_process_env(k.c_str(), v);
+        }
+    }
+    ~ScopedProcessEnvGuard() {
+        for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+            if (it->second.has_value()) {
+                cfire::build::set_process_env(it->first.c_str(), *it->second);
+            } else {
+                cfire::build::unset_process_env(it->first.c_str());
+            }
+        }
+    }
+    ScopedProcessEnvGuard(const ScopedProcessEnvGuard&) = delete;
+    ScopedProcessEnvGuard& operator=(const ScopedProcessEnvGuard&) = delete;
+};
+
+struct MergedTestConfig {
+    std::filesystem::path suite_file{};
+    std::filesystem::path manifest_dir{};
+    std::string spec_name{};
+    std::string filter{};
+    std::string fuzz_runs{};
+    std::string fuzz_seed{};
+    std::string bench_time{};
+    std::uint64_t timeout_sec{0};
+    std::uint64_t mem_limit_mb{0};
+    bool sanitize = false;
+    bool use_release = false;
+    bool use_debug = false;
+    std::vector<std::string> user_args{};
+    std::vector<std::pair<std::string, std::string>> named_args{};
+    std::vector<std::pair<std::string, std::string>> env{};
+    std::vector<std::string> inputs{};
+    std::vector<std::string> extra_link_libs{};
+    std::vector<std::string> extra_includes{};
+    std::vector<std::string> extra_pkg_configs{};
+    std::vector<std::string> extra_defines{};
+
+    [[nodiscard]] auto to_exec_args(const CommonCliArgs& args) const -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (args.json_mode) out.emplace_back("--cfire-test-json");
+        if (args.bench_mode) out.emplace_back("--cfire-bench");
+        if (!filter.empty()) out.emplace_back(std::format("--cfire-test-filter={}", filter));
+        if (!fuzz_runs.empty()) out.emplace_back(std::format("--cfire-fuzz-runs={}", fuzz_runs));
+        if (!fuzz_seed.empty()) out.emplace_back(std::format("--cfire-seed={}", fuzz_seed));
+        if (!bench_time.empty()) out.emplace_back(std::format("--cfire-bench-time={}", bench_time));
+        for (const auto& [k, v] : named_args) {
+            out.emplace_back(std::format("--cfire-arg={}={}", k, v));
+        }
+        for (const auto& ua : user_args) {
+            out.push_back(ua);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto to_cache_inputs(bool bench_mode) const -> cfire::build::TestCacheInputs {
+        cfire::build::TestCacheInputs ci;
+        ci.user_args = user_args;
+        ci.named_args = named_args;
+        ci.env = env;
+        ci.inputs_patterns = inputs;
+        ci.inputs_base_dir = manifest_dir;
+        ci.fuzz_runs = fuzz_runs;
+        ci.fuzz_seed = fuzz_seed;
+        ci.bench_mode = bench_mode;
+        ci.bench_time_ms = bench_time;
+        return ci;
+    }
+};
+
+[[nodiscard]] inline auto make_merged_test_config(
+    const CommonCliArgs& args,
+    std::filesystem::path suite_file,
+    std::filesystem::path manifest_dir,
+    const cfire::build::TestSpec* spec
+) -> MergedTestConfig {
+    MergedTestConfig cfg;
+    cfg.suite_file = std::move(suite_file);
+    cfg.manifest_dir = std::move(manifest_dir);
+    cfg.extra_link_libs = args.extra_link_libs;
+    cfg.extra_includes = args.extra_includes;
+    cfg.extra_pkg_configs = args.extra_pkg_configs;
+    cfg.extra_defines = args.extra_defines;
+    cfg.filter = args.filter_pattern;
+    cfg.fuzz_runs = args.fuzz_runs_arg;
+    cfg.fuzz_seed = args.fuzz_seed_arg;
+    cfg.bench_time = args.bench_time_arg;
+    cfg.timeout_sec = args.bench_mode ? 0 : 30;
+    cfg.mem_limit_mb = args.bench_mode ? 0 : 1024;
+    cfg.sanitize = args.sanitize;
+    cfg.use_release = args.explicit_release;
+    cfg.use_debug = args.explicit_debug;
+    cfg.user_args = args.run_args;
+
+    std::unordered_set<std::string> cli_keys;
+    for (const auto& [k, _] : args.test_named_args) {
+        cli_keys.insert(k);
+    }
+
+    if (spec) {
+        cfg.spec_name = spec->name;
+        if (cfg.filter.empty()) cfg.filter = spec->filter;
+        if (cfg.fuzz_runs.empty() && spec->fuzz_runs > 0) cfg.fuzz_runs = std::to_string(spec->fuzz_runs);
+        if (cfg.fuzz_seed.empty() && spec->seed > 0) cfg.fuzz_seed = std::to_string(spec->seed);
+        if (cfg.bench_time.empty() && spec->bench_time_ms > 0) cfg.bench_time = std::to_string(spec->bench_time_ms);
+        if (spec->timeout_sec.has_value()) cfg.timeout_sec = *spec->timeout_sec;
+        if (spec->mem_limit_mb.has_value()) cfg.mem_limit_mb = *spec->mem_limit_mb;
+        if (!cfg.sanitize && spec->sanitize.value_or(false)) cfg.sanitize = true;
+        if (!cfg.use_release && !cfg.use_debug && spec->release.value_or(false)) cfg.use_release = true;
+        if (!args.has_explicit_user_args && !spec->args.empty()) cfg.user_args = spec->args;
+        for (const auto& [k, vals] : spec->params) {
+            if (cli_keys.contains(k)) continue;
+            for (const auto& v : vals) cfg.named_args.emplace_back(k, v);
+        }
+        cfg.env = spec->env;
+        cfg.inputs = spec->inputs;
+        cfg.extra_link_libs.insert(cfg.extra_link_libs.end(), spec->libraries.begin(), spec->libraries.end());
+        for (const auto& inc : spec->includes) {
+            std::filesystem::path ip(inc);
+            cfg.extra_includes.push_back((ip.is_relative() && !cfg.manifest_dir.empty()) ? (cfg.manifest_dir / ip).string() : inc);
+        }
+        cfg.extra_pkg_configs.insert(cfg.extra_pkg_configs.end(), spec->pkg_config.begin(), spec->pkg_config.end());
+        cfg.extra_defines.insert(cfg.extra_defines.end(), spec->defines.begin(), spec->defines.end());
+    }
+    for (const auto& [k, v] : args.test_named_args) {
+        cfg.named_args.emplace_back(k, v);
+    }
+    if (args.timeout_sec.has_value()) cfg.timeout_sec = *args.timeout_sec;
+    if (args.mem_limit_mb.has_value()) cfg.mem_limit_mb = *args.mem_limit_mb;
+    return cfg;
+}
+
+[[nodiscard]] inline auto find_matching_build_test_specs(
+    const std::filesystem::path& suite_file
+) -> std::pair<std::filesystem::path, std::vector<cfire::build::TestSpec>> {
+    std::error_code ec;
+    const auto canon_suite = cfire::build::canonical_or_abs_path(suite_file);
+    auto cur = canon_suite.parent_path();
+    for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+        auto bcf = cur / "build.cf";
+        if (std::filesystem::is_regular_file(bcf, ec) && !ec) {
+            auto parsed = cfire::build::parse_build_cf(bcf);
+            if (!parsed || parsed->tests.empty()) return {};
+            std::vector<cfire::build::TestSpec> matches;
+            for (const auto& ts : parsed->tests) {
+                if (ts.entry.empty() || ts.entry == ".") continue;
+                std::filesystem::path ep(ts.entry);
+                if (ep.is_relative()) ep = cur / ep;
+                if (cfire::build::canonical_or_abs_path(ep) == canon_suite) {
+                    matches.push_back(ts);
+                }
+            }
+            if (!matches.empty()) return {cur, std::move(matches)};
+            return {};
+        }
+        if (cur == cur.parent_path()) break;
+        cur = cur.parent_path();
+    }
+    return {};
+}
+
+[[nodiscard]] inline auto resolve_test_entry_path(
+    const std::filesystem::path& manifest_dir,
+    const std::string& raw_entry
+) -> std::expected<std::filesystem::path, std::string> {
+    std::filesystem::path ep = raw_entry.empty() ? std::filesystem::path(".") : std::filesystem::path(raw_entry);
+    if (ep.is_relative()) ep = manifest_dir / ep;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(ep, ec) && !ec) {
+        return ep;
+    }
+    if (std::filesystem::is_directory(ep, ec) && !ec) {
+        auto cand = ep / "main_test.cf";
+        if (std::filesystem::is_regular_file(cand, ec) && !ec) return cand;
+        std::vector<std::filesystem::path> test_cfs;
+        for (const auto& de : std::filesystem::directory_iterator(ep, ec)) {
+            if (!de.is_regular_file(ec) || de.path().extension() != ".cf") continue;
+            if (de.path().filename().string().ends_with("_test.cf")) test_cfs.push_back(de.path());
+        }
+        std::sort(test_cfs.begin(), test_cfs.end());
+        if (!test_cfs.empty()) return test_cfs.front();
+        if (std::filesystem::is_regular_file(ep / "main.cf", ec)) return ep / "main.cf";
+    }
+    return std::unexpected(std::format("error: build.Test entry '{}' not found", ep.string()));
+}
+
+} // namespace
 
 auto run_build_commands(std::string_view sub, int argc, char** argv, const std::filesystem::path& runtime_dir) -> int {
     if (sub == "clean") {
@@ -299,14 +499,6 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
 
     if (sub == "run" || sub == "test" || sub == "bench") {
         bool is_test = (sub == "test" || sub == "bench");
-        const bool allow_test_cache = is_test &&
-            !args.no_test_cache &&
-            !cfire::build::g_no_binary_cache &&
-            !args.bench_mode &&
-            !args.force_fuzz &&
-            args.fuzz_runs_arg.empty() &&
-            args.fuzz_seed_arg.empty() &&
-            args.target_triple.empty();
         auto accumulate_json_suite = [](std::string_view out, int& total_passed, int& total_failed, std::string& combined_tests_json) {
             if (auto p_pos = out.find("\"passed\": "); p_pos != std::string_view::npos) {
                 p_pos += 10;
@@ -335,75 +527,104 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
         };
         if (is_test) {
-            if (args.json_mode) {
-                args.run_args.emplace_back("--cfire-test-json");
-            }
-            if (args.bench_mode) {
-                args.run_args.emplace_back("--cfire-bench");
-            }
-            if (!args.filter_pattern.empty()) {
-                args.run_args.emplace_back(std::format("--cfire-test-filter={}", args.filter_pattern));
-            }
-            if (!args.fuzz_runs_arg.empty()) {
-                args.run_args.emplace_back(std::format("--cfire-fuzz-runs={}", args.fuzz_runs_arg));
-            }
-            if (!args.fuzz_seed_arg.empty()) {
-                args.run_args.emplace_back(std::format("--cfire-seed={}", args.fuzz_seed_arg));
-            }
-            if (!args.bench_time_arg.empty()) {
-                args.run_args.emplace_back(std::format("--cfire-bench-time={}", args.bench_time_arg));
-            }
-
             std::error_code test_ec;
-            if (std::filesystem::is_directory(args.target, test_ec)) {
-                // Discover all test suites in directory (ERG-01a), grouped by (directory, package_name)
-                std::vector<std::filesystem::path> all_cf;
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(args.target, test_ec)) {
-                    if (!entry.is_regular_file() || entry.path().extension() != ".cf") continue;
-                    if (entry.path().filename() == "build.cf") continue;
-                    if (cfire::cli::is_ignored_walk_dir(entry.path())) continue;
-                    all_cf.push_back(entry.path());
+            std::vector<MergedTestConfig> cfgs;
+            std::filesystem::path hash_record_root;
+            bool using_manifest_tests = false;
+
+            if (args.target.filename() == "build.cf") {
+                std::string parse_err;
+                auto tres = cfire::build::resolve_test_targets(args.target, args.test_target_filter, &parse_err);
+                if (!parse_err.empty()) {
+                    std::println(stderr, "{}", parse_err);
+                    return 1;
                 }
-                std::sort(all_cf.begin(), all_cf.end());
-
-                // Prefer `*_test.cf` files first within each directory so they act as the primary suite entry
-                std::stable_sort(all_cf.begin(), all_cf.end(), [](const auto& a, const auto& b) {
-                    bool a_test = a.filename().string().ends_with("_test.cf");
-                    bool b_test = b.filename().string().ends_with("_test.cf");
-                    if (a.parent_path() == b.parent_path() && a_test != b_test) {
-                        return a_test > b_test;
+                if (!tres || tres->tests.empty()) {
+                    if (!args.test_target_filter.empty()) {
+                        std::println(stderr, "error: unknown test target '{}' in {}", args.test_target_filter, args.target.string());
+                    } else {
+                        std::println(stderr, "error: no build.Test targets declared in {}", args.target.string());
                     }
-                    return false;
-                });
+                    return 1;
+                }
+                using_manifest_tests = true;
+                hash_record_root = tres->manifest_dir;
+                for (const auto& ts : tres->tests) {
+                    auto ep = resolve_test_entry_path(tres->manifest_dir, ts.entry);
+                    if (!ep) {
+                        std::println(stderr, "{}", ep.error());
+                        return 1;
+                    }
+                    cfgs.push_back(make_merged_test_config(args, *ep, tres->manifest_dir, &ts));
+                }
+            } else if (std::filesystem::is_directory(args.target, test_ec)) {
+                hash_record_root = args.target;
+                std::string parse_err;
+                auto tres = cfire::build::resolve_test_targets(args.target, args.test_target_filter, &parse_err);
+                if (!parse_err.empty()) {
+                    std::println(stderr, "{}", parse_err);
+                    return 1;
+                }
+                if (tres && !tres->tests.empty()) {
+                    using_manifest_tests = true;
+                    for (const auto& ts : tres->tests) {
+                        auto ep = resolve_test_entry_path(tres->manifest_dir, ts.entry);
+                        if (!ep) {
+                            std::println(stderr, "{}", ep.error());
+                            return 1;
+                        }
+                        cfgs.push_back(make_merged_test_config(args, *ep, tres->manifest_dir, &ts));
+                    }
+                }
+            }
 
+            if (using_manifest_tests || std::filesystem::is_directory(args.target, test_ec)) {
                 struct DiscoveryError {
                     std::filesystem::path file;
                     std::string error;
                 };
                 std::vector<DiscoveryError> discovery_errors;
-                std::unordered_set<std::string> seen_pkg_suites;
-                std::vector<std::filesystem::path> suite_entries;
-                for (const auto& fpath : all_cf) {
-                    auto raw = cfire::build::read_file_text(fpath);
-                    if (!raw) {
-                        discovery_errors.push_back({fpath, raw.error()});
-                        continue;
+                if (!using_manifest_tests) {
+                    // Discover all test suites in directory (ERG-01a), grouped by (directory, package_name)
+                    std::vector<std::filesystem::path> all_cf;
+                    for (const auto& entry : std::filesystem::recursive_directory_iterator(args.target, test_ec)) {
+                        if (!entry.is_regular_file() || entry.path().extension() != ".cf") continue;
+                        if (entry.path().filename() == "build.cf") continue;
+                        if (cfire::cli::is_ignored_walk_dir(entry.path())) continue;
+                        all_cf.push_back(entry.path());
                     }
-                    auto ast = cfire::frontend::parse_source(fpath.string(), *raw);
-                    if (!ast) {
-                        discovery_errors.push_back({fpath, ast.error()});
-                        continue;
-                    }
-                    cfire::frontend::append_doctests(fpath.string(), *raw, *ast);
-                    bool is_test_name = fpath.filename().string().ends_with("_test.cf");
-                    if (!is_test_name && ast->tests.empty()) continue;
+                    std::sort(all_cf.begin(), all_cf.end());
+                    std::stable_sort(all_cf.begin(), all_cf.end(), [](const auto& a, const auto& b) {
+                        bool a_test = a.filename().string().ends_with("_test.cf");
+                        bool b_test = b.filename().string().ends_with("_test.cf");
+                        if (a.parent_path() == b.parent_path() && a_test != b_test) {
+                            return a_test > b_test;
+                        }
+                        return false;
+                    });
+                    std::unordered_set<std::string> seen_pkg_suites;
+                    for (const auto& fpath : all_cf) {
+                        auto raw = cfire::build::read_file_text(fpath);
+                        if (!raw) {
+                            discovery_errors.push_back({fpath, raw.error()});
+                            continue;
+                        }
+                        auto ast = cfire::frontend::parse_source(fpath.string(), *raw);
+                        if (!ast) {
+                            discovery_errors.push_back({fpath, ast.error()});
+                            continue;
+                        }
+                        cfire::frontend::append_doctests(fpath.string(), *raw, *ast);
+                        bool is_test_name = fpath.filename().string().ends_with("_test.cf");
+                        if (!is_test_name && ast->tests.empty()) continue;
 
-                    std::string pkg_key = std::filesystem::weakly_canonical(fpath.parent_path(), test_ec).string() + "::" + ast->package_name;
-                    if (!ast->package_name.empty()) {
-                        if (seen_pkg_suites.contains(pkg_key)) continue;
-                        seen_pkg_suites.insert(pkg_key);
+                        std::string pkg_key = std::filesystem::weakly_canonical(fpath.parent_path(), test_ec).string() + "::" + ast->package_name;
+                        if (!ast->package_name.empty()) {
+                            if (seen_pkg_suites.contains(pkg_key)) continue;
+                            seen_pkg_suites.insert(pkg_key);
+                        }
+                        cfgs.push_back(make_merged_test_config(args, fpath, fpath.parent_path().empty() ? std::filesystem::path(".") : fpath.parent_path(), nullptr));
                     }
-                    suite_entries.push_back(fpath);
                 }
 
                 int total_passed = 0;
@@ -441,7 +662,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     }
                 }
 
-                if (suite_entries.empty()) {
+                if (cfgs.empty()) {
                     if (discovery_errors.empty()) {
                         if (args.json_mode) {
                             std::println("{{\"success\": true, \"passed\": 0, \"failed\": 0, \"tests\": []}}");
@@ -460,33 +681,33 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 }
 
                 std::vector<std::expected<cfire::build::TestSuiteDeps, std::string>> suite_deps;
-                suite_deps.reserve(suite_entries.size());
-                for (const auto& sf : suite_entries) {
+                suite_deps.reserve(cfgs.size());
+                for (const auto& cfg : cfgs) {
                     suite_deps.push_back(cfire::build::collect_test_suite_deps(
-                        sf, runtime_dir, args.target_triple, args.sysroot,
-                        args.extra_includes, args.extra_pkg_configs, args.extra_defines));
+                        cfg.suite_file, runtime_dir, args.target_triple, args.sysroot,
+                        cfg.extra_includes, cfg.extra_pkg_configs, cfg.extra_defines));
                 }
 
                 if (args.changed_only) {
                     std::vector<std::filesystem::path> changed_files;
                     bool used_git = false;
-                    (void)cfire::build::detect_changed_workspace_files(args.target, changed_files, used_git);
+                    (void)cfire::build::detect_changed_workspace_files(hash_record_root, changed_files, used_git);
                     std::unordered_set<std::string> changed_canon_set;
                     for (const auto& ch : changed_files) {
                         changed_canon_set.insert(cfire::build::canonical_or_abs_path(ch).generic_string());
                     }
-                    std::vector<std::filesystem::path> filtered_entries;
+                    std::vector<MergedTestConfig> filtered_cfgs;
                     std::vector<std::expected<cfire::build::TestSuiteDeps, std::string>> filtered_deps;
-                    for (std::size_t i = 0; i < suite_entries.size(); ++i) {
+                    for (std::size_t i = 0; i < cfgs.size(); ++i) {
                         if (!suite_deps[i].has_value() ||
                             cfire::build::suite_affected_by_changes(*suite_deps[i], changed_canon_set)) {
-                            filtered_entries.push_back(std::move(suite_entries[i]));
+                            filtered_cfgs.push_back(std::move(cfgs[i]));
                             filtered_deps.push_back(std::move(suite_deps[i]));
                         }
                     }
-                    suite_entries = std::move(filtered_entries);
+                    cfgs = std::move(filtered_cfgs);
                     suite_deps = std::move(filtered_deps);
-                    if (suite_entries.empty()) {
+                    if (cfgs.empty()) {
                         if (args.json_mode) {
                             std::println("{{\"success\": true, \"passed\": 0, \"failed\": 0, \"tests\": []}}");
                         } else {
@@ -497,20 +718,34 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 }
 
                 std::unordered_map<std::string, std::string> passed_file_hashes;
+                const auto saved_profile = cfire::build::g_build_profile;
 
-                for (std::size_t idx = 0; idx < suite_entries.size(); ++idx) {
-                    const auto& suite_file = suite_entries[idx];
-                    if (!args.json_mode && suite_entries.size() > 1) {
-                        std::println("==> Suite {}/{}: {}", idx + 1, suite_entries.size(), suite_file.string());
+                for (std::size_t idx = 0; idx < cfgs.size(); ++idx) {
+                    const auto& cfg = cfgs[idx];
+                    if (cfg.use_release) cfire::build::set_build_profile(cfire::build::BuildProfile::Release);
+                    else if (cfg.use_debug) cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+                    else cfire::build::set_build_profile(saved_profile);
+
+                    if (!args.json_mode && cfgs.size() > 1) {
+                        std::string label = cfg.spec_name.empty() ? cfg.suite_file.string()
+                            : std::format("{} ({})", cfg.spec_name, cfg.suite_file.string());
+                        std::println("==> Suite {}/{}: {}", idx + 1, cfgs.size(), label);
                     }
+                    const bool allow_cfg_cache = !args.no_test_cache &&
+                        !cfire::build::g_no_binary_cache &&
+                        !args.bench_mode &&
+                        !args.force_fuzz &&
+                        cfg.fuzz_runs.empty() &&
+                        cfg.fuzz_seed.empty() &&
+                        args.target_triple.empty();
                     std::string cache_key;
                     if (suite_deps[idx].has_value()) {
                         cache_key = cfire::build::compute_test_cache_key(
-                            *suite_deps[idx], runtime_dir, args.sanitize, args.target_triple, args.sysroot,
-                            args.extra_link_libs, args.extra_includes, args.extra_pkg_configs, args.extra_defines,
-                            args.filter_pattern, args.json_mode);
+                            *suite_deps[idx], runtime_dir, cfg.sanitize, args.target_triple, args.sysroot,
+                            cfg.extra_link_libs, cfg.extra_includes, cfg.extra_pkg_configs, cfg.extra_defines,
+                            cfg.filter, args.json_mode, cfg.to_cache_inputs(args.bench_mode));
                     }
-                    if (allow_test_cache && !cache_key.empty()) {
+                    if (allow_cfg_cache && !cache_key.empty()) {
                         std::string cached_out;
                         if (cfire::build::TestResultCache::try_load(cache_key, cached_out)) {
                             for (const auto& [fp, fh] : suite_deps[idx]->file_hashes) {
@@ -528,6 +763,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     }
                     const bool is_ios_test = cfire::build::is_ios_target(args.target_triple);
                     if (is_ios_test && !cfire::build::is_ios_simulator_target(args.target_triple)) {
+                        cfire::build::set_build_profile(saved_profile);
                         std::println(stderr,
                             "error: `cfire test` on iOS targets Simulator (`--target=ios-sim`); physical devices do not support direct test process spawning");
                         return 1;
@@ -536,13 +772,12 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                         ? ((args.target_triple == "ios" || args.target_triple == "ios-sim") ? std::string("ios-sim") : args.target_triple)
                         : args.target_triple;
                     const char* bin_ext = cfire::build::is_windows_target(args.target_triple) ? ".exe" : "";
-                    // Build and run from a private 0700 dir so no other user can swap the binary.
                     cfire::detail::SecureTempDir suite_dir("cfire-test");
                     auto tmp_bin = suite_dir.file(std::format("suite-{}{}", idx, bin_ext));
                     auto plan = cfire::build::build_native(
-                        suite_file, runtime_dir, tmp_bin, true, args.sanitize, eff_test_triple,
-                        args.sysroot, args.extra_link_libs, args.extra_includes, args.web_profile, args.subsystem,
-                        args.app_name_override, args.bundle_id_override, args.icon_path_override, args.extra_pkg_configs, args.extra_defines
+                        cfg.suite_file, runtime_dir, tmp_bin, true, cfg.sanitize, eff_test_triple,
+                        args.sysroot, cfg.extra_link_libs, cfg.extra_includes, args.web_profile, args.subsystem,
+                        args.app_name_override, args.bundle_id_override, args.icon_path_override, cfg.extra_pkg_configs, cfg.extra_defines
                     );
                     if (!plan) {
                         ++suite_failures;
@@ -551,28 +786,46 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                         }
                         continue;
                     }
-                    std::string cmd = cfire::bridge::shell_quote(tmp_bin.string());
-                    for (const auto& arg : args.run_args) {
-                        cmd += " " + cfire::bridge::shell_quote(arg);
-                    }
+                    const auto exec_args = cfg.to_exec_args(args);
                     int rc = 0;
                     std::string out;
-                    if (is_ios_test) {
-                        auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, args.run_args, out, args.ios_device_override);
-                        if (!sim_res) {
-                            ++suite_failures;
-                            if (!args.json_mode) {
-                                std::println(stderr, "{}", sim_res.error());
+                    bool already_streamed = false;
+                    {
+                        ScopedProcessEnvGuard env_guard(cfg.env);
+                        if (is_ios_test) {
+                            auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, exec_args, out, args.ios_device_override);
+                            if (!sim_res) {
+                                ++suite_failures;
+                                if (!args.json_mode) {
+                                    std::println(stderr, "{}", sim_res.error());
+                                }
+                                continue;
                             }
-                            continue;
+                            rc = *sim_res;
+                        } else {
+                            std::vector<std::string> anchor_extras;
+                            if (suite_deps[idx].has_value()) {
+                                for (const auto& [fp, _] : suite_deps[idx]->file_hashes) {
+                                    anchor_extras.push_back(fp);
+                                }
+                            }
+                            cfire::build::WatchdogSpec wspec;
+                            wspec.executable = tmp_bin;
+                            wspec.args = exec_args;
+                            wspec.timeout_sec = cfg.timeout_sec;
+                            wspec.mem_limit_mb = cfg.mem_limit_mb;
+                            wspec.stream_live = !args.json_mode;
+                            wspec.json_mode = args.json_mode;
+                            wspec.label = cfg.suite_file.filename().string();
+                            wspec.display_anchors = cfire::frontend::build_display_path_anchors(
+                                cfg.suite_file, anchor_extras, cfire::build::get_package_cache_root(), runtime_dir);
+                            auto wres = cfire::build::run_supervised_process(wspec);
+                            rc = wres.exit_code;
+                            out = std::move(wres.output);
+                            already_streamed = wspec.stream_live;
                         }
-                        rc = *sim_res;
-                    } else if (args.json_mode) {
-                        out = cfire::bridge::run_command_capture(cmd, rc);
-                    } else {
-                        out = cfire::bridge::run_command_capture(cmd, rc, false);
                     }
-                    if (!args.json_mode && !out.empty()) {
+                    if (!args.json_mode && !already_streamed && !out.empty()) {
                         std::fwrite(out.data(), 1, out.size(), stdout);
                         std::fflush(stdout);
                     }
@@ -580,7 +833,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     if (rc != 0) {
                         ++suite_failures;
                     } else {
-                        if (allow_test_cache && !cache_key.empty() && plan->warnings.empty()) {
+                        if (allow_cfg_cache && !cache_key.empty() && plan->warnings.empty()) {
                             cfire::build::TestResultCache::store_pass(cache_key, out);
                         }
                         if (suite_deps[idx].has_value()) {
@@ -593,20 +846,21 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                         accumulate_json_suite(out, total_passed, total_failed, combined_tests_json);
                     }
                 }
+                cfire::build::set_build_profile(saved_profile);
 
                 if (!passed_file_hashes.empty()) {
-                    cfire::build::record_workspace_file_hashes(args.target, passed_file_hashes);
+                    cfire::build::record_workspace_file_hashes(hash_record_root, passed_file_hashes);
                 }
 
                 if (args.json_mode) {
                     bool ok = (suite_failures == 0 && total_failed == 0);
                     std::println("{{\"success\": {}, \"passed\": {}, \"failed\": {}, \"tests\": [{}]}}",
                         ok ? "true" : "false", total_passed, total_failed, combined_tests_json);
-                } else if (suite_entries.size() > 1) {
+                } else if (cfgs.size() > 1) {
                     if (suite_failures == 0) {
-                        std::println("✓ All {} test suite(s) passed", suite_entries.size());
+                        std::println("✓ All {} test suite(s) passed", cfgs.size());
                     } else {
-                        std::println(stderr, "✗ {} of {} test suite(s) failed", suite_failures, suite_entries.size());
+                        std::println(stderr, "✗ {} of {} test suite(s) failed", suite_failures, cfgs.size());
                     }
                 }
                 return suite_failures > 0 ? 1 : 0;
@@ -751,13 +1005,18 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 return rc == 0 ? 0 : 1;
             }
 #endif
-            std::string cmd = cfire::bridge::shell_quote(bcf_res->native_bin.string());
-            for (const auto& arg : args.run_args) {
-                cmd += " " + cfire::bridge::shell_quote(arg);
-            }
-            std::string sys_cmd = cfire::bridge::win32_quote_cmd(cmd);
-            int rc = std::system(sys_cmd.c_str());
-            return cfire::cli::unwrap_system_exit_code(rc);
+            cfire::build::WatchdogSpec wspec;
+            wspec.executable = bcf_res->native_bin;
+            wspec.args = args.run_args;
+            wspec.timeout_sec = args.timeout_sec.value_or(0);
+            wspec.mem_limit_mb = args.mem_limit_mb.value_or(0);
+            wspec.stream_live = true;
+            wspec.json_mode = args.json_mode;
+            wspec.inherit_stdio = (wspec.timeout_sec == 0 && wspec.mem_limit_mb == 0);
+            wspec.label = bcf_res->exe.name;
+            wspec.display_anchors = cfire::frontend::build_display_path_anchors(
+                bcf_res->entry_file, {}, cfire::build::get_package_cache_root(), runtime_dir);
+            return cfire::build::run_supervised_process(wspec).exit_code;
         }
 
         if (args.target_triple.starts_with("wasm")) {
@@ -863,13 +1122,28 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             return *launch_res;
         }
 
+        auto single_ws_root = args.target.parent_path().empty() ? std::filesystem::path(".") : args.target.parent_path();
+        auto [matched_manifest_dir, matched_specs] = is_test
+            ? find_matching_build_test_specs(args.target)
+            : std::pair<std::filesystem::path, std::vector<cfire::build::TestSpec>>{};
+        const cfire::build::TestSpec* matched_spec = matched_specs.empty() ? nullptr : &matched_specs.front();
+        const auto single_cfg = is_test
+            ? make_merged_test_config(args, args.target, matched_specs.empty() ? single_ws_root : matched_manifest_dir, matched_spec)
+            : MergedTestConfig{};
+        const bool allow_single_test_cache = is_test &&
+            !args.no_test_cache &&
+            !cfire::build::g_no_binary_cache &&
+            !args.bench_mode &&
+            !args.force_fuzz &&
+            single_cfg.fuzz_runs.empty() &&
+            single_cfg.fuzz_seed.empty() &&
+            args.target_triple.empty();
         std::optional<cfire::build::TestSuiteDeps> single_test_deps;
         std::string single_test_cache_key;
-        auto single_ws_root = args.target.parent_path().empty() ? std::filesystem::path(".") : args.target.parent_path();
         if (is_test) {
             if (auto deps_res = cfire::build::collect_test_suite_deps(
                     args.target, runtime_dir, args.target_triple, args.sysroot,
-                    args.extra_includes, args.extra_pkg_configs, args.extra_defines)) {
+                    single_cfg.extra_includes, single_cfg.extra_pkg_configs, single_cfg.extra_defines)) {
                 single_test_deps = std::move(*deps_res);
                 if (args.changed_only) {
                     std::vector<std::filesystem::path> changed_files;
@@ -889,10 +1163,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     }
                 }
                 single_test_cache_key = cfire::build::compute_test_cache_key(
-                    *single_test_deps, runtime_dir, args.sanitize, args.target_triple, args.sysroot,
-                    args.extra_link_libs, args.extra_includes, args.extra_pkg_configs, args.extra_defines,
-                    args.filter_pattern, args.json_mode);
-                if (allow_test_cache && !single_test_cache_key.empty()) {
+                    *single_test_deps, runtime_dir, single_cfg.sanitize, args.target_triple, args.sysroot,
+                    single_cfg.extra_link_libs, single_cfg.extra_includes, single_cfg.extra_pkg_configs, single_cfg.extra_defines,
+                    single_cfg.filter, args.json_mode, single_cfg.to_cache_inputs(args.bench_mode));
+                if (allow_single_test_cache && !single_test_cache_key.empty()) {
                     std::string cached_out;
                     if (cfire::build::TestResultCache::try_load(single_test_cache_key, cached_out)) {
                         cfire::build::record_workspace_file_hashes(single_ws_root, single_test_deps->file_hashes);
@@ -915,43 +1189,76 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             ? ((args.target_triple == "ios" || args.target_triple == "ios-sim") ? std::string("ios-sim") : args.target_triple)
             : args.target_triple;
         const char* bin_ext = cfire::build::is_windows_target(args.target_triple) ? ".exe" : "";
+        const auto saved_single_profile = cfire::build::g_build_profile;
+        if (is_test) {
+            if (single_cfg.use_release) cfire::build::set_build_profile(cfire::build::BuildProfile::Release);
+            else if (single_cfg.use_debug) cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+        }
         // Build and run from a private 0700 dir so no other user can swap the binary.
         cfire::detail::SecureTempDir run_dir(std::format("cfire-{}", sub));
         auto tmp_bin = run_dir.file(std::format("{}{}", sub, bin_ext));
         auto plan = cfire::build::build_native(
-            args.target, runtime_dir, tmp_bin, is_test, args.sanitize, eff_single_triple,
-            args.sysroot, args.extra_link_libs, args.extra_includes, args.web_profile, args.subsystem,
-            args.app_name_override, args.bundle_id_override, args.icon_path_override, args.extra_pkg_configs, args.extra_defines
+            args.target, runtime_dir, tmp_bin, is_test, is_test ? single_cfg.sanitize : args.sanitize, eff_single_triple,
+            args.sysroot,
+            is_test ? single_cfg.extra_link_libs : args.extra_link_libs,
+            is_test ? single_cfg.extra_includes : args.extra_includes,
+            args.web_profile, args.subsystem,
+            args.app_name_override, args.bundle_id_override, args.icon_path_override,
+            is_test ? single_cfg.extra_pkg_configs : args.extra_pkg_configs,
+            is_test ? single_cfg.extra_defines : args.extra_defines
         );
+        if (is_test) {
+            cfire::build::set_build_profile(saved_single_profile);
+        }
         if (!plan) {
             std::println(stderr, "{}", plan.error());
             return 1;
         }
-        std::string cmd = cfire::bridge::shell_quote(tmp_bin.string());
-        for (const auto& arg : args.run_args) {
-            cmd += " " + cfire::bridge::shell_quote(arg);
-        }
+        const std::vector<std::string> exec_args = is_test ? single_cfg.to_exec_args(args) : args.run_args;
         if (is_test) {
             int rc = 0;
             std::string out;
-            if (is_ios_single_test) {
-                auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, args.run_args, out, args.ios_device_override);
-                if (!sim_res) {
-                    std::println(stderr, "{}", sim_res.error());
-                    return 1;
+            bool already_streamed = false;
+            {
+                ScopedProcessEnvGuard env_guard(single_cfg.env);
+                if (is_ios_single_test) {
+                    auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, exec_args, out, args.ios_device_override);
+                    if (!sim_res) {
+                        std::println(stderr, "{}", sim_res.error());
+                        return 1;
+                    }
+                    rc = *sim_res;
+                } else {
+                    std::vector<std::string> anchor_extras;
+                    if (single_test_deps.has_value()) {
+                        for (const auto& [fp, _] : single_test_deps->file_hashes) {
+                            anchor_extras.push_back(fp);
+                        }
+                    }
+                    cfire::build::WatchdogSpec wspec;
+                    wspec.executable = tmp_bin;
+                    wspec.args = exec_args;
+                    wspec.timeout_sec = single_cfg.timeout_sec;
+                    wspec.mem_limit_mb = single_cfg.mem_limit_mb;
+                    wspec.stream_live = !args.json_mode;
+                    wspec.json_mode = args.json_mode;
+                    wspec.label = args.target.filename().string();
+                    wspec.display_anchors = cfire::frontend::build_display_path_anchors(
+                        args.target, anchor_extras, cfire::build::get_package_cache_root(), runtime_dir);
+                    auto wres = cfire::build::run_supervised_process(wspec);
+                    rc = wres.exit_code;
+                    out = std::move(wres.output);
+                    already_streamed = wspec.stream_live;
                 }
-                rc = *sim_res;
-            } else {
-                out = cfire::bridge::run_command_capture(cmd, rc, false);
             }
-            if (!out.empty()) {
+            if (!already_streamed && !out.empty()) {
                 std::fwrite(out.data(), 1, out.size(), stdout);
                 std::fflush(stdout);
             }
             std::error_code rm_ec;
             std::filesystem::remove(tmp_bin, rm_ec);
             if (rc == 0) {
-                if (allow_test_cache && !single_test_cache_key.empty() && plan->warnings.empty()) {
+                if (allow_single_test_cache && !single_test_cache_key.empty() && plan->warnings.empty()) {
                     cfire::build::TestResultCache::store_pass(single_test_cache_key, out);
                 }
                 if (single_test_deps.has_value()) {
@@ -960,13 +1267,23 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
             return rc;
         }
-        std::string sys_cmd = cfire::bridge::win32_quote_cmd(cmd);
-        int rc = std::system(sys_cmd.c_str());
+        cfire::build::WatchdogSpec wspec;
+        wspec.executable = tmp_bin;
+        wspec.args = exec_args;
+        wspec.timeout_sec = args.timeout_sec.value_or(0);
+        wspec.mem_limit_mb = args.mem_limit_mb.value_or(0);
+        wspec.stream_live = true;
+        wspec.json_mode = args.json_mode;
+        wspec.inherit_stdio = (wspec.timeout_sec == 0 && wspec.mem_limit_mb == 0);
+        wspec.label = args.target.filename().string();
+        wspec.display_anchors = cfire::frontend::build_display_path_anchors(
+            args.target, {}, cfire::build::get_package_cache_root(), runtime_dir);
+        int rc = cfire::build::run_supervised_process(wspec).exit_code;
         // Windows can still hold the just-exited .exe open (loader, antivirus); a failed delete must not turn the
         // program's exit code into a crash. `run_dir` removes what is left.
         std::error_code rm_ec;
         std::filesystem::remove(tmp_bin, rm_ec);
-        return cfire::cli::unwrap_system_exit_code(rc);
+        return rc;
     }
 
     if (sub == "eject") {

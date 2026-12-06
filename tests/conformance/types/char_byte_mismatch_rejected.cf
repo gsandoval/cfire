@@ -1,0 +1,14 @@
+package main
+
+fn main() {
+    s := "hello"
+    c: char = 'a'
+    b: byte = b'a'
+    _ = c == "a" //~ error cfire/TYPE-MISMATCH
+    _ = c == b //~ error cfire/TYPE-MISMATCH
+    _ = 'a' + 'b' //~ error cfire/TYPE-MISMATCH
+    mut m := s
+    m[0] = b'x' //~ error cfire/TYPE-MISMATCH
+    _ = m
+    _ = char(123) //~ error cfire/TYPE-MISMATCH
+}

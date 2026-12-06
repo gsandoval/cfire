@@ -11,5 +11,5 @@ fn main() {
     m.insert("x", 7)
     mut ks := m.keys()
     ks.sort()
-    println("{} {} {} {} {} {} {}", a, b, c, d, e, ks.len(), m.contains("x"))
+    println("{} {} {} {} {} {} {}", a, b, c, d, e, ks.length(), m.contains("x"))
 }

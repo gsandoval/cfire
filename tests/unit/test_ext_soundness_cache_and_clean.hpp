@@ -409,7 +409,7 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
             "MCP cfire_inspect resolves enum variants in pure cfire terms");
 
         auto bm_insp = call_tool("cfire_inspect", R"({"target":"slice.binary_search"})");
-        require(bm_insp.contains("binary_search") && bm_insp.contains("usize?"),
+        require(bm_insp.contains("binary_search") && bm_insp.contains("i64?"),
             "MCP cfire_inspect resolves builtin_methods (slice.binary_search)");
     }
 

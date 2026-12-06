@@ -48,7 +48,7 @@ fn check_fail_closed() -> bool {
 fn main() {
     // Without CFIRE_TEST_MODE + explicit mock opt-in, ssh.connect must fail closed via real libssh.
     assert(check_fail_closed())
-    if os.args().len() > 999999 {
+    if os.args().length() > 999999 {
         _ = compile_all_ssh_surface() or {}
     }
     println("ext:net/ssh ok")

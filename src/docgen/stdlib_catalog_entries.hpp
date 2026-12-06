@@ -15,14 +15,14 @@ inline void apply_module_metadata(StdModuleDoc& m) {
         m.core_key = "buildsys";
         m.header_path.clear();
         m.defines.clear();
-        m.types = {"Package", "Executable", "App", "Library", "Step", "CC", "CMake", "Make", "Ninja", "Git", "Archive", "Command", "PkgConfig", "Link", "Include", "Define", "Defines", "Libraries", "Includes", "Frameworks", "Target", "StepTarget", "DepTarget", "PackageTarget"};
+        m.types = {"Package", "Executable", "App", "Library", "Test", "Step", "CC", "CMake", "Make", "Ninja", "Git", "Archive", "Command", "PkgConfig", "Link", "Include", "Define", "Defines", "Libraries", "Includes", "Frameworks", "Target", "TestTarget", "StepTarget", "DepTarget", "PackageTarget"};
     } else if (m.import_path == "core:cli") {
         m.header_path = "core/cli.hpp";
         m.core_key = "cli";
     } else if (m.import_path == "core:collections") {
         m.header_path = "core/collections.hpp";
         m.core_key = "collections";
-        m.types = {"Set", "Deque", "PriorityQueue", "MinQueue"};
+        m.types = {"Set", "Map", "SortedSet", "SortedMap", "Deque", "PriorityQueue", "MinQueue"};
     } else if (m.import_path == "core:crypto/aes") {
         m.header_path = "core/crypto.hpp";
         m.core_key = "crypto";
@@ -186,6 +186,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Executable", "fn Executable(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Declares an executable build target with `Entry`, `Subsystem` (`\"cli\"` or `\"gui\"`), `OutDir`, `Targets` (`[\"native\", \"wasm\", \"ios-sim\"]`), `WebProfile`, `BundleId`, `AppName`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.", "app := build.Executable(\"Flint\", { Entry: \"src/main.cf\", Subsystem: \"gui\", BundleId: \"dev.flint.app\", Icon: \"assets/icon.png\" })"},
                 {"App", "fn App(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Alias for `build.Executable` declaring an application executable target.", "app := build.App(\"Flint\", { Entry: \"src/main.cf\", Subsystem: \"gui\" })"},
                 {"Library", "fn Library(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`.", "lib := build.Library(\"corelib\", { Sources: [\"native/bridge.cpp\"], Includes: [\"native\"] })"},
+                {"Test", "fn Test(name_or_cfg: any, cfg: any = {}) -> TestTarget", "(buildsys manifest)", "Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags.", "day5 := build.Test(\"day5\", { Entry: \"day5.cf\", Timeout: 10, MemLimit: 512, Params: { path: [\"day5_sample.txt\", \"day5_input.txt\"] }, Inputs: [\"day5_*.txt\"] })"},
                 {"Step", "fn Step(name_or_cfg: any, cfg: any = {}) -> StepTarget", "(buildsys manifest)", "Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`.", "gen := build.Step(\"assets\", { Command: \"python3\", Args: [\"scripts/bundle.py\"], Inputs: [\"ui/index.html\"], Outputs: [\"ui/bundle.js\"] })"},
                 {"CC", "fn CC(name_or_cfg: any, cfg: any = {}) -> DepTarget", "(buildsys manifest)", "Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build.", "native_c := build.CC({ Sources: [\"csrc/helper.c\"], Includes: [\"csrc\"] })"},
                 {"CMake", "fn CMake(name_or_cfg: any, cfg: any = {}) -> DepTarget", "(buildsys manifest)", "Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`).", "dep := build.CMake(\"zstd\", { Url: \"https://github.com/facebook/zstd.git\", Branch: \"v1.5.6\" })"},
@@ -219,38 +220,81 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             }
         },
         {
-            "core:collections", "collections", "Generic Containers (Set, PriorityQueue, MinQueue, Deque)", "(header-only)",
-            "Standard generic containers backed by STL unordered_set, priority_queue, and deque.",
+            "core:collections", "collections", "Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)", "(header-only)",
+            "Standard generic containers supporting custom ordering (`less:`, `by:`) and custom uniqueness (`unique_by:`, `eq:`, `hash:`), constructed uniformly via `make(...)`.",
             {
-                {"Set", "type Set[T] struct", "cfire::collections::Set<T>", "Generic hash set container.", "mut s := collections.Set[str]{}"},
-                {"Set.insert", "fn (mut s: Set[T]) insert(val: T) -> bool", "s.insert(val)", "Inserts `val` into the set; returns `true` if `val` was newly inserted.", "added := s.insert(\"alpha\")"},
+                {"Set", "type Set[T] struct", "cfire::collections::Set<T>", "Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`).", "mut s := make(collections.Set[str])"},
+                {"Set.make", "fn make[T](unique_by: fn(T) -> U = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> Set[T]", "cfire::collections::make_set<T>(...)", "Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.", "mut s := make(collections.Set[User], unique_by: |u| u.email)"},
+                {"Set.insert", "fn (mut s: Set[T]) insert(val: T) -> bool", "s.insert(val)", "Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists).", "added := s.insert(\"alpha\")"},
+                {"Set.upsert", "fn (mut s: Set[T]) upsert(val: T) -> bool", "s.upsert(val)", "Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted.", "created := s.upsert(item)"},
                 {"Set.contains", "fn (s: Set[T]) contains(val: T) -> bool", "s.contains(val)", "Returns `true` if `val` is present in the set.", "if s.contains(\"alpha\") { ... }"},
                 {"Set.remove", "fn (mut s: Set[T]) remove(val: T) -> bool", "s.remove(val)", "Removes `val` from the set; returns `true` if it was present.", "removed := s.remove(\"alpha\")"},
-                {"Set.len", "fn (s: Set[T]) len() -> usize", "s.len()", "Returns the number of elements in the set.", "n := s.len()"},
+                {"Set.length", "fn (s: Set[T]) length() -> i64", "s.length()", "Returns the number of elements in the set.", "n := s.length()"},
                 {"Set.empty", "fn (s: Set[T]) empty() -> bool", "s.empty()", "Returns `true` when the set has no elements.", "if s.empty() { return }"},
                 {"Set.clear", "fn (mut s: Set[T]) clear()", "s.clear()", "Removes every element from the set.", "s.clear()"},
                 {"Set.to_slice", "fn (s: Set[T]) to_slice() -> []T", "s.to_slice()", "Returns a newly allocated slice containing a copy of every element in unspecified order.", "items := s.to_slice()"},
-                {"PriorityQueue", "type PriorityQueue[T] struct", "cfire::collections::PriorityQueue<T>", "Max-first priority queue: `push(v)`, `pop() -> T?`, `peek() -> T?`, `len()`, `empty()`.", "mut pq := collections.PriorityQueue[i32]{}"},
+                {"Map", "type Map[K, V] struct", "cfire::collections::Map<K, V>", "Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`).", "mut m := make(collections.Map[str, i64])"},
+                {"Map.make", "fn make[K, V](unique_by: fn(K) -> U = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> Map[K, V]", "cfire::collections::make_map<K, V>(...)", "Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.", "mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())"},
+                {"Map.contains", "fn (m: Map[K, V]) contains(k: K) -> bool", "m.contains(k)", "Returns `true` if `k` is present in the map.", "if m.contains(\"id\") { ... }"},
+                {"Map.get", "fn (m: Map[K, V]) get(k: K) -> V?", "m.get(k)", "Returns a copy of the value for `k`, or `none` if absent.", "v := m.get(\"port\") or 8080"},
+                {"Map.insert", "fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?", "m.insert(k, v)", "Sets `k` to `v`; returns the previous value or `none`.", "old := m.insert(\"port\", 9090)"},
+                {"Map.remove", "fn (mut m: Map[K, V]) remove(k: K) -> V?", "m.remove(k)", "Removes `k`; returns its previous value or `none`.", "gone := m.remove(\"port\")"},
+                {"Map.keys", "fn (m: Map[K, V]) keys() -> []K", "m.keys()", "Returns a copy of all keys.", "for k in m.keys() { ... }"},
+                {"Map.values", "fn (m: Map[K, V]) values() -> []V", "m.values()", "Returns a copy of all values.", "vs := m.values()"},
+                {"Map.entries", "fn (m: Map[K, V]) entries() -> []MapEntry[K, V]", "m.entries()", "Returns a copy of `{ key, value }` entries.", "for e in m.entries() { ... }"},
+                {"Map.length", "fn (m: Map[K, V]) length() -> i64", "m.length()", "Returns the number of entries in the map.", "n := m.length()"},
+                {"Map.empty", "fn (m: Map[K, V]) empty() -> bool", "m.empty()", "Returns `true` when the map is empty.", "if m.empty() { return }"},
+                {"Map.clear", "fn (mut m: Map[K, V]) clear()", "m.clear()", "Removes every entry from the map.", "m.clear()"},
+                {"SortedSet", "type SortedSet[T] struct", "cfire::collections::SortedSet<T>", "Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).", "mut s := make(collections.SortedSet[i64])"},
+                {"SortedSet.make", "fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ..., unique_by: fn(T) -> V = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> SortedSet[T]", "cfire::collections::make_sorted_set<T>(...)", "Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`.", "mut board := make(collections.SortedSet[Player], less: |a, b| a.score > b.score, unique_by: |p| p.id)"},
+                {"SortedSet.insert", "fn (mut s: SortedSet[T]) insert(val: T) -> bool", "s.insert(val)", "Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted.", "added := s.insert(item)"},
+                {"SortedSet.upsert", "fn (mut s: SortedSet[T]) upsert(val: T) -> bool", "s.upsert(val)", "Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted.", "created := s.upsert(item)"},
+                {"SortedSet.contains", "fn (s: SortedSet[T]) contains(val: T) -> bool", "s.contains(val)", "Returns `true` if `val` is present in the sorted set.", "if s.contains(item) { ... }"},
+                {"SortedSet.remove", "fn (mut s: SortedSet[T]) remove(val: T) -> bool", "s.remove(val)", "Removes `val` from the sorted set; returns `true` if it was present.", "removed := s.remove(item)"},
+                {"SortedSet.first", "fn (s: SortedSet[T]) first() -> T?", "s.first()", "Returns the first element in sorted order, or `none` when empty.", "head := s.first()"},
+                {"SortedSet.last", "fn (s: SortedSet[T]) last() -> T?", "s.last()", "Returns the last element in sorted order, or `none` when empty.", "tail := s.last()"},
+                {"SortedSet.length", "fn (s: SortedSet[T]) length() -> i64", "s.length()", "Returns the number of elements in the sorted set.", "n := s.length()"},
+                {"SortedSet.empty", "fn (s: SortedSet[T]) empty() -> bool", "s.empty()", "Returns `true` when the sorted set is empty.", "if s.empty() { return }"},
+                {"SortedSet.clear", "fn (mut s: SortedSet[T]) clear()", "s.clear()", "Removes every element from the sorted set.", "s.clear()"},
+                {"SortedSet.to_slice", "fn (s: SortedSet[T]) to_slice() -> []T", "s.to_slice()", "Returns a newly allocated slice of elements in sorted order.", "items := s.to_slice()"},
+                {"SortedMap", "type SortedMap[K, V] struct", "cfire::collections::SortedMap<K, V>", "Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).", "mut m := make(collections.SortedMap[str, i64])"},
+                {"SortedMap.make", "fn make[K, V](less: fn(K, K) -> bool = ..., by: fn(K) -> U = ..., unique_by: fn(K) -> W = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> SortedMap[K, V]", "cfire::collections::make_sorted_map<K, V>(...)", "Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`.", "mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() < b.length(), unique_by: |k| k.to_lower())"},
+                {"SortedMap.contains", "fn (m: SortedMap[K, V]) contains(k: K) -> bool", "m.contains(k)", "Returns `true` if `k` is present in the sorted map.", "if m.contains(\"id\") { ... }"},
+                {"SortedMap.get", "fn (m: SortedMap[K, V]) get(k: K) -> V?", "m.get(k)", "Returns a copy of the value for `k`, or `none` if absent.", "v := m.get(\"port\")"},
+                {"SortedMap.insert", "fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?", "m.insert(k, v)", "Sets `k` to `v` preserving sorted order; returns previous value or `none`.", "old := m.insert(\"port\", 9090)"},
+                {"SortedMap.remove", "fn (mut m: SortedMap[K, V]) remove(k: K) -> V?", "m.remove(k)", "Removes `k`; returns its previous value or `none`.", "gone := m.remove(\"port\")"},
+                {"SortedMap.first", "fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?", "m.first()", "Returns the first `{ key, value }` entry in sorted key order, or `none` when empty.", "head := m.first()"},
+                {"SortedMap.last", "fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?", "m.last()", "Returns the last `{ key, value }` entry in sorted key order, or `none` when empty.", "tail := m.last()"},
+                {"SortedMap.keys", "fn (m: SortedMap[K, V]) keys() -> []K", "m.keys()", "Returns a copy of all keys in sorted order.", "for k in m.keys() { ... }"},
+                {"SortedMap.values", "fn (m: SortedMap[K, V]) values() -> []V", "m.values()", "Returns a copy of all values in sorted key order.", "vs := m.values()"},
+                {"SortedMap.entries", "fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V]", "m.entries()", "Returns a copy of `{ key, value }` entries in sorted key order.", "for e in m.entries() { ... }"},
+                {"SortedMap.length", "fn (m: SortedMap[K, V]) length() -> i64", "m.length()", "Returns the number of entries in the sorted map.", "n := m.length()"},
+                {"SortedMap.empty", "fn (m: SortedMap[K, V]) empty() -> bool", "m.empty()", "Returns `true` when the sorted map is empty.", "if m.empty() { return }"},
+                {"SortedMap.clear", "fn (mut m: SortedMap[K, V]) clear()", "m.clear()", "Removes every entry from the sorted map.", "m.clear()"},
+                {"PriorityQueue", "type PriorityQueue[T] struct", "cfire::collections::PriorityQueue<T>", "Max-first priority queue (`make(collections.PriorityQueue[T])`).", "mut pq := make(collections.PriorityQueue[i32])"},
+                {"PriorityQueue.make", "fn make[T]() -> PriorityQueue[T]", "cfire::collections::make_priority_queue<T>()", "Constructs a max-first `PriorityQueue[T]`.", "mut pq := make(collections.PriorityQueue[i32])"},
                 {"PriorityQueue.push", "fn (mut pq: PriorityQueue[T]) push(val: T)", "pq.push(val)", "Pushes `val` into the max-first priority queue.", "pq.push(42)"},
                 {"PriorityQueue.peek", "fn (pq: PriorityQueue[T]) peek() -> T?", "pq.peek()", "Returns a copy of the largest element without removing it, or `none` when empty.", "top := pq.peek() or 0"},
                 {"PriorityQueue.top", "fn (pq: PriorityQueue[T]) top() -> T", "pq.top()", "Returns the largest element (panics when empty).", "best := pq.top()"},
                 {"PriorityQueue.pop", "fn (mut pq: PriorityQueue[T]) pop() -> T?", "pq.pop()", "Removes and returns the largest element, or `none` when empty.", "next := pq.pop() or { break }"},
-                {"PriorityQueue.len", "fn (pq: PriorityQueue[T]) len() -> usize", "pq.len()", "Returns the number of queued elements.", "n := pq.len()"},
+                {"PriorityQueue.length", "fn (pq: PriorityQueue[T]) length() -> i64", "pq.length()", "Returns the number of queued elements.", "n := pq.length()"},
                 {"PriorityQueue.empty", "fn (pq: PriorityQueue[T]) empty() -> bool", "pq.empty()", "Returns `true` when the priority queue is empty.", "if pq.empty() { break }"},
-                {"MinQueue", "type MinQueue[T] struct", "cfire::collections::MinQueue<T>", "Min-first priority queue (smallest element pops first), with the same methods as `PriorityQueue[T]`. Tuples order element by element, so `MinQueue[(i64, i64)]` pops the lowest cost first.", "mut open := collections.MinQueue[i64]{}"},
+                {"MinQueue", "type MinQueue[T] struct", "cfire::collections::MinQueue<T>", "Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first.", "mut open := make(collections.MinQueue[i64])"},
+                {"MinQueue.make", "fn make[T]() -> MinQueue[T]", "cfire::collections::make_min_queue<T>()", "Constructs a min-first `MinQueue[T]`.", "mut open := make(collections.MinQueue[i64])"},
                 {"MinQueue.push", "fn (mut q: MinQueue[T]) push(val: T)", "q.push(val)", "Pushes `val` into the min-first priority queue.", "q.push(10)"},
                 {"MinQueue.peek", "fn (q: MinQueue[T]) peek() -> T?", "q.peek()", "Returns a copy of the smallest element without removing it, or `none` when empty.", "lo := q.peek() or 0"},
                 {"MinQueue.top", "fn (q: MinQueue[T]) top() -> T", "q.top()", "Returns the smallest element (panics when empty).", "best := q.top()"},
                 {"MinQueue.pop", "fn (mut q: MinQueue[T]) pop() -> T?", "q.pop()", "Removes and returns the smallest element, or `none` when empty.", "next := q.pop() or { break }"},
-                {"MinQueue.len", "fn (q: MinQueue[T]) len() -> usize", "q.len()", "Returns the number of queued elements.", "n := q.len()"},
+                {"MinQueue.length", "fn (q: MinQueue[T]) length() -> i64", "q.length()", "Returns the number of queued elements.", "n := q.length()"},
                 {"MinQueue.empty", "fn (q: MinQueue[T]) empty() -> bool", "q.empty()", "Returns `true` when the min-queue is empty.", "if q.empty() { break }"},
-                {"Deque", "type Deque[T] struct", "cfire::collections::Deque<T>", "Generic double-ended queue.", "mut dq := collections.Deque[i32]{}"},
+                {"Deque", "type Deque[T] struct", "cfire::collections::Deque<T>", "Generic double-ended queue (`make(collections.Deque[T])`).", "mut dq := make(collections.Deque[i32])"},
+                {"Deque.make", "fn make[T]() -> Deque[T]", "cfire::collections::make_deque<T>()", "Constructs an empty `Deque[T]`.", "mut dq := make(collections.Deque[i32])"},
                 {"Deque.push_back", "fn (mut d: Deque[T]) push_back(val: T)", "d.push_back(val)", "Appends `val` to the back of the deque.", "dq.push_back(1)"},
                 {"Deque.push_front", "fn (mut d: Deque[T]) push_front(val: T)", "d.push_front(val)", "Prepends `val` to the front of the deque.", "dq.push_front(0)"},
                 {"Deque.pop_back", "fn (mut d: Deque[T]) pop_back() -> T", "d.pop_back()", "Removes and returns the back element.", "back := dq.pop_back()"},
                 {"Deque.pop_front", "fn (mut d: Deque[T]) pop_front() -> T", "d.pop_front()", "Removes and returns the front element.", "front := dq.pop_front()"},
-                {"Deque.at", "fn (d: Deque[T]) at(idx: usize) -> T?", "d.at(idx)", "Returns the element at `idx`, or `none` when `idx >= len()`.", "v := dq.at(0) or 0"},
-                {"Deque.len", "fn (d: Deque[T]) len() -> usize", "d.len()", "Returns the number of elements in the deque.", "n := dq.len()"},
+                {"Deque.at", "fn (d: Deque[T]) at(idx: usize) -> T?", "d.at(idx)", "Returns the element at `idx`, or `none` when `idx >= length()`.", "v := dq.at(0) or 0"},
+                {"Deque.length", "fn (d: Deque[T]) length() -> i64", "d.length()", "Returns the number of elements in the deque.", "n := dq.length()"},
                 {"Deque.empty", "fn (d: Deque[T]) empty() -> bool", "d.empty()", "Returns `true` when the deque is empty.", "if dq.empty() { return }"},
                 {"Deque.clear", "fn (mut d: Deque[T]) clear()", "d.clear()", "Removes every element from the deque.", "dq.clear()"}
             }
@@ -355,7 +399,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"File.is_open", "fn (f: File) is_open() -> bool", "f.is_open()", "Returns `true` if the file handle holds a valid open file descriptor.", "if f.is_open() { ... }"},
                 {"File.is_tty", "fn (f: File) is_tty() -> bool", "f.is_tty()", "Returns `true` if the file stream refers to an interactive terminal.", "if os.stdout().is_tty() { ... }"},
                 {"File.poll", "fn (f: File) poll(timeout_ms: i64 = 0) -> bool", "f.poll(timeout_ms)", "Polls the file stream for readability up to `timeout_ms` milliseconds (`EINTR`-safe).", "if r.poll(50) { ... }"},
-                {"File.read_into", "fn (mut f: File) read_into(mut buf: []byte) -> usize!", "f.read_into(buf)", "Reads up to `buf.len()` bytes from the file stream into `buf`.", "n := try f.read_into(mut buf)"},
+                {"File.read_into", "fn (mut f: File) read_into(mut buf: []byte) -> usize!", "f.read_into(buf)", "Reads up to `buf.length()` bytes from the file stream into `buf`.", "n := try f.read_into(mut buf)"},
                 {"File.read_exact", "fn (mut f: File) read_exact(exact_bytes: usize) -> []byte!", "f.read_exact(exact_bytes)", "Reads exactly `exact_bytes` from the file stream or returns an error on premature EOF.", "hdr := try f.read_exact(8)"},
                 {"File.read_bytes", "fn (mut f: File) read_bytes(max_bytes: usize = 67108864) -> []byte!", "f.read_bytes(max_bytes)", "Reads up to `max_bytes` from the file stream into a new byte slice.", "chunk := try f.read_bytes(4096)"},
                 {"File.read_text", "fn (mut f: File) read_text(max_bytes: usize = 67108864) -> str!", "f.read_text(max_bytes)", "Reads up to `max_bytes` from the file stream as a UTF-8 string.", "body := try f.read_text()"},
@@ -448,7 +492,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"TcpConn.poll", "fn (c: TcpConn) poll(timeout_ms: i64 = 0) -> bool", "c.poll(timeout_ms)", "Polls the socket for readability up to `timeout_ms` milliseconds (`EINTR`-safe).", "if conn.poll(50) { ... }"},
                 {"TcpConn.write_bytes", "fn (mut c: TcpConn) write_bytes(payload: []byte) -> usize!", "c.write_bytes(payload)", "Writes all bytes in `payload` to the TCP/TLS connection, looping across partial sends and `EINTR`.", "_ = try c.write_bytes(raw)"},
                 {"TcpConn.write_text", "fn (mut c: TcpConn) write_text(text: str) -> usize!", "c.write_text(text)", "Writes a UTF-8 string to the TCP/TLS connection, looping across partial sends and `EINTR`.", "_ = try c.write_text(\"PING\\n\")"},
-                {"TcpConn.read_into", "fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!", "c.read_into(buf)", "Reads up to `buf.len()` bytes from the socket into `buf` (`EINTR`-safe).", "n := try conn.read_into(mut buf)"},
+                {"TcpConn.read_into", "fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!", "c.read_into(buf)", "Reads up to `buf.length()` bytes from the socket into `buf` (`EINTR`-safe).", "n := try conn.read_into(mut buf)"},
                 {"TcpConn.read_bytes", "fn (mut c: TcpConn) read_bytes(max_bytes: usize = 4096) -> []byte!", "c.read_bytes(max_bytes)", "Reads up to `max_bytes` from the socket into a new byte slice.", "pkt := try conn.read_bytes(256)"},
                 {"TcpConn.read_exact", "fn (mut c: TcpConn) read_exact(exact_bytes: usize) -> []byte!", "c.read_exact(exact_bytes)", "Reads exactly `exact_bytes` from the socket or returns an error on premature EOF.", "hdr := try conn.read_exact(8)"},
                 {"TcpConn.read_text", "fn (mut c: TcpConn) read_text(max_bytes: usize = 4096) -> str!", "c.read_text(max_bytes)", "Reads up to `max_bytes` from the socket as a UTF-8 string.", "msg := try conn.read_text(64)"},
@@ -511,7 +555,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Conn.set_timeout_ms", "fn (mut c: Conn) set_timeout_ms(ms: i32) -> void", "c.set_timeout_ms(ms)", "Sets read/write I/O timeout in milliseconds (`0` for blocking).", "conn.set_timeout_ms(2000)"},
                 {"Conn.write_bytes", "fn (mut c: Conn) write_bytes(payload: []byte) -> usize!", "c.write_bytes(payload)", "Writes all bytes in `payload` to the IPC stream.", "_ = try conn.write_bytes(raw)"},
                 {"Conn.write_text", "fn (mut c: Conn) write_text(text: str) -> usize!", "c.write_text(text)", "Writes a UTF-8 string to the IPC stream.", "_ = try conn.write_text(\"PING\\n\")"},
-                {"Conn.read_into", "fn (mut c: Conn) read_into(mut buf: []byte) -> usize!", "c.read_into(buf)", "Reads up to `buf.len()` bytes from the IPC stream into `buf`.", "n := try conn.read_into(mut buf)"},
+                {"Conn.read_into", "fn (mut c: Conn) read_into(mut buf: []byte) -> usize!", "c.read_into(buf)", "Reads up to `buf.length()` bytes from the IPC stream into `buf`.", "n := try conn.read_into(mut buf)"},
                 {"Conn.read_bytes", "fn (mut c: Conn) read_bytes(max_bytes: usize = 4096) -> []byte!", "c.read_bytes(max_bytes)", "Reads up to `max_bytes` bytes from the IPC stream.", "pkt := try conn.read_bytes(256)"},
                 {"Conn.read_exact", "fn (mut c: Conn) read_exact(exact_bytes: usize) -> []byte!", "c.read_exact(exact_bytes)", "Reads exactly `exact_bytes` from the IPC stream or fails on premature EOF.", "hdr := try conn.read_exact(8)"},
                 {"Conn.read_text", "fn (mut c: Conn) read_text(max_bytes: usize = 4096) -> str!", "c.read_text(max_bytes)", "Reads up to `max_bytes` from the IPC stream as a UTF-8 string.", "msg := try conn.read_text(64)"},
@@ -639,7 +683,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Channel.try_recv", "fn (ch: Channel[T]) try_recv() -> T?", "ch.try_recv()", "Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty.", "v := ch.try_recv() or { return }"},
                 {"Channel.recv_timeout", "fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -> T?", "ch.recv_timeout(timeout_ms)", "Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel.", "v := ch.recv_timeout(50) or { return }"},
                 {"Channel.recv_ctx", "fn (ch: Channel[T]) recv_ctx(ctx: Context) -> T!", "ch.recv_ctx(ctx)", "Receives from the channel or aborts immediately with an error if `ctx` is cancelled.", "v := try ch.recv_ctx(ctx)"},
-                {"Channel.len", "fn (ch: Channel[T]) len() -> usize", "ch.len()", "Returns the number of buffered items currently queued in the channel.", "n := ch.len()"},
+                {"Channel.length", "fn (ch: Channel[T]) length() -> i64", "ch.length()", "Returns the number of buffered items currently queued in the channel.", "n := ch.length()"},
                 {"Channel.close", "fn (mut ch: Channel[T]) close()", "ch.close()", "Closes the channel and wakes all waiting receivers.", "ch.close()"},
                 {"Mutex", "type Mutex[T] struct", "cfire::sync::MutexT<T>", "Mutual exclusion: `Mutex[T]` protects a value of type `T`; `Mutex[void]` is a pure lock. Copies share the same lock.", "mu := make(sync.Mutex[i64], 0)"},
                 {"Mutex.lock", "fn (m: Mutex[T]) lock() -> MutexGuard[T]", "m.lock()", "`Mutex[T]`: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. `Mutex[void]`: acquires the lock; pair it with `unlock()`.", "mut g := mu.lock()"},
@@ -711,12 +755,12 @@ inline void apply_module_metadata(StdModuleDoc& m) {
         },
         {
             "core:unicode", "unicode", "UTF-8 Decoding, Rune Counting & Unicode Manipulation", "(header-only)",
-            "RFC 3629 compliant branchless UTF-8 decoding, codepoint extraction, rune validation, and Unicode case transformation.",
+            "RFC 3629 UTF-8 validation and Unicode case folding (`unicode.to_lower`/`to_upper`). For everyday code-point counts and iteration, prefer built-in `s.length()` and `for ch in s` / `s.chars()`.",
             {
-                {"rune_count", "fn rune_count(s: str) -> usize", "cfire::unicode::rune_count(s)", "Counts the number of Unicode scalar values (codepoints) in a UTF-8 string.", "count := unicode.rune_count(\"Hello, 世界! 🚀\")"},
-                {"runes", "fn runes(s: str) -> []u32", "cfire::unicode::runes(s)", "Decodes all Unicode codepoints in `s` into a slice of 32-bit scalar values.", "cps := unicode.runes(\"cfire 🔥\")"},
+                {"rune_count", "fn rune_count(s: str) -> usize", "cfire::unicode::rune_count(s)", "Counts Unicode scalar values in `s` (prefer built-in `s.length()` returning `i64`).", "count := unicode.rune_count(\"Hello, 世界! 🚀\")"},
+                {"runes", "fn runes(s: str) -> []u32", "cfire::unicode::runes(s)", "Decodes UTF-8 codepoints in `s` into `[]u32` (prefer built-in `s.chars()` returning `[]char`).", "cps := unicode.runes(\"cfire 🔥\")"},
                 {"is_valid_utf8", "fn is_valid_utf8(s: str) -> bool", "cfire::unicode::is_valid_utf8(s)", "Validates whether a string consists of strictly valid RFC 3629 UTF-8 byte sequences.", "ok := unicode.is_valid_utf8(payload)"},
-                {"encode_rune", "fn encode_rune(r: u32) -> str", "cfire::unicode::encode_rune(r)", "Encodes a 32-bit Unicode codepoint into its UTF-8 string representation.", "char := unicode.encode_rune(0x1F525)"},
+                {"encode_rune", "fn encode_rune(r: u32) -> str", "cfire::unicode::encode_rune(r)", "Encodes a 32-bit Unicode codepoint into its UTF-8 string representation.", "encoded := unicode.encode_rune(0x1F525)"},
                 {"to_lower", "fn to_lower(s: str) -> str", "cfire::unicode::to_lower(s)", "Converts Latin, Greek, and Cyrillic Unicode characters to lowercase.", "lower := unicode.to_lower(\"HELLO, СВЕТ!\")"},
                 {"to_upper", "fn to_upper(s: str) -> str", "cfire::unicode::to_upper(s)", "Converts Latin, Greek, and Cyrillic Unicode characters to uppercase.", "upper := unicode.to_upper(\"hello, свет!\")"}
             }
@@ -1136,8 +1180,9 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/DEPRECATED-DISCARD", "Migration", "`_ := expr` is not a discard form; write `_ = expr`."},
             {"cfire/DEPRECATED-IN-PARAM", "Migration", "Explicit `in` intent; parameters are read-only by default."},
             {"cfire/DEPRECATED-INTENT-POS", "Migration", "`x: mut T` intent placement; write `mut x: T`."},
+            {"cfire/DEPRECATED-MAP-TYPE", "Migration", "Raw `map[K]V` type syntax is deprecated; use `make(collections.Map[K, V])` (warning; fixed by `cfire fix`)."},
             {"cfire/DEPRECATED-SEPARATOR", "Syntax", "`::` used where `.` is required (only enum variants use `::`)."},
-            {"cfire/DUPLICATE-DECLARATION", "Declarations", "Two declarations of the same type, function or method."},
+            {"cfire/DUPLICATE-DECLARATION", "Declarations", "Two declarations of the same type, function, method, parameter, or local variable in the same scope."},
             {"cfire/DYNAMIC-INTERFACE-UNSUPPORTED", "Types", "A slice or array of interface values; interfaces lower to C++ concepts."},
             {"cfire/ERROR", "Tooling", "An internal error with no more specific code."},
             {"cfire/ESCAPING-CAPTURE-MUT", "Concurrency", "An escaping closure mutates a captured outer variable."},
@@ -1151,12 +1196,14 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/INVALID-MEMBER", "Types", "A member access on a primitive value that has no such member."},
             {"cfire/INVALID-SMART-PTR-CTOR", "Construction", "`own(v)` / `shared(v)` called as functions; write `make(own[T], v)`."},
             {"cfire/LITERAL-OUT-OF-RANGE", "Numbers", "An integer literal that does not fit its target type."},
+            {"cfire/MIXED-SIGN-ARITH", "Numbers", "Binary or compound arithmetic mixing signed and unsigned integers that do not safely widen."},
             {"cfire/MISSING-IMPORT", "Imports", "A stdlib module is used without being imported."},
             {"cfire/MISSING-RETURN", "Control flow", "A function with a return type can fall off its end."},
             {"cfire/MOVE-REQUIRED", "Ownership", "Copying a move-only `own[T]` value or struct containing `own[T]` without `move`."},
             {"cfire/NON-BOOL-CONDITION", "Types", "A condition (`if`, `for`, `&&`, `||`, `!`) that is not `bool`."},
             {"cfire/OUT-CALLSITE", "Migration", "A call-site `out` marker (retired with the `out` intent)."},
             {"cfire/PREFER-ENUM", "Style", "A cluster of related integer constants that should be an enum (warning)."},
+            {"cfire/PREFER-MAKE", "Migration", "Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`)."},
             {"cfire/PRIVATE-SYMBOL", "Visibility", "Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package."},
             {"cfire/RAW-POINTER", "Ownership", "Raw pointer syntax (`*T`, `&x`, `*p`, `.data()`) outside C++ interop."},
             {"cfire/RECURSIVE-TYPE", "Types", "A struct contains itself directly or through an optional without heap indirection."},
@@ -1181,6 +1228,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/UNDECLARED-TYPE", "Names", "A type name that is not a builtin, a type declared in the package, or a type parameter in scope."},
             {"cfire/UNKNOWN-STDLIB-TYPE", "Names", "A type that the stdlib module does not export, or a `build.*` type outside `build.cf`."},
             {"cfire/UNKNOWN-TYPE", "Types", "An expression whose type cannot be inferred (error in pure .cf, warning in C++ interop)."},
+            {"cfire/UNSIGNED-COMPARE", "Numbers", "A relational comparison against an unsigned value that is always true or always false (such as `u < 0` or `u >= 0`)."},
             {"cfire/UNRESOLVED-PACKAGE", "Imports", "A local package import that cannot be found."},
             {"cfire/UNSATISFIED-CONSTRAINT", "Generics", "A type argument that does not satisfy the interface constraint."},
             {"cfire/UNUSED-IMPORT", "Hygiene", "An import that is never referenced in its file (warning; removable with `cfire fix`)."},
@@ -1205,10 +1253,10 @@ inline void apply_module_metadata(StdModuleDoc& m) {
     static const std::vector<DiagnosticDoc> diags = {
         {
             "cfire/RETIRED-API",
-            "API Retired in the 0.16 Uniform-API Migration",
-            "The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (`s.trim()`, `xs.sort()`, `x.abs()`), type-associated items (`i32.parse(s)`, `i32.MAX`, `math.PI`), `.len()`, `.is_empty()`, `make(T, ...)` construction, `connect` / `listen` verbs and `verify_peer: false`. Every retired form is a hard error with a fix-it; `cfire fix --only cfire/RETIRED-API` applies exactly these rewrites.",
+            "API Retired in Uniform-API Migrations",
+            "The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (`s.trim()`, `xs.sort()`, `x.abs()`), type-associated items (`i32.parse(s)`, `i32.MAX`, `math.PI`), `.length()`, `.is_empty()`, `make(T, ...)` construction, `connect` / `listen` verbs and `verify_peer: false`. Every retired form is a hard error with a fix-it; `cfire fix --only cfire/RETIRED-API` applies exactly these rewrites.",
             "import \"core:str\" // ERROR [cfire/RETIRED-API]\nfn main() {\n    t := str.trim(\" x \") // ERROR [cfire/RETIRED-API]\n    n := t.len // ERROR [cfire/RETIRED-API]\n}",
-            "fn main() {\n    t := \" x \".trim() // OK\n    n := t.len() // OK\n}"
+            "fn main() {\n    t := \" x \".trim() // OK\n    n := t.length() // OK\n}"
         },
         {
             "cfire/INVALID-MAKE",
@@ -1277,8 +1325,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "cfire/USE-AFTER-MOVE",
             "Use of Value After Explicit `move`",
             "Once a variable is passed with `move x` (which lowers to `std::move(x)`), reading or passing `x` again in the same scope is rejected at compile time.",
-            "consume(move buf)\nprintln(\"{}\", buf.len()) // ERROR [cfire/USE-AFTER-MOVE]",
-            "println(\"{}\", buf.len())\nconsume(move buf) // OK: moved on last use"
+            "consume(move buf)\nprintln(\"{}\", buf.length()) // ERROR [cfire/USE-AFTER-MOVE]",
+            "println(\"{}\", buf.length())\nconsume(move buf) // OK: moved on last use"
         },
         {
             "cfire/NON-EXHAUSTIVE-MATCH",

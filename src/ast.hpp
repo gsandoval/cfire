@@ -315,6 +315,7 @@ struct ParamDecl {
     int col = 1;
     bool has_explicit_in = false;
     bool has_deprecated_mut_pos = false;
+    ExprPtr default_val{};
 };
 
 // --- Semantic Resolution & Symbol Kinds ---
@@ -891,7 +892,12 @@ struct BenchParamVariation {
     std::string name{};
     TypeRef inferred_type{"i64"};
     std::vector<ExprPtr> values{};
+    ExprPtr source_expr{};
+    ExprPtr range_start{};
+    ExprPtr range_end{};
+    bool range_inclusive = false;
     int line = 1;
+    mutable uint32_t resolved_elem_type_id = 0;
 };
 
 struct TestDecl {

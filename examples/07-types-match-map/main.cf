@@ -1,5 +1,7 @@
 package main
 
+import "core:collections"
+
 type Renderable interface {
     fn tag() -> str
 }
@@ -12,7 +14,7 @@ type Shape enum {
 
 type Scene struct {
     title: str
-    areas: map[str]f64
+    areas: collections.Map[str, f64]
 }
 
 fn (mut s: Scene) register_shape(raw_label: str, shape: Shape) {

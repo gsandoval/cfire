@@ -216,6 +216,7 @@ private:
     std::vector<SourceError> errors_;
     bool resilient_ = true;
     bool allow_struct_lit_ = true;
+    bool stop_at_pipe_ = false;
     int recursion_depth_ = 0;
     static constexpr int kMaxParseDepth = 256;
 
@@ -234,6 +235,18 @@ private:
         }
         ~StructLitScope() {
             p.allow_struct_lit_ = prev;
+        }
+    };
+
+    struct PipeDelimScope {
+        Parser& p;
+        bool prev;
+        explicit PipeDelimScope(Parser& parser, bool stop)
+            : p(parser), prev(parser.stop_at_pipe_) {
+            p.stop_at_pipe_ = stop;
+        }
+        ~PipeDelimScope() {
+            p.stop_at_pipe_ = prev;
         }
     };
 
@@ -1109,6 +1122,7 @@ private:
         } else if (cur().kind == TokenKind::Pipe) {
             advance(); // '|'
             StructLitScope param_scope(*this, false);
+            PipeDelimScope pipe_scope(*this, true);
             while (cur().kind != TokenKind::Pipe && cur().kind != TokenKind::Eof) {
                 auto p_id = expect(TokenKind::Ident);
                 if (!p_id) return std::unexpected(p_id.error());
@@ -1147,13 +1161,14 @@ private:
                                 }
                             }
                             if (var.values.empty()) {
-                                var.values.push_back(std::move(*first_ex));
-                                var.values.push_back(std::move(*end_ex));
+                                var.range_start = std::move(*first_ex);
+                                var.range_end = std::move(*end_ex);
+                                var.range_inclusive = inclusive;
                             }
                         } else if (const auto* arr_lit = std::get_if<ArrayLitExpr>(&(*first_ex)->node)) {
                             var.values = arr_lit->elements;
                         } else {
-                            var.values.push_back(std::move(*first_ex));
+                            var.source_expr = std::move(*first_ex);
                         }
                     }
                     if (!var.values.empty()) {
@@ -1165,6 +1180,8 @@ private:
                                 var.inferred_type = TypeRef{"f64"};
                             } else if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) {
                                 var.inferred_type = TypeRef{"bool"};
+                            } else if (lit->kind == TokenKind::Char) {
+                                var.inferred_type = TypeRef{"char"};
                             }
                         }
                     }
@@ -1177,7 +1194,15 @@ private:
                         if (!tr) return std::unexpected(tr.error());
                         p_type = std::move(*tr);
                     }
-                    td.params.push_back(ParamDecl{"in", p_id->lexeme, std::move(p_type), p_id->line, p_id->col});
+                    ExprPtr def_val{};
+                    if (cur().kind == TokenKind::Assign) {
+                        advance(); // '='
+                        auto dv = parse_expr();
+                        if (!dv) return std::unexpected(dv.error());
+                        def_val = std::move(*dv);
+                    }
+                    ParamDecl pd{"in", p_id->lexeme, std::move(p_type), p_id->line, p_id->col, false, false, std::move(def_val)};
+                    td.params.push_back(std::move(pd));
                 }
                 if (cur().kind == TokenKind::Comma) advance();
             }
@@ -1686,6 +1711,26 @@ private:
                     if (cur().kind == TokenKind::Comma) advance();
                 }
                 if (auto rb = expect(TokenKind::RBracket); !rb) return std::unexpected(rb.error());
+            } else if (cur().kind == TokenKind::Char || cur().kind == TokenKind::Byte) {
+                Token ch_tok = advance();
+                const TokenKind ch_kind = ch_tok.kind;
+                pat.line = ch_tok.line;
+                if (cur().kind == TokenKind::DotDot || cur().kind == TokenKind::DotDotEq) {
+                    bool inc = (cur().kind == TokenKind::DotDotEq);
+                    advance();
+                    if (cur().kind != ch_kind) {
+                        return std::unexpected(SourceError{file_, cur().line, cur().col,
+                            ch_kind == TokenKind::Byte ? "expected byte literal for range pattern upper bound"
+                                                       : "expected char literal for range pattern upper bound"});
+                    }
+                    Token end_tok = advance();
+                    pat.is_range = true;
+                    pat.range_inclusive = inc;
+                    pat.range_start = ch_tok.lexeme;
+                    pat.range_end = end_tok.lexeme;
+                    return pat;
+                }
+                pat.literal_val = ch_tok.lexeme;
             } else if (cur().kind == TokenKind::String || cur().kind == TokenKind::RawString || cur().kind == TokenKind::Int ||
                        (cur().kind == TokenKind::Minus && peek(1).kind == TokenKind::Int)) {
                 if (cur().kind == TokenKind::Minus || cur().kind == TokenKind::Int) {
@@ -2016,6 +2061,7 @@ private:
         if (!left) return std::unexpected(left.error());
         for (;;) {
             TokenKind k = cur().kind;
+            if (k == TokenKind::Pipe && stop_at_pipe_) break;
             int prec = get_binary_precedence(k);
             if (prec < min_prec) break;
             if (pos_ > 0 && cur().line > tokens_[pos_ - 1].line) break;
@@ -2119,6 +2165,7 @@ private:
                     }
                     Token br = advance(); // '['
                     StructLitScope bracket_scope(*this, true);
+                    PipeDelimScope pipe_reset(*this, false);
                     // Check for `[..end]` or `[..]`
                         if (cur().kind == TokenKind::DotDot) {
                             advance(); // '..'
@@ -2160,7 +2207,7 @@ private:
                     break;
                 }
                 case TokenKind::Pipe: {
-                    if (is_trailing_closure_lookahead()) {
+                    if (!stop_at_pipe_ && is_trailing_closure_lookahead()) {
                         auto cl = parse_closure_expr();
                         if (!cl) return std::unexpected(cl.error());
                         if (auto* existing_call = std::get_if<CallExpr>(&(*expr)->node); existing_call && !existing_call->block_arg) {
@@ -2210,6 +2257,7 @@ private:
     {
         Token lp = advance(); // '('
         StructLitScope arg_scope(*this, true);
+        PipeDelimScope pipe_reset(*this, false);
         CallExpr call;
         call.callee = std::move(callee);
         call.type_args = std::move(type_args);
@@ -2335,6 +2383,7 @@ private:
             case TokenKind::String:
             case TokenKind::RawString:
             case TokenKind::Char:
+            case TokenKind::Byte:
             case TokenKind::KwTrue:
             case TokenKind::KwFalse:
             case TokenKind::KwNone: {
@@ -2459,6 +2508,7 @@ private:
             case TokenKind::LParen: {
                 Token lp = advance(); // '('
                 StructLitScope paren_scope(*this, true);
+                PipeDelimScope pipe_reset(*this, false);
                 if (cur().kind == TokenKind::RParen) {
                     advance(); // ')'
                     return make_expr(TupleExpr{}, tok.line, tok.col);
@@ -2504,6 +2554,7 @@ private:
             case TokenKind::LBracket: {
                 Token lb = advance(); // '['
                 StructLitScope bracket_scope(*this, true);
+                PipeDelimScope pipe_reset(*this, false);
                 ArrayLitExpr arr;
                 while (cur().kind != TokenKind::RBracket && cur().kind != TokenKind::Eof) {
                     auto el = parse_expr();

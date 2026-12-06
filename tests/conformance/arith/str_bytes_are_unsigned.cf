@@ -1,10 +1,11 @@
 // expect: stdout
 // | 195 169 true
 package main
-// A str element is a byte: `u8(s[i])` is 0..255 on every platform, whatever the target's `char` signedness.
+// A str.bytes() element is an unsigned byte: `u8(bs[i])` is 0..255 on every platform.
 fn main() {
     s := "é"
-    a := u8(s[0])
-    b := u8(s[1])
+    bs := s.bytes()
+    a := u8(bs[0])
+    b := u8(bs[1])
     println("{} {} {}", a, b, (b & 0xC0) == 0x80)
 }

@@ -4,5 +4,5 @@ fn main() {
     a := 2
     b := 1
     v := xs[a..b] //~ panic "slice range 2..1 out of bounds"
-    println("{}", v.len())
+    println("{}", v.length())
 }

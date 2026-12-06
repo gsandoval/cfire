@@ -1,0 +1,13 @@
+package main
+
+import "core:collections"
+
+fn main() {
+    _ = make(collections.SortedSet[i64], less: |a, b| a < b, by: |a| a) //~ error cfire/INVALID-MAKE
+    _ = make(collections.SortedSet[i64], unique_by: |a| a, eq: |a, b| a == b) //~ error cfire/INVALID-MAKE
+    _ = make(collections.Set[i64], hash: |a| a) //~ error cfire/INVALID-MAKE
+    _ = make(collections.Set[i64], less: |a, b| a < b) //~ error cfire/UNKNOWN-ARG-LABEL
+    _ = make(collections.Map[str, i64], by: |k| k) //~ error cfire/UNKNOWN-ARG-LABEL
+    _ = make(collections.SortedSet[i64], less: |a, b| a + b) //~ error cfire/TYPE-MISMATCH
+    _ = make(collections.SortedSet[i64], less: |a| a > 0) //~ error cfire/TYPE-MISMATCH
+}

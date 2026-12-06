@@ -83,15 +83,23 @@
 | `fn (f: f64) is_nan() -> bool` | `cfire::bm::is_nan(f, ...)` | `true` for NaN. | `if x.is_nan() { return }` |
 | `fn (f: f64) is_inf() -> bool` | `cfire::bm::is_inf(f, ...)` | `true` for `+inf` or `-inf`. | `if x.is_inf() { return }` |
 | `fn (f: f64) is_finite() -> bool` | `cfire::bm::is_finite(f, ...)` | `true` unless NaN or infinite. | `ok := x.is_finite()` |
-| `fn (s: str) len() -> usize` | `(dedicated lowering)` | Number of elements (bytes for `str`). | `n := xs.len()` |
-| `fn (s: str) is_empty() -> bool` | `(dedicated lowering)` | `true` when `len() == 0`. | `if s.is_empty() { return }` |
-| `fn (s: str) contains(sub: str) -> bool` | `cfire::bm::contains(s, ...)` | `true` if the substring occurs. | `if path.contains("..") { return }` |
+| `fn (ch: char) is_ascii() -> bool` | `cfire::bm::is_ascii(ch, ...)` | `true` when the code point is `<= 0x7F`. | `if ch.is_ascii() { ... }` |
+| `fn (ch: char) is_whitespace() -> bool` | `cfire::bm::is_whitespace(ch, ...)` | `true` for ASCII or Unicode space whitespace. | `if ch.is_whitespace() { continue }` |
+| `fn (ch: char) is_alphabetic() -> bool` | `cfire::bm::is_alphabetic(ch, ...)` | `true` for ASCII alphabetic letters (`a-z`, `A-Z`). | `if ch.is_alphabetic() { ... }` |
+| `fn (ch: char) is_digit() -> bool` | `cfire::bm::is_digit(ch, ...)` | `true` for ASCII decimal digits (`0-9`). | `if ch.is_digit() { ... }` |
+| `fn (ch: char) is_alphanumeric() -> bool` | `cfire::bm::is_alphanumeric(ch, ...)` | `true` for ASCII letters or digits. | `if ch.is_alphanumeric() { ... }` |
+| `fn (ch: char) len_utf8() -> i64` | `cfire::bm::len_utf8(ch, ...)` | Number of bytes needed to encode this character in UTF-8 (1..=4). | `n := ch.len_utf8()` |
+| `fn (ch: char) to_lower() -> char` | `cfire::bm::to_lower(ch, ...)` | ASCII lower-case character. | `lo := ch.to_lower()` |
+| `fn (ch: char) to_upper() -> char` | `cfire::bm::to_upper(ch, ...)` | ASCII upper-case character. | `hi := ch.to_upper()` |
+| `fn (s: str) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
+| `fn (s: str) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
+| `fn (s: str) contains(sub: str|char) -> bool` | `cfire::bm::contains(s, ...)` | `true` if the substring or character occurs. | `if path.contains("..") { return }` |
 | `fn (s: str) starts_with(prefix: str) -> bool` | `cfire::bm::starts_with(s, ...)` | `true` if `s` begins with `prefix`. | `if line.starts_with("#") { continue }` |
 | `fn (s: str) ends_with(suffix: str) -> bool` | `cfire::bm::ends_with(s, ...)` | `true` if `s` ends with `suffix`. | `if name.ends_with(".cf") { ... }` |
-| `fn (s: str) index_of(needle: str, start: usize = default) -> usize?` | `cfire::bm::index_of(s, ...)` | Byte position of the first occurrence at or after `start` (default 0), or `none`. | `dot := path.index_of(".") or { return }` |
-| `fn (s: str) last_index_of(needle: str) -> usize?` | `cfire::bm::last_index_of(s, ...)` | Byte position of the last occurrence, or `none`. | `slash := path.last_index_of("/") or 0` |
+| `fn (s: str) index_of(needle: str|char, start: i64 = default) -> i64?` | `cfire::bm::index_of(s, ...)` | Code-point position of the first occurrence at or after `start` (default 0; panics if negative), or `none`. | `dot := path.index_of(".") or { return }` |
+| `fn (s: str) last_index_of(needle: str|char) -> i64?` | `cfire::bm::last_index_of(s, ...)` | Code-point position of the last occurrence, or `none`. | `slash := path.last_index_of("/") or 0` |
 | `fn (s: str) split(sep: str) -> []str` | `cfire::bm::split(s, ...)` | Splits on every occurrence of `sep` (an empty `s` gives one empty part). | `parts := line.split(",")` |
-| `fn (s: str) split_n(sep: str, n: usize) -> []str` | `cfire::bm::split_n(s, ...)` | Splits into at most `n` parts; the last part holds the rest. | `kv := line.split_n("=", 2)` |
+| `fn (s: str) split_n(sep: str, n: i64) -> []str` | `cfire::bm::split_n(s, ...)` | Splits into at most `n` parts (panics if `n < 0`); the last part holds the rest. | `kv := line.split_n("=", 2)` |
 | `fn (s: str) lines() -> []str` | `cfire::bm::lines(s, ...)` | Splits on `\n`, dropping a trailing `\r` from each line and a final empty line. | `for line in text.lines() { ... }` |
 | `fn (s: str) trim() -> str` | `cfire::bm::trim(s, ...)` | View without leading and trailing ASCII whitespace. | `name := raw.trim()` |
 | `fn (s: str) trim_start() -> str` | `cfire::bm::trim_start(s, ...)` | View without leading ASCII whitespace. | `body := text.trim_start()` |
@@ -100,19 +108,22 @@
 | `fn (s: str) strip_suffix(suffix: str) -> str?` | `cfire::bm::strip_suffix(s, ...)` | View before `suffix`, or `none` if `s` does not end with it. | `stem := file.strip_suffix(".cf") or file` |
 | `fn (s: str) replace(from: str, to: str) -> str` | `cfire::bm::replace(s, ...)` | Copy with the first occurrence of `from` replaced. | `s2 := s.replace("a", "b")` |
 | `fn (s: str) replace_all(from: str, to: str) -> str` | `cfire::bm::replace_all(s, ...)` | Copy with every occurrence of `from` replaced. | `s2 := s.replace_all("\t", "    ")` |
-| `fn (s: str) repeat(n: usize) -> str` | `cfire::bm::repeat(s, ...)` | `s` concatenated `n` times. | `rule := "-".repeat(40)` |
+| `fn (s: str) replace_range(start: i64, end: i64, repl: str)` | `cfire::bm::replace_range(s, ...)` | Replaces code-point range `start..end` in place with `repl`. | `s.replace_range(0, 1, "H")` |
+| `fn (s: str) repeat(n: i64) -> str` | `cfire::bm::repeat(s, ...)` | `s` concatenated `n` times. | `rule := "-".repeat(40)` |
 | `fn (s: str) to_upper() -> str` | `cfire::bm::to_upper(s, ...)` | ASCII upper-case copy. | `tag := name.to_upper()` |
 | `fn (s: str) to_lower() -> str` | `cfire::bm::to_lower(s, ...)` | ASCII lower-case copy. | `key := header.to_lower()` |
-| `fn (s: str) runes() -> []u32` | `cfire::bm::runes(s, ...)` | Unicode code points (invalid UTF-8 bytes decode as U+FFFD). | `for r in s.runes() { ... }` |
-| `fn (s: str) rune_count() -> usize` | `cfire::bm::rune_count(s, ...)` | Number of Unicode code points. | `n := s.rune_count()` |
-| `fn (s: str) bytes() -> []byte` | `(dedicated lowering)` | The UTF-8 bytes of `s`. | `raw := s.bytes()` |
-| `fn (s: str) pop() -> T?` | `cfire::bm::pop(s, ...)` | Removes and returns the last element (last byte for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
+| `fn (s: str) chars() -> []char` | `cfire::bm::chars(s, ...)` | Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD). | `for ch in s.chars() { ... }` |
+| `fn (s: str) bytes() -> []byte` | `(dedicated lowering)` | The raw UTF-8 bytes of `s` (O(1) zero-copy view). | `raw := s.bytes()` |
+| `fn (s: str) pop() -> T?` | `cfire::bm::pop(s, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
+| `fn (s: str) get(idx: i64) -> T?` | `cfire::bm::get(s, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
+| `fn (s: str) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). | `xs.push(4)` |
 | `fn (s: str) with_ext(ext: str) -> str` | `(dedicated lowering)` | Path with its extension replaced. | `out := path.with_ext(".o")` |
-| `fn (xs: []T) len() -> usize` | `(dedicated lowering)` | Number of elements (bytes for `str`). | `n := xs.len()` |
-| `fn (xs: []T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `len() == 0`. | `if s.is_empty() { return }` |
-| `fn (xs: []T) pop() -> T?` | `cfire::bm::pop(xs, ...)` | Removes and returns the last element (last byte for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
+| `fn (xs: []T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
+| `fn (xs: []T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
+| `fn (xs: []T) pop() -> T?` | `cfire::bm::pop(xs, ...)` | Removes and returns the last element (last `char` for `str`), or `none` when empty. | `last := stack.pop() or { break }` |
 | `fn (xs: []T) contains(val: T) -> bool` | `cfire::bm::contains(xs, ...)` | `true` if an element equals `v`. | `if xs.contains(3) { ... }` |
-| `fn (xs: []T) index_of(val: T) -> usize?` | `cfire::bm::index_of(xs, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
+| `fn (xs: []T) index_of(val: T) -> i64?` | `cfire::bm::index_of(xs, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
+| `fn (xs: []T) get(idx: i64) -> T?` | `cfire::bm::get(xs, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
 | `fn (xs: []T) first() -> T?` | `cfire::bm::first(xs, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
 | `fn (xs: []T) last() -> T?` | `cfire::bm::last(xs, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
 | `fn (xs: []T) reverse()` | `cfire::bm::reverse(xs, ...)` | Reverses the elements in place. | `xs.reverse()` |
@@ -121,21 +132,34 @@
 | `fn (xs: []T) sorted() -> []T` | `cfire::bm::sorted(xs, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
 | `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(xs, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
 | `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(xs, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
+| `fn (xs: []T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(xs, ...)` | Sorts in place ascending by `key(item)`. | `xs.sort_by_key(|x| x.score)` |
+| `fn (xs: []T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(xs, ...)` | Returns a new slice sorted ascending by `key(item)`. | `top := xs.sorted_by_key(|x| x.score)` |
 | `fn (xs: []T) is_sorted() -> bool` | `cfire::bm::is_sorted(xs, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
-| `fn (xs: []T) binary_search(val: T) -> usize?` | `cfire::bm::binary_search(xs, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
+| `fn (xs: []T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(xs, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
+| `fn (xs: []T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(xs, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (xs: []T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(xs, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
+| `fn (xs: []T) collect() -> []T` | `cfire::bm::collect(xs, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (xs: []T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(xs, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (xs: []T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(xs, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
+| `fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(xs, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (xs: []T) sum() -> T` | `cfire::bm::sum(xs, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
+| `fn (xs: []T) min() -> T?` | `cfire::bm::min(xs, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
+| `fn (xs: []T) max() -> T?` | `cfire::bm::max(xs, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
+| `fn (xs: []T) count() -> i64` | `cfire::bm::count(xs, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
 | `fn (xs: []T) join(sep: str) -> str` | `cfire::bm::join(xs, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |
-| `fn (xs: []T) push(val: T)` | `(dedicated lowering)` | Appends `v`. | `xs.push(4)` |
-| `fn (xs: []T) insert(idx: usize, val: T)` | `cfire::bm::insert(xs, ...)` | Inserts `v` at `i`, shifting later elements; panics when `i > len()`. | `xs.insert(0, head)` |
-| `fn (xs: []T) remove(idx: usize) -> T` | `cfire::bm::remove(xs, ...)` | Removes and returns the element at `i`, shifting later elements; panics when out of range. | `x := xs.remove(0)` |
-| `fn (xs: []T) swap_remove(idx: usize) -> T` | `cfire::bm::swap_remove(xs, ...)` | Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range. | `x := xs.swap_remove(i)` |
-| `fn (xs: []T) truncate(n: usize)` | `cfire::bm::truncate(xs, ...)` | Keeps the first `n` elements (no effect when `n >= len()`). | `xs.truncate(10)` |
+| `fn (xs: []T) push(val: T)` | `(dedicated lowering)` | Appends `v` (encodes and appends `char` for `str`). | `xs.push(4)` |
+| `fn (xs: []T) insert(idx: i64, val: T)` | `cfire::bm::insert(xs, ...)` | Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`. | `xs.insert(0, head)` |
+| `fn (xs: []T) remove(idx: i64) -> T` | `cfire::bm::remove(xs, ...)` | Removes and returns the element at `i`, shifting later elements; panics when out of range. | `x := xs.remove(0)` |
+| `fn (xs: []T) swap_remove(idx: i64) -> T` | `cfire::bm::swap_remove(xs, ...)` | Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range. | `x := xs.swap_remove(i)` |
+| `fn (xs: []T) truncate(n: i64)` | `cfire::bm::truncate(xs, ...)` | Keeps the first `n` elements (no effect when `n >= length()`; panics when `n < 0`). | `xs.truncate(10)` |
 | `fn (xs: []T) extend(other: []T)` | `cfire::bm::extend(xs, ...)` | Appends a copy of every element of `other`. | `xs.extend(more)` |
 | `fn (xs: []T) clear()` | `cfire::bm::clear(xs, ...)` | Removes every element. | `xs.clear()` |
 | `fn (xs: []T) bytes() -> []byte` | `(dedicated lowering)` | Byte view of the slice's storage. | `raw := xs.bytes()` |
-| `fn (arr: [N]T) len() -> usize` | `(dedicated lowering)` | Number of elements (bytes for `str`). | `n := xs.len()` |
-| `fn (arr: [N]T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `len() == 0`. | `if s.is_empty() { return }` |
+| `fn (arr: [N]T) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
+| `fn (arr: [N]T) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
 | `fn (arr: [N]T) contains(val: T) -> bool` | `cfire::bm::contains(arr, ...)` | `true` if an element equals `v`. | `if xs.contains(3) { ... }` |
-| `fn (arr: [N]T) index_of(val: T) -> usize?` | `cfire::bm::index_of(arr, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
+| `fn (arr: [N]T) index_of(val: T) -> i64?` | `cfire::bm::index_of(arr, ...)` | Position of the first element equal to `v`, or `none`. | `i := xs.index_of(v) or { return }` |
+| `fn (arr: [N]T) get(idx: i64) -> T?` | `cfire::bm::get(arr, ...)` | Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. | `x := xs.get(0) or 0` |
 | `fn (arr: [N]T) first() -> T?` | `cfire::bm::first(arr, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
 | `fn (arr: [N]T) last() -> T?` | `cfire::bm::last(arr, ...)` | Copy of the last element, or `none` when empty. | `tail := xs.last() or 0` |
 | `fn (arr: [N]T) reverse()` | `cfire::bm::reverse(arr, ...)` | Reverses the elements in place. | `xs.reverse()` |
@@ -144,18 +168,42 @@
 | `fn (arr: [N]T) sorted() -> []T` | `cfire::bm::sorted(arr, ...)` | Returns a new slice sorted ascending. | `asc := xs.sorted()` |
 | `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)` | `cfire::bm::sort_by(arr, ...)` | Sorts in place with a strict `less(a, b)` comparator. | `xs.sort_by(|a, b| a.score > b.score)` |
 | `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T` | `cfire::bm::sorted_by(arr, ...)` | Returns a new slice sorted with a strict `less(a, b)` comparator. | `top := xs.sorted_by(|a, b| a.score > b.score)` |
+| `fn (arr: [N]T) sort_by_key(key: fn(T) -> K)` | `cfire::bm::sort_by_key(arr, ...)` | Sorts in place ascending by `key(item)`. | `xs.sort_by_key(|x| x.score)` |
+| `fn (arr: [N]T) sorted_by_key(key: fn(T) -> K) -> []T` | `cfire::bm::sorted_by_key(arr, ...)` | Returns a new slice sorted ascending by `key(item)`. | `top := xs.sorted_by_key(|x| x.score)` |
 | `fn (arr: [N]T) is_sorted() -> bool` | `cfire::bm::is_sorted(arr, ...)` | `true` if the elements are in ascending order. | `assert(xs.is_sorted())` |
-| `fn (arr: [N]T) binary_search(val: T) -> usize?` | `cfire::bm::binary_search(arr, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
+| `fn (arr: [N]T) binary_search(val: T) -> i64?` | `cfire::bm::binary_search(arr, ...)` | Position of `v` in an ascending sequence, or `none`. | `i := xs.binary_search(42) or { return }` |
+| `fn (arr: [N]T) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(arr, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (arr: [N]T) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(arr, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
+| `fn (arr: [N]T) collect() -> []T` | `cfire::bm::collect(arr, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (arr: [N]T) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(arr, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (arr: [N]T) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(arr, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
+| `fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(arr, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (arr: [N]T) sum() -> T` | `cfire::bm::sum(arr, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
+| `fn (arr: [N]T) min() -> T?` | `cfire::bm::min(arr, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
+| `fn (arr: [N]T) max() -> T?` | `cfire::bm::max(arr, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
+| `fn (arr: [N]T) count() -> i64` | `cfire::bm::count(arr, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
 | `fn (arr: [N]T) join(sep: str) -> str` | `cfire::bm::join(arr, ...)` | Concatenates a `[]str` with `sep` between elements. | `csv := fields.join(",")` |
-| `fn (m: map[K]V) len() -> usize` | `(dedicated lowering)` | Number of elements (bytes for `str`). | `n := xs.len()` |
-| `fn (m: map[K]V) is_empty() -> bool` | `(dedicated lowering)` | `true` when `len() == 0`. | `if s.is_empty() { return }` |
+| `fn (view: SeqView[T]) first() -> T?` | `cfire::bm::first(view, ...)` | Copy of the first element, or `none` when empty. | `head := xs.first() or 0` |
+| `fn (view: SeqView[T]) filter(pred: fn(T) -> bool) -> SeqView[T]` | `cfire::bm::filter(view, ...)` | Lazy zero-alloc view of elements where `pred(x)` is `true`. | `evens := xs.filter(|x| x % 2 == 0)` |
+| `fn (view: SeqView[T]) map(fn: fn(T) -> U) -> SeqView[T]` | `cfire::bm::map(view, ...)` | Lazy zero-alloc view transforming each element via `f(x)`. | `doubled := xs.map(|x| x * 2)` |
+| `fn (view: SeqView[T]) collect() -> []T` | `cfire::bm::collect(view, ...)` | Materializes a sequence or lazy view into an owned slice `[]T`. | `items := xs.filter(|x| x > 0).collect()` |
+| `fn (view: SeqView[T]) any(pred: fn(T) -> bool) -> bool` | `cfire::bm::any(view, ...)` | `true` if any element satisfies `pred(x)` (short-circuits). | `if xs.any(|x| x > 10) { ... }` |
+| `fn (view: SeqView[T]) all(pred: fn(T) -> bool) -> bool` | `cfire::bm::all(view, ...)` | `true` if all elements satisfy `pred(x)` (short-circuits). | `ok := xs.all(|x| x >= 0)` |
+| `fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc` | `cfire::bm::fold(view, ...)` | Reduces the sequence left-to-right starting from `init`. | `total := xs.fold(0, |acc, x| acc + x)` |
+| `fn (view: SeqView[T]) sum() -> T` | `cfire::bm::sum(view, ...)` | Sum of all numeric elements (returns `0` when empty). | `total := xs.sum()` |
+| `fn (view: SeqView[T]) min() -> T?` | `cfire::bm::min(view, ...)` | Smallest element in ascending order, or `none` when empty. | `lo := xs.min() or 0` |
+| `fn (view: SeqView[T]) max() -> T?` | `cfire::bm::max(view, ...)` | Largest element in ascending order, or `none` when empty. | `hi := xs.max() or 0` |
+| `fn (view: SeqView[T]) count() -> i64` | `cfire::bm::count(view, ...)` | Number of elements yielded by the sequence or lazy view. | `n := xs.filter(|x| x > 0).count()` |
+| `fn (m: map[K]V) length() -> i64` | `(dedicated lowering)` | Number of elements (Unicode code points for `str`). | `n := xs.length()` |
+| `fn (m: map[K]V) is_empty() -> bool` | `(dedicated lowering)` | `true` when `length() == 0`. | `if s.is_empty() { return }` |
 | `fn (m: map[K]V) clear()` | `cfire::bm::clear(m, ...)` | Removes every element. | `xs.clear()` |
 | `fn (m: map[K]V) contains(key: K) -> bool` | `cfire::bm::contains(m, ...)` | `true` if the key is present. | `if m.contains("id") { ... }` |
 | `fn (m: map[K]V) get(key: K) -> V?` | `cfire::bm::get(m, ...)` | Copy of the value for `k`, or `none`. | `port := cfg.get("port") or 8080` |
 | `fn (m: map[K]V) insert(key: K, val: V) -> V?` | `cfire::bm::insert(m, ...)` | Sets `k` to `v`; returns the previous value, or `none`. | `old := m.insert(k, v)` |
 | `fn (m: map[K]V) remove(key: K) -> V?` | `cfire::bm::remove(m, ...)` | Removes `k`; returns its value, or `none` if absent. | `gone := m.remove(k)` |
 | `fn (m: map[K]V) keys() -> []K` | `cfire::bm::keys(m, ...)` | Copy of the keys, in unspecified order. | `for k in m.keys() { ... }` |
-| `fn (m: map[K]V) values() -> []V` | `cfire::bm::values(m, ...)` | Copy of the values, in unspecified order. | `total := m.values().len()` |
+| `fn (m: map[K]V) values() -> []V` | `cfire::bm::values(m, ...)` | Copy of the values, in unspecified order. | `total := m.values().length()` |
+| `fn (m: map[K]V) entries() -> []MapEntry[K, V]` | `cfire::bm::entries(m, ...)` | Copy of `{ key, value }` entries, in unspecified order. | `for e in m.entries() { ... }` |
 | `fn (opt: T?) or_error(msg: str, code: i32 = default) -> T!` | `cfire::bm::or_error(opt, ...)` | Promote `none` into an error value lazily, unwrapping `some`. | `user := find_user(id).or_error("not found")` |
 | `fn (res: T!) ignore_error() -> T?` | `cfire::bm::ignore_error(res)` | Discard the error of a non-void fallible value, yielding `T?`. | `age := i32.parse(raw).ignore_error()` |
 | `const <int>.MAX: Self` | `std::numeric_limits<std::int64_t>::max()` | Largest value of the type. | `v := i32.MAX` |
@@ -210,6 +258,7 @@ fn main() {
 | `build.Executable` | manifest | In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`). |
 | `build.App` | manifest | In `build.cf`: alias for `build.Executable(...)`. |
 | `build.Library` | manifest | In `build.cf`: declares a static or shared library target. |
+| `build.Test` | manifest | In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`). |
 | `build.Step` | manifest | In `build.cf`: a code-generation step run when its inputs are newer than its outputs. |
 | `build.CC` | manifest | In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`). |
 | `build.CMake` | manifest | In `build.cf`: an external CMake project built as a dependency. |
@@ -227,6 +276,7 @@ fn main() {
 | `build.Includes` | manifest | In `build.cf`: adds one or more header search directories. |
 | `build.Frameworks` | manifest | In `build.cf`: adds one or more Apple frameworks. |
 | `build.Target` | manifest | In `build.cf`: what `build.Executable` and `build.Library` return. |
+| `build.TestTarget` | manifest | In `build.cf`: what `build.Test` returns. |
 | `build.StepTarget` | manifest | In `build.cf`: what `build.Step` and `build.Command` return. |
 | `build.DepTarget` | manifest | In `build.cf`: what `build.CC`, `build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, and `build.Archive` return. |
 | `build.PackageTarget` | manifest | In `build.cf`: what `build.Package` returns. |
@@ -237,6 +287,7 @@ fn main() {
 | `fn Executable(name_or_cfg: any, cfg: any = {}) -> Target` | `(buildsys manifest)` | Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`. | `app := build.Executable("Flint", { Entry: "src/main.cf", Subsystem: "gui", BundleId: "dev.flint.app", Icon: "assets/icon.png" })` |
 | `fn App(name_or_cfg: any, cfg: any = {}) -> Target` | `(buildsys manifest)` | Alias for `build.Executable` declaring an application executable target. | `app := build.App("Flint", { Entry: "src/main.cf", Subsystem: "gui" })` |
 | `fn Library(name_or_cfg: any, cfg: any = {}) -> Target` | `(buildsys manifest)` | Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`. | `lib := build.Library("corelib", { Sources: ["native/bridge.cpp"], Includes: ["native"] })` |
+| `fn Test(name_or_cfg: any, cfg: any = {}) -> TestTarget` | `(buildsys manifest)` | Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags. | `day5 := build.Test("day5", { Entry: "day5.cf", Timeout: 10, MemLimit: 512, Params: { path: ["day5_sample.txt", "day5_input.txt"] }, Inputs: ["day5_*.txt"] })` |
 | `fn Step(name_or_cfg: any, cfg: any = {}) -> StepTarget` | `(buildsys manifest)` | Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`. | `gen := build.Step("assets", { Command: "python3", Args: ["scripts/bundle.py"], Inputs: ["ui/index.html"], Outputs: ["ui/bundle.js"] })` |
 | `fn CC(name_or_cfg: any, cfg: any = {}) -> DepTarget` | `(buildsys manifest)` | Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build. | `native_c := build.CC({ Sources: ["csrc/helper.c"], Includes: ["csrc"] })` |
 | `fn CMake(name_or_cfg: any, cfg: any = {}) -> DepTarget` | `(buildsys manifest)` | Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`). | `dep := build.CMake("zstd", { Url: "https://github.com/facebook/zstd.git", Branch: "v1.5.6" })` |
@@ -291,10 +342,10 @@ fn main() {
 | `fn prompt(message: str = "") -> str?` | `cfire::cli::prompt(message)` | Prints `message` to stderr and reads a line from stdin without trailing newline, or `none` on EOF. | `user := cli.prompt("Username: ") or { return }` |
 | `fn prompt_password(message: str = "") -> str?` | `cfire::cli::prompt_password(message)` | Prints `message` to stderr with terminal echo disabled (`termios` `~ECHO`) and reads a password line from stdin, or `none` on EOF. | `pw := cli.prompt_password("Password: ") or { return }` |
 
-### `core:collections` (`collections`) — Generic Containers (Set, PriorityQueue, MinQueue, Deque)
+### `core:collections` (`collections`) — Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)
 
 - **Auto-Link Flags:** `(header-only)`
-- **Overview:** Standard generic containers backed by STL unordered_set, priority_queue, and deque.
+- **Overview:** Standard generic containers supporting custom ordering (`less:`, `by:`) and custom uniqueness (`unique_by:`, `eq:`, `hash:`), constructed uniformly via `make(...)`.
 
 **Practical Example:**
 ```cf
@@ -303,21 +354,29 @@ package main
 import "core:collections"
 
 fn main() {
-    // 1. Generic Hash Set
-    mut set := collections.Set[str]{}
+    // 1. Generic Hash Set & Hash Map (constructed with make)
+    mut set := make(collections.Set[str])
     set.insert("alpha")
     set.insert("beta")
     println("Set contains 'alpha': {}", set.contains("alpha"))
 
-    // 2. Generic Max-Heap Priority Queue
-    mut pq := collections.PriorityQueue[i64]{}
+    mut counts := make(collections.Map[str, i64])
+    counts["alpha"] = 2
+
+    // 2. Sorted Set with Custom Ordering
+    mut ranked := make(collections.SortedSet[i64], less: |a, b| a > b)
+    ranked.insert(10)
+    ranked.insert(95)
+    println("Highest ranked: {}", ranked.first() or 0)
+
+    // 3. Generic Max-Heap Priority Queue & Deque
+    mut pq := make(collections.PriorityQueue[i64])
     pq.push(10)
     pq.push(95)
     pq.push(42)
     println("Highest priority element: {}", pq.top()) // 95
 
-    // 3. Double-Ended Queue (Deque)
-    mut dq := collections.Deque[str]{}
+    mut dq := make(collections.Deque[str])
     dq.push_back("item_2")
     dq.push_front("item_1")
     println("Front: {}, Back: {}", dq.pop_front(), dq.pop_back())
@@ -328,42 +387,88 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `collections.Set[T]` | handle | An unordered set of unique values. |
+| `collections.Set[T]` | handle | An unordered set of unique values (supports `unique_by:` or `eq:` + `hash:`). |
+| `collections.Map[K, V]` | handle | An unordered hash map of key-value pairs (supports `unique_by:` or `eq:` + `hash:`). |
+| `collections.SortedSet[T]` | handle | An ordered set of unique values (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). |
+| `collections.SortedMap[K, V]` | handle | An ordered key-value map (supports `less:` or `by:`, plus `unique_by:` or `eq:` + `hash:`). |
 | `collections.Deque[T]` | handle | A double-ended queue: push and pop at both ends in constant time. |
 | `collections.PriorityQueue[T]` | handle | A max-heap: `pop()` returns the largest value first, or `none` when empty. |
 | `collections.MinQueue[T]` | handle | A min-heap: `pop()` returns the smallest value first, or `none` when empty. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `type Set[T] struct` | `cfire::collections::Set<T>` | Generic hash set container. | `mut s := collections.Set[str]{}` |
-| `fn (mut s: Set[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` into the set; returns `true` if `val` was newly inserted. | `added := s.insert("alpha")` |
+| `type Set[T] struct` | `cfire::collections::Set<T>` | Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`). | `mut s := make(collections.Set[str])` |
+| `fn make[T](unique_by: fn(T) -> U = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> Set[T]` | `cfire::collections::make_set<T>(...)` | Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. | `mut s := make(collections.Set[User], unique_by: |u| u.email)` |
+| `fn (mut s: Set[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists). | `added := s.insert("alpha")` |
+| `fn (mut s: Set[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted. | `created := s.upsert(item)` |
 | `fn (s: Set[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the set. | `if s.contains("alpha") { ... }` |
 | `fn (mut s: Set[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the set; returns `true` if it was present. | `removed := s.remove("alpha")` |
-| `fn (s: Set[T]) len() -> usize` | `s.len()` | Returns the number of elements in the set. | `n := s.len()` |
+| `fn (s: Set[T]) length() -> i64` | `s.length()` | Returns the number of elements in the set. | `n := s.length()` |
 | `fn (s: Set[T]) empty() -> bool` | `s.empty()` | Returns `true` when the set has no elements. | `if s.empty() { return }` |
 | `fn (mut s: Set[T]) clear()` | `s.clear()` | Removes every element from the set. | `s.clear()` |
 | `fn (s: Set[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice containing a copy of every element in unspecified order. | `items := s.to_slice()` |
-| `type PriorityQueue[T] struct` | `cfire::collections::PriorityQueue<T>` | Max-first priority queue: `push(v)`, `pop() -> T?`, `peek() -> T?`, `len()`, `empty()`. | `mut pq := collections.PriorityQueue[i32]{}` |
+| `type Map[K, V] struct` | `cfire::collections::Map<K, V>` | Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`). | `mut m := make(collections.Map[str, i64])` |
+| `fn make[K, V](unique_by: fn(K) -> U = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> Map[K, V]` | `cfire::collections::make_map<K, V>(...)` | Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks. | `mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())` |
+| `fn (m: Map[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the map. | `if m.contains("id") { ... }` |
+| `fn (m: Map[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. | `v := m.get("port") or 8080` |
+| `fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v`; returns the previous value or `none`. | `old := m.insert("port", 9090)` |
+| `fn (mut m: Map[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. | `gone := m.remove("port")` |
+| `fn (m: Map[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys. | `for k in m.keys() { ... }` |
+| `fn (m: Map[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values. | `vs := m.values()` |
+| `fn (m: Map[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries. | `for e in m.entries() { ... }` |
+| `fn (m: Map[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the map. | `n := m.length()` |
+| `fn (m: Map[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the map is empty. | `if m.empty() { return }` |
+| `fn (mut m: Map[K, V]) clear()` | `m.clear()` | Removes every entry from the map. | `m.clear()` |
+| `type SortedSet[T] struct` | `cfire::collections::SortedSet<T>` | Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). | `mut s := make(collections.SortedSet[i64])` |
+| `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ..., unique_by: fn(T) -> V = ..., eq: fn(T, T) -> bool = ..., hash: fn(T) -> u64 = ...) -> SortedSet[T]` | `cfire::collections::make_sorted_set<T>(...)` | Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`. | `mut board := make(collections.SortedSet[Player], less: |a, b| a.score > b.score, unique_by: |p| p.id)` |
+| `fn (mut s: SortedSet[T]) insert(val: T) -> bool` | `s.insert(val)` | Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted. | `added := s.insert(item)` |
+| `fn (mut s: SortedSet[T]) upsert(val: T) -> bool` | `s.upsert(val)` | Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted. | `created := s.upsert(item)` |
+| `fn (s: SortedSet[T]) contains(val: T) -> bool` | `s.contains(val)` | Returns `true` if `val` is present in the sorted set. | `if s.contains(item) { ... }` |
+| `fn (mut s: SortedSet[T]) remove(val: T) -> bool` | `s.remove(val)` | Removes `val` from the sorted set; returns `true` if it was present. | `removed := s.remove(item)` |
+| `fn (s: SortedSet[T]) first() -> T?` | `s.first()` | Returns the first element in sorted order, or `none` when empty. | `head := s.first()` |
+| `fn (s: SortedSet[T]) last() -> T?` | `s.last()` | Returns the last element in sorted order, or `none` when empty. | `tail := s.last()` |
+| `fn (s: SortedSet[T]) length() -> i64` | `s.length()` | Returns the number of elements in the sorted set. | `n := s.length()` |
+| `fn (s: SortedSet[T]) empty() -> bool` | `s.empty()` | Returns `true` when the sorted set is empty. | `if s.empty() { return }` |
+| `fn (mut s: SortedSet[T]) clear()` | `s.clear()` | Removes every element from the sorted set. | `s.clear()` |
+| `fn (s: SortedSet[T]) to_slice() -> []T` | `s.to_slice()` | Returns a newly allocated slice of elements in sorted order. | `items := s.to_slice()` |
+| `type SortedMap[K, V] struct` | `cfire::collections::SortedMap<K, V>` | Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`). | `mut m := make(collections.SortedMap[str, i64])` |
+| `fn make[K, V](less: fn(K, K) -> bool = ..., by: fn(K) -> U = ..., unique_by: fn(K) -> W = ..., eq: fn(K, K) -> bool = ..., hash: fn(K) -> u64 = ...) -> SortedMap[K, V]` | `cfire::collections::make_sorted_map<K, V>(...)` | Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`. | `mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() < b.length(), unique_by: |k| k.to_lower())` |
+| `fn (m: SortedMap[K, V]) contains(k: K) -> bool` | `m.contains(k)` | Returns `true` if `k` is present in the sorted map. | `if m.contains("id") { ... }` |
+| `fn (m: SortedMap[K, V]) get(k: K) -> V?` | `m.get(k)` | Returns a copy of the value for `k`, or `none` if absent. | `v := m.get("port")` |
+| `fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?` | `m.insert(k, v)` | Sets `k` to `v` preserving sorted order; returns previous value or `none`. | `old := m.insert("port", 9090)` |
+| `fn (mut m: SortedMap[K, V]) remove(k: K) -> V?` | `m.remove(k)` | Removes `k`; returns its previous value or `none`. | `gone := m.remove("port")` |
+| `fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?` | `m.first()` | Returns the first `{ key, value }` entry in sorted key order, or `none` when empty. | `head := m.first()` |
+| `fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?` | `m.last()` | Returns the last `{ key, value }` entry in sorted key order, or `none` when empty. | `tail := m.last()` |
+| `fn (m: SortedMap[K, V]) keys() -> []K` | `m.keys()` | Returns a copy of all keys in sorted order. | `for k in m.keys() { ... }` |
+| `fn (m: SortedMap[K, V]) values() -> []V` | `m.values()` | Returns a copy of all values in sorted key order. | `vs := m.values()` |
+| `fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V]` | `m.entries()` | Returns a copy of `{ key, value }` entries in sorted key order. | `for e in m.entries() { ... }` |
+| `fn (m: SortedMap[K, V]) length() -> i64` | `m.length()` | Returns the number of entries in the sorted map. | `n := m.length()` |
+| `fn (m: SortedMap[K, V]) empty() -> bool` | `m.empty()` | Returns `true` when the sorted map is empty. | `if m.empty() { return }` |
+| `fn (mut m: SortedMap[K, V]) clear()` | `m.clear()` | Removes every entry from the sorted map. | `m.clear()` |
+| `type PriorityQueue[T] struct` | `cfire::collections::PriorityQueue<T>` | Max-first priority queue (`make(collections.PriorityQueue[T])`). | `mut pq := make(collections.PriorityQueue[i32])` |
+| `fn make[T]() -> PriorityQueue[T]` | `cfire::collections::make_priority_queue<T>()` | Constructs a max-first `PriorityQueue[T]`. | `mut pq := make(collections.PriorityQueue[i32])` |
 | `fn (mut pq: PriorityQueue[T]) push(val: T)` | `pq.push(val)` | Pushes `val` into the max-first priority queue. | `pq.push(42)` |
 | `fn (pq: PriorityQueue[T]) peek() -> T?` | `pq.peek()` | Returns a copy of the largest element without removing it, or `none` when empty. | `top := pq.peek() or 0` |
 | `fn (pq: PriorityQueue[T]) top() -> T` | `pq.top()` | Returns the largest element (panics when empty). | `best := pq.top()` |
 | `fn (mut pq: PriorityQueue[T]) pop() -> T?` | `pq.pop()` | Removes and returns the largest element, or `none` when empty. | `next := pq.pop() or { break }` |
-| `fn (pq: PriorityQueue[T]) len() -> usize` | `pq.len()` | Returns the number of queued elements. | `n := pq.len()` |
+| `fn (pq: PriorityQueue[T]) length() -> i64` | `pq.length()` | Returns the number of queued elements. | `n := pq.length()` |
 | `fn (pq: PriorityQueue[T]) empty() -> bool` | `pq.empty()` | Returns `true` when the priority queue is empty. | `if pq.empty() { break }` |
-| `type MinQueue[T] struct` | `cfire::collections::MinQueue<T>` | Min-first priority queue (smallest element pops first), with the same methods as `PriorityQueue[T]`. Tuples order element by element, so `MinQueue[(i64, i64)]` pops the lowest cost first. | `mut open := collections.MinQueue[i64]{}` |
+| `type MinQueue[T] struct` | `cfire::collections::MinQueue<T>` | Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first. | `mut open := make(collections.MinQueue[i64])` |
+| `fn make[T]() -> MinQueue[T]` | `cfire::collections::make_min_queue<T>()` | Constructs a min-first `MinQueue[T]`. | `mut open := make(collections.MinQueue[i64])` |
 | `fn (mut q: MinQueue[T]) push(val: T)` | `q.push(val)` | Pushes `val` into the min-first priority queue. | `q.push(10)` |
 | `fn (q: MinQueue[T]) peek() -> T?` | `q.peek()` | Returns a copy of the smallest element without removing it, or `none` when empty. | `lo := q.peek() or 0` |
 | `fn (q: MinQueue[T]) top() -> T` | `q.top()` | Returns the smallest element (panics when empty). | `best := q.top()` |
 | `fn (mut q: MinQueue[T]) pop() -> T?` | `q.pop()` | Removes and returns the smallest element, or `none` when empty. | `next := q.pop() or { break }` |
-| `fn (q: MinQueue[T]) len() -> usize` | `q.len()` | Returns the number of queued elements. | `n := q.len()` |
+| `fn (q: MinQueue[T]) length() -> i64` | `q.length()` | Returns the number of queued elements. | `n := q.length()` |
 | `fn (q: MinQueue[T]) empty() -> bool` | `q.empty()` | Returns `true` when the min-queue is empty. | `if q.empty() { break }` |
-| `type Deque[T] struct` | `cfire::collections::Deque<T>` | Generic double-ended queue. | `mut dq := collections.Deque[i32]{}` |
+| `type Deque[T] struct` | `cfire::collections::Deque<T>` | Generic double-ended queue (`make(collections.Deque[T])`). | `mut dq := make(collections.Deque[i32])` |
+| `fn make[T]() -> Deque[T]` | `cfire::collections::make_deque<T>()` | Constructs an empty `Deque[T]`. | `mut dq := make(collections.Deque[i32])` |
 | `fn (mut d: Deque[T]) push_back(val: T)` | `d.push_back(val)` | Appends `val` to the back of the deque. | `dq.push_back(1)` |
 | `fn (mut d: Deque[T]) push_front(val: T)` | `d.push_front(val)` | Prepends `val` to the front of the deque. | `dq.push_front(0)` |
 | `fn (mut d: Deque[T]) pop_back() -> T` | `d.pop_back()` | Removes and returns the back element. | `back := dq.pop_back()` |
 | `fn (mut d: Deque[T]) pop_front() -> T` | `d.pop_front()` | Removes and returns the front element. | `front := dq.pop_front()` |
-| `fn (d: Deque[T]) at(idx: usize) -> T?` | `d.at(idx)` | Returns the element at `idx`, or `none` when `idx >= len()`. | `v := dq.at(0) or 0` |
-| `fn (d: Deque[T]) len() -> usize` | `d.len()` | Returns the number of elements in the deque. | `n := dq.len()` |
+| `fn (d: Deque[T]) at(idx: usize) -> T?` | `d.at(idx)` | Returns the element at `idx`, or `none` when `idx >= length()`. | `v := dq.at(0) or 0` |
+| `fn (d: Deque[T]) length() -> i64` | `d.length()` | Returns the number of elements in the deque. | `n := dq.length()` |
 | `fn (d: Deque[T]) empty() -> bool` | `d.empty()` | Returns `true` when the deque is empty. | `if dq.empty() { return }` |
 | `fn (mut d: Deque[T]) clear()` | `d.clear()` | Removes every element from the deque. | `dq.clear()` |
 
@@ -387,7 +492,7 @@ fn main() {
 
     // Authenticated Encryption with Associated Data (GCM AEAD)
     res := try aes.encrypt_gcm(key, nonce, secret, aad)
-    println("Ciphertext length: {} bytes, Tag: {:02x}", res.ciphertext.len(), res.tag[0])
+    println("Ciphertext length: {} bytes, Tag: {:02x}", res.ciphertext.length(), res.tag[0])
 
     // Decrypt and verify cryptographic authenticity tag
     plain := try aes.decrypt_gcm(key, nonce, res.ciphertext, res.tag, aad)
@@ -570,7 +675,7 @@ fn main() {
     println("Hexadecimal string: 0x{}", hex_str)
 
     restored := try hex.decode(hex_str)
-    println("Restored byte length: {}", restored.len())
+    println("Restored byte length: {}", restored.length())
 }
 ```
 
@@ -641,7 +746,7 @@ fn main() {
 | `fn (f: File) is_open() -> bool` | `f.is_open()` | Returns `true` if the file handle holds a valid open file descriptor. | `if f.is_open() { ... }` |
 | `fn (f: File) is_tty() -> bool` | `f.is_tty()` | Returns `true` if the file stream refers to an interactive terminal. | `if os.stdout().is_tty() { ... }` |
 | `fn (f: File) poll(timeout_ms: i64 = 0) -> bool` | `f.poll(timeout_ms)` | Polls the file stream for readability up to `timeout_ms` milliseconds (`EINTR`-safe). | `if r.poll(50) { ... }` |
-| `fn (mut f: File) read_into(mut buf: []byte) -> usize!` | `f.read_into(buf)` | Reads up to `buf.len()` bytes from the file stream into `buf`. | `n := try f.read_into(mut buf)` |
+| `fn (mut f: File) read_into(mut buf: []byte) -> usize!` | `f.read_into(buf)` | Reads up to `buf.length()` bytes from the file stream into `buf`. | `n := try f.read_into(mut buf)` |
 | `fn (mut f: File) read_exact(exact_bytes: usize) -> []byte!` | `f.read_exact(exact_bytes)` | Reads exactly `exact_bytes` from the file stream or returns an error on premature EOF. | `hdr := try f.read_exact(8)` |
 | `fn (mut f: File) read_bytes(max_bytes: usize = 67108864) -> []byte!` | `f.read_bytes(max_bytes)` | Reads up to `max_bytes` from the file stream into a new byte slice. | `chunk := try f.read_bytes(4096)` |
 | `fn (mut f: File) read_text(max_bytes: usize = 67108864) -> str!` | `f.read_text(max_bytes)` | Reads up to `max_bytes` from the file stream as a UTF-8 string. | `body := try f.read_text()` |
@@ -728,7 +833,7 @@ import "core:keychain"
 fn main() {
     try keychain.set("dev.flint.ssh", "vault-key", "super-secret-token")
     secret := try keychain.get("dev.flint.ssh", "vault-key")
-    println("Retrieved secret length: {}", secret.len())
+    println("Retrieved secret length: {}", secret.length())
     try keychain.delete_password("dev.flint.ssh", "vault-key")
 }
 ```
@@ -859,7 +964,7 @@ fn main() {
 | `fn (c: TcpConn) poll(timeout_ms: i64 = 0) -> bool` | `c.poll(timeout_ms)` | Polls the socket for readability up to `timeout_ms` milliseconds (`EINTR`-safe). | `if conn.poll(50) { ... }` |
 | `fn (mut c: TcpConn) write_bytes(payload: []byte) -> usize!` | `c.write_bytes(payload)` | Writes all bytes in `payload` to the TCP/TLS connection, looping across partial sends and `EINTR`. | `_ = try c.write_bytes(raw)` |
 | `fn (mut c: TcpConn) write_text(text: str) -> usize!` | `c.write_text(text)` | Writes a UTF-8 string to the TCP/TLS connection, looping across partial sends and `EINTR`. | `_ = try c.write_text("PING\n")` |
-| `fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!` | `c.read_into(buf)` | Reads up to `buf.len()` bytes from the socket into `buf` (`EINTR`-safe). | `n := try conn.read_into(mut buf)` |
+| `fn (mut c: TcpConn) read_into(mut buf: []byte) -> usize!` | `c.read_into(buf)` | Reads up to `buf.length()` bytes from the socket into `buf` (`EINTR`-safe). | `n := try conn.read_into(mut buf)` |
 | `fn (mut c: TcpConn) read_bytes(max_bytes: usize = 4096) -> []byte!` | `c.read_bytes(max_bytes)` | Reads up to `max_bytes` from the socket into a new byte slice. | `pkt := try conn.read_bytes(256)` |
 | `fn (mut c: TcpConn) read_exact(exact_bytes: usize) -> []byte!` | `c.read_exact(exact_bytes)` | Reads exactly `exact_bytes` from the socket or returns an error on premature EOF. | `hdr := try conn.read_exact(8)` |
 | `fn (mut c: TcpConn) read_text(max_bytes: usize = 4096) -> str!` | `c.read_text(max_bytes)` | Reads up to `max_bytes` from the socket as a UTF-8 string. | `msg := try conn.read_text(64)` |
@@ -1005,7 +1110,7 @@ fn main() {
 | `fn (mut c: Conn) set_timeout_ms(ms: i32) -> void` | `c.set_timeout_ms(ms)` | Sets read/write I/O timeout in milliseconds (`0` for blocking). | `conn.set_timeout_ms(2000)` |
 | `fn (mut c: Conn) write_bytes(payload: []byte) -> usize!` | `c.write_bytes(payload)` | Writes all bytes in `payload` to the IPC stream. | `_ = try conn.write_bytes(raw)` |
 | `fn (mut c: Conn) write_text(text: str) -> usize!` | `c.write_text(text)` | Writes a UTF-8 string to the IPC stream. | `_ = try conn.write_text("PING\n")` |
-| `fn (mut c: Conn) read_into(mut buf: []byte) -> usize!` | `c.read_into(buf)` | Reads up to `buf.len()` bytes from the IPC stream into `buf`. | `n := try conn.read_into(mut buf)` |
+| `fn (mut c: Conn) read_into(mut buf: []byte) -> usize!` | `c.read_into(buf)` | Reads up to `buf.length()` bytes from the IPC stream into `buf`. | `n := try conn.read_into(mut buf)` |
 | `fn (mut c: Conn) read_bytes(max_bytes: usize = 4096) -> []byte!` | `c.read_bytes(max_bytes)` | Reads up to `max_bytes` bytes from the IPC stream. | `pkt := try conn.read_bytes(256)` |
 | `fn (mut c: Conn) read_exact(exact_bytes: usize) -> []byte!` | `c.read_exact(exact_bytes)` | Reads exactly `exact_bytes` from the IPC stream or fails on premature EOF. | `hdr := try conn.read_exact(8)` |
 | `fn (mut c: Conn) read_text(max_bytes: usize = 4096) -> str!` | `c.read_text(max_bytes)` | Reads up to `max_bytes` from the IPC stream as a UTF-8 string. | `msg := try conn.read_text(64)` |
@@ -1227,7 +1332,7 @@ fn main() {
     uid := rand.u64()
     dice_roll := rand.range_i64(1, 6)
     token_bytes := rand.bytes(16)
-    println("ID: {}, Roll: {}, Entropy bytes: {}", uid, dice_roll, token_bytes.len())
+    println("ID: {}, Roll: {}, Entropy bytes: {}", uid, dice_roll, token_bytes.length())
 }
 ```
 
@@ -1338,7 +1443,7 @@ fn main() {
 | `fn (ch: Channel[T]) try_recv() -> T?` | `ch.try_recv()` | Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty. | `v := ch.try_recv() or { return }` |
 | `fn (ch: Channel[T]) recv_timeout(timeout_ms: i64) -> T?` | `ch.recv_timeout(timeout_ms)` | Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel. | `v := ch.recv_timeout(50) or { return }` |
 | `fn (ch: Channel[T]) recv_ctx(ctx: Context) -> T!` | `ch.recv_ctx(ctx)` | Receives from the channel or aborts immediately with an error if `ctx` is cancelled. | `v := try ch.recv_ctx(ctx)` |
-| `fn (ch: Channel[T]) len() -> usize` | `ch.len()` | Returns the number of buffered items currently queued in the channel. | `n := ch.len()` |
+| `fn (ch: Channel[T]) length() -> i64` | `ch.length()` | Returns the number of buffered items currently queued in the channel. | `n := ch.length()` |
 | `fn (mut ch: Channel[T]) close()` | `ch.close()` | Closes the channel and wakes all waiting receivers. | `ch.close()` |
 | `type Mutex[T] struct` | `cfire::sync::MutexT<T>` | Mutual exclusion: `Mutex[T]` protects a value of type `T`; `Mutex[void]` is a pure lock. Copies share the same lock. | `mu := make(sync.Mutex[i64], 0)` |
 | `fn (m: Mutex[T]) lock() -> MutexGuard[T]` | `m.lock()` | `Mutex[T]`: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. `Mutex[void]`: acquires the lock; pair it with `unlock()`. | `mut g := mu.lock()` |
@@ -1463,7 +1568,7 @@ fn main() {
 ### `core:unicode` (`unicode`) — UTF-8 Decoding, Rune Counting & Unicode Manipulation
 
 - **Auto-Link Flags:** `(header-only)`
-- **Overview:** RFC 3629 compliant branchless UTF-8 decoding, codepoint extraction, rune validation, and Unicode case transformation.
+- **Overview:** RFC 3629 UTF-8 validation and Unicode case folding (`unicode.to_lower`/`to_upper`). For everyday code-point counts and iteration, prefer built-in `s.length()` and `for ch in s` / `s.chars()`.
 
 **Practical Example:**
 ```cf
@@ -1489,10 +1594,10 @@ fn main() {
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn rune_count(s: str) -> usize` | `cfire::unicode::rune_count(s)` | Counts the number of Unicode scalar values (codepoints) in a UTF-8 string. | `count := unicode.rune_count("Hello, 世界! 🚀")` |
-| `fn runes(s: str) -> []u32` | `cfire::unicode::runes(s)` | Decodes all Unicode codepoints in `s` into a slice of 32-bit scalar values. | `cps := unicode.runes("cfire 🔥")` |
+| `fn rune_count(s: str) -> usize` | `cfire::unicode::rune_count(s)` | Counts Unicode scalar values in `s` (prefer built-in `s.length()` returning `i64`). | `count := unicode.rune_count("Hello, 世界! 🚀")` |
+| `fn runes(s: str) -> []u32` | `cfire::unicode::runes(s)` | Decodes UTF-8 codepoints in `s` into `[]u32` (prefer built-in `s.chars()` returning `[]char`). | `cps := unicode.runes("cfire 🔥")` |
 | `fn is_valid_utf8(s: str) -> bool` | `cfire::unicode::is_valid_utf8(s)` | Validates whether a string consists of strictly valid RFC 3629 UTF-8 byte sequences. | `ok := unicode.is_valid_utf8(payload)` |
-| `fn encode_rune(r: u32) -> str` | `cfire::unicode::encode_rune(r)` | Encodes a 32-bit Unicode codepoint into its UTF-8 string representation. | `char := unicode.encode_rune(0x1F525)` |
+| `fn encode_rune(r: u32) -> str` | `cfire::unicode::encode_rune(r)` | Encodes a 32-bit Unicode codepoint into its UTF-8 string representation. | `encoded := unicode.encode_rune(0x1F525)` |
 | `fn to_lower(s: str) -> str` | `cfire::unicode::to_lower(s)` | Converts Latin, Greek, and Cyrillic Unicode characters to lowercase. | `lower := unicode.to_lower("HELLO, СВЕТ!")` |
 | `fn to_upper(s: str) -> str` | `cfire::unicode::to_upper(s)` | Converts Latin, Greek, and Cyrillic Unicode characters to uppercase. | `upper := unicode.to_upper("hello, свет!")` |
 
@@ -1713,11 +1818,11 @@ fn main() {
 
     // Hardware-accelerated Zstandard frame compression
     compressed := try zstd.compress(raw, level: 3)
-    println("Original size: {} bytes -> Compressed: {} bytes", raw.len(), compressed.len())
+    println("Original size: {} bytes -> Compressed: {} bytes", raw.length(), compressed.length())
 
     // Decompression using the embedded frame content size
     decompressed := try zstd.decompress(compressed)
-    println("Decompressed size: {} bytes", decompressed.len())
+    println("Decompressed size: {} bytes", decompressed.length())
 }
 ```
 
@@ -1746,7 +1851,7 @@ fn main() {
 
     sealed := try sodium.xchacha20poly1305_encrypt(key, []byte("top-secret-vault-payload"))
     opened := try sodium.xchacha20poly1305_decrypt(key, sealed)
-    println("Decrypted bytes: {}", opened.len())
+    println("Decrypted bytes: {}", opened.length())
 }
 ```
 
@@ -2244,9 +2349,9 @@ fn main() {
 
 ## 2. Semantic Diagnostic Codes
 
-### `[cfire/RETIRED-API]` — API Retired in the 0.16 Uniform-API Migration
+### `[cfire/RETIRED-API]` — API Retired in Uniform-API Migrations
 
-The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (`s.trim()`, `xs.sort()`, `x.abs()`), type-associated items (`i32.parse(s)`, `i32.MAX`, `math.PI`), `.len()`, `.is_empty()`, `make(T, ...)` construction, `connect` / `listen` verbs and `verify_peer: false`. Every retired form is a hard error with a fix-it; `cfire fix --only cfire/RETIRED-API` applies exactly these rewrites.
+The unified builtin surface replaced free functions, sentinels and duplicate spellings with one form each: methods on values (`s.trim()`, `xs.sort()`, `x.abs()`), type-associated items (`i32.parse(s)`, `i32.MAX`, `math.PI`), `.length()`, `.is_empty()`, `make(T, ...)` construction, `connect` / `listen` verbs and `verify_peer: false`. Every retired form is a hard error with a fix-it; `cfire fix --only cfire/RETIRED-API` applies exactly these rewrites.
 
 **Rejected (`.cf`):**
 ```cf
@@ -2261,7 +2366,7 @@ fn main() {
 ```cf
 fn main() {
     t := " x ".trim() // OK
-    n := t.len() // OK
+    n := t.length() // OK
 }
 ```
 
@@ -2455,12 +2560,12 @@ Once a variable is passed with `move x` (which lowers to `std::move(x)`), readin
 **Rejected (`.cf`):**
 ```cf
 consume(move buf)
-println("{}", buf.len()) // ERROR [cfire/USE-AFTER-MOVE]
+println("{}", buf.length()) // ERROR [cfire/USE-AFTER-MOVE]
 ```
 
 **Accepted (`.cf`):**
 ```cf
-println("{}", buf.len())
+println("{}", buf.length())
 consume(move buf) // OK: moved on last use
 ```
 

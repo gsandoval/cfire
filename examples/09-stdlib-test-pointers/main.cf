@@ -110,7 +110,7 @@ bench "str.split and str.join throughput" |n in [8, 32]| {
     }
     joined := items.join(",")
     split_back := joined.split(",")
-    assert_eq(split_back.len(), n)
+    assert_eq(split_back.length(), n)
 }
 
 fn main() {

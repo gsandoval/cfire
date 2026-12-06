@@ -1,0 +1,94 @@
+// expect: stdout
+// | 4|é|🦀|🦀|café|ab🦀d|1|4|true|true|6|4|hi🦀|true|97|A|a|1|4|true
+package main
+
+fn decode_ok(raw: []byte) -> bool {
+    _ = str.from_utf8(raw) or _err {
+        return false
+    }
+    return true
+}
+
+fn main() {
+    mut s := "aéb🦀"
+    n: i64 = s.length()
+    c1: char = s[1]
+    c3: char = s[3]
+
+    mut streamed := ""
+    mut idx_sum: i64 = 0
+    for i, ch in s {
+        idx_sum += i
+        streamed += str(ch)
+    }
+    assert_eq(streamed, s)
+
+    // In-place same-width and different-width replacement on mut str.
+    mut ed := "café"
+    ed[3] = 'é'
+    assert_eq(ed, "café")
+    mut mod_s := "abcd"
+    mod_s[2] = '\u{1F980}'
+    assert_eq(mod_s.length(), 4)
+
+    // Code-point index_of, last_index_of, contains with both &str and char.
+    p_first := s.index_of('é') or -1
+    p_last := "aéb🦀b".last_index_of('b') or -1
+    has_sub := s.contains("b🦀")
+    has_ch := s.contains('🦀')
+
+    // Slicing by code points (closed and open-ended).
+    assert_eq(s[1..3], "éb")
+    assert_eq(s[2..], "b🦀")
+
+    // .push(char), .pop() -> char?, and .replace_range(a, b, repl).
+    mut buf := "hi"
+    buf.push('🦀')
+    buf.push('!')
+    popped := buf.pop() or '?'
+    assert_eq(popped, '!')
+    mut rr := "hello world"
+    rr.replace_range(0, 5, "🦀")
+    assert_eq(rr, "🦀 world")
+
+    // Raw bytes O(1) escape hatch + UTF-8 validation.
+    raw_ok: []byte = [b'h', b'i']
+    valid_s := str.from_utf8(raw_ok) or "err"
+    bad_utf8: []byte = [b'a', byte(0xFF), b'b']
+    had_err := !decode_ok(bad_utf8)
+    lossy := str.from_utf8_lossy(bad_utf8)
+    assert(lossy.length() == 3 && had_err && valid_s == "hi")
+    assert_eq("aéb🦀".bytes().length(), 8)
+
+    // char.from_u32 & char(byte) & explicit scalar conversions + methods + match + map[char].
+    checked_ok := char.from_u32(0x1F980) or '?'
+    checked_surrogate := char.from_u32(0xD800) == none
+    assert(checked_surrogate && checked_ok == '🦀')
+    widened := char(b'a')
+    lo := 'A'.to_lower()
+    hi := 'a'.to_upper()
+    assert('a'.is_alphabetic() && '7'.is_digit() && !'🦀'.is_ascii() && ' '.is_whitespace())
+
+    cls := match c3 {
+        'a'..='z' => "ascii-lower",
+        '🦀' => "crab",
+        _ => "other",
+    }
+    assert_eq(cls, "crab")
+
+    bcls := match b'7' {
+        b'0'..=b'9' => "digit",
+        _ => "other",
+    }
+    assert_eq(bcls, "digit")
+
+    mut cmap: map[char]i64 = {}
+    cmap['é'] = 10
+    cmap['🦀'] = 20
+    assert_eq(cmap['é'] + cmap['🦀'], 30)
+    assert_eq(s.chars().length(), 4)
+
+    println("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        n, c1, c3, checked_ok, ed, mod_s, p_first, p_last, has_sub, has_ch,
+        idx_sum, p_last, buf, widened == 'a', byte(widened), hi, lo, 'a'.len_utf8(), '🦀'.len_utf8(), s[1..3] == "éb")
+}

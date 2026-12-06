@@ -14,5 +14,5 @@ fn main() {
     cost[Cell{r: 0, c: 1}] = 3
     cost[Cell{r: 0, c: 1}] += 0
     cost[Cell{r: 5, c: 5}] = 1
-    println("{} {} {} {} {}", seen.len(), seen.contains((1, 2)), seen.contains((3, 3)), cost[Cell{r: 0, c: 1}], cost[Cell{r: 5, c: 5}])
+    println("{} {} {} {} {}", seen.length(), seen.contains((1, 2)), seen.contains((3, 3)), cost[Cell{r: 0, c: 1}], cost[Cell{r: 5, c: 5}])
 }

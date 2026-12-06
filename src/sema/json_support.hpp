@@ -319,6 +319,8 @@ inline auto set_json_err(JsonSupportError* err, std::string_view path, std::stri
         case TypeKind::Interface:
         case TypeKind::Fallible:
             return set_json_err(err, path, std::format("type '{}' is not supported by core:json serialization", cf.type_table.to_string(tid)), !path.empty());
+        case TypeKind::Char:
+            return set_json_err(err, path, "type 'char' is not supported by core:json serialization (use 'str')", !path.empty());
         case TypeKind::Bool:
         case TypeKind::Int8:
         case TypeKind::Int16:
@@ -345,6 +347,8 @@ inline auto set_json_err(JsonSupportError* err, std::string_view path, std::stri
         case TypeKind::Slice:
             if (!d.elem_type.is_valid()) return true;
             return check_json_type_id(cf, d.elem_type, path, false, visiting, err);
+        case TypeKind::SeqView:
+            return set_json_err(err, path, std::format("lazy sequence view '{}' cannot be serialized to JSON (call '.collect()' first)", cf.type_table.to_string(tid)), !path.empty());
         case TypeKind::Array:
             return set_json_err(err, path, std::format("fixed-size array '{}' is not supported by core:json serialization (use a slice '[]T')", cf.type_table.to_string(tid)), !path.empty());
         case TypeKind::Map:
@@ -488,6 +492,7 @@ inline auto set_json_err(JsonSupportError* err, std::string_view path, std::stri
             case TypeKind::MutBorrow:
             case TypeKind::Optional:
             case TypeKind::Slice:
+            case TypeKind::SeqView:
             case TypeKind::Array:
             case TypeKind::Own:
             case TypeKind::Shared:

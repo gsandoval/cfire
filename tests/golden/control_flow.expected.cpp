@@ -49,14 +49,15 @@
 
 #line 25 "control_flow.cf"
 auto main(int argc, char** argv) -> int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 26 "control_flow.cf"
-    auto _defer_1 = cfire::scope_exit([&] { (void)(std::println("cleanup completed")); });
-    #line 27 "control_flow.cf"
-    std::string val = test_branches(15);
-    #line 28 "control_flow.cf"
-    std::int64_t total = test_loops();
-    #line 29 "control_flow.cf"
-    (void)(std::println("val: {}, total: {}", val, total));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {
+        #line 26 "control_flow.cf"
+        auto _defer_1 = cfire::scope_exit([&] { (void)(std::println("cleanup completed")); });
+        #line 27 "control_flow.cf"
+        std::string val = test_branches(15);
+        #line 28 "control_flow.cf"
+        std::int64_t total = test_loops();
+        #line 29 "control_flow.cf"
+        (void)(std::println("val: {}, total: {}", val, total));
+        return 0;
+    });
 }

@@ -1,0 +1,40 @@
+// expect: stdout
+// | beta:2,alpha:1|4|4|true|99|11
+package main
+
+type Bucket struct {
+    count: i64
+    items: []i64
+}
+
+fn read_mut_copy(mut m: map[str]i64, k: str) -> i64 {
+    return m[k]
+}
+
+fn main() {
+    mut m: map[str]i64 = {}
+    m["alpha"] = 1
+    m["beta"] += 2
+    assert_eq(m.length(), 2)
+    assert_eq(read_mut_copy(mut m, "beta"), 2)
+
+    mut ents := m.entries()
+    ents.sort_by_key(|e| -e.value)
+    assert_eq(m.length(), 2)
+
+    // Field/slice mutation through map[k] still auto-inserts, while reads check key presence.
+    mut buckets: map[str]Bucket = {}
+    buckets["k"].count = 4
+    buckets["k"].items.push(11)
+    n := buckets["k"].count
+    item0 := buckets["k"].items[0]
+
+    // Non-inserting optional lookup via .get(k)
+    missing_has := m.contains("ghost")
+    fb := m.get("ghost") or 99
+    assert(!m.contains("ghost"))
+
+    println("{}:{},{}|{}|{}|{}|{}|{}",
+        ents[0].key, ents[0].value, format("{}:{}", ents[1].key, ents[1].value),
+        buckets["k"].count, n, !missing_has, fb, item0)
+}

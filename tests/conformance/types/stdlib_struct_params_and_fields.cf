@@ -9,14 +9,14 @@ import "core:net/http"
 import "core:crypto/aes"
 import "core:sync"
 fn describe(req: http.Request) -> str {
-    n := req.body.len()
+    n := req.body.length()
     return "{req.path} {n}"
 }
 fn body_limit(l: http.ServerLimits) -> usize {
     return l.max_body_bytes
 }
-fn tag_len(g: aes.GcmResult) -> usize {
-    return g.tag.len()
+fn tag_len(g: aes.GcmResult) -> i64 {
+    return g.tag.length()
 }
 fn takes_context(ctx: sync.Context) {
 }

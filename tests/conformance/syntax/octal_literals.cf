@@ -12,5 +12,5 @@ fn classify_mode(mode: i64) -> str {
 fn main() {
     mut buf: [0o4]u8
     buf[0o3] = u8(42)
-    println("{} {} {} {} {} {} {} {} {}", 0o600, 0o755, 0O644, 0o0, -0o7, buf.len(), buf[0o3], classify_mode(0o600), classify_mode(0o644))
+    println("{} {} {} {} {} {} {} {} {}", 0o600, 0o755, 0O644, 0o0, -0o7, buf.length(), buf[0o3], classify_mode(0o600), classify_mode(0o644))
 }

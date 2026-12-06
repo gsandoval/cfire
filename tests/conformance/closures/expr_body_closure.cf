@@ -28,7 +28,7 @@ fn main() {
     mut seen: []i64 = []
     add := |x: i64| seen.push(x)
     add(7)
-    assert(seen.len() == 1 && seen[0] == 7, "void expr closure")
+    assert(seen.length() == 1 && seen[0] == 7, "void expr closure")
     bump := || 11
     println("{} {} {} {}", g("world"), val, d, bump())
 }

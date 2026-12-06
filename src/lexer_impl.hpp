@@ -79,6 +79,46 @@ namespace cfire::frontend {
         int start_line = line;
         int start_col = col;
 
+        // Byte literal b'L': one ASCII character or one byte escape (must precede identifiers).
+        if (c == 'b' && peek(1) == '\'') {
+            auto lit_error = [&](std::string msg) {
+                return std::unexpected(SourceError{std::string(file), static_cast<int>(start_line), static_cast<int>(start_col), std::move(msg), "cfire/SYNTAX"});
+            };
+            std::string lex;
+            lex.push_back(advance()); // 'b'
+            lex.push_back(advance()); // '\''
+            if (i >= n || peek() == '\n') return lit_error("unterminated byte literal; add a closing \"'\"");
+            if (peek() == '\'') return lit_error("empty byte literal b''; a byte literal holds one ASCII character such as b'a'");
+            if (peek() == '\\') {
+                lex.push_back(advance());
+                char esc = i < n ? peek() : '\0';
+                if (esc == 'x') {
+                    lex.push_back(advance());
+                    for (int k = 0; k < 2; ++k) {
+                        if (i >= n || !std::isxdigit(static_cast<unsigned char>(peek()))) return lit_error("'\\x' in a byte literal needs two hex digits, as in b'\\x41'");
+                        lex.push_back(advance());
+                    }
+                } else if (esc == 'n' || esc == 't' || esc == 'r' || esc == '0' || esc == '\\' || esc == '\'' || esc == '"') {
+                    lex.push_back(advance());
+                } else {
+                    return lit_error(std::format("unknown escape '\\{}' in byte literal; use \\n, \\t, \\r, \\0, \\\\, \\', \\\" or \\xHH", esc));
+                }
+            } else if (static_cast<unsigned char>(peek()) >= 0x80) {
+                std::size_t j = i;
+                while (j < n && src[j] != '\'' && src[j] != '\n') ++j;
+                return lit_error(std::format("b'{}' is not ASCII, so it is not a single byte; use a 'char' literal '{}' or a \"{}\" string",
+                                             std::string_view(src).substr(i, j - i), std::string_view(src).substr(i, j - i), std::string_view(src).substr(i, j - i)));
+            } else {
+                lex.push_back(advance());
+            }
+            if (i >= n || peek() != '\'') {
+                return lit_error("a byte literal holds exactly one ASCII character; use double quotes for a string");
+            }
+            lex.push_back(advance());
+            tokens.push_back(Token{TokenKind::Byte, std::move(lex), start_line, start_col});
+            continue;
+        }
+
         // Identifiers & Keywords
         if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
             std::string word;
@@ -337,38 +377,73 @@ namespace cfire::frontend {
             continue;
         }
 
-        // 'L' is a `byte` literal: one ASCII character or one escape.
+        // 'a' / 'é' / '🦀' / '\u{1F980}' is a Unicode scalar `char` literal.
         if (c == '\'') {
             auto lit_error = [&](std::string msg) {
                 return std::unexpected(SourceError{std::string(file), static_cast<int>(start_line), static_cast<int>(start_col), std::move(msg), "cfire/SYNTAX"});
             };
             std::string lex(1, advance());
-            if (i >= n || peek() == '\n') return lit_error("unterminated byte literal; add a closing \"'\"");
-            if (peek() == '\'') return lit_error("empty byte literal ''; a byte literal holds one ASCII character such as 'a'");
+            if (i >= n || peek() == '\n') return lit_error("unterminated char literal; add a closing \"'\"");
+            if (peek() == '\'') return lit_error("empty char literal ''; a char literal holds one Unicode character such as 'a'");
             if (peek() == '\\') {
                 lex.push_back(advance());
                 char esc = i < n ? peek() : '\0';
                 if (esc == 'x') {
                     lex.push_back(advance());
                     for (int k = 0; k < 2; ++k) {
-                        if (i >= n || !std::isxdigit(static_cast<unsigned char>(peek()))) return lit_error("'\\x' in a byte literal needs two hex digits, as in '\\x41'");
+                        if (i >= n || !std::isxdigit(static_cast<unsigned char>(peek()))) return lit_error("'\\x' in a char literal needs two hex digits, as in '\\x41'");
                         lex.push_back(advance());
+                    }
+                } else if (esc == 'u') {
+                    lex.push_back(advance());
+                    if (i >= n || peek() != '{') return lit_error("'\\u' in a char literal requires braces, as in '\\u{1F980}'");
+                    lex.push_back(advance()); // '{'
+                    int digits = 0;
+                    std::uint32_t cp = 0;
+                    while (i < n && peek() != '}' && peek() != '\'' && peek() != '\n') {
+                        int d = hex_nibble(peek());
+                        if (d < 0) return lit_error("'\\u{...}' in a char literal may only contain hex digits (0-9, a-f, A-F)");
+                        if (digits < 6) cp = (cp << 4) | static_cast<std::uint32_t>(d);
+                        ++digits;
+                        lex.push_back(advance());
+                    }
+                    if (i >= n || peek() != '}') return lit_error("unterminated '\\u{...}' escape in char literal");
+                    lex.push_back(advance()); // '}'
+                    if (digits == 0 || digits > 6) return lit_error("'\\u{...}' expects 1 to 6 hex digits");
+                    if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+                        return lit_error(std::format("Unicode escape \\u{{{:X}}} is not a valid Unicode scalar value", cp));
                     }
                 } else if (esc == 'n' || esc == 't' || esc == 'r' || esc == '0' || esc == '\\' || esc == '\'' || esc == '"') {
                     lex.push_back(advance());
                 } else {
-                    return lit_error(std::format("unknown escape '\\{}' in byte literal; use \\n, \\t, \\r, \\0, \\\\, \\', \\\" or \\xHH", esc));
+                    return lit_error(std::format("unknown escape '\\{}' in char literal; use \\n, \\t, \\r, \\0, \\\\, \\', \\\", \\xHH or \\u{{H...}}", esc));
                 }
             } else if (static_cast<unsigned char>(peek()) >= 0x80) {
-                std::size_t j = i;
-                while (j < n && src[j] != '\'' && src[j] != '\n') ++j;
-                return lit_error(std::format("'{}' is not ASCII, so it is not a single byte; compare runes with s.runes() or use a \"{}\" string",
-                                             std::string_view(src).substr(i, j - i), std::string_view(src).substr(i, j - i)));
+                const auto b0 = static_cast<unsigned char>(peek());
+                std::size_t expected_len = 0;
+                std::uint32_t cp = 0;
+                std::uint32_t min_cp = 0;
+                if ((b0 & 0xE0u) == 0xC0u) { cp = b0 & 0x1Fu; expected_len = 2; min_cp = 0x80u; }
+                else if ((b0 & 0xF0u) == 0xE0u) { cp = b0 & 0x0Fu; expected_len = 3; min_cp = 0x800u; }
+                else if ((b0 & 0xF8u) == 0xF0u) { cp = b0 & 0x07u; expected_len = 4; min_cp = 0x10000u; }
+                else return lit_error("invalid UTF-8 lead byte in char literal");
+                lex.push_back(advance());
+                for (std::size_t k = 1; k < expected_len; ++k) {
+                    if (i >= n || (static_cast<unsigned char>(peek()) & 0xC0u) != 0x80u) {
+                        return lit_error("invalid UTF-8 sequence in char literal");
+                    }
+                    const auto bk = static_cast<unsigned char>(advance());
+                    lex.push_back(static_cast<char>(bk));
+                    cp = (cp << 6) | (bk & 0x3Fu);
+                }
+                if (cp < min_cp || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+                    return lit_error("invalid Unicode scalar value in char literal");
+                }
             } else {
                 lex.push_back(advance());
             }
             if (i >= n || peek() != '\'') {
-                return lit_error("a byte literal holds exactly one ASCII character; use double quotes for a string");
+                return lit_error("a char literal holds exactly one Unicode character; use double quotes for a string");
             }
             lex.push_back(advance());
             tokens.push_back(Token{TokenKind::Char, std::move(lex), start_line, start_col});

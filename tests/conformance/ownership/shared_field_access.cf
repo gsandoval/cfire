@@ -35,11 +35,11 @@ fn (self: Clock) bump(v: i64) {
 fn main() {
     c := Clock{ state: make(shared[St], St{ now: 5, items: [] }) }
     c.add()
-    println("OUT {} {}", c.now_ms(), c.state.items.len())
+    println("OUT {} {}", c.now_ms(), c.state.items.length())
 
     c.bump(42)
     c.state.items.push("b")
-    println("STATE {} {}", c.state.now, c.state.items.len())
+    println("STATE {} {}", c.state.now, c.state.items.length())
 
     o := Outer{
         clock: make(shared[Clock], Clock{ state: make(shared[St], St{ now: 99, items: ["z"] }) }),

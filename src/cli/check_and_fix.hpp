@@ -117,6 +117,7 @@ namespace cfire::cli {
                     }
                 }
 
+                bool queued_map_rewrite = false;
                 for (auto& d : all_diags) {
                     if (!same_file(d.file)) continue;
                     if (d.severity == "error" && has_batch_import_fix && d.code == "cfire/MISSING-IMPORT") continue;
@@ -127,14 +128,16 @@ namespace cfire::cli {
                         if (only.empty()) {
                             if (fix.is_preferred && fix.applicability == cfire::diag::FixApplicability::MachineApplicable) {
                                 if (d.code == "cfire/INVALID-IMPORT" || d.code == "cfire/RETIRED-API" ||
-                                    d.code == "cfire/MISSING-IMPORT") {
+                                    d.code == "cfire/MISSING-IMPORT" || d.code == "cfire/DEPRECATED-MAP-TYPE") {
                                     rewrote_import_path = true;
                                 }
+                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite = true;
                                 pass_edits.push_back(std::move(fix));
                                 break;
                             }
                         } else {
                             if (fix.is_preferred || fix.applicability == cfire::diag::FixApplicability::EditorOnly) {
+                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite = true;
                                 pass_edits.push_back(std::move(fix));
                                 break;
                             }
@@ -149,6 +152,45 @@ namespace cfire::cli {
                 auto [new_text, applied] = cfire::diag::apply_fixits(current_text, pass_edits);
                 if (applied.empty() || new_text == current_text) {
                     break;
+                }
+
+                if (queued_map_rewrite && new_text.find("\"core:collections\"") == std::string::npos) {
+                    auto nlines = cfire::diag::split_lines(new_text);
+                    std::size_t insert_after = 0; // 1-based line number; 0 = top of file
+                    bool found_anchor = false;
+                    for (std::size_t li = 0; li < nlines.size(); ++li) {
+                        std::string_view tv = nlines[li];
+                        while (!tv.empty() && (tv.front() == ' ' || tv.front() == '\t')) tv.remove_prefix(1);
+                        if (tv.starts_with("import ")) {
+                            insert_after = li + 1;
+                            found_anchor = true;
+                        } else if (!found_anchor && tv.starts_with("package ")) {
+                            insert_after = li + 1;
+                            found_anchor = true;
+                        }
+                    }
+                    cfire::diag::FixItEdit imp_ed;
+                    imp_ed.title = "Add missing 'import \"core:collections\"' (cfire/DEPRECATED-MAP-TYPE)";
+                    if (insert_after == 0) {
+                        imp_ed.start_line = 1;
+                        imp_ed.start_col = 1;
+                        imp_ed.end_line = 1;
+                        imp_ed.end_col = 1;
+                        imp_ed.replacement = "import \"core:collections\"\n";
+                    } else {
+                        const int eol_col = static_cast<int>(nlines[insert_after - 1].size()) + 1;
+                        imp_ed.start_line = static_cast<int>(insert_after);
+                        imp_ed.start_col = eol_col;
+                        imp_ed.end_line = static_cast<int>(insert_after);
+                        imp_ed.end_col = eol_col;
+                        imp_ed.replacement = "\nimport \"core:collections\"";
+                    }
+                    auto [with_imp, imp_applied] = cfire::diag::apply_fixits(new_text, {imp_ed});
+                    if (!imp_applied.empty()) {
+                        new_text = std::move(with_imp);
+                        applied.push_back(std::move(imp_applied[0]));
+                        rewrote_import_path = true;
+                    }
                 }
 
                 for (auto& a : applied) {

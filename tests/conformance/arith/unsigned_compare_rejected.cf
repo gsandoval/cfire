@@ -1,0 +1,10 @@
+package main
+
+fn main() {
+    u: usize = 1
+    _ = u < 0 //~ error cfire/UNSIGNED-COMPARE
+    _ = u >= 0 //~ error cfire/UNSIGNED-COMPARE
+    _ = u <= -1 //~ error cfire/UNSIGNED-COMPARE
+    _ = 0 > u //~ error cfire/UNSIGNED-COMPARE
+    _ = 0 <= u //~ error cfire/UNSIGNED-COMPARE
+}

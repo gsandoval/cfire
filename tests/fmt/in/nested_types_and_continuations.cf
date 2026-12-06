@@ -14,8 +14,8 @@ fn main() {
             return a < b
     })
     if ok(true, false) &&
-    pages.len() > 1 {
+    pages.length() > 1 {
         g.push([1])
     }
-    print("{g.len()} {m.len()}")
+    print("{g.length()} {m.length()}")
 }

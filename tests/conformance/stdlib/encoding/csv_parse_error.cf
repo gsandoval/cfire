@@ -9,7 +9,7 @@ import "core:encoding/csv"
 fn main() -> void! {
     valid := "k,v\n\"greeting\",\"Hello, \"\"World\"\"\"\n"
     rows := try csv.parse(valid)
-    println("rows={} q={}", rows.len(), rows[1][1])
+    println("rows={} q={}", rows.length(), rows[1][1])
 
     mut unclosed := false
     match csv.parse("a,\"unclosed\n") {
@@ -20,7 +20,7 @@ fn main() -> void! {
     mut trailing := false
     match csv.parse("a,\"b\"junk,c\n") {
         Ok(_) => {}
-        Err(e) => trailing = e.message().len() > 0
+        Err(e) => trailing = e.message().length() > 0
     }
     println("unclosed={}", unclosed)
     println("trailing={}", trailing)

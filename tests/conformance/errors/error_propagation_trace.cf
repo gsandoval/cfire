@@ -1,0 +1,39 @@
+// expect: stdout
+// | msg_clean=true
+// | file_ok=true
+// | line_ok=true
+// | has_leaf=true
+// | has_middle=true
+// | has_top=true
+package main
+
+fn leaf() -> i64! {
+    return error("boom")
+}
+
+fn middle() -> i64! {
+    v := try leaf()
+    return v + 1
+}
+
+fn top() -> i64! {
+    v := try middle()
+    return v + 1
+}
+
+fn main() {
+    val := top() or err {
+        clean := err.message() == "boom"
+        file_ok := err.file().ends_with(".cf")
+        line_ok := err.line() == 11
+        tr := err.trace()
+        println("msg_clean={}", clean)
+        println("file_ok={}", file_ok)
+        println("line_ok={}", line_ok)
+        println("has_leaf={}", tr.contains("in leaf"))
+        println("has_middle={}", tr.contains("in middle"))
+        println("has_top={}", tr.contains("in top"))
+        return
+    }
+    println("unexpected {}", val)
+}

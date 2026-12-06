@@ -188,12 +188,19 @@ namespace cfire::frontend {
             if (ex.kind == TokenKind::RawString) {
                 return std::format("R\"({})\"", ex.value);
             }
-            if (ex.kind == TokenKind::Char) return std::format("std::uint8_t{{static_cast<unsigned char>({})}}", ex.value);
+            if (ex.kind == TokenKind::Char) {
+                const auto cp = decode_char_literal(ex.value).value_or(0xFFFDu);
+                return std::format("cfire::Char{{0x{:X}u}}", cp);
+            }
+            if (ex.kind == TokenKind::Byte) {
+                const auto b = decode_byte_literal(ex.value).value_or(0u);
+                return std::format("std::uint8_t{{0x{:02X}u}}", b);
+            }
             if (ex.kind == TokenKind::Int) return lower_cpp_int_literal(ex.value);
             return ex.value;
         } else if constexpr (std::is_same_v<T, UnaryExpr>) {
             if (ex.op == "move") return std::format("std::move({})", emit_expr(ex.operand));
-            if (ex.op == "&mut") return "&" + emit_expr(ex.operand);
+            if (ex.op == "&mut") return "&" + emit_in_mut_place(ex.operand, true);
             if (ex.op == "*") return "(*" + emit_expr(ex.operand) + ")";
             return ex.op + emit_expr(ex.operand);
         } else if constexpr (std::is_same_v<T, BinaryExpr>) {
@@ -350,16 +357,67 @@ namespace cfire::frontend {
                 }
                 if (is_user_field) break;
             }
-            if (!is_user_field && ex.field == "len") return obj + ".size()";
+            auto is_str_expr = [this](const ExprPtr& node) -> bool {
+                if (!node) return false;
+                if (const auto* lit = std::get_if<LiteralExpr>(&node->node)) {
+                    if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return true;
+                }
+                if (node->resolved_type_id == 0) return false;
+                TypeId tid{node->resolved_type_id};
+                const auto& td = cf_.type_table.get(tid);
+                if (tid == TypeId::Str()) return true;
+                return (td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) && td.elem_type == TypeId::Str();
+            };
+            if (!is_user_field && ex.field == "length") {
+                if (!ex.object || ex.object->resolved_type_id == 0 || is_str_expr(ex.object)) {
+                    return std::format("cfire::bm::length({})", obj);
+                }
+                return std::format("static_cast<std::int64_t>({}.size())", obj);
+            }
             if (!is_user_field && ex.field == "empty") return obj + ".empty";
             return obj + "." + sanitize_cpp_ident(ex.field);
         } else if constexpr (std::is_same_v<T, IndexExpr>) {
+            const bool was_mut_place = in_mut_place_;
+            std::string idx_cpp = emit_in_mut_place(ex.index, false);
             bool use_raw_index = false;
-            if (ex.object) {
+            bool is_str_obj = false;
+            bool is_map_obj = false;
+            if (ex.object && ex.object->resolved_type_id != 0) {
+                TypeId tid{ex.object->resolved_type_id};
+                for (int g = 0; g < 4 && tid.is_valid(); ++g) {
+                    const auto& td = cf_.type_table.get(tid);
+                    if (td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) {
+                        tid = td.elem_type;
+                        continue;
+                    }
+                    is_str_obj = (tid == TypeId::Str());
+                    is_map_obj = is_map_like_type_id(tid);
+                    break;
+                }
+            }
+            if (!is_map_obj && !is_str_obj && ex.object) {
                 if (const auto* obj_id = std::get_if<IdentExpr>(&ex.object->node)) {
                     if (map_vars_.contains(obj_id->name)) {
-                        use_raw_index = true;
-                    } else if (fixed_array_vars_.contains(obj_id->name) && ex.index) {
+                        is_map_obj = true;
+                    }
+                }
+            }
+            if (is_map_obj) {
+                std::string obj_cpp = emit_expr(ex.object);
+                if (was_mut_place) {
+                    return std::format("{}[{}]", obj_cpp, idx_cpp);
+                }
+                return std::format(
+                    "cfire::map_at({}, {}, \"{}\", {})",
+                    obj_cpp,
+                    idx_cpp,
+                    escape_line_path(display_source_path()),
+                    e->line
+                );
+            }
+            if (ex.object && !is_str_obj) {
+                if (const auto* obj_id = std::get_if<IdentExpr>(&ex.object->node)) {
+                    if (fixed_array_vars_.contains(obj_id->name) && ex.index) {
                         if (const auto* lit = std::get_if<LiteralExpr>(&ex.index->node); lit && lit->kind == TokenKind::Int) {
                             use_raw_index = true;
                         }
@@ -373,20 +431,24 @@ namespace cfire::frontend {
                     }
                 }
             }
+            std::string obj_cpp = emit_in_mut_place(ex.object, was_mut_place);
             if (use_raw_index) {
-                return std::format("cfire::detail::as_byte_elem({}[{}])", emit_expr(ex.object), emit_expr(ex.index));
+                return std::format("cfire::detail::as_byte_elem({}[{}])", obj_cpp, idx_cpp);
             }
             return std::format(
                 "cfire::index_at({}, {}, \"{}\", {})",
-                emit_expr(ex.object),
-                emit_expr(ex.index),
-                escape_line_path(source_path_),
+                obj_cpp,
+                idx_cpp,
+                escape_line_path(display_source_path()),
                 e->line
             );
         } else if constexpr (std::is_same_v<T, SliceExpr>) {
             std::string obj = emit_expr(ex.object);
             std::string start_s = ex.start ? emit_expr(ex.start) : "0";
-            std::string end_s = ex.end ? emit_expr(ex.end) : (obj + ".size()");
+            if (!ex.end) {
+                return std::format("cfire::slice_from({}, {})", obj, start_s);
+            }
+            std::string end_s = emit_expr(ex.end);
             return std::format("cfire::slice({}, {}, {})", obj, start_s, end_s);
         } else if constexpr (std::is_same_v<T, StructLitExpr>) {
             std::string tname = ex.type_name;
@@ -465,10 +527,20 @@ namespace cfire::frontend {
                 std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank(a) < rank(b); });
             }
             std::string inits;
+            const StructDecl* sdef = nullptr;
+            if (auto it = cf_.struct_defs.find(ex.type_name); it != cf_.struct_defs.end()) sdef = &it->second;
             for (std::size_t k = 0; k < order.size(); ++k) {
                 const auto& fld = ex.fields[order[k]];
                 if (k > 0) inits += ", ";
                 std::string fval = emit_expr(fld.value);
+                if (sdef && is_seq_view_expr(fld.value)) {
+                    for (const auto& sf : sdef->fields) {
+                        if (sf.name == fld.name && type_ref_unwrapped_is_slice(&sf.type)) {
+                            fval = std::format("cfire::bm::collect({})", fval);
+                            break;
+                        }
+                    }
+                }
                 if (fval == "std::nullopt" && ptr_field_names_.contains(fld.name)) {
                     fval = "nullptr";
                 }
@@ -495,6 +567,9 @@ namespace cfire::frontend {
             return emit_expr(ex.inner);
         } else if constexpr (std::is_same_v<T, TryExpr>) {
             std::string inner = emit_expr(ex.inner);
+            const std::string esc_file = escape_line_path(display_source_path());
+            const std::string esc_fn = escape_line_path(cur_fn_display_name_);
+            const int try_line = e->line;
             auto ret_opt = lower_type_id(TypeId{e->resolved_type_id}, LowerContext::Return);
             auto inner_opt = lower_type_id(ex.inner ? TypeId{ex.inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value);
             if (ret_opt && inner_opt) {
@@ -502,28 +577,31 @@ namespace cfire::frontend {
                     return std::format("([&]() -> void {{\n"
                                        "    {1} _res = ({0});\n"
                                        "    if (!_res.has_value()) {{\n"
-                                       "        std::println(stderr, \"Error: {{}}\", _res.error().message());\n"
+                                       "        cfire::detail::push_error_frame(_res.error(), \"{2}\", {3}, \"{4}\");\n"
+                                       "        cfire::detail::report_error(_res.error());\n"
                                        "        std::abort();\n"
                                        "    }}\n"
-                                       "}})()", inner, *inner_opt);
+                                       "}})()", inner, *inner_opt, esc_file, try_line, esc_fn);
                 }
                 return std::format("([&]() -> {2} {{\n"
                                    "    {1} _res = ({0});\n"
                                    "    if (!_res.has_value()) {{\n"
-                                   "        std::println(stderr, \"Error: {{}}\", _res.error().message());\n"
+                                   "        cfire::detail::push_error_frame(_res.error(), \"{3}\", {4}, \"{5}\");\n"
+                                   "        cfire::detail::report_error(_res.error());\n"
                                    "        std::abort();\n"
                                    "    }}\n"
                                    "    return cfire::unwrap_val(std::move(_res));\n"
-                                   "}})()", inner, *inner_opt, *ret_opt);
+                                   "}})()", inner, *inner_opt, *ret_opt, esc_file, try_line, esc_fn);
             }
             return std::format("([&]() -> decltype(auto) {{\n"
                                "    auto&& _res = ({0});\n"
                                "    if (!_res.has_value()) {{\n"
-                               "        std::println(stderr, \"Error: {{}}\", _res.error().message());\n"
+                               "        cfire::detail::push_error_frame(_res.error(), \"{1}\", {2}, \"{3}\");\n"
+                               "        cfire::detail::report_error(_res.error());\n"
                                "        std::abort();\n"
                                "    }}\n"
                                "    return cfire::unwrap_val(std::forward<decltype(_res)>(_res));\n"
-                               "}})()", inner);
+                               "}})()", inner, esc_file, try_line, esc_fn);
         } else if constexpr (std::is_same_v<T, CallExpr>) {
             return emit_call(ex);
         } else if constexpr (std::is_same_v<T, TupleExpr>) {
@@ -659,7 +737,7 @@ namespace cfire::frontend {
         }
         if (id->name == "panic") {
             int line = call.callee ? call.callee->line : 0;
-            std::string escaped_file = escape_line_path(source_path_);
+            std::string escaped_file = escape_line_path(display_source_path());
             if (call.args.empty()) {
                 return std::format("cfire::panic(\"explicit panic\", \"{}\", {})", escaped_file, line);
             }
@@ -681,7 +759,7 @@ namespace cfire::frontend {
                 else escaped_expr += ch;
             }
             int line = call.args[0].value ? call.args[0].value->line : 0;
-            std::string file_str = source_path_;
+            std::string file_str = display_source_path();
             std::string escaped_file;
             for (char ch : file_str) {
                 if (ch == '\\') escaped_file += "\\\\";
@@ -695,7 +773,7 @@ namespace cfire::frontend {
         if (id->name == "assert" && !call.args.empty()) {
             std::string msg = (call.args.size() >= 2) ? emit_call_arg(call.args[1]) : "\"assertion failed\"";
             int line = call.args[0].value ? call.args[0].value->line : 0;
-            std::string file_str = source_path_;
+            std::string file_str = display_source_path();
             std::string escaped_file;
             for (char ch : file_str) {
                 if (ch == '\\') escaped_file += "\\\\";
@@ -749,6 +827,9 @@ namespace cfire::frontend {
         if (id->name == "byte" && call.args.size() == 1) {
             return std::format("cfire::byte({})", emit_call_arg(call.args[0]));
         }
+        if (id->name == "char" && call.args.size() == 1) {
+            return std::format("cfire::char_ctor({})", emit_call_arg(call.args[0]));
+        }
         if (id->name == "str" && call.args.size() == 1) {
             return std::format("cfire::str_ctor({})", emit_call_arg(call.args[0]));
         }
@@ -759,10 +840,15 @@ namespace cfire::frontend {
             return std::format("cfire::to_u8_vec({})", emit_call_arg(call.args[0]));
         }
         if ((id->name == "error" || id->name == "Err") && (call.args.size() == 1 || call.args.size() == 2)) {
+            int line = call.callee ? call.callee->line : (call.args[0].line > 0 ? call.args[0].line : 0);
+            const std::string esc_file = escape_line_path(display_source_path());
+            const std::string esc_fn = escape_line_path(cur_fn_display_name_);
             if (call.args.size() == 1) {
-                return std::format("cfire::make_error({})", emit_call_arg(call.args[0]));
+                return std::format("cfire::detail::make_error_at({}, \"{}\", {}, \"{}\")",
+                    emit_call_arg(call.args[0]), esc_file, line, esc_fn);
             } else {
-                return std::format("cfire::make_error({}, {})", emit_call_arg(call.args[0]), emit_call_arg(call.args[1]));
+                return std::format("cfire::detail::make_error_at({}, {}, \"{}\", {}, \"{}\")",
+                    emit_call_arg(call.args[0]), emit_call_arg(call.args[1]), esc_file, line, esc_fn);
             }
         }
         if (id->name == "black_box" && call.args.size() == 1) {
@@ -773,7 +859,11 @@ namespace cfire::frontend {
                 std::string args;
                 for (std::size_t i = 0; i < call.args.size(); ++i) {
                     if (i > 0) args += ", ";
-                    args += emit_call_arg(call.args[i]);
+                    std::string aval = emit_call_arg(call.args[i]);
+                    if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                        aval = std::format("cfire::bm::collect({})", aval);
+                    }
+                    args += aval;
                 }
                 if (call.block_arg) {
                     if (!args.empty()) args += ", ";
@@ -786,12 +876,16 @@ namespace cfire::frontend {
 
     if (const auto* mem = std::get_if<MemberExpr>(&call.callee->node)) {
         if (mem->resolution && mem->resolution->kind == SymbolKind::Method) {
-            std::string args = emit_expr(mem->object);
+            std::string args = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
             if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node); oid && optional_vars_.contains(oid->name)) {
                 args = std::format("(*{})", args);
             }
-            for (const auto& a : call.args) {
-                args += ", " + emit_call_arg(a);
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+                std::string aval = emit_call_arg(call.args[i]);
+                if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                    aval = std::format("cfire::bm::collect({})", aval);
+                }
+                args += ", " + aval;
             }
             if (call.block_arg) {
                 args += ", " + emit_closure(*call.block_arg);
@@ -836,9 +930,12 @@ namespace cfire::frontend {
         }
         // Wrapper bridge methods (Q93): run before generic `builtin` (*opt) dereferencing.
         if (mem->field == "or_error" && (call.args.size() == 1 || call.args.size() == 2)) {
+            int line = call.args[0].line > 0 ? call.args[0].line : (mem->object ? mem->object->line : 0);
+            const std::string esc_file = escape_line_path(display_source_path());
+            const std::string esc_fn = escape_line_path(cur_fn_display_name_);
             std::string err_expr = call.args.size() == 1
-                ? std::format("cfire::make_error({})", emit_call_arg(call.args[0]))
-                : std::format("cfire::make_error({}, {})", emit_call_arg(call.args[0]), emit_call_arg(call.args[1]));
+                ? std::format("cfire::detail::make_error_at({}, \"{}\", {}, \"{}\")", emit_call_arg(call.args[0]), esc_file, line, esc_fn)
+                : std::format("cfire::detail::make_error_at({}, {}, \"{}\", {}, \"{}\")", emit_call_arg(call.args[0]), emit_call_arg(call.args[1]), esc_file, line, esc_fn);
             return std::format("cfire::bm::or_error({}, [&]() {{ return {}; }})", emit_expr(mem->object), err_expr);
         }
         if (mem->field == "ignore_error" && call.args.empty()) {
@@ -846,7 +943,7 @@ namespace cfire::frontend {
         }
         // methods on builtin types (src/sema/builtin_methods.hpp) lower to `cfire::bm::<name>(recv, args...)`.
         if (mem->resolution && mem->resolution->kind == SymbolKind::Method && mem->resolution->owner_type == "builtin") {
-            std::string args = emit_expr(mem->object);
+            std::string args = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
             if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node); oid && optional_vars_.contains(oid->name)) {
                 args = std::format("(*{})", args);
             }
@@ -865,8 +962,37 @@ namespace cfire::frontend {
             }
             return expr_cpp;
         };
-        if (!is_user_method && mem->field == "len" && call.args.empty()) {
-            return std::format("{}.size()", emit_str_lit_view(mem->object));
+        if (const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
+            obj_id && !local_vars_.contains(obj_id->name)) {
+            if (obj_id->name == "str" && mem->field == "from_utf8" && call.args.size() == 1) {
+                return std::format("cfire::str_from_utf8({})", emit_call_arg(call.args[0]));
+            }
+            if (obj_id->name == "str" && mem->field == "from_utf8_lossy" && call.args.size() == 1) {
+                return std::format("cfire::str_from_utf8_lossy({})", emit_call_arg(call.args[0]));
+            }
+            if (obj_id->name == "char" && mem->field == "from_u32" && call.args.size() == 1) {
+                return std::format("cfire::char_from_u32(static_cast<std::uint32_t>({}))", emit_call_arg(call.args[0]));
+            }
+        }
+        if (!is_user_method && mem->field == "length" && call.args.empty()) {
+            bool is_str_recv = false;
+            bool unknown_recv = true;
+            if (mem->object) {
+                if (const auto* lit = std::get_if<LiteralExpr>(&mem->object->node);
+                    lit && (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString)) {
+                    is_str_recv = true;
+                } else if (mem->object->resolved_type_id != 0) {
+                    unknown_recv = false;
+                    TypeId tid{mem->object->resolved_type_id};
+                    const auto& td = cf_.type_table.get(tid);
+                    is_str_recv = (tid == TypeId::Str()) ||
+                                  ((td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) && td.elem_type == TypeId::Str());
+                }
+            }
+            if (is_str_recv || unknown_recv) {
+                return std::format("cfire::bm::length({})", emit_str_lit_view(mem->object));
+            }
+            return std::format("static_cast<std::int64_t>({}.size())", emit_str_lit_view(mem->object));
         }
         if (!is_user_method && mem->field == "is_empty" && call.args.empty()) {
             return std::format("{}.empty()", emit_str_lit_view(mem->object));
@@ -913,7 +1039,11 @@ namespace cfire::frontend {
                 std::string args;
                 for (std::size_t i = 0; i < call.args.size(); ++i) {
                     if (i > 0) args += ", ";
-                    args += emit_call_arg(call.args[i]);
+                    std::string aval = emit_call_arg(call.args[i]);
+                    if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                        aval = std::format("cfire::bm::collect({})", aval);
+                    }
+                    args += aval;
                 }
                 if (call.block_arg) {
                     if (!args.empty()) args += ", ";
@@ -930,12 +1060,16 @@ namespace cfire::frontend {
         // Overloaded cfire_method_<name> resolves via C++ overload resolution natively across multiple receiver types!
         if (!is_ns_object) {
             if (auto owners_it = cf_.method_owners.find(mem->field); owners_it != cf_.method_owners.end()) {
-                std::string args = emit_expr(mem->object);
+                std::string args = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
                 if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node); oid && optional_vars_.contains(oid->name)) {
                     args = std::format("(*{})", args);
                 }
-                for (const auto& a : call.args) {
-                    args += ", " + emit_call_arg(a);
+                for (std::size_t i = 0; i < call.args.size(); ++i) {
+                    std::string aval = emit_call_arg(call.args[i]);
+                    if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                        aval = std::format("cfire::bm::collect({})", aval);
+                    }
+                    args += ", " + aval;
                 }
                 if (call.block_arg) {
                     args += ", " + emit_closure(*call.block_arg);
@@ -943,12 +1077,16 @@ namespace cfire::frontend {
                 return std::format("cfire_method_{}({})", mem->field, args);
             }
             if (auto owner_it = cf_.method_owner.find(mem->field); owner_it != cf_.method_owner.end()) {
-                std::string args = emit_expr(mem->object);
+                std::string args = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
                 if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node); oid && optional_vars_.contains(oid->name)) {
                     args = std::format("(*{})", args);
                 }
-                for (const auto& a : call.args) {
-                    args += ", " + emit_call_arg(a);
+                for (std::size_t i = 0; i < call.args.size(); ++i) {
+                    std::string aval = emit_call_arg(call.args[i]);
+                    if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                        aval = std::format("cfire::bm::collect({})", aval);
+                    }
+                    args += ", " + aval;
                 }
                 if (call.block_arg) {
                     args += ", " + emit_closure(*call.block_arg);
@@ -963,7 +1101,11 @@ namespace cfire::frontend {
                 std::string args;
                 for (std::size_t i = 0; i < call.args.size(); ++i) {
                     if (i > 0) args += ", ";
-                    args += emit_call_arg(call.args[i]);
+                    std::string aval = emit_call_arg(call.args[i]);
+                    if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+                        aval = std::format("cfire::bm::collect({})", aval);
+                    }
+                    args += aval;
                 }
                 if (call.block_arg) {
                     if (!args.empty()) args += ", ";
@@ -980,21 +1122,27 @@ namespace cfire::frontend {
             bool scalar_only = false;
             for (const auto& bm : kBuiltinMethods) {
                 if (bm.name != mem->field) continue;
-                if ((bm.recv & (BmSlice | BmArray | BmMap)) != 0 || !bm.lowered) { scalar_only = false; break; }
+                if ((bm.recv & (BmSlice | BmArray | BmMap | BmSeqView)) != 0 || !bm.lowered) { scalar_only = false; break; }
                 scalar_only = true;
             }
             for (const auto& bm : kBuiltinMethods) {
                 if (!scalar_only || bm.name != mem->field) continue;
                 if (StdlibCatalogIndex::instance().unambiguous_methods.contains(mem->field)) break;
-                std::string args = emit_expr(mem->object);
+                std::string args = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
                 for (const auto& a : call.args) args += ", " + emit_call_arg(a);
                 if (call.block_arg) args += ", " + emit_closure(*call.block_arg);
                 return std::format("cfire::bm::{}({})", bm.name, args);
             }
         }
-        std::string obj = emit_expr(mem->object);
-        if (!is_ns_object && (mem->field == "index_of" || mem->field == "last_index_of" ||
-                              mem->field == "parse_i64" || mem->field == "parse_i32" ||
+        std::string obj = emit_in_mut_place(mem->object, is_mutating_member_call(*mem));
+        if (!is_ns_object && (mem->field == "index_of" || mem->field == "last_index_of")) {
+            std::string args = obj;
+            for (const auto& a : call.args) {
+                args += ", " + emit_call_arg(a);
+            }
+            return std::format("cfire::bm::{}({})", mem->field, args);
+        }
+        if (!is_ns_object && (mem->field == "parse_i64" || mem->field == "parse_i32" ||
                               mem->field == "parse_u64" || mem->field == "parse_f64" ||
                               mem->field == "parse_bool")) {
             used_core_.insert("str");
@@ -1214,6 +1362,9 @@ namespace cfire::frontend {
     for (std::size_t i = 0; i < call.args.size(); ++i) {
         if (i > 0) args += ", ";
         std::string arg_val = emit_call_arg(call.args[i]);
+        if (is_seq_view_expr(call.args[i].value) && call_param_expects_slice(call, i, call.args[i].label)) {
+            arg_val = std::format("cfire::bm::collect({})", arg_val);
+        }
         if (cpp_params && i < cpp_params->size()) {
             const std::string& ptype = (*cpp_params)[i];
             if ((ptype == "const char *" || ptype == "const char*") &&
@@ -1263,7 +1414,8 @@ namespace cfire::frontend {
         if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return "std::string";
         if (lit->kind == TokenKind::Float) return "double";
         if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return "bool";
-        if (lit->kind == TokenKind::Char) return "std::uint8_t";
+        if (lit->kind == TokenKind::Char) return "cfire::Char";
+        if (lit->kind == TokenKind::Byte) return "std::uint8_t";
         return "std::int64_t";
     }
     if (const auto* id = std::get_if<IdentExpr>(&e->node)) {
@@ -1278,6 +1430,7 @@ namespace cfire::frontend {
             if (cid->name == "i32") return "std::int32_t";
             if (cid->name == "f64") return "double";
             if (cid->name == "bool" || cid->name == "bool_") return "bool";
+            if (cid->name == "char") return "cfire::Char";
             if (auto fit = cf_.fn_sigs.find(cid->name); fit != cf_.fn_sigs.end()) {
                 TypeRef rt = fit->second.return_type;
                 rt.is_fallible = false;
@@ -1289,7 +1442,8 @@ namespace cfire::frontend {
                 mem->field == "to_upper" || mem->field == "replace" || mem->field == "join") {
                 return "std::string";
             }
-            if (mem->field == "len" || mem->field == "size") return "std::size_t";
+            if (mem->field == "length") return "std::int64_t";
+            if (mem->field == "size") return "std::size_t";
             if (mem->field == "contains" || mem->field == "starts_with" || mem->field == "ends_with" || mem->field == "exists") {
                 return "bool";
             }
@@ -1514,7 +1668,7 @@ CFIRE_CG_INLINE auto Emitter::analyze_closure_returns(
 }
 
 [[nodiscard]] CFIRE_CG_INLINE auto Emitter::emit_call_arg(const CallArg& a) -> std::string {
-    std::string val = emit_expr(a.value);
+    std::string val = emit_in_mut_place(a.value, a.intent == "mut" || a.intent == "out");
     if (a.intent == "move" && !val.starts_with("std::move(")) {
         return std::format("std::move({})", val);
     }

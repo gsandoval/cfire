@@ -395,7 +395,7 @@ fn main() {
         test_sharded_codegen_detail::write_text(pkg_b_file, R"CF(package pkg_b
 
 pub fn b_val(x: i64) -> i64 {
-    bonus := i64("  hello  ".trim().len())
+    bonus := "  hello  ".trim().length()
     return x + 15 + bonus
 }
 )CF");
@@ -830,7 +830,7 @@ import "../domain"
 test "a_service" {
     assert_eq(app_score(5), i64(11))
     mut rec := domain.InternalScratch{ cache: make(map[str]i64), notes: ["ok"] }
-    assert_eq(rec.notes.len(), usize(1))
+    assert_eq(rec.notes.length(), 1)
 }
 )CF");
 
@@ -1471,8 +1471,8 @@ test "json across packages" {
     back := try load(text)
     assert_eq(back.version, i64(1))
     assert_eq(back.settings.accent, "moss")
-    assert_eq(back.list.len(), usize(1))
-    assert_eq(back.list[0].tags.len(), usize(1))
+    assert_eq(back.list.length(), 1)
+    assert_eq(back.list[0].tags.length(), 1)
     assert_eq(back.list[0].tags[0], "a")
 }
 )CF");
@@ -1555,7 +1555,7 @@ test "colliding cross-pkg struct and enum" {
     assert(out_it.primary.mode == dom.Mode::Safe())
     assert_eq(out_it.primary.prio, u8(9))
     assert_eq(out_it.primary.delta, i8(-5))
-    assert_eq(out_it.extras.len(), usize(1))
+    assert_eq(out_it.extras.length(), 1)
 }
 )CF");
         const std::string ad_q = cfire::bridge::shell_quote((ws / "ad").string());
@@ -1678,14 +1678,14 @@ test "shared field and aliased j.Value with bool slice" {
     assert_eq(c.now_ms(), i64(5))
     c.bump(19)
     assert_eq(c.state.now, i64(19))
-    assert_eq(c.state.items.len(), usize(1))
+    assert_eq(c.state.items.length(), 1)
 
     dv := try j.parse_dynamic(`{"k":9}`)
     h := Holder{ flags: [true, false], extra: dv }
     enc := dump_holder(h)
     assert_eq(enc, `{"flags":[true,false],"extra":{"k":9}}`)
     back := try load_holder(enc)
-    assert_eq(back.flags.len(), usize(2))
+    assert_eq(back.flags.length(), 2)
     assert(back.flags[0] == true && back.flags[1] == false)
     assert(back.extra == dv)
 }

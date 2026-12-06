@@ -675,3 +675,41 @@ This workbench tracks the active 5-phase execution promoted from [`backlog.md`](
     - Automated `kBuiltinMethods` example parse+fmt guard, unit/formatter/conformance tests, and updated `GUIDE.md` / generated stdlib docs.
   - [x] `CF-274` Implementation: Parser, formatter, LSP, runtime, Sema guards, codegen, and docs
   - [x] `CF-274` Tests & `make check-all` verification & sign-off (macOS `check-fast` `93/93`, `check CONFORMANCE_FLAGS=--strict` `118/118` unit/e2e/stdlib + `14/14` stdlib `.cf` + `46/46` GUIDE + `265/265` strict conformance + `doc --check` + `fmt --check examples/`, `check-deep CONFORMANCE_FLAGS=--strict` ASan/UBSan `118/118` + `265/265` `--sanitize --strict` + TSan `10/10` + `13/13` concurrency + `8/8` fuzz-replay; Linux VM `check` `265/265` & `check-deep` rc=0 in `790.6s`; Windows VM `67/67` unit + `14/14` stdlib + `265/265` conformance rc=0 in `499.5s`)
+
+- [x] **Wave E1: Signed `i64` `.length()` & Positions + Mixed-Sign / Unsigned-Underflow Sema Guards (`CF-275`, `Q101`)**. Source: [`backlog.md`](./backlog.md#L2005); Decision `Q101` (amends `Q8`, `Q14`, `Q26`, follows `Q16`).
+  - *In scope*:
+    - Rename `.len()` → `.length() -> i64` as the single canonical spelling on `str`, `[]T`, `[N]T`, `map[K]V`, `collections.{Set,PriorityQueue,MinQueue,Deque}`, and `sync.Channel`; retire `.len()` and `.len`/`.length` properties via `cfire/RETIRED-API` with machine-applicable `cfire fix` rewrites (`Q16`).
+    - Return `i64?` from `.index_of()`, `.last_index_of()`, `.binary_search()`, `i64` from `.rune_count()` and `for i, v in xs`, and accept `i64` in builtin index/count methods (`insert`, `remove`, `swap_remove`, `truncate`, `split_n`, `repeat`) while keeping `usize` for C/C++ `size_t` FFI.
+    - Add Sema soundness guards `cfire/MIXED-SIGN-ARITH` (reject mixed signed/unsigned arithmetic when neither operand is a literal and neither widens) and `cfire/UNSIGNED-COMPARE` (reject tautological unsigned `< 0` / `>= 0` / `<= neg` comparisons).
+    - Migrate examples, conformance/fmt/golden/unit/e2e tests, and `GUIDE.md`; regenerate `LLMS.txt`, `STDLIB_REFERENCE.md`, and HTML docs (`cfire doc --check`).
+  - *Multi-tier testing*: Unit (`test_builtin_surface.hpp`, `test_sema.cpp`), conformance (`arith/signed_length_and_positions.cf`, `arith/mixed_sign_arith_rejected.cf`, `arith/unsigned_compare_rejected.cf`, `retired/length_spellings.cf`), `make check-fast`, `make check`, `make check-deep`, `make check-platforms`.
+  - [x] `CF-275` Implementation: Builtin table, runtime, prelude, Sema guards, codegen, diagnostics, LSP, and docgen
+  - [x] `CF-275` Repo migration (`cfire fix`), docs regeneration, unit & conformance tests
+  - [x] `CF-275` `make check-all` verification & sign-off:
+    - **Results (2026-12-04, uncommitted working tree on `4b459a2-dirty`, verified across all 4 tiers)**:
+      ```text
+      === Wave E1 verification summary: 4b459a2-dirty, 2026-12-04, Darwin
+        check-fast       PASS (0 warnings, fmt --check examples/ & doc --check clean, 93/93 fast suites)
+        check            PASS (0 warnings; 118/118 unit/e2e suites, 14/14 stdlib, 46/44 GUIDE, 269/269 conformance --strict)
+        check-deep       PASS (118/118 ASan+UBSan, 269/269 --sanitize --strict, TSan runtime + 13/13 TSan conformance, 8 fuzz-replay targets)
+        check-platforms  PASS (Linux rc=0 in 817.6s [check 269/269 + check-deep], Windows rc=0 in 503.1s [0 warnings, 67/67 unit, 14/14 stdlib, 269/269 conformance])
+      ```
+
+- [x] **Wave E2: UTF-8-First `str` & First-Class `char` Scalar Type (`CF-276`, `Q102`)**. Source: [`backlog.md`](./backlog.md#L2047); Decision `Q102` (amends `Q12`, `Q19`, follows `Q16`).
+  - *Representation Decision (Option 2A — Resolved)*: Keep `str` backed 1:1 by plain `std::string` / `cfire::str_ref` (zero C/C++ FFI wrapper overhead) with NEON/AVX2-SSE2/64-bit SWAR ASCII fast paths for `count_chars`, indexing, and slicing; represent `char` as a 4-byte trivially copyable `cfire::Char` value type wrapping `std::uint32_t` with `std::formatter<cfire::Char, char>` and `std::hash<cfire::Char>`.
+  - *In scope*:
+    - Lex `b'a'` (`TokenKind::Byte` -> `byte`/`u8`, ASCII-only) and `'a'` / `'é'` / `'🦀'` / `'\u{...}'` (`TokenKind::Char` -> first-class Unicode scalar `char`); support `char` & `byte` match literals and ranges.
+    - Make `str` uniformly UTF-8 code-point first (`s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `s[a..]`, `s.index_of`/`last_index_of`/`contains` on `&str` or `char`, zero-alloc `for ch in s` / `for i, ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a..b, repl)`, `s.chars() -> []char`), keeping `s.bytes()` O(1) zero-copy + `str.from_utf8` / `str.from_utf8_lossy` + `char.from_u32` + `char` classification methods.
+    - Retire `s.rune_count()` -> `s.length()` and `s.runes()` -> `s.chars()` via `cfire/RETIRED-API` (`cfire fix`), add ASCII `'x'` -> `b'x'` byte-context fix-its, update LSP/docgen/`GUIDE.md`/`LLMS.txt`, and verify all 4 tiers.
+  - [x] `CF-276` Implementation: Lexer, parser, prelude (`cfire::Char` + `cfire::utf8`), runtime, Sema, codegen, LSP, docgen, and docs
+  - [x] `CF-276` Tests & `make check-all` verification & sign-off:
+    - `make check-fast -j8` (macOS): `93/93` PASS (`0` C++ warnings, `cfire fmt --check examples/`, `cfire doc --check`).
+    - `make check CONFORMANCE_FLAGS=--strict -j8` (macOS): `118/118` C++23 suites + `14/14` `stdlib_suite_test.cf` + `46/46` `GUIDE.md` doc-tests + `272/272` strict conformance PASS.
+    - `make check-deep CONFORMANCE_FLAGS=--strict -j8` (macOS): `118/118` ASan+UBSan suites + `272/272` strict conformance (ASan+UBSan) + TSan runtime/`13/13` concurrency conformance + fuzz-replay PASS.
+    - `CFIRE_UTMCTL=/Users/memo/.local/bin/utmctl-proxy make check-platforms`: Linux `rc=0` (`check` + `check-deep`, `46/46` GUIDE, `272/272` strict conformance) and Windows `rc=0` (`build`/`single-tu-build` 0 warnings, `doctor`, `fmt`, `doc`, `14/14` stdlib-suite, `67/67` unit suites, `272/272` strict conformance) PASS.
+
+- [x] **Wave E3: Bounds-Safe `.get(i)`, `map.entries()`, `sort_by_key`/`sorted_by_key`, Zero-Alloc Reducers, Lazy Pipelines & `map[k]` Read Clarity (`CF-277`, `Q103`)**. Source: [`backlog.md`](./backlog.md#L2057); Decision `Q103` (completes `CF-171`, extends `Q7`/`Q8`/`Q100`, upholds §2.A.1).
+  - *Lazy Pipeline Decision (Option 3A — Resolved)*: Implement lightweight custom `cfire::bm::FilterView<Source, Pred>` and `cfire::bm::MapView<Source, MapFn>` without `<ranges>` header bloat. Lvalue sources borrow via `const Source&` (zero copy), rvalue sources move by value (zero dangling temporary), chained reductions (`any`, `all`, `fold`, `sum`, `min`, `max`, `count`, `first`, `collect`) fuse into push-based `seq_for_each` loops with 0 intermediate `std::vector` allocations, and `FilterView::iterator` caches prvalue inner elements so `map(f).filter(p)` evaluates `f` once per element.
+  - *Sema & `map[k]` Clarity*: Model lazy views as `TypeKind::SeqView` (`SeqView[T]`, `BmSeqView`) with recursive root-owner loan tracking (`borrow_source_of`) that prevents mutating `xs` while a bound lazy view is live and auto-materializes (`cfire::bm::collect`) at `[]T` boundaries (annotated `var`, assign, param, struct field, return). Non-mutating `m[k]` reads on both `mut` and immutable maps emit `cfire::map_at(m, k, file, line)` (panicking cleanly without auto-inserting zero entries); mutating places (`m[k] = v`, `m[k] += 1`, `&mut m[k]`, `mut` arg/receiver) keep `Map::operator[]`.
+  - [x] `CF-277` Implementation: Runtime (`MapEntry`, `map_at`, `.get`, `entries`, `sort_by_key`/`sorted_by_key`, views, reducers), Sema, codegen, LSP, docgen, and `GUIDE.md`
+  - [x] `CF-277` Zero-alloc verification, conformance tests, and 4-tier verification & sign-off (`check-fast`, `check --strict`: 118/118 suites, 14/14 stdlib, 46/46 GUIDE, 278/278 conformance; `check-deep --strict`: ASan/UBSan + TSan + fuzz-replay; `check-platforms`: Linux `rc=0`, Windows `rc=0`)

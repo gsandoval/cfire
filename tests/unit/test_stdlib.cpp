@@ -1376,7 +1376,7 @@ if name == "" {
     return 0
 }
 if is_ready && max_conn > 0 {
-    return i64(x) + i64(y) + count + port + i64(app_name.len())
+    return i64(x) + i64(y) + count + port + app_name.length()
 }
 return 0
 }

@@ -1,0 +1,48 @@
+// expect: stdout
+// | 20|-1|9|-1|🦀|true|Bob:10|Zoe:30|Zoe:10|Eve:5
+package main
+
+type Player struct {
+    name:  str
+    score: i64
+}
+
+fn main() {
+    mut xs: []i64 = [10, 20, 30]
+    ok_seq := xs.get(1) or -1
+    oob_seq := xs.get(9) or -1
+
+    arr: [3]i64 = [7, 8, 9]
+    ok_arr := arr.get(2) or -1
+    neg_arr := arr.get(-1) or -1
+
+    s := "a🦀b"
+    ok_str := s.get(1) or '?'
+    oob_str := s.get(3) or '?'
+    assert(s.get(-2) == none)
+
+    mut roster: []Player = [
+        Player{name: "Eve", score: 5},
+        Player{name: "Zoe", score: 30},
+        Player{name: "Bob", score: 10},
+    ]
+    sorted_r := roster.sorted_by_key(|p| p.score)
+    roster.sort_by_key(|p| -p.score)
+    assert_eq(sorted_r[1].name, "Bob")
+
+    // Re-check ascending order by name length tie, plus negative key
+    mut ties: []Player = [
+        Player{name: "Zoe", score: 10},
+        Player{name: "Eve", score: 5},
+    ]
+    ties.sort_by_key(|p| -p.score)
+    assert_eq(ties[0].name, "Zoe")
+
+    println("{}|{}|{}|{}|{}|{}|{}:{}|{}:{}|{}:{}|{}:{}",
+        ok_seq, oob_seq, ok_arr, neg_arr, ok_str,
+        oob_str == '?',
+        sorted_r[1].name, sorted_r[1].score,
+        roster[0].name, roster[0].score,
+        ties[0].name, ties[0].score,
+        ties[1].name, ties[1].score)
+}

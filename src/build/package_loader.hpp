@@ -760,10 +760,16 @@ namespace cfire::build {
             rewrite_stmts(rewrite_stmts, rewrite_expr, fn.body, fn.package_name);
         }
         for (auto& td : root_ast.tests) {
-            for (auto& p : td.params) rewrite_tref(rewrite_tref, p.type, td.package_name);
+            for (auto& p : td.params) {
+                rewrite_tref(rewrite_tref, p.type, td.package_name);
+                if (p.default_val) rewrite_expr(rewrite_expr, rewrite_stmts, p.default_val, td.package_name);
+            }
             for (auto& bv : td.bench_variations) {
                 rewrite_tref(rewrite_tref, bv.inferred_type, td.package_name);
                 for (auto& vx : bv.values) rewrite_expr(rewrite_expr, rewrite_stmts, vx, td.package_name);
+                if (bv.source_expr) rewrite_expr(rewrite_expr, rewrite_stmts, bv.source_expr, td.package_name);
+                if (bv.range_start) rewrite_expr(rewrite_expr, rewrite_stmts, bv.range_start, td.package_name);
+                if (bv.range_end) rewrite_expr(rewrite_expr, rewrite_stmts, bv.range_end, td.package_name);
             }
             rewrite_stmts(rewrite_stmts, rewrite_expr, td.body, td.package_name);
         }

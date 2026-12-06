@@ -75,11 +75,11 @@ fn main() {
 
     // Hardware-accelerated Zstandard frame compression
     compressed := try zstd.compress(raw, level: 3)
-    println("Original size: {} bytes -> Compressed: {} bytes", raw.len(), compressed.len())
+    println("Original size: {} bytes -> Compressed: {} bytes", raw.length(), compressed.length())
 
     // Decompression using the embedded frame content size
     decompressed := try zstd.decompress(compressed)
-    println("Decompressed size: {} bytes", decompressed.len())
+    println("Decompressed size: {} bytes", decompressed.length())
 })CF";
     }
     if (mod == "core:json") {
@@ -181,7 +181,7 @@ fn main() {
 
     // Authenticated Encryption with Associated Data (GCM AEAD)
     res := try aes.encrypt_gcm(key, nonce, secret, aad)
-    println("Ciphertext length: {} bytes, Tag: {:02x}", res.ciphertext.len(), res.tag[0])
+    println("Ciphertext length: {} bytes, Tag: {:02x}", res.ciphertext.length(), res.tag[0])
 
     // Decrypt and verify cryptographic authenticity tag
     plain := try aes.decrypt_gcm(key, nonce, res.ciphertext, res.tag, aad)
@@ -426,7 +426,7 @@ fn main() {
     uid := rand.u64()
     dice_roll := rand.range_i64(1, 6)
     token_bytes := rand.bytes(16)
-    println("ID: {}, Roll: {}, Entropy bytes: {}", uid, dice_roll, token_bytes.len())
+    println("ID: {}, Roll: {}, Entropy bytes: {}", uid, dice_roll, token_bytes.length())
 })CF";
     }
     if (mod == "core:encoding/base64") {
@@ -454,7 +454,7 @@ fn main() {
     println("Hexadecimal string: 0x{}", hex_str)
 
     restored := try hex.decode(hex_str)
-    println("Restored byte length: {}", restored.len())
+    println("Restored byte length: {}", restored.length())
 })CF";
     }
     if (mod == "core:encoding/csv") {
@@ -499,21 +499,29 @@ fn main() {
 import "core:collections"
 
 fn main() {
-    // 1. Generic Hash Set
-    mut set := collections.Set[str]{}
+    // 1. Generic Hash Set & Hash Map (constructed with make)
+    mut set := make(collections.Set[str])
     set.insert("alpha")
     set.insert("beta")
     println("Set contains 'alpha': {}", set.contains("alpha"))
 
-    // 2. Generic Max-Heap Priority Queue
-    mut pq := collections.PriorityQueue[i64]{}
+    mut counts := make(collections.Map[str, i64])
+    counts["alpha"] = 2
+
+    // 2. Sorted Set with Custom Ordering
+    mut ranked := make(collections.SortedSet[i64], less: |a, b| a > b)
+    ranked.insert(10)
+    ranked.insert(95)
+    println("Highest ranked: {}", ranked.first() or 0)
+
+    // 3. Generic Max-Heap Priority Queue & Deque
+    mut pq := make(collections.PriorityQueue[i64])
     pq.push(10)
     pq.push(95)
     pq.push(42)
     println("Highest priority element: {}", pq.top()) // 95
 
-    // 3. Double-Ended Queue (Deque)
-    mut dq := collections.Deque[str]{}
+    mut dq := make(collections.Deque[str])
     dq.push_back("item_2")
     dq.push_front("item_1")
     println("Front: {}, Back: {}", dq.pop_front(), dq.pop_back())
@@ -652,7 +660,7 @@ fn main() {
 
     sealed := try sodium.xchacha20poly1305_encrypt(key, []byte("top-secret-vault-payload"))
     opened := try sodium.xchacha20poly1305_decrypt(key, sealed)
-    println("Decrypted bytes: {}", opened.len())
+    println("Decrypted bytes: {}", opened.length())
 })CF";
     }
     if (mod == "core:keychain") {
@@ -663,7 +671,7 @@ import "core:keychain"
 fn main() {
     try keychain.set("dev.flint.ssh", "vault-key", "super-secret-token")
     secret := try keychain.get("dev.flint.ssh", "vault-key")
-    println("Retrieved secret length: {}", secret.len())
+    println("Retrieved secret length: {}", secret.length())
     try keychain.delete_password("dev.flint.ssh", "vault-key")
 })CF";
     }

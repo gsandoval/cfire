@@ -147,7 +147,9 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                         return;
                     }
                     std::string cpp_type = lower_var_decl_cpp_type(st);
-                    writeln(std::format("CFIRE_TRY_ASSIGN({} {}, {});", cpp_type, vname, emit_expr(try_ex->inner)));
+                    writeln(std::format("CFIRE_TRY_ASSIGN_AT({} {}, {}, \"{}\", {}, \"{}\");",
+                        cpp_type, vname, emit_expr(try_ex->inner),
+                        escape_line_path(display_source_path()), s->line, escape_line_path(cur_fn_display_name_)));
                     return;
                 }
                 if (const auto* or_ex = std::get_if<OrExpr>(&st.init->node); or_ex && !or_ex->handler_body.empty()) {
@@ -171,7 +173,7 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
             }
             map_vars_.erase(st.name);
             if (st.type) {
-                if (st.type->is_map && st.is_mut) map_vars_.insert(st.name);
+                if ((st.type->is_map || is_collections_map_type_name(st.type->name)) && st.is_mut) map_vars_.insert(st.name);
                 if (st.type->is_array && !st.type->array_len.empty()) {
                     if (auto n = parse_int_literal<std::size_t>(st.type->array_len)) {
                         fixed_array_vars_[st.name] = *n;
@@ -181,7 +183,8 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
             if (st.init) {
                 if (const auto* call_ex = std::get_if<CallExpr>(&st.init->node)) {
                     if (const auto* cid = std::get_if<IdentExpr>(&call_ex->callee->node);
-                        cid && cid->name == "make" && call_ex->type_args.size() == 1 && call_ex->type_args[0].is_map) {
+                        cid && cid->name == "make" && call_ex->type_args.size() == 1 &&
+                        (call_ex->type_args[0].is_map || is_collections_map_type_name(call_ex->type_args[0].name))) {
                         if (st.is_mut) map_vars_.insert(st.name);
                     }
                 }
@@ -201,7 +204,12 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                 } else {
                     init_val = emit_expr(st.init);
                 }
-                if (cf_.owned_slice_decls.contains(&st)) init_val = std::format("cfire::own_copy({})", init_val);
+                if (is_seq_view_expr(st.init) &&
+                    ((st.type && type_ref_unwrapped_is_slice(&*st.type)) || cf_.owned_slice_decls.contains(&st))) {
+                    init_val = std::format("cfire::bm::collect({})", init_val);
+                } else if (cf_.owned_slice_decls.contains(&st)) {
+                    init_val = std::format("cfire::own_copy({})", init_val);
+                }
                 if (st.type && (st.type->is_ptr || st.type->is_mut_ptr) && init_val == "std::nullopt") {
                     init_val = "nullptr";
                 }
@@ -219,14 +227,31 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
             bool top_or_block = st.value && std::holds_alternative<OrExpr>(st.value->node) &&
                                 !std::get<OrExpr>(st.value->node).handler_body.empty();
             hoist_subexpr_tries(st.value, in_main, s->line, top_try || top_or_block);
-            std::string lhs = emit_expr(st.target);
-            if (lhs == "_") {
+            const IndexExpr* str_idx_target = nullptr;
+            if (st.op == "=" && st.target) {
+                if (const auto* idx = std::get_if<IndexExpr>(&st.target->node); idx && idx->object && idx->object->resolved_type_id != 0) {
+                    TypeId tid{idx->object->resolved_type_id};
+                    const auto& td = cf_.type_table.get(tid);
+                    if (tid == TypeId::Str() || ((td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) && td.elem_type == TypeId::Str())) {
+                        str_idx_target = idx;
+                    }
+                }
+            }
+            std::string lhs = str_idx_target ? std::string{} : emit_in_mut_place(st.target, true);
+            const bool prev_mut_place = in_mut_place_;
+            in_mut_place_ = false;
+            auto mut_place_reset = cfire::scope_exit([&] { in_mut_place_ = prev_mut_place; });
+            if (!str_idx_target && lhs == "_") {
                 if (const auto* try_ex = std::get_if<TryExpr>(&st.value->node)) {
                     if (in_main || in_test_) {
                         hoist_subexpr_tries(st.value, in_main, s->line, false);
                         return;
                     }
-                    writeln(std::format("CFIRE_TRY({});", emit_expr(try_ex->inner)));
+                    int id = ++try_count_;
+                    std::string tmp = std::format("_try_v_{}", id);
+                    std::string tmp_t = lower_type_id(try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value).value_or("auto");
+                    writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(try_ex->inner)));
+                    emit_try_unwrap_check(tmp, s->line, in_main);
                     return;
                 }
                 if (const auto* or_ex = std::get_if<OrExpr>(&st.value->node); or_ex && !or_ex->handler_body.empty()) {
@@ -248,7 +273,13 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                     --indent_;
                     writeln("} else {");
                     ++indent_;
-                    writeln(std::format("{} {} std::move(*{});", lhs, st.op, tmp));
+                    if (str_idx_target) {
+                        writeln(std::format("cfire::str_set_at({}, {}, std::move(*{}), \"{}\", {});",
+                            emit_expr(str_idx_target->object), emit_expr(str_idx_target->index), tmp,
+                            escape_line_path(display_source_path()), s->line));
+                    } else {
+                        writeln(std::format("{} {} std::move(*{});", lhs, st.op, tmp));
+                    }
                     --indent_;
                     writeln("}");
                     return;
@@ -258,6 +289,15 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                 hoist_subexpr_tries(st.value, in_main, s->line, false);
             }
             std::string rhs = emit_expr(st.value);
+            if (!str_idx_target && st.target && st.target->resolved_type_id != 0) {
+                rhs = maybe_collect_seq_view(st.value, TypeId{st.target->resolved_type_id}, std::move(rhs));
+            }
+            if (str_idx_target) {
+                writeln(std::format("cfire::str_set_at({}, {}, {}, \"{}\", {});",
+                    emit_expr(str_idx_target->object), emit_expr(str_idx_target->index), rhs,
+                    escape_line_path(display_source_path()), s->line));
+                return;
+            }
             if (rhs == "std::nullopt") {
                 if (const auto* id = std::get_if<IdentExpr>(&st.target->node); id && ptr_vars_.contains(id->name)) {
                     rhs = "nullptr";
@@ -314,6 +354,10 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                 } else {
                     rval = emit_expr(st.value);
                 }
+                if (has_cur_fn_return_typeref_ && type_ref_unwrapped_is_slice(&cur_fn_return_typeref_) &&
+                    is_seq_view_expr(st.value)) {
+                    rval = std::format("cfire::bm::collect({})", rval);
+                }
                 if (in_ptr_return_ && rval == "std::nullopt") {
                     rval = "nullptr";
                 } else if (std::holds_alternative<ArrayLitExpr>(st.value->node) && !cur_fn_raw_return_type_.empty()) {
@@ -323,14 +367,16 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                     rval = std::format("{}{}", lower_raw_owning_type(cur_fn_return_typeref_), rval);
                 }
                 if (const auto* ret_id = std::get_if<IdentExpr>(&st.value->node); ret_id && error_vars_.contains(ret_id->name)) {
-                    rval = std::format("cfire::make_error({})", rval);
+                    rval = std::format("cfire::detail::make_error_at({}, \"{}\", {}, \"{}\")",
+                        rval, escape_line_path(display_source_path()), s->line, escape_line_path(cur_fn_display_name_));
                 }
-                if (in_main && rval.starts_with("cfire::make_error(")) {
-                    writeln(std::format("std::println(stderr, \"Error: {{}}\", {}.error().message());", rval));
+                const bool is_err_ret = rval.starts_with("cfire::detail::make_error_at(") || rval.starts_with("cfire::make_error(");
+                if (in_main && is_err_ret) {
+                    writeln(std::format("cfire::detail::report_error({}.error());", rval));
                     writeln("return 1;");
-                } else if (in_test_ && rval.starts_with("cfire::make_error(")) {
-                    writeln(std::format("cfire::assert_true_at(false, {}.error().message(), \"{}\", {}, \"return error\");",
-                        rval, escape_line_path(source_path_), s->line));
+                } else if (in_test_ && is_err_ret) {
+                    writeln(std::format("cfire::fail_from_error({}.error(), \"{}\", {}, \"return error\");",
+                        rval, escape_line_path(display_source_path()), s->line));
                     writeln("return;");
                 } else {
                     writeln(std::format("return {};", rval));
@@ -470,6 +516,10 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                             auto k = lower_type_id(ctd.key_type, LowerContext::Return);
                             auto v = lower_type_id(ctd.elem_type, LowerContext::Return);
                             if (k && v) item_cpp = std::format("std::pair<const {}, {}>", *k, *v);
+                        } else if (ctd.kind == TypeKind::GenericInst && is_collections_map_type_name(ctd.base_name) && ctd.type_args.size() >= 2) {
+                            auto k = lower_type_id(ctd.type_args[0], LowerContext::Return);
+                            auto v = lower_type_id(ctd.type_args[1], LowerContext::Return);
+                            if (k && v) item_cpp = std::format("std::pair<const {}, {}>", *k, *v);
                         }
                     }
                     if (!item_cpp) {
@@ -570,15 +620,11 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const StmtPtr& s, bool in_main) {
                 emit_line_directive(s->line);
             }
             if (const auto* try_ex = std::get_if<TryExpr>(&st.expr->node)) {
-                if (in_main || in_test_) {
-                    int id = ++try_count_;
-                    std::string tmp = std::format("_try_v_{}", id);
-                    std::string tmp_t = lower_type_id(try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value).value_or("auto");
-                    writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(try_ex->inner)));
-                    emit_try_unwrap_check(tmp, s->line, in_main);
-                    return;
-                }
-                writeln(std::format("CFIRE_TRY({});", emit_expr(try_ex->inner)));
+                int id = ++try_count_;
+                std::string tmp = std::format("_try_v_{}", id);
+                std::string tmp_t = lower_type_id(try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(), LowerContext::Value).value_or("auto");
+                writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(try_ex->inner)));
+                emit_try_unwrap_check(tmp, s->line, in_main);
                 return;
             }
             if (const auto* or_ex = std::get_if<OrExpr>(&st.expr->node); or_ex && !or_ex->handler_body.empty()) {
@@ -964,6 +1010,12 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         auto lower_match_lit = [](std::string_view v) -> std::string {
             if (v.size() >= 2 && v.front() == '"' && v.back() == '"') {
                 return lower_string_literal_cpp(v.substr(1, v.size() - 2));
+            }
+            if (v.size() >= 4 && v.starts_with("b'") && v.back() == '\'') {
+                return std::format("std::uint8_t{{0x{:02X}u}}", decode_byte_literal(v).value_or(0u));
+            }
+            if (v.size() >= 3 && v.front() == '\'' && v.back() == '\'') {
+                return std::format("cfire::Char{{0x{:X}u}}", decode_char_literal(v).value_or(0xFFFDu));
             }
             return lower_cpp_int_literal(v);
         };

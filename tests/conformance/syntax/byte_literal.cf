@@ -12,6 +12,6 @@ fn main() {
             right += 1
         }
     }
-    nl: byte = '\n'
-    println("{} {} {}", left, right, nl == byte(10) && '\x41' == byte(65) && '\'' == byte(39))
+    nl: byte = b'\n'
+    println("{} {} {}", left, right, nl == byte(10) && b'\x41' == byte(65) && b'\'' == byte(39) && 'L' == char(b'L'))
 }

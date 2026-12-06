@@ -5,5 +5,5 @@ fn main() {
     s := " a,b "
     t := s.trim()
     parts := t.split(",")
-    println("[{}] {} {}", t, parts.len(), t.to_upper().replace("A,B", "B,A"))
+    println("[{}] {} {}", t, parts.length(), t.to_upper().replace("A,B", "B,A"))
 }

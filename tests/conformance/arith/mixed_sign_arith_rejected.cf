@@ -1,0 +1,13 @@
+package main
+
+fn main() {
+    u: usize = 3
+    s: i64 = 1
+    _ = u - s //~ error cfire/MIXED-SIGN-ARITH
+    _ = s + u //~ error cfire/MIXED-SIGN-ARITH
+    u32v: u32 = 2
+    i32v: i32 = 1
+    _ = u32v * i32v //~ error cfire/MIXED-SIGN-ARITH
+    mut um: usize = 5
+    um += s //~ error cfire/MIXED-SIGN-ARITH
+}

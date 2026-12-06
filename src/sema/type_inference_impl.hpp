@@ -42,7 +42,7 @@
                                                  const std::unordered_set<std::string>& type_params) -> std::string {
     static const std::unordered_set<std::string_view> kBuiltin = {
         "void", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize", "int", "uint",
-        "f32", "f64", "str", "byte", "path", "char", "c_char", "own", "shared", "Self",
+        "f32", "f64", "str", "byte", "path", "char", "c_char", "own", "shared", "Self", "MapEntry", "SeqView",
         // Bare stdlib names codegen has always accepted (`lower_owning_type`); qualified spellings are preferred.
         "Request", "Response", "Router", "HttpServer", "SseEvent", "Conn", "WebSocket", "Context", "Url",
         "ServerContext", "CertKeyPair", "TcpConn", "TcpListener", "File", "App", "Channel"};
@@ -162,7 +162,10 @@
             }
             (void)check_type_ref_separators(fn.receiver->type, fn.receiver->line, fn.receiver->col);  // recorded by emit_error
             param_names_.insert(fn.receiver->name);
-            var_scope_depth_[fn.receiver->name] = 0;
+            if (!fn.receiver->name.empty() && fn.receiver->name != "_") {
+                var_scope_depth_[fn.receiver->name] = 0;
+                var_decl_line_[fn.receiver->name] = fn.receiver->line;
+            }
             if (!fn.receiver->type.name.empty()) {
                 var_types_[fn.receiver->name] = format_type_ref_sema(fn.receiver->type);
             }
@@ -195,7 +198,20 @@
             }
             (void)check_type_ref_separators(p.type, p.line, p.col);  // recorded by emit_error
             param_names_.insert(p.name);
-            var_scope_depth_[p.name] = 0;
+            if (!p.name.empty() && p.name != "_") {
+                if (auto prev = var_scope_depth_.find(p.name); prev != var_scope_depth_.end() && prev->second == 0) {
+                    int prev_line = 0;
+                    if (auto lit = var_decl_line_.find(p.name); lit != var_decl_line_.end()) prev_line = lit->second;
+                    (void)emit_error(diag_at(p.line, p.col, "cfire/DUPLICATE-DECLARATION",
+                        prev_line > 0
+                            ? std::format("duplicate declaration of parameter '{}'; previously declared at line {}", p.name, prev_line)
+                            : std::format("duplicate declaration of parameter '{}'", p.name),
+                        {{"name", p.name}}));
+                } else {
+                    var_scope_depth_[p.name] = 0;
+                    var_decl_line_[p.name] = p.line;
+                }
+            }
             TypeId ptid = resolve_typeref(p.type);
             if (ptid.is_valid()) var_type_ids_[p.name] = ptid;
             if (!p.type.smart_wrap.empty() && p.type.elem_type && !p.type.elem_type->name.empty()) {
@@ -542,11 +558,14 @@
                         return resolve_root_owner(pi->root);
                     }
                 }
-                // view-returning builtin methods (`s.trim`, `s.strip_prefix(p)`) borrow from their receiver.
+                // view-returning builtin methods (`s.trim`, `s.strip_prefix(p)`, `xs.filter(...)`) borrow from their receiver.
                 if (const BuiltinMethod* bm = lookup_builtin_method(*mem); bm && bm->borrows) {
                     if (auto pi = extract_path_info(mem->object)) {
                         if (is_direct_expr) *is_direct_expr = true;
                         return resolve_root_owner(pi->root);
+                    }
+                    if (auto chained = extract_borrow_source(mem->object, is_direct_expr)) {
+                        return chained;
                     }
                 }
                 if (const auto* mod_id = std::get_if<IdentExpr>(&mem->object->node);
@@ -749,7 +768,7 @@
                name == "read_lines" || name == "read_all" || name == "write" ||
                name == "write_text" || name == "write_str" || name == "write_bytes" ||
                name == "flush" || name == "seek" ||
-               name == "tell" || name == "size" || name == "len" || name == "empty" ||
+               name == "tell" || name == "size" || name == "len" || name == "length" || name == "empty" ||
                name == "clear" || name == "push" || name == "pop" || name == "get" || name == "set" ||
                name == "contains" || name == "keys" || name == "values" || name == "erase" ||
                name == "remove" || name == "send" || name == "recv" || name == "try_recv" ||
@@ -991,7 +1010,8 @@
             if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return TypeId::Str();
             if (lit->kind == TokenKind::Int) return TypeId::Int64();
             if (lit->kind == TokenKind::Float) return TypeId::Float64();
-            if (lit->kind == TokenKind::Char) return TypeId::Byte();
+            if (lit->kind == TokenKind::Char) return TypeId::Char();
+            if (lit->kind == TokenKind::Byte) return TypeId::Byte();
             if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return TypeId::Bool();
         }
         if (const auto* st = std::get_if<StructLitExpr>(&e->node)) {
@@ -1097,6 +1117,10 @@
                 TypeId obj_t = unwrap_receiver_type(raw_obj_t, /*unwrap_opt=*/true);
                 const auto& od = cf_.type_table.get(obj_t);
                 if (od.kind == TypeKind::GenericInst) {
+                    if (od.base_name == "MapEntry" && od.type_args.size() == 2) {
+                        if (mem->field == "key") return od.type_args[0];
+                        if (mem->field == "value") return od.type_args[1];
+                    }
                     if (const StructDecl* sdef = lookup_struct_def(od.base_name)) {
                         std::unordered_map<std::string, TypeId> env;
                         for (std::size_t i = 0; i < sdef->type_params.size() && i < od.type_args.size(); ++i) {
@@ -1246,7 +1270,7 @@
                     cid->name == "u8" || cid->name == "byte" || cid->name == "u16" || cid->name == "u32" ||
                     cid->name == "u64" || cid->name == "usize" || cid->name == "isize" || cid->name == "uint" ||
                     cid->name == "f32" || cid->name == "f64" || cid->name == "bool" || cid->name == "char") {
-                    if (cid->name == "char") return TypeId::Byte();
+                    if (cid->name == "char") return TypeId::Char();
                     return type_id_of(cid->name);
                 }
                 const FnDecl* fdecl = nullptr;
@@ -1506,7 +1530,8 @@
 
                         if (base_recv == "Error") {
                             if (mem->field == "code") return TypeId::Int32();
-                            if (mem->field == "message") return TypeId::Str();
+                            if (mem->field == "message" || mem->field == "trace" || mem->field == "file") return TypeId::Str();
+                            if (mem->field == "line") return TypeId::Int64();
                         }
 
                         if (base_recv == "async.Task" && mem->field == "join") {
@@ -1533,6 +1558,33 @@
                             if (mem->field == "top") return type_id_of(generic_arg);
                             if (mem->field == "empty") return TypeId::Bool();
                         }
+                        if (TypeId mk, mv; is_map_like_tid(un_recv, &mk, &mv)) {
+                            const bool is_sorted = (unqual_recv == "SortedMap");
+                            if (mem->field == "contains" || mem->field == "empty") return TypeId::Bool();
+                            if (mem->field == "get" || mem->field == "insert" || mem->field == "remove") return cf_.type_table.make_optional(mv);
+                            if (is_sorted && (mem->field == "first" || mem->field == "last")) {
+                                return cf_.type_table.make_optional(cf_.type_table.make_generic_inst("MapEntry", {mk, mv}));
+                            }
+                            if (mem->field == "keys") return cf_.type_table.make_slice(mk);
+                            if (mem->field == "values") return cf_.type_table.make_slice(mv);
+                            if (mem->field == "entries") return cf_.type_table.make_slice(cf_.type_table.make_generic_inst("MapEntry", {mk, mv}));
+                            if (mem->field == "length") return TypeId::Int64();
+                            if (mem->field == "clear") return TypeId::Void();
+                        }
+                        if ((unqual_recv == "Set" || unqual_recv == "SortedSet")) {
+                            const auto& rd_set = cf_.type_table.get(un_recv);
+                            if (rd_set.kind == TypeKind::GenericInst && !rd_set.type_args.empty()) {
+                                TypeId elem = rd_set.type_args[0];
+                                if (mem->field == "insert" || mem->field == "upsert" || mem->field == "contains" ||
+                                    mem->field == "remove" || mem->field == "empty") return TypeId::Bool();
+                                if (unqual_recv == "SortedSet" && (mem->field == "first" || mem->field == "last")) {
+                                    return cf_.type_table.make_optional(elem);
+                                }
+                                if (mem->field == "to_slice") return cf_.type_table.make_slice(elem);
+                                if (mem->field == "length") return TypeId::Int64();
+                                if (mem->field == "clear") return TypeId::Void();
+                            }
+                        }
                         if (base_recv == "sync.Atomic") {
                             if (mem->field == "load" || mem->field == "add" || mem->field == "sub" ||
                                 mem->field == "fetch_add" || mem->field == "fetch_sub") {
@@ -1550,9 +1602,12 @@
                             if (call->block_arg && call->block_arg->return_type) ret_t = cf_.type_table.to_string(resolve_typeref(*call->block_arg->return_type));
                             return type_id_of("async.Task[" + ret_t + "]");
                         }
-                        if (mem->field == "len") {
-                            if (unqual_recv == "Set" || unqual_recv == "Deque" || unqual_recv == "PriorityQueue" ||
-                                unqual_recv == "MinQueue" || unqual_recv == "BTreeMap" || unqual_recv == "BitSet") {
+                        if (mem->field == "length") {
+                            if (unqual_recv == "Set" || unqual_recv == "SortedSet" ||
+                                unqual_recv == "Map" || unqual_recv == "SortedMap" ||
+                                unqual_recv == "Deque" || unqual_recv == "PriorityQueue" ||
+                                unqual_recv == "MinQueue" || unqual_recv == "BTreeMap" || unqual_recv == "BitSet" ||
+                                unqual_recv == "Channel") {
                                 return TypeId::Int64();
                             }
                         }
@@ -1647,7 +1702,8 @@
         if (e->resolved_type_id != 0) return TypeId{e->resolved_type_id};
         if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) {
             if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return TypeId::Str();
-            if (lit->kind == TokenKind::Char) return TypeId::Byte();
+            if (lit->kind == TokenKind::Char) return TypeId::Char();
+            if (lit->kind == TokenKind::Byte) return TypeId::Byte();
             if (lit->kind == TokenKind::Int) return TypeId::Int64();
             if (lit->kind == TokenKind::Float) return TypeId::Float64();
             if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return TypeId::Bool();
@@ -1726,9 +1782,12 @@
             if (raw_d.kind == TypeKind::RawPtr || raw_d.kind == TypeKind::MutPtr) return raw_d.elem_type;
             TypeId un_t = unwrap_receiver_type(obj_t, /*unwrap_opt=*/false);
             if (un_t.is_foreign()) return TypeId::Foreign();
-            if (un_t == TypeId::Str()) return TypeId::Byte();
+            if (un_t == TypeId::Str()) return TypeId::Char();
             const auto& d = cf_.type_table.get(un_t);
-            if (d.kind == TypeKind::Slice || d.kind == TypeKind::Array || d.kind == TypeKind::Map) {
+            if (TypeId mv; is_map_like_tid(un_t, nullptr, &mv)) {
+                return mv;
+            }
+            if (d.kind == TypeKind::Slice || d.kind == TypeKind::Array) {
                 return d.elem_type;
             }
             if (d.kind == TypeKind::GenericInst) {
@@ -1873,6 +1932,14 @@
             if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node); mem && mem->field == "from_raw") {
                 if (std::string own_t = own_type_prefix(mem->object); !own_t.empty()) return type_id_of(own_t);
             }
+            if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node);
+                mem && mem->object) {
+                if (const auto* id = std::get_if<IdentExpr>(&mem->object->node); id && !is_ident_in_scope_sema(id->name)) {
+                    if (id->name == "str" && mem->field == "from_utf8") return cf_.type_table.make_fallible(TypeId::Str());
+                    if (id->name == "str" && mem->field == "from_utf8_lossy") return TypeId::Str();
+                    if (id->name == "char" && mem->field == "from_u32") return cf_.type_table.make_optional(TypeId::Char());
+                }
+            }
             if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node); mem && mem->field == "parse") {
                 if (TypeId prim = primitive_type_prefix(mem->object); prim.is_valid()) return cf_.type_table.make_fallible(prim);
             }
@@ -1884,10 +1951,33 @@
                         cf_.type_table.get(self_tid).elem_type == TypeId::Void()) {
                         return TypeId::Unknown();
                     }
+                    if (bm->name == "map") {
+                        TypeId elem_t = resolve_builtin_type("T", self_tid);
+                        ExprPtr cb_expr = !call->args.empty() ? call->args[0].value : nullptr;
+                        const ClosureExpr* cl = cb_expr ? std::get_if<ClosureExpr>(&cb_expr->node)
+                            : (call->block_arg ? &*call->block_arg : nullptr);
+                        if (cl && elem_t.is_valid() && !elem_t.is_unknown() && !closure_param_hints_.contains(cl)) {
+                            closure_param_hints_[cl] = {cf_.type_table.to_string(elem_t)};
+                        }
+                        TypeId fn_t = cb_expr ? infer_expr_type_id_sema(cb_expr)
+                            : (cl ? infer_closure_type_id_sema(*cl) : TypeId::Unknown());
+                        if (fn_t.is_valid() && cf_.type_table.get(fn_t).kind == TypeKind::Function) {
+                            TypeId u_t = cf_.type_table.get(fn_t).ret_type;
+                            if (u_t.is_valid() && !u_t.is_unknown() && !u_t.is_void()) {
+                                return cf_.type_table.make_seq_view(u_t);
+                            }
+                        }
+                        return TypeId::Unknown();
+                    }
+                    if (bm->name == "fold") {
+                        return !call->args.empty() && call->args[0].value
+                            ? infer_expr_type_id_sema(call->args[0].value)
+                            : TypeId::Unknown();
+                    }
                     TypeId rt = resolve_builtin_type(bm->ret, self_tid);
                     if (rt.is_valid()) return rt;
                 }
-                if (mem->field == "len") return TypeId::Usize();
+                if (mem->field == "length") return TypeId::Int64();
                 if (mem->field == "bytes" && call->args.empty()) return type_id_of("[]byte");
                 if ((mem->field == "byte_ptr" || mem->field == "byte_ptr_at") && mem->object) {
                     TypeId recv = unwrap_receiver_type(infer_expr_type_id_sema(mem->object), /*unwrap_opt=*/true);
@@ -2110,7 +2200,7 @@
         std::unordered_set<uint32_t> visited;
         auto check = [&](auto& self, TypeId cur) -> bool {
             if (cur.is_unknown() || cur.is_error() || cur.is_foreign() || cur.is_never()) return true;
-            if (cur == TypeId::Bool() || cur == TypeId::Str() || cf_.type_table.is_numeric(cur)) return true;
+            if (cur == TypeId::Bool() || cur == TypeId::Str() || cur == TypeId::Char() || cf_.type_table.is_numeric(cur)) return true;
             if (!visited.insert(cur.index).second) return true;
             const auto& d = cf_.type_table.get(cur);
             switch (d.kind) {
@@ -2153,6 +2243,9 @@
                     return true;
                 }
                 case TypeKind::GenericInst: {
+                    if (d.base_name == "MapEntry" && d.type_args.size() == 2) {
+                        return self(self, d.type_args[0]) && self(self, d.type_args[1]);
+                    }
                     auto sit = cf_.struct_defs.find(d.base_name);
                     if (sit == cf_.struct_defs.end()) return false;
                     std::unordered_map<std::string, TypeId> env;
@@ -2178,7 +2271,7 @@
         std::unordered_set<uint32_t> visited;
         auto check = [&](auto& self, TypeId cur) -> bool {
             if (cur.is_unknown() || cur.is_error() || cur.is_foreign() || cur.is_never()) return true;
-            if (cur == TypeId::Str() || cf_.type_table.is_numeric(cur)) return true;
+            if (cur == TypeId::Str() || cur == TypeId::Char() || cf_.type_table.is_numeric(cur)) return true;
             if (!visited.insert(cur.index).second) return true;
             const auto& d = cf_.type_table.get(cur);
             switch (d.kind) {
@@ -2207,6 +2300,9 @@
                     return true;
                 }
                 case TypeKind::GenericInst: {
+                    if (d.base_name == "MapEntry" && d.type_args.size() == 2) {
+                        return self(self, d.type_args[0]) && self(self, d.type_args[1]);
+                    }
                     auto sit = cf_.struct_defs.find(d.base_name);
                     if (sit == cf_.struct_defs.end()) return false;
                     std::unordered_map<std::string, TypeId> env;
@@ -2346,6 +2442,14 @@
         }
         if (!is_concrete_checkable_type(want) || !is_concrete_checkable_type(got)) return {};
         if (!cf_.type_table.is_assignable(want, got)) {
+            if ((want == TypeId::Byte() || want == TypeId::Uint8()) && got == TypeId::Char() && expr) {
+                if (const auto* lit = std::get_if<LiteralExpr>(&expr->node);
+                    lit && lit->kind == TokenKind::Char && decode_byte_literal("b" + lit->value).has_value()) {
+                    return emit_error(diag_at(expr->line > 0 ? expr->line : line, expr->col > 0 ? expr->col : col, "cfire/TYPE-MISMATCH",
+                        std::format("{} expects 'byte', got 'char'; use byte literal b{}", ctx, lit->value),
+                        {{"rewrite", "char_lit_to_byte"}, {"from", lit->value}, {"to", "b" + lit->value}}));
+                }
+            }
             return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                 std::format("{} expects '{}', got '{}'{}",
                     ctx, cf_.type_table.to_string(want), cf_.type_table.to_string(got),
@@ -2615,12 +2719,14 @@
         const auto& d = cf_.type_table.get(t);
         switch (d.kind) {
             case TypeKind::Byte:
+            case TypeKind::Char:
                 return true;
             case TypeKind::Borrow:
             case TypeKind::MutBorrow:
             case TypeKind::RawPtr:
             case TypeKind::MutPtr:
             case TypeKind::Slice:
+            case TypeKind::SeqView:
             case TypeKind::Array:
             case TypeKind::Optional:
             case TypeKind::Fallible:

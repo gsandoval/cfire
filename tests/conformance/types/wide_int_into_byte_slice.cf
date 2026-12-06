@@ -7,5 +7,5 @@ fn main() {
     bs.push(7)
     bs.push(n) //~ error cfire/TYPE-MISMATCH
     bs.push(byte(n % 256))
-    println("{}", bs.len())
+    println("{}", bs.length())
 }

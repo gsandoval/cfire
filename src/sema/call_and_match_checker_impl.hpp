@@ -12,6 +12,11 @@
         }
         const TypeRef& t = call.type_args[0];
         record_typeref_use_and_check_visibility(t, line, col);
+        if (t.is_map) {
+            emit_warning_once(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
+                "raw 'map[K]V' syntax is deprecated; use 'make(collections.Map[K, V])' instead",
+                {{"rewrite", "map_to_collections"}}));
+        }
         const std::size_t n = call.args.size();
         std::string tname = format_type_ref_sema(t);
         for (auto p = tname.find("::"); p != std::string::npos; p = tname.find("::")) tname.replace(p, 2, ".");
@@ -54,8 +59,8 @@
             return {};
         }
         if (t.is_slice) {
-            if (n < 1 || n > 2) {
-                return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({}, len)' or 'make({}, len, cap)' expects 1 or 2 sizes, got {}", tname, tname, n)));
+            if (n > 2) {
+                return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({})', 'make({}, len)', or 'make({}, len, cap)' expects 0, 1, or 2 sizes, got {}", tname, tname, tname, n)));
             }
             return integer_args(0);
         }
@@ -72,6 +77,64 @@
             if (q == "cpp" || is_cpp_qualifier_sema(q) || is_vendor_alias_sema(q)) return {};
         }
         if (const auto* sc = find_stdlib_ctor(t.name)) {
+            if (sc->ns == "collections") {
+                if (sc->type == "Map" || sc->type == "SortedMap") {
+                    if (t.type_args.size() != 2) {
+                        return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({})' expects 2 type arguments '[K, V]'", tname)));
+                    }
+                } else if (t.type_args.size() != 1) {
+                    return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({})' expects 1 type argument '[T]'", tname)));
+                }
+                if (sc->type == "Deque" || sc->type == "PriorityQueue" || sc->type == "MinQueue") {
+                    if (n != 0) {
+                        return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({})' takes no arguments, got {}", tname, n)));
+                    }
+                    return {};
+                }
+                const bool is_sorted = (sc->type == "SortedSet" || sc->type == "SortedMap");
+                bool has_less = false, has_by = false, has_unique_by = false, has_eq = false, has_hash = false;
+                for (const auto& a : call.args) {
+                    if (a.label.empty()) {
+                        return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE",
+                            std::format("'make({}, ...)' options must be named labels (such as 'less:', 'by:', 'unique_by:', 'eq:', 'hash:')", tname)));
+                    }
+                    if (!is_sorted && (a.label == "less" || a.label == "by")) {
+                        std::string sorted_name = (sc->type == "Set") ? "collections.SortedSet" : "collections.SortedMap";
+                        return emit_error(diag_at(a.line, a.col, "cfire/UNKNOWN-ARG-LABEL",
+                            std::format("'make({}, ...)' does not accept '{}'; use '{}' for custom ordering", tname, a.label, sorted_name)));
+                    }
+                    if (a.label == "less") {
+                        if (has_less) return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE", "'make(..., less: ...)' specified more than once"));
+                        has_less = true;
+                    } else if (a.label == "by") {
+                        if (has_by) return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE", "'make(..., by: ...)' specified more than once"));
+                        has_by = true;
+                    } else if (a.label == "unique_by") {
+                        if (has_unique_by) return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE", "'make(..., unique_by: ...)' specified more than once"));
+                        has_unique_by = true;
+                    } else if (a.label == "eq") {
+                        if (has_eq) return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE", "'make(..., eq: ...)' specified more than once"));
+                        has_eq = true;
+                    } else if (a.label == "hash") {
+                        if (has_hash) return emit_error(diag_at(a.line, a.col, "cfire/INVALID-MAKE", "'make(..., hash: ...)' specified more than once"));
+                        has_hash = true;
+                    } else {
+                        std::string allowed = is_sorted ? "less, by, unique_by, eq, hash" : "unique_by, eq, hash";
+                        return emit_error(diag_at(a.line, a.col, "cfire/UNKNOWN-ARG-LABEL",
+                            std::format("'make({}, ...)' has no parameter named '{}'; allowed labels: {}", tname, a.label, allowed)));
+                    }
+                }
+                if (has_less && has_by) {
+                    return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({}, ...)' cannot specify both 'less:' and 'by:'", tname)));
+                }
+                if (has_unique_by && (has_eq || has_hash)) {
+                    return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({}, ...)' cannot combine 'unique_by:' with 'eq:' or 'hash:'", tname)));
+                }
+                if (has_hash && !has_eq) {
+                    return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({}, hash: ...)' requires 'eq:' as well", tname)));
+                }
+                return {};
+            }
             if (sc->type == "Mutex" && !t.type_args.empty() && t.type_args[0].name == "void") {
                 if (n != 0) return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({})' is a pure lock and takes no initial value", tname)));
                 return {};
@@ -113,7 +176,6 @@
                     "'import cpp' function (it lowers to the buffer pointer), or take the pointer inside a 'cpp {{ }}' block", pm->field)));
             }
         }
-        record_closure_param_hints(call);
         if (call.callee) {
             if (const auto* cm = std::get_if<MemberExpr>(&call.callee->node)) {
                 callee_members_.insert(cm);
@@ -133,10 +195,12 @@
             if (call.args.size() == 1 && call.args[0].value) {
                 if (const auto* aid = std::get_if<IdentExpr>(&call.args[0].value->node)) recv = aid->name;
             }
-            return emit_error(diag_at(line, col, "cfire/UNDECLARED-IDENT", std::format("'{0}' is a method, not a function; use '{1}.{0}()'", cid->name, recv)));
+            std::string_view mname = cid->name == "len" ? "length" : cid->name.c_str();
+            return emit_error(diag_at(line, col, "cfire/UNDECLARED-IDENT", std::format("'{0}' is a method, not a function; use '{1}.{2}()'", cid->name, recv, mname)));
         }
         const std::size_t errors_before_callee = errors_.size();
         if (auto r = check_expr(call.callee); !r) return r;
+        record_closure_param_hints(call);
         const FnDecl* target_sig = nullptr;
         const InterfaceMethodSig* iface_sig = nullptr;
         const StdFnSigInfo* std_sig = nullptr;
@@ -160,6 +224,19 @@
                 if (cf_.type_table.is_optional(at) || expr_returns_optional_sema(call.args[0].value)) {
                     if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/UNWRAPPED-OPTIONAL", std::format("cannot convert an optional value to '{}'; unwrap it first ('x or default', 'x or {{ ... }}')", conv->name))); !r) return r;
                 }
+            }
+            if (conv->name == "char") {
+                TypeId at = infer_expr_type_id_sema(call.args[0].value);
+                if (cf_.type_table.is_optional(at) || expr_returns_optional_sema(call.args[0].value)) {
+                    if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/UNWRAPPED-OPTIONAL", "cannot convert an optional value to 'char'; unwrap it first")); !r) return r;
+                } else if (cf_.type_table.is_fallible(at)) {
+                    if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/UNHANDLED-RESULT", "cannot convert an unhandled fallible value to 'char'")); !r) return r;
+                } else if (is_concrete_checkable_type(at) && at != TypeId::Byte() && at != TypeId::Uint8() && at != TypeId::Char()) {
+                    if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH",
+                        std::format("'char(...)' only widens 'byte'/'u8' to 'char', got '{}'; use 'char.from_u32(n)' (returns 'char?') for Unicode code points",
+                            cf_.type_table.to_string(at)))); !r) return r;
+                }
+                return {};
             }
         }
         if (const auto* id = std::get_if<IdentExpr>(&call.callee->node); id && id->name == "make" && !is_ident_in_scope_sema("make")) {
@@ -282,6 +359,54 @@
                 }
                 return {};
             }
+            if (obj_id && !is_ident_in_scope_sema(obj_id->name) &&
+                ((obj_id->name == "str" && (mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
+                 obj_id->name == "char")) {
+                for (const auto& a : call.args) {
+                    if (auto r = check_expr(a.value); !r) return r;
+                }
+                if (obj_id->name == "str") {
+                    if (call.args.size() != 1) {
+                        return emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                            std::format("'str.{}' expects 1 argument ('[]byte'), got {}", mem->field, call.args.size())));
+                    }
+                    TypeId at = infer_expr_type_id_sema(call.args[0].value);
+                    if (is_concrete_checkable_type(at)) {
+                        const auto& ad = cf_.type_table.get(at);
+                        if (!((ad.kind == TypeKind::Slice || ad.kind == TypeKind::Array) &&
+                              (ad.elem_type == TypeId::Byte() || ad.elem_type == TypeId::Uint8()))) {
+                            return emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH",
+                                std::format("'str.{}' expects '[]byte', got '{}'", mem->field, cf_.type_table.to_string(at))));
+                        }
+                    }
+                    if (mem->field == "from_utf8" && self_expr && !unwrapped_exprs_.contains(self_expr)) {
+                        auto [start_ln, start_col] = expr_start_loc(self_expr);
+                        return emit_error(diag_at(start_ln, start_col, "cfire/UNHANDLED-RESULT",
+                            "fallible call to 'str.from_utf8' returns 'str!' and must be handled with 'try' or 'or'"));
+                    }
+                } else {
+                    if (mem->field != "from_u32") {
+                        return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
+                            std::format("type 'char' has no associated function '{}'; use 'char.from_u32(n)'", mem->field)));
+                    }
+                    if (call.args.size() != 1) {
+                        return emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                            std::format("'char.from_u32' expects 1 argument ('u32'), got {}", call.args.size())));
+                    }
+                    TypeId at = infer_expr_type_id_sema(call.args[0].value);
+                    if (is_concrete_checkable_type(at)) {
+                        bool lit_ok = false;
+                        if (auto cv = const_int_value(call.args[0].value)) {
+                            lit_ok = (*cv >= 0 && *cv <= 0xFFFFFFFFLL);
+                        }
+                        if (!lit_ok && !cf_.type_table.is_integer(at)) {
+                            return emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH",
+                                std::format("'char.from_u32' expects 'u32' or an integer code point, got '{}'", cf_.type_table.to_string(at))));
+                        }
+                    }
+                }
+                return {};
+            }
             if (TypeId prim = primitive_type_prefix(mem->object); prim.is_valid()) {
                 std::string tname = cf_.type_table.to_string(prim);
                 for (std::size_t ai = 0; ai < call.args.size(); ++ai) {
@@ -377,7 +502,7 @@
                 bool is_str_ns = (obj_id && obj_id->name == "str" && !is_ident_in_scope_sema(obj_id->name));
                 if (!is_str_ns && mem->object && type_name_of(mem->object) == "str") {
                     std::string_view canonical = (mem->field == "rfind") ? "last_index_of" : "index_of";
-                    if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD", std::format("unknown str method '{}'; use '{}' instead (returns 'usize?')", mem->field, canonical))); !r) return r;
+                    if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD", std::format("unknown str method '{}'; use '{}' instead (returns 'i64?')", mem->field, canonical))); !r) return r;
                 }
             }
             if (errors_.size() == errors_before_callee && mem->object &&
@@ -961,9 +1086,34 @@
                 const auto& fdesc = cf_.type_table.get(callee_fn_type);
                 if (idx < fdesc.param_types.size()) return fdesc.param_types[idx];
             } else if (call.callee) {
+                if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node);
+                    cid && cid->name == "make" && call.type_args.size() == 1 && !is_ident_in_scope_sema("make") &&
+                    is_collections_type_name(call.type_args[0].name) && !call.type_args[0].type_args.empty()) {
+                    TypeId elem = resolve_typeref(call.type_args[0].type_args[0]);
+                    if (elem.is_valid() && !elem.is_unknown()) {
+                        if (arg.label == "less" || arg.label == "eq") {
+                            return cf_.type_table.make_function({elem, elem}, TypeId::Bool());
+                        }
+                        if (arg.label == "by" || arg.label == "unique_by" || arg.label == "hash") {
+                            return {};
+                        }
+                    }
+                }
                 if (const auto* mem = std::get_if<MemberExpr>(&call.callee->node)) {
-                    if (const BuiltinMethod* bm = lookup_builtin_method(*mem); bm && bm->params == "fn" && idx == 0) {
-                        return resolve_builtin_type("fn", builtin_self_type(mem->object));
+                    if (const BuiltinMethod* bm = lookup_builtin_method(*mem)) {
+                        if ((bm->params == "fn" || bm->params == "fn_pred") && idx == 0) {
+                            return resolve_builtin_type(bm->params, builtin_self_type(mem->object));
+                        }
+                        if ((bm->params == "fn_key" || bm->params == "fn_map") && idx == 0) {
+                            return {};
+                        }
+                        if (bm->params == "Acc, fn_fold" && idx == 1 && !call.args.empty() && call.args[0].value) {
+                            TypeId acc_t = infer_expr_type_id_sema(call.args[0].value);
+                            TypeId elem = resolve_builtin_type("T", builtin_self_type(mem->object));
+                            if (acc_t.is_valid() && !acc_t.is_unknown() && elem.is_valid() && !elem.is_unknown()) {
+                                return cf_.type_table.make_function({acc_t, elem}, acc_t);
+                            }
+                        }
                     }
                 }
             }
@@ -977,6 +1127,23 @@
             if (arg.value && (cf_.type_table.is_fallible(expected_arg_types[i]) ||
                               (target_sig && i < target_sig->params.size() && target_sig->params[i].type.is_fallible))) {
                 unwrapped_exprs_.insert(arg.value);
+            }
+            if (const auto* cid = call.callee ? std::get_if<IdentExpr>(&call.callee->node) : nullptr;
+                cid && cid->name == "make" && call.type_args.size() == 1 && !is_ident_in_scope_sema("make") &&
+                is_collections_type_name(call.type_args[0].name) && !call.type_args[0].type_args.empty() && !arg.label.empty()) {
+                if (auto* cl = arg.value ? std::get_if<ClosureExpr>(&arg.value->node) : nullptr) {
+                    cl->is_escaping = true;
+                }
+                if (!expected_arg_types[i].is_valid() || expected_arg_types[i].is_unknown()) {
+                    TypeId elem = resolve_typeref(call.type_args[0].type_args[0]);
+                    if (is_concrete_checkable_type(elem)) {
+                        if (arg.label == "less" || arg.label == "eq") {
+                            expected_arg_types[i] = cf_.type_table.make_function({elem, elem}, TypeId::Bool());
+                        } else if (arg.label == "by" || arg.label == "unique_by" || arg.label == "hash") {
+                            expected_arg_types[i] = cf_.type_table.make_function({elem}, TypeId::Unknown());
+                        }
+                    }
+                }
             }
             if (auto r = check_expr(arg.value, expected_arg_types[i]); !r) return r;
             if (target_sig && !target_tp_map.empty() && arg.value) {
@@ -1054,7 +1221,7 @@
                          cid->name == "int" || cid->name == "i8" || cid->name == "i16" ||
                          cid->name == "i32" || cid->name == "i64" || cid->name == "isize" ||
                          cid->name == "u8" || cid->name == "u16" || cid->name == "u32" ||
-                         cid->name == "u64" || cid->name == "usize" || cid->name == "byte" ||
+                         cid->name == "u64" || cid->name == "usize" || cid->name == "byte" || cid->name == "char" ||
                          cid->name == "f32" || cid->name == "f64" || cid->name == "bool" ||
                          cid->name == "make" || cid->name == "panic" || cid->name == "exit")) {
                         if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("builtin '{}' takes read-only 'in' arguments; remove redundant '{}' annotation at call-site", cid->name, arg.intent), {{"keyword", arg.intent}})); !r) return r;
@@ -1194,8 +1361,52 @@
             }
         } else if (call.callee) {
             if (const auto* mem = std::get_if<MemberExpr>(&call.callee->node)) {
-                if (const BuiltinMethod* bm = lookup_builtin_method(*mem); bm && bm->params == "fn") {
+                if (const BuiltinMethod* bm = lookup_builtin_method(*mem);
+                    bm && (bm->params == "fn" || bm->params == "fn_key" || bm->params == "fn_pred" ||
+                           bm->params == "fn_map" || bm->params == "Acc, fn_fold")) {
                     if (auto r = check_builtin_callback_arg(call, *mem, *bm, line, col); !r) return r;
+                }
+            }
+        }
+        if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node);
+                   cid && cid->name == "make" && call.type_args.size() == 1 && !is_ident_in_scope_sema("make") &&
+                   is_collections_type_name(call.type_args[0].name) && !call.type_args[0].type_args.empty()) {
+            TypeId elem = resolve_typeref(call.type_args[0].type_args[0]);
+            for (const auto& arg : call.args) {
+                if (!arg.value || arg.label.empty()) continue;
+                TypeId got = infer_expr_type_id_sema(arg.value);
+                const auto& gd = cf_.type_table.get(got);
+                if (got.is_unknown() || got.is_error() || got.is_foreign()) continue;
+                if (gd.kind != TypeKind::Function) {
+                    return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                        std::format("'make(..., {}: ...)' expects a function, got '{}'", arg.label, cf_.type_table.to_string(got))));
+                }
+                const bool pair_fn = (arg.label == "less" || arg.label == "eq");
+                const std::size_t want_arity = pair_fn ? 2 : 1;
+                if (gd.param_types.size() != want_arity) {
+                    return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                        std::format("'make(..., {}: ...)' function must take {} parameter(s), got {}", arg.label, want_arity, gd.param_types.size())));
+                }
+                if (is_concrete_checkable_type(elem)) {
+                    for (std::size_t pi = 0; pi < gd.param_types.size(); ++pi) {
+                        if (is_concrete_checkable_type(gd.param_types[pi]) && !cf_.type_table.is_assignable(gd.param_types[pi], elem)) {
+                            return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                                std::format("'make(..., {}: ...)' parameter {} expects '{}', got '{}'",
+                                    arg.label, pi + 1, cf_.type_table.to_string(elem), cf_.type_table.to_string(gd.param_types[pi]))));
+                        }
+                    }
+                }
+                if (pair_fn && is_concrete_checkable_type(gd.ret_type) && gd.ret_type != TypeId::Bool()) {
+                    return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                        std::format("'make(..., {}: ...)' must return 'bool', got '{}'", arg.label, cf_.type_table.to_string(gd.ret_type))));
+                }
+                if (arg.label == "hash" && is_concrete_checkable_type(gd.ret_type) && !cf_.type_table.is_integer(gd.ret_type)) {
+                    return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                        std::format("'make(..., hash: ...)' must return an integer hash, got '{}'", cf_.type_table.to_string(gd.ret_type))));
+                }
+                if ((arg.label == "by" || arg.label == "unique_by") && gd.ret_type == TypeId::Void()) {
+                    return emit_error(diag_at(arg.line, arg.col, "cfire/TYPE-MISMATCH",
+                        std::format("'make(..., {}: ...)' cannot return 'void'", arg.label)));
                 }
             }
         }
@@ -1307,7 +1518,7 @@
         bool is_primitive_match = false;
         for (const auto& a : arms) {
             if (a.is_slice_pattern) is_slice_match = true;
-            if (!a.literal_val.empty()) is_primitive_match = true;
+            if (!a.literal_val.empty() || a.is_range) is_primitive_match = true;
         }
         if (!is_expr_match && is_slice_match) {
             for (const auto& arm : arms) {
@@ -1338,6 +1549,29 @@
                 ? std::vector<MatchPattern>{arm.to_pattern()}
                 : arm.patterns;
             for (const auto& pat : pats) {
+                auto is_char_pat = [](std::string_view v) { return v.size() >= 3 && v.front() == '\'' && v.back() == '\''; };
+                auto is_byte_pat = [](std::string_view v) { return v.size() >= 4 && v.starts_with("b'") && v.back() == '\''; };
+                if (!target_t.empty() && target_t != "unknown") {
+                    if (pat.is_range) {
+                        if (is_char_pat(pat.range_start) && target_t != "char") {
+                            return emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                std::format("'char' range pattern cannot match target of type '{}'", target_t)));
+                        }
+                        if (is_byte_pat(pat.range_start) && target_t != "byte" && target_t != "u8") {
+                            return emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                std::format("'byte' range pattern cannot match target of type '{}'", target_t)));
+                        }
+                    } else if (!pat.literal_val.empty()) {
+                        if (is_char_pat(pat.literal_val) && target_t != "char") {
+                            return emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                std::format("'char' literal pattern cannot match target of type '{}'", target_t)));
+                        }
+                        if (is_byte_pat(pat.literal_val) && target_t != "byte" && target_t != "u8") {
+                            return emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                std::format("'byte' literal pattern cannot match target of type '{}'", target_t)));
+                        }
+                    }
+                }
                 if (pat.variant_name == "_") {
                     if (!arm.guard) has_wildcard = true;
                 } else {

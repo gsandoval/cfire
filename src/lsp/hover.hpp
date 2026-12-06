@@ -346,14 +346,14 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
 
     // 3. If `qualifier.member` where `qualifier` is a local variable, chained field, or struct/enum:
     if (!sym.qualifier.empty()) {
-        if (sym.name == "len") {
-            return "### Method `.len()`\n```cf\nfn len() -> usize\n```\n**Lowered C++23:** `.size()` (`std::size_t`)";
+        if (sym.name == "length") {
+            return "### Method `.length()`\n```cf\nfn length() -> i64\n```\n**Lowered C++23:** `static_cast<std::int64_t>(.size())` (`std::int64_t`)";
         }
         if (sym.name == "data" || sym.name == "data_ptr") {
             return "### Method `." + sym.name + "()`\n```cf\nfn (s: []T | str) " + sym.name + "() -> *T\n```\n**Lowered C++23:** `({}).data()`\n\nReturns a raw pointer to the underlying contiguous element buffer (`*const c_char` for `str`, `*const T` for immutable slices) for C FFI interop.";
         }
         if (sym.name == "bytes") {
-            return "### Method `.bytes()`\n```cf\nfn (s: str) bytes() -> []byte\n```\n**Lowered C++23:** `cfire::to_bytes({})`\n\nReturns a safe byte slice view (`std::span<const std::uint8_t>`) over the string's UTF-8 bytes.";
+            return "### Method `.bytes()`\n```cf\nfn (s: str) bytes() -> []byte\n```\n**Lowered C++23:** `cfire::to_bytes({})`\n\nReturns an O(1) zero-copy raw byte slice view (`std::span<const std::uint8_t>`) over the string's UTF-8 bytes.";
         }
         std::string raw_recv = detail::resolve_qualifier_type(sym.qualifier, ast, ws, env, /*preserve_wrappers=*/true);
         while (!raw_recv.empty() && raw_recv.back() == ' ') raw_recv.pop_back();

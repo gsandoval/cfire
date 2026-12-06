@@ -6,5 +6,5 @@ fn main() {
     fs := [1.5, 2.5]
     x := 7
     xs := [x, x]
-    println("{} {} {} {}", nums.len(), nums[0], fs[1], xs.len())
+    println("{} {} {} {}", nums.length(), nums[0], fs[1], xs.length())
 }

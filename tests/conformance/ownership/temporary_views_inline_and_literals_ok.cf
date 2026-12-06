@@ -8,5 +8,5 @@ fn main() {
     ok := "literal"[0..3]
     owner := make()
     v := owner[0..3]
-    println("{} {} {}", make()[0..2], ok, v.len())
+    println("{} {} {}", make()[0..2], ok, v.length())
 }

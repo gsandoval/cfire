@@ -5,7 +5,7 @@ fn main() {
     mut m: map[str]i32
     m["a"] = 1
     m["b"] = 2
-    n := m.len()
+    n := m.length()
     has := m.contains("a")
     v := m.get("a") or 0
     m.remove("a")

@@ -27,6 +27,7 @@ struct CommonCliArgs {
     bool dry_run = false;
     bool verify_cpp = false;
     bool explicit_release = false;
+    bool explicit_debug = false;
     bool changed_only = false;
     bool no_test_cache = false;
     bool force_fuzz = false;
@@ -46,6 +47,8 @@ struct CommonCliArgs {
     std::string fuzz_runs_arg;
     std::string fuzz_seed_arg;
     std::string bench_time_arg;
+    std::optional<std::uint64_t> timeout_sec;
+    std::optional<std::uint64_t> mem_limit_mb;
     std::string custom_output_path;
     std::string target_triple;
     std::string sysroot;
@@ -64,6 +67,9 @@ struct CommonCliArgs {
     std::vector<std::string> extra_defines;
     std::filesystem::path target;
     std::vector<std::string> run_args;
+    std::vector<std::pair<std::string, std::string>> test_named_args;
+    bool has_explicit_user_args = false;
+    std::string test_target_filter;
 };
 
 [[nodiscard]] inline auto levenshtein_dist(std::string_view s1, std::string_view s2) -> std::size_t {
@@ -129,6 +135,26 @@ struct CommonCliArgs {
         }
         if (arg == "--") {
             after_dashdash = true;
+            out.has_explicit_user_args = true;
+            continue;
+        }
+        if ((arg == "--arg" || arg.starts_with("--arg=")) && (sub == "test" || sub == "bench")) {
+            std::string_view kv;
+            if (arg == "--arg") {
+                if (i + 1 >= argc) {
+                    std::println(stderr, "error: missing key=value after '--arg'");
+                    return 2;
+                }
+                kv = argv[++i];
+            } else {
+                kv = arg.substr(6);
+            }
+            auto eq = kv.find('=');
+            if (eq == std::string_view::npos || eq == 0) {
+                std::println(stderr, "error: invalid '--arg {}'; expected '--arg key=value'", kv);
+                return 2;
+            }
+            out.test_named_args.emplace_back(std::string(kv.substr(0, eq)), std::string(kv.substr(eq + 1)));
             continue;
         }
         if (arg == "--debug" || arg == "-g") {
@@ -361,6 +387,32 @@ struct CommonCliArgs {
             out.bench_time_arg = std::string(arg.substr(13));
             continue;
         }
+        auto parse_u64_flag = [&](std::string_view flag_name, std::string_view val_sv, std::optional<std::uint64_t>& dst) -> bool {
+            std::uint64_t v = 0;
+            auto [ptr, ec] = std::from_chars(val_sv.data(), val_sv.data() + val_sv.size(), v);
+            if (val_sv.empty() || ec != std::errc{} || ptr != val_sv.data() + val_sv.size()) {
+                std::println(stderr, "error: {} requires a non-negative integer value, got '{}'", flag_name, val_sv);
+                return false;
+            }
+            dst = v;
+            return true;
+        };
+        if ((arg == "--timeout" || arg == "-timeout") && i + 1 < argc) {
+            if (!parse_u64_flag("--timeout", argv[++i], out.timeout_sec)) return 2;
+            continue;
+        }
+        if (arg.starts_with("--timeout=")) {
+            if (!parse_u64_flag("--timeout", arg.substr(10), out.timeout_sec)) return 2;
+            continue;
+        }
+        if ((arg == "--mem-limit" || arg == "-mem-limit") && i + 1 < argc) {
+            if (!parse_u64_flag("--mem-limit", argv[++i], out.mem_limit_mb)) return 2;
+            continue;
+        }
+        if (arg.starts_with("--mem-limit=")) {
+            if (!parse_u64_flag("--mem-limit", arg.substr(12), out.mem_limit_mb)) return 2;
+            continue;
+        }
         if ((arg == "--filter" || arg == "-filter") && i + 1 < argc) {
             out.filter_pattern = argv[++i];
             continue;
@@ -563,7 +615,7 @@ struct CommonCliArgs {
             static const std::vector<std::string_view> kKnownFlags = {
                 "--release", "-r", "--debug", "-g", "--no-trap", "--dsym", "--no-cache", "--no-bin-cache",
                 "--profile", "--sanitize", "--sanitize=address", "--sanitize=thread",
-                "--bench", "--changed", "--fuzz", "--fuzz-runs", "--seed", "--bench-time", "--filter",
+                "--bench", "--changed", "--fuzz", "--fuzz-runs", "--seed", "--bench-time", "--timeout", "--mem-limit", "--filter", "--arg",
                 "--output", "-o", "--icon", "--name", "--app-name", "--bundle-id", "--device",
                 "--ios", "--ios-sim", "--ios-device", "--ios-min", "--ipa",
                 "--sign", "--provisioning-profile", "--entitlements",
@@ -599,6 +651,7 @@ struct CommonCliArgs {
             out.target = arg;
         } else {
             out.run_args.emplace_back(arg);
+            out.has_explicit_user_args = true;
         }
     }
 
@@ -607,6 +660,7 @@ struct CommonCliArgs {
         return 1;
     }
     out.explicit_release = saw_release;
+    out.explicit_debug = saw_debug;
     if (saw_debug) {
         cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
     } else if (saw_release) {
@@ -639,6 +693,15 @@ struct CommonCliArgs {
     } else if (sub == "test" || sub == "bench" || sub == "check" || sub == "fix") {
         if (out.target.empty()) {
             out.target = ".";
+        } else if ((sub == "test" || sub == "bench") && out.target != "." && out.target.extension() != ".cf") {
+            std::error_code tec;
+            if (!std::filesystem::exists(out.target, tec)) {
+                auto build_cf_cur = std::filesystem::current_path() / "build.cf";
+                if (std::filesystem::exists(build_cf_cur, tec)) {
+                    out.test_target_filter = out.target.string();
+                    out.target = build_cf_cur;
+                }
+            }
         }
     }
 

@@ -63,9 +63,9 @@ fn main() {
     _ = ai.detect_mime_type("notes.md", [])
     doc := try ai.parse_document([]byte("# Title\nBody text"), "notes.md")
     chunks := ai.chunk_document(doc, 64, 8)
-    assert(chunks.len() >= 1)
+    assert(chunks.length() >= 1)
     tchunks := ai.chunk_text("one two three", 64, 8)
-    assert(tchunks.len() >= 1)
+    assert(tchunks.length() >= 1)
 
     v1 := try c.embed("memory safety")
     v2 := ai.normalize(v1)
@@ -111,13 +111,13 @@ fn main() {
     assert(!out_txt.is_empty())
     msg_res := try agent.run_messages([ai.user("again")])
     assert(!msg_res.text.is_empty())
-    assert(agent.history().len() >= 1)
+    assert(agent.history().length() >= 1)
     agent.clear_history()
 
     z := ai.create_zip([ai.ZipEntry{name: "a.txt", content: "hello"}])
-    assert(z.len() > 0)
+    assert(z.length() > 0)
 
-    if os.args().len() > 999999 {
+    if os.args().length() > 999999 {
         _ = compile_all_ai_surface(mut mc, mut agent, mut mcp) or {}
     }
     println("ext:ai ok")

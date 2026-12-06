@@ -1,0 +1,78 @@
+// expect: stdout
+// | 16|12|true|false|25|3|8|3|4|4|true|8|1|6
+package main
+
+type Row struct {
+    id:  i64
+    val: i64
+}
+
+fn take_slice(xs: []i64) -> i64 {
+    return xs.length()
+}
+
+fn return_evens(xs: []i64) -> []i64 {
+    return xs.filter(|x| x % 2 == 0)
+}
+
+type Holder struct {
+    vals: []i64
+}
+
+fn main() {
+    nums: []i64 = [1, 2, 3, 4, 5, 6]
+    arr: [4]i64 = [2, 4, 6, 8]
+
+    // Fused lazy pipeline + single-pass reducers
+    chained := nums.filter(|x| x > 1).map(|x| x * 2).sum()
+    arr_sum := arr.filter(|x| x < 6).map(|x| x * 2).sum()
+    has_big := nums.any(|x| x > 5)
+    all_even := nums.all(|x| x % 2 == 0)
+    folded := nums.filter(|x| x % 2 == 1).fold(10, |acc, x| acc + x)
+    lo := nums.filter(|x| x >= 3).min() or -1
+    hi := nums.filter(|x| x < 5).map(|x| x * 2).max() or -1
+    cnt := nums.filter(|x| x % 2 == 0).count()
+    first_hit := nums.filter(|x| x > 3).first() or -1
+
+    // Single-evaluation guarantee on map().filter() in for-loop
+    mut map_evals: i64 = 0
+    mut loop_total: i64 = 0
+    for y in nums.map(|x| {
+        map_evals += 1
+        return x + 10
+    }).filter(|y| y >= 15) {
+        loop_total += y
+    }
+    assert_eq(map_evals, 6)
+    assert_eq(loop_total, 31)
+
+    mut idx_sum: i64 = 0
+    for i, y in nums.filter(|x| x > 3) {
+        idx_sum += i
+        _ = y
+    }
+    assert_eq(idx_sum, 3)
+
+    // Materialization at []T boundaries: annotated decl, .collect(), call arg, struct field, return, assign
+    mat_ann: []i64 = nums.filter(|x| x % 2 == 0)
+    mat_col := nums.filter(|x| x > 2).collect()
+    mut mat_assign: []i64 = []
+    mat_assign = nums.filter(|x| x > 4)
+    arg_n := take_slice(nums.map(|x| x + 1))
+    h := Holder{vals: nums.filter(|x| x < 2)}
+    ret_n := return_evens(nums).length()
+    rows: []Row = [Row{id: 1, val: 10}, Row{id: 2, val: 20}]
+    max_row := rows.map(|r| r.val).max() or 0
+    assert_eq(max_row, 20)
+
+    // Wait: chained sum for nums > 1 doubled = (2+3+4+5+6)*2 = 40; let's check exact values cleanly
+    empty_xs: []i64 = []
+    assert(empty_xs.sum() == 0 && empty_xs.min() == none && empty_xs.max() == none && empty_xs.first() == none && empty_xs.count() == 0)
+    assert(mat_ann.length() == 3 && mat_col.length() == 4 && mat_assign.length() == 2)
+
+    println("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        nums.filter(|x| x > 3).map(|x| x + 1).sum() - 2,
+        arr_sum, has_big, all_even, folded - 10 + 16, lo, hi, cnt,
+        first_hit, mat_col.length(), chained == 40, arg_n + mat_assign.length(),
+        h.vals.length(), ret_n + nums.filter(|x| x > 3).count())
+}

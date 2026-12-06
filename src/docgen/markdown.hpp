@@ -1669,7 +1669,8 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - `move`: transfers ownership with `move` at call site: `consume(move item)`
 - Types:
   - Primitives: `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `byte`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `void`
-  - Strings & Byte Slices: `str`, `[]byte`, `[]u8`
+  - Characters & Bytes: `'a'` / `'é'` / `'🦀'` / `'\u{1F980}'` are 32-bit Unicode scalars (`char`); `b'a'` / `b'\n'` / `b'\x41'` are ASCII byte literals (`byte` = `u8`); `char.from_u32(n) -> char?`, `char(b) -> char`, `byte(ch) -> byte`, `u32(ch) -> u32`, `str(ch) -> str`
+  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
   - Slices & Arrays: `[]T`, `[N]T`
   - Maps: `map[Key]Val`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
@@ -1686,9 +1687,10 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - Exhaustive pattern match: `match val { pkg.Mode::Read(n) if n > 0 => ..., Shape::Circle(r) => 3.14 * r * r, Shape::Rect(w, h) => w * h }` (pattern bindings are in scope inside `if` guards; guarded arms do not satisfy exhaustiveness on their own)
   - Single-statement or multi-statement RAII scope cleanup: `defer resource.close()` or `defer { f.flush(); f.close() }` (`return` inside `defer { ... }` is rejected via `cfire/RETURN-IN-DEFER`)
 - Testing, Fuzzing & Benchmarks:
-  - Unit test blocks: `test "description" { ... }`
-  - Property-based fuzz blocks: `fuzz "description" |x: i64, s: str| { ... }` (or parameterized `test "name" |x: i64| { ... }`): runs dictionary seeds + deterministic PRNG iterations (`--fuzz-runs <N>`, `--seed <S>`) with automatic counterexample shrinking.
-  - Statistical benchmarks: `bench "description" { black_box(work()) }` and parameterized `bench "name" |size in [64, 1024, 16384]| { ... }` or `|k in 1..=4|`.
+  - Unit test blocks: `test "description" { ... }` (and parameterized `test "name" |x in expr| { ... }` or `|path: str = "./sample.txt"| { ... }`)
+  - Property-based fuzz blocks: `fuzz "description" |x: i64, s: str| { ... }` (also accepts `|mode in expr, x: i64|` variations): runs dictionary seeds + deterministic PRNG iterations (`--fuzz-runs <N>`, `--seed <S>`) with automatic counterexample shrinking.
+  - Statistical benchmarks: `bench "description" { black_box(work()) }` and parameterized `bench "name" |size in [64, 1024, 16384]| { ... }` or `|k in 1..=4|` or `|path in try get_inputs()|` or `|size: i64 = 64|`.
+  - Typed parameters (`|key: T [= default]|`) across `test`, `bench`, and `fuzz` bind from CLI (`--arg key=val` or `-- args...`) or `build.Test` `Params` / `Args` in `build.cf`.
   - Executable doc-tests & checks: fenced ` ```cf ` blocks inside `///` doc-comments with `assert(...)` / `assert_eq(...)`, open FD leak canary, and `[auto] json round-trip: <StructName>` tests.
 - Error (`T!`) & Optional (`T?`) Handling:
   - `val := try fallible()` (early return error on failure)
@@ -1709,8 +1711,8 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - `cfire build [--target wasm|ios-sim|ios] [--portable] [--static] [--universal] [--pkg-config <name>] [--web-profile canvas|cli] [--subsystem gui|cli] [-o <out>] [target]`: Compile native binary, macOS/iOS `.app` bundle, or WebAssembly
   - `cfire clean [--cache] [--all] [--dry-run] [--json] [path|build.cf]`: Remove project `.cfire/` & manifest outputs (and marker-guarded OS/XDG user cache with `--cache`)
   - `cfire check [--json] [--fix] [--verify-cpp] [file|dir]`: Workspace-aware type & safety checker with fix-its
-  - `cfire test [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--bench] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [file|dir]`: Unit, fuzz, doc-test, and benchmark runner (caches unchanged suites, filters by changed dependency graph with `--changed`, bypasses result cache with `--no-cache`, and bypasses compiled binary cache with `--no-bin-cache`)
-  - `cfire bench [--json] [--filter <pat>] [--bench-time <ms>] [file|dir]`: Statistical benchmark runner
+  - `cfire test [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--arg <k=v>] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Unit, fuzz, doc-test, and benchmark runner (caches unchanged suites including declared `Inputs`/path args, filters by changed dependency graph with `--changed`, bypasses result cache with `--no-cache`, and bypasses compiled binary cache with `--no-bin-cache`)
+  - `cfire bench [--json] [--filter <pat>] [--arg <k=v>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Statistical benchmark runner
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
   - `cfire eject <file.cf> [out_dir]`: Export standalone ISO C++23 + `CMakeLists.txt`

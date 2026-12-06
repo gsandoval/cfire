@@ -25,7 +25,7 @@ fn main() {
     }
     app.fullscreen()
     app.fullscreen()
-    assert_eq(fs_log.len(), 2)
+    assert_eq(fs_log.length(), 2)
     println("fullscreen_events: {}|{}", fs_log[0], fs_log[1])
 
     mut drop_payload := ""

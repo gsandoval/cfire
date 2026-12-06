@@ -898,7 +898,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 }
             }
             for (const char* ptype : {"str", "i8", "i16", "i32", "i64", "isize", "int",
-                                      "u8", "u16", "u32", "u64", "usize", "uint", "byte",
+                                      "u8", "u16", "u32", "u64", "usize", "uint", "byte", "char",
                                       "f32", "f64", "bool", "void", "any", "own", "shared", "map"}) {
                 append_item(ptype, 25 /* TypeParameter */, "builtin type", std::format("Built-in type `{}`", ptype),
                     ptype, 1, std::format("1_{}", ptype));
@@ -1211,6 +1211,11 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 append_item("message", 2, "fn (e: Error) message() -> str",
                     "Human-readable error message carried by this Error.", im, fm, "0_message");
             }
+            if (base_rtype == "MapEntry") {
+                known_non_fallback_target = true;
+                append_item("key", 5, "K", "Key of the map entry.", "key", 1, "0_key");
+                append_item("value", 5, "V", "Value of the map entry.", "value", 1, "0_value");
+            }
             if (auto dot = rtype.find('.'); dot != std::string::npos) {
                 std::string_view rns = std::string_view(base_rtype).substr(0, dot);
                 std::string_view rtn = std::string_view(base_rtype).substr(dot + 1);
@@ -1308,7 +1313,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
         if (emitted_count == 0 && !known_non_fallback_target &&
             (rtype.empty() || rtype == "auto" || rtype == "any" || rtype == sym.qualifier)) {
             static constexpr std::array<std::string_view, 16> kFallbackMethods = {
-                "len", "is_empty", "contains", "push", "pop", "trim", "split", "starts_with",
+                "length", "is_empty", "contains", "push", "pop", "trim", "split", "starts_with",
                 "ends_with", "replace", "get", "insert", "remove", "keys", "values", "clear"
             };
             for (std::string_view mname : kFallbackMethods) {
@@ -1441,8 +1446,11 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
             append_item("str", 3, "str(val: []byte | []u8 | scalar) -> str", "Constructs a UTF-8 string from a byte/u8 slice or scalar value.",
                 s_str, f_str, "2_str");
             auto [s_byte, f_byte] = make_sig_snippet("byte", "fn byte(val: i64)");
-            append_item("byte", 3, "byte(val: integer) -> byte", "Converts an integer to a byte (`u8`), panicking when it is out of range.",
+            append_item("byte", 3, "byte(val: integer | char) -> byte", "Converts an integer or ASCII char to a byte (`u8`), panicking when out of range.",
                 s_byte, f_byte, "2_byte");
+            auto [s_char, f_char] = make_sig_snippet("char", "fn char(val: byte)");
+            append_item("char", 3, "char(val: byte) -> char", "Widens a byte (`u8`) to a Unicode scalar (`char`). Use `char.from_u32(n)` for arbitrary integers.",
+                s_char, f_char, "2_char");
         }
 
         for (const char* kw : {"return", "mut", "move", "try", "or", "true", "false", "none", "break", "continue", "else", "async"}) {

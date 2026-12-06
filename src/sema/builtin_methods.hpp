@@ -23,9 +23,12 @@ enum BmRecv : std::uint16_t {
     BmBool = 1u << 6,
     BmOptional = 1u << 7,
     BmFallible = 1u << 8,
+    BmChar = 1u << 9,
+    BmSeqView = 1u << 10,
 };
 inline constexpr std::uint16_t BmNum = BmInt | BmFloat;
 inline constexpr std::uint16_t BmSeq = BmSlice | BmArray;
+inline constexpr std::uint16_t BmSeqPipe = BmSeq | BmSeqView;
 inline constexpr std::uint16_t BmSized = BmStr | BmSlice | BmArray | BmMap;
 
 struct BuiltinMethod {
@@ -46,9 +49,9 @@ struct BuiltinMethod {
 // clang-format off
 inline constexpr std::array kBuiltinMethods = {
     // --- Every sized container ---
-    // `len` / `is_empty` keep their readable lowering (`.size()` / `.empty()`).
-    BuiltinMethod{"len", BmSized, "", "usize", false, false, false, "Number of elements (bytes for `str`).", "n := xs.len()"},
-    BuiltinMethod{"is_empty", BmSized, "", "bool", false, false, false, "`true` when `len() == 0`.", "if s.is_empty() { return }"},
+    // `length` / `is_empty` keep their readable lowering (`static_cast<std::int64_t>(.size())` / `.empty()`).
+    BuiltinMethod{"length", BmSized, "", "i64", false, false, false, "Number of elements (Unicode code points for `str`).", "n := xs.length()"},
+    BuiltinMethod{"is_empty", BmSized, "", "bool", false, false, false, "`true` when `length() == 0`.", "if s.is_empty() { return }"},
 
     // --- Integers (every width) ---
     BuiltinMethod{"abs", BmNum, "", "Self", false, false, true, "Absolute value. Integer `MIN.abs()` panics; use `checked_abs` or `wrapping_abs`.", "d := (a - b).abs()"},
@@ -118,13 +121,13 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"is_finite", BmFloat, "", "bool", false, false, true, "`true` unless NaN or infinite.", "ok := x.is_finite()"},
 
     // --- str ---
-    BuiltinMethod{"contains", BmStr, "&str", "bool", false, false, true, "`true` if the substring occurs.", "if path.contains(\"..\") { return }"},
+    BuiltinMethod{"contains", BmStr, "&str|char", "bool", false, false, true, "`true` if the substring or character occurs.", "if path.contains(\"..\") { return }"},
     BuiltinMethod{"starts_with", BmStr, "&str", "bool", false, false, true, "`true` if `s` begins with `prefix`.", "if line.starts_with(\"#\") { continue }"},
     BuiltinMethod{"ends_with", BmStr, "&str", "bool", false, false, true, "`true` if `s` ends with `suffix`.", "if name.ends_with(\".cf\") { ... }"},
-    BuiltinMethod{"index_of", BmStr, "&str, usize=", "usize?", false, false, true, "Byte position of the first occurrence at or after `start` (default 0), or `none`.", "dot := path.index_of(\".\") or { return }"},
-    BuiltinMethod{"last_index_of", BmStr, "&str", "usize?", false, false, true, "Byte position of the last occurrence, or `none`.", "slash := path.last_index_of(\"/\") or 0"},
+    BuiltinMethod{"index_of", BmStr, "&str|char, i64=", "i64?", false, false, true, "Code-point position of the first occurrence at or after `start` (default 0; panics if negative), or `none`.", "dot := path.index_of(\".\") or { return }"},
+    BuiltinMethod{"last_index_of", BmStr, "&str|char", "i64?", false, false, true, "Code-point position of the last occurrence, or `none`.", "slash := path.last_index_of(\"/\") or 0"},
     BuiltinMethod{"split", BmStr, "&str", "[]str", false, false, true, "Splits on every occurrence of `sep` (an empty `s` gives one empty part).", "parts := line.split(\",\")"},
-    BuiltinMethod{"split_n", BmStr, "&str, usize", "[]str", false, false, true, "Splits into at most `n` parts; the last part holds the rest.", "kv := line.split_n(\"=\", 2)"},
+    BuiltinMethod{"split_n", BmStr, "&str, i64", "[]str", false, false, true, "Splits into at most `n` parts (panics if `n < 0`); the last part holds the rest.", "kv := line.split_n(\"=\", 2)"},
     BuiltinMethod{"lines", BmStr, "", "[]str", false, false, true, "Splits on `\\n`, dropping a trailing `\\r` from each line and a final empty line.", "for line in text.lines() { ... }"},
     BuiltinMethod{"trim", BmStr, "", "&str", false, true, true, "View without leading and trailing ASCII whitespace.", "name := raw.trim()"},
     BuiltinMethod{"trim_start", BmStr, "", "&str", false, true, true, "View without leading ASCII whitespace.", "body := text.trim_start()"},
@@ -133,18 +136,29 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"strip_suffix", BmStr, "&str", "&str?", false, true, true, "View before `suffix`, or `none` if `s` does not end with it.", "stem := file.strip_suffix(\".cf\") or file"},
     BuiltinMethod{"replace", BmStr, "&str, &str", "str", false, false, true, "Copy with the first occurrence of `from` replaced.", "s2 := s.replace(\"a\", \"b\")"},
     BuiltinMethod{"replace_all", BmStr, "&str, &str", "str", false, false, true, "Copy with every occurrence of `from` replaced.", "s2 := s.replace_all(\"\\t\", \"    \")"},
-    BuiltinMethod{"repeat", BmStr, "usize", "str", false, false, true, "`s` concatenated `n` times.", "rule := \"-\".repeat(40)"},
+    BuiltinMethod{"replace_range", BmStr, "i64, i64, &str", "void", true, false, true, "Replaces code-point range `start..end` in place with `repl`.", "s.replace_range(0, 1, \"H\")"},
+    BuiltinMethod{"repeat", BmStr, "i64", "str", false, false, true, "`s` concatenated `n` times.", "rule := \"-\".repeat(40)"},
     BuiltinMethod{"to_upper", BmStr, "", "str", false, false, true, "ASCII upper-case copy.", "tag := name.to_upper()"},
     BuiltinMethod{"to_lower", BmStr, "", "str", false, false, true, "ASCII lower-case copy.", "key := header.to_lower()"},
-    BuiltinMethod{"runes", BmStr, "", "[]u32", false, false, true, "Unicode code points (invalid UTF-8 bytes decode as U+FFFD).", "for r in s.runes() { ... }"},
-    BuiltinMethod{"rune_count", BmStr, "", "usize", false, false, true, "Number of Unicode code points.", "n := s.rune_count()"},
-    BuiltinMethod{"bytes", BmStr, "", "[]byte", false, false, false, "The UTF-8 bytes of `s`.", "raw := s.bytes()"},
-    BuiltinMethod{"pop", BmStr | BmSlice, "", "T?", true, false, true, "Removes and returns the last element (last byte for `str`), or `none` when empty.", "last := stack.pop() or { break }"},
+    BuiltinMethod{"chars", BmStr, "", "[]char", false, false, true, "Unicode scalar values (invalid UTF-8 bytes decode as U+FFFD).", "for ch in s.chars() { ... }"},
+    BuiltinMethod{"bytes", BmStr, "", "[]byte", false, false, false, "The raw UTF-8 bytes of `s` (O(1) zero-copy view).", "raw := s.bytes()"},
+    BuiltinMethod{"pop", BmStr | BmSlice, "", "T?", true, false, true, "Removes and returns the last element (last `char` for `str`), or `none` when empty.", "last := stack.pop() or { break }"},
+
+    // --- char ---
+    BuiltinMethod{"is_ascii", BmChar, "", "bool", false, false, true, "`true` when the code point is `<= 0x7F`.", "if ch.is_ascii() { ... }"},
+    BuiltinMethod{"is_whitespace", BmChar, "", "bool", false, false, true, "`true` for ASCII or Unicode space whitespace.", "if ch.is_whitespace() { continue }"},
+    BuiltinMethod{"is_alphabetic", BmChar, "", "bool", false, false, true, "`true` for ASCII alphabetic letters (`a-z`, `A-Z`).", "if ch.is_alphabetic() { ... }"},
+    BuiltinMethod{"is_digit", BmChar, "", "bool", false, false, true, "`true` for ASCII decimal digits (`0-9`).", "if ch.is_digit() { ... }"},
+    BuiltinMethod{"is_alphanumeric", BmChar, "", "bool", false, false, true, "`true` for ASCII letters or digits.", "if ch.is_alphanumeric() { ... }"},
+    BuiltinMethod{"len_utf8", BmChar, "", "i64", false, false, true, "Number of bytes needed to encode this character in UTF-8 (1..=4).", "n := ch.len_utf8()"},
+    BuiltinMethod{"to_lower", BmChar, "", "char", false, false, true, "ASCII lower-case character.", "lo := ch.to_lower()"},
+    BuiltinMethod{"to_upper", BmChar, "", "char", false, false, true, "ASCII upper-case character.", "hi := ch.to_upper()"},
 
     // --- Slices and fixed arrays ---
     BuiltinMethod{"contains", BmSeq, "T", "bool", false, false, true, "`true` if an element equals `v`.", "if xs.contains(3) { ... }"},
-    BuiltinMethod{"index_of", BmSeq, "T", "usize?", false, false, true, "Position of the first element equal to `v`, or `none`.", "i := xs.index_of(v) or { return }"},
-    BuiltinMethod{"first", BmSeq, "", "T?", false, false, true, "Copy of the first element, or `none` when empty.", "head := xs.first() or 0"},
+    BuiltinMethod{"index_of", BmSeq, "T", "i64?", false, false, true, "Position of the first element equal to `v`, or `none`.", "i := xs.index_of(v) or { return }"},
+    BuiltinMethod{"get", BmStr | BmSeq, "i64", "T?", false, false, true, "Element at `i` (code point for `str`), or `none` when `i < 0` or out of range.", "x := xs.get(0) or 0"},
+    BuiltinMethod{"first", BmSeqPipe, "", "T?", false, false, true, "Copy of the first element, or `none` when empty.", "head := xs.first() or 0"},
     BuiltinMethod{"last", BmSeq, "", "T?", false, false, true, "Copy of the last element, or `none` when empty.", "tail := xs.last() or 0"},
     BuiltinMethod{"reverse", BmSeq, "", "void", true, false, true, "Reverses the elements in place.", "xs.reverse()"},
     BuiltinMethod{"reversed", BmSeq, "", "[]T", false, false, true, "Returns a new slice with the elements in reverse order.", "rev := xs.reversed()"},
@@ -152,14 +166,26 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"sorted", BmSeq, "", "[]T", false, false, true, "Returns a new slice sorted ascending.", "asc := xs.sorted()"},
     BuiltinMethod{"sort_by", BmSeq, "fn", "void", true, false, true, "Sorts in place with a strict `less(a, b)` comparator.", "xs.sort_by(|a, b| a.score > b.score)"},
     BuiltinMethod{"sorted_by", BmSeq, "fn", "[]T", false, false, true, "Returns a new slice sorted with a strict `less(a, b)` comparator.", "top := xs.sorted_by(|a, b| a.score > b.score)"},
+    BuiltinMethod{"sort_by_key", BmSeq, "fn_key", "void", true, false, true, "Sorts in place ascending by `key(item)`.", "xs.sort_by_key(|x| x.score)"},
+    BuiltinMethod{"sorted_by_key", BmSeq, "fn_key", "[]T", false, false, true, "Returns a new slice sorted ascending by `key(item)`.", "top := xs.sorted_by_key(|x| x.score)"},
     BuiltinMethod{"is_sorted", BmSeq, "", "bool", false, false, true, "`true` if the elements are in ascending order.", "assert(xs.is_sorted())"},
-    BuiltinMethod{"binary_search", BmSeq, "T", "usize?", false, false, true, "Position of `v` in an ascending sequence, or `none`.", "i := xs.binary_search(42) or { return }"},
+    BuiltinMethod{"binary_search", BmSeq, "T", "i64?", false, false, true, "Position of `v` in an ascending sequence, or `none`.", "i := xs.binary_search(42) or { return }"},
+    BuiltinMethod{"filter", BmSeqPipe, "fn_pred", "SeqView[T]", false, true, true, "Lazy zero-alloc view of elements where `pred(x)` is `true`.", "evens := xs.filter(|x| x % 2 == 0)"},
+    BuiltinMethod{"map", BmSeqPipe, "fn_map", "SeqView[T]", false, true, true, "Lazy zero-alloc view transforming each element via `f(x)`.", "doubled := xs.map(|x| x * 2)"},
+    BuiltinMethod{"collect", BmSeqPipe, "", "[]T", false, false, true, "Materializes a sequence or lazy view into an owned slice `[]T`.", "items := xs.filter(|x| x > 0).collect()"},
+    BuiltinMethod{"any", BmSeqPipe, "fn_pred", "bool", false, false, true, "`true` if any element satisfies `pred(x)` (short-circuits).", "if xs.any(|x| x > 10) { ... }"},
+    BuiltinMethod{"all", BmSeqPipe, "fn_pred", "bool", false, false, true, "`true` if all elements satisfy `pred(x)` (short-circuits).", "ok := xs.all(|x| x >= 0)"},
+    BuiltinMethod{"fold", BmSeqPipe, "Acc, fn_fold", "Acc", false, false, true, "Reduces the sequence left-to-right starting from `init`.", "total := xs.fold(0, |acc, x| acc + x)"},
+    BuiltinMethod{"sum", BmSeqPipe, "", "T", false, false, true, "Sum of all numeric elements (returns `0` when empty).", "total := xs.sum()"},
+    BuiltinMethod{"min", BmSeqPipe, "", "T?", false, false, true, "Smallest element in ascending order, or `none` when empty.", "lo := xs.min() or 0"},
+    BuiltinMethod{"max", BmSeqPipe, "", "T?", false, false, true, "Largest element in ascending order, or `none` when empty.", "hi := xs.max() or 0"},
+    BuiltinMethod{"count", BmSeqPipe, "", "i64", false, false, true, "Number of elements yielded by the sequence or lazy view.", "n := xs.filter(|x| x > 0).count()"},
     BuiltinMethod{"join", BmSlice | BmArray, "&str", "str", false, false, true, "Concatenates a `[]str` with `sep` between elements.", "csv := fields.join(\",\")"},
-    BuiltinMethod{"push", BmSlice, "T", "void", true, false, false, "Appends `v`.", "xs.push(4)"},
-    BuiltinMethod{"insert", BmSlice, "usize, T", "void", true, false, true, "Inserts `v` at `i`, shifting later elements; panics when `i > len()`.", "xs.insert(0, head)"},
-    BuiltinMethod{"remove", BmSlice, "usize", "T", true, false, true, "Removes and returns the element at `i`, shifting later elements; panics when out of range.", "x := xs.remove(0)"},
-    BuiltinMethod{"swap_remove", BmSlice, "usize", "T", true, false, true, "Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range.", "x := xs.swap_remove(i)"},
-    BuiltinMethod{"truncate", BmSlice, "usize", "void", true, false, true, "Keeps the first `n` elements (no effect when `n >= len()`).", "xs.truncate(10)"},
+    BuiltinMethod{"push", BmStr | BmSlice, "T", "void", true, false, false, "Appends `v` (encodes and appends `char` for `str`).", "xs.push(4)"},
+    BuiltinMethod{"insert", BmSlice, "i64, T", "void", true, false, true, "Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`.", "xs.insert(0, head)"},
+    BuiltinMethod{"remove", BmSlice, "i64", "T", true, false, true, "Removes and returns the element at `i`, shifting later elements; panics when out of range.", "x := xs.remove(0)"},
+    BuiltinMethod{"swap_remove", BmSlice, "i64", "T", true, false, true, "Removes the element at `i` by moving the last one into its place (O(1)); panics when out of range.", "x := xs.swap_remove(i)"},
+    BuiltinMethod{"truncate", BmSlice, "i64", "void", true, false, true, "Keeps the first `n` elements (no effect when `n >= length()`; panics when `n < 0`).", "xs.truncate(10)"},
     BuiltinMethod{"extend", BmSlice, "[]T", "void", true, false, true, "Appends a copy of every element of `other`.", "xs.extend(more)"},
     BuiltinMethod{"clear", BmSlice | BmMap, "", "void", true, false, true, "Removes every element.", "xs.clear()"},
 
@@ -169,7 +195,8 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"insert", BmMap, "K, V", "V?", true, false, true, "Sets `k` to `v`; returns the previous value, or `none`.", "old := m.insert(k, v)"},
     BuiltinMethod{"remove", BmMap, "K", "V?", true, false, true, "Removes `k`; returns its value, or `none` if absent.", "gone := m.remove(k)"},
     BuiltinMethod{"keys", BmMap, "", "[]K", false, false, true, "Copy of the keys, in unspecified order.", "for k in m.keys() { ... }"},
-    BuiltinMethod{"values", BmMap, "", "[]V", false, false, true, "Copy of the values, in unspecified order.", "total := m.values().len()"},
+    BuiltinMethod{"values", BmMap, "", "[]V", false, false, true, "Copy of the values, in unspecified order.", "total := m.values().length()"},
+    BuiltinMethod{"entries", BmMap, "", "[]MapEntry[K, V]", false, false, true, "Copy of `{ key, value }` entries, in unspecified order.", "for e in m.entries() { ... }"},
 
     // --- Raw access for C interop (dedicated lowering) ---
     BuiltinMethod{"bytes", BmSlice, "", "[]byte", false, false, false, "Byte view of the slice's storage.", "raw := xs.bytes()"},
@@ -341,6 +368,13 @@ inline constexpr std::array kStdlibCtors = {
     StdlibCtor{"ai", "Agent", "make_agent", "cfire::ai::make_agent", false},
     StdlibCtor{"ai", "McpServer", "make_mcp_server", "cfire::ai::make_mcp_server", false},
     StdlibCtor{"webui", "App", "new_app", "cfire::webui::new_app", false},
+    StdlibCtor{"collections", "Set", "", "cfire::collections::make_set", true},
+    StdlibCtor{"collections", "Map", "", "cfire::collections::make_map", true},
+    StdlibCtor{"collections", "SortedSet", "", "cfire::collections::make_sorted_set", true},
+    StdlibCtor{"collections", "SortedMap", "", "cfire::collections::make_sorted_map", true},
+    StdlibCtor{"collections", "Deque", "", "cfire::collections::make_deque", true},
+    StdlibCtor{"collections", "PriorityQueue", "", "cfire::collections::make_priority_queue", true},
+    StdlibCtor{"collections", "MinQueue", "", "cfire::collections::make_min_queue", true},
 };
 // clang-format on
 
@@ -354,6 +388,7 @@ inline constexpr std::array kStdlibCtors = {
     return nullptr;
 }
 [[nodiscard]] constexpr auto find_stdlib_ctor_by_old_fn(std::string_view ns, std::string_view fn) -> const StdlibCtor* {
+    if (fn.empty()) return nullptr;
     for (const auto& c : kStdlibCtors) {
         if (c.ns == ns && c.old_fn == fn) return &c;
     }
@@ -440,6 +475,18 @@ inline constexpr std::array kStdlibStructs = {
         "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
         "Flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
         "Library target configuration in `build.cf`."},
+    StdlibStruct{"build", "Test", "cfire::build::TestSpec",
+        "Name: str = \"\"; name: str = \"\"; Entry: str = \"\"; entry: str = \"\"; "
+        "Args: any = \"\"; args: any = \"\"; Params: any = \"\"; params: any = \"\"; "
+        "Env: any = \"\"; env: any = \"\"; Inputs: any = \"\"; inputs: any = \"\"; "
+        "Filter: str = \"\"; filter: str = \"\"; "
+        "FuzzRuns: i64 = 0; fuzz_runs: i64 = 0; Seed: i64 = 0; seed: i64 = 0; BenchTime: i64 = 0; bench_time: i64 = 0; "
+        "Release: bool = false; release: bool = false; Sanitize: bool = false; sanitize: bool = false; "
+        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; Libs: any = \"\"; libs: any = \"\"; "
+        "Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
+        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
+        "Flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
+        "Test/benchmark suite configuration in `build.cf` (`build.Test(...)` / `build.Test{...}`)."},
     StdlibStruct{"build", "Step", "cfire::build::CommandHook",
         "Command: str = \"\"; command: str = \"\"; Args: any = \"\"; args: any = \"\"; "
         "Inputs: any = \"\"; inputs: any = \"\"; Outputs: any = \"\"; outputs: any = \"\"; WorkDir: str = \"\"; work_dir: str = \"\"",
@@ -593,7 +640,6 @@ inline constexpr std::array kRemovedStdlibTypes = {
     RemovedStdlibType{"os", "STDOUT", "`os.stdout()`, which returns an `fs.File`"},
     RemovedStdlibType{"os", "STDERR", "`os.stderr()`, which returns an `fs.File`"},
     RemovedStdlibType{"collections", "Vec", "a slice, `[]T`"},
-    RemovedStdlibType{"collections", "Map", "a map, `map[K]V`"},
     RemovedStdlibType{"collections", "Heap", "collections.PriorityQueue[T] or collections.MinQueue[T]"},
     RemovedStdlibType{"sync", "AtomicInt", "sync.Atomic[i64]"},
     RemovedStdlibType{"sync", "WaitGroup", "`async.scope`, which joins every task it spawns"},
@@ -632,13 +678,15 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     if (t.size() > 1 && t.ends_with('!')) return BmFallible;
     if (t == "str" || t == "string") return BmStr;
     if (t.starts_with("[]")) return BmSlice;
+    if (t.starts_with("SeqView[")) return BmSeqView;
     if (t.starts_with("[") && t.size() > 1 && t[1] >= '0' && t[1] <= '9') return BmArray;
     if (t.starts_with("map[")) return BmMap;
     if (t == "bool") return BmBool;
+    if (t == "char") return BmChar;
     if (t == "f32" || t == "f64") return BmFloat;
-    constexpr std::array<std::string_view, 15> ints = {
+    constexpr std::array<std::string_view, 14> ints = {
         "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize",
-        "int", "uint", "byte", "char", "rune"
+        "int", "uint", "byte", "rune"
     };
     for (auto i : ints) if (t == i) return BmInt;
     return 0;
@@ -675,8 +723,13 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     if (name == "split" || name == "join") return "sep";
     if (name == "split_n") return idx == 0 ? "sep" : "n";
     if (name == "replace" || name == "replace_all") return idx == 0 ? "from" : "to";
+    if (name == "replace_range") return idx == 0 ? "start" : (idx == 1 ? "end" : "repl");
     if (name == "repeat" || name == "truncate") return "n";
     if (name == "sort_by" || name == "sorted_by") return "cmp";
+    if (name == "sort_by_key" || name == "sorted_by_key") return "key";
+    if (name == "filter" || name == "any" || name == "all") return "pred";
+    if (name == "map") return "fn";
+    if (name == "fold") return idx == 0 ? "init" : "step";
     if (name == "binary_search" || name == "push") return "val";
     if (name == "insert") {
         if ((recv & BmMap) != 0) return idx == 0 ? "key" : "val";
@@ -685,12 +738,12 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     if (name == "remove") return (recv & BmMap) != 0 ? "key" : "idx";
     if (name == "swap_remove") return "idx";
     if (name == "extend") return "other";
-    if (name == "get") return "key";
+    if (name == "get") return (recv & BmMap) != 0 ? "key" : "idx";
     if (name == "with_ext") return "ext";
     return "arg";
 }
 
-// `fn trim() -> str`, `fn insert(idx: usize, val: T)` — a display signature with the receiver placeholders kept.
+// `fn trim() -> str`, `fn insert(idx: i64, val: T)` — a display signature with the receiver placeholders kept.
 [[nodiscard]] inline auto builtin_method_signature(const BuiltinMethod& m) -> std::string {
     std::string params;
     std::size_t p_idx = 0;
@@ -703,7 +756,13 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
         if (optional) p.remove_suffix(1);
         if (!params.empty()) params += ", ";
         std::string_view pname = builtin_method_param_name(m.name, m.recv, p_idx++);
-        params += std::string(pname) + ": " + std::string(p == "fn" ? std::string_view("fn(T, T) -> bool") : p) + (optional ? " = default" : "");
+        std::string_view ptype = p;
+        if (p == "fn") ptype = "fn(T, T) -> bool";
+        else if (p == "fn_key") ptype = "fn(T) -> K";
+        else if (p == "fn_pred") ptype = "fn(T) -> bool";
+        else if (p == "fn_map") ptype = "fn(T) -> U";
+        else if (p == "fn_fold") ptype = "fn(Acc, T) -> Acc";
+        params += std::string(pname) + ": " + std::string(ptype) + (optional ? " = default" : "");
         if (comma == std::string_view::npos) break;
         rest.remove_prefix(comma + 1);
     }
@@ -722,6 +781,9 @@ struct RetiredBuiltinMethod {
 };
 inline constexpr std::array kRetiredBuiltinMethods = {
     RetiredBuiltinMethod{"empty", BmSized, "is_empty"},
+    RetiredBuiltinMethod{"len", BmSized, "length"},
+    RetiredBuiltinMethod{"rune_count", BmStr, "length"},
+    RetiredBuiltinMethod{"runes", BmStr, "chars"},
 };
 
 } // namespace cfire::frontend

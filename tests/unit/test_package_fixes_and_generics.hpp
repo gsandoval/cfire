@@ -81,7 +81,7 @@ fn main() {
     names := io_ports.load_names(true) or []
     oct := 0o600
     msg := "a\x00b\u{1F600}"
-    println("{}|{}|{}|{}|{}|{}|{}", a, b, c, d, names.len(), oct, msg.len())
+    println("{}|{}|{}|{}|{}|{}|{}|{}", a, b, c, d, names.length(), oct, msg.length(), msg.bytes().length())
 }
 )";
         auto main_cf = ws.file("main.cf", main_src);
@@ -90,7 +90,7 @@ fn main() {
         require(chk.ok(), std::format("cross-pkg check ok, got:\n{}", chk.output));
 
         auto run = run_cfire(std::format("run \"{}\"", main_cf.string()));
-        require(run.ok() && run.output.contains("tty:tty#7@+5|tty:tty#0@<=0|tty:tty#0:tx|tty:tty#0:idle|2|384|7"),
+        require(run.ok() && run.output.contains("tty:tty#7@+5|tty:tty#0@<=0|tty:tty#0:tx|tty:tty#0:idle|2|384|4|7"),
             std::format("cross-pkg run output mismatch, got:\n{}", run.output));
 
         // Formatter idempotency on Wave F2 constructs
@@ -214,7 +214,7 @@ import "./io_ports"
 fn run_demo() -> str! {
     xs := try io_ports.load_names(true)
     lbl := try io_ports.fixed_label()
-    return format("{}:{}", xs.len(), lbl)
+    return format("{}:{}", xs.length(), lbl)
 }
 
 fn main() {
@@ -348,7 +348,7 @@ fn main() {
         cfire::analysis::CheckOptions opts;
         opts.verify_cpp_backend = false;
         opts.resolve_sibling_packages = false;
-        const std::string src = "package main\nfn main() {\n    xs := [1, 2]\n    ys := xs.clone()\n    println(\"{}\", ys.len())\n}\n";
+        const std::string src = "package main\nfn main() {\n    xs := [1, 2]\n    ys := xs.clone()\n    println(\"{}\", ys.length())\n}\n";
         auto diags = cfire::analysis::check_source("clone_hint.cf", src, opts);
         bool saw_hint = false;
         for (const auto& d : diags) {

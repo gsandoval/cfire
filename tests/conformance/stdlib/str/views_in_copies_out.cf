@@ -7,11 +7,11 @@ type Move struct {
     dir: str
     raw: str
 }
-fn count(s: str) -> usize {
-    return s.len()
+fn count(s: str) -> i64 {
+    return s.length()
 }
-fn count_view(s: str) -> usize {
-    return s.len()
+fn count_view(s: str) -> i64 {
+    return s.length()
 }
 fn rest(s: str) -> str {
     return s[1..]

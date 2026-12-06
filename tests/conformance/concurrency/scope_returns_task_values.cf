@@ -21,7 +21,7 @@ fn main() {
     lens := async.scope(workers: 2) |scope| {
         for w in words {
             scope.spawn || {
-                return w.len()
+                return w.length()
             }
         }
     }

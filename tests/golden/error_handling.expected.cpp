@@ -14,14 +14,14 @@
     #line 4 "error_handling.cf"
     if (s == "fail") {
         #line 5 "error_handling.cf"
-        return cfire::make_error("simulated parse failure");
+        return cfire::detail::make_error_at("simulated parse failure", "error_handling.cf", 5, "parse_even");
     }
     #line 7 "error_handling.cf"
     std::int64_t val = 42;
     #line 8 "error_handling.cf"
     if (cfire::mod(val, 2) != 0) {
         #line 9 "error_handling.cf"
-        return cfire::make_error("odd number rejected");
+        return cfire::detail::make_error_at("odd number rejected", "error_handling.cf", 9, "parse_even");
     }
     #line 11 "error_handling.cf"
     return val;
@@ -40,22 +40,24 @@
 
 #line 21 "error_handling.cf"
 auto main(int argc, char** argv) -> int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 22 "error_handling.cf"
-    std::expected<std::int64_t, cfire::Error> _try_1 = parse_even("42");
-    if (!_try_1.has_value()) {
-        std::println(stderr, "Error: {}", _try_1.error().message());
-        return 1;
-    }
-    std::int64_t num = std::move(*_try_1);
-    #line 23 "error_handling.cf"
-    std::optional<std::string> _res_2 = find_name(1);
-    if (!_res_2.has_value()) {
-        std::println(stderr, "Error: {}", cfire::make_error("user not found").error().message());
-        return 1;
-    }
-    std::string user = std::move(*_res_2);
-    #line 24 "error_handling.cf"
-    (void)(std::println("user {} with num {}", user, num));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {
+        #line 22 "error_handling.cf"
+        std::expected<std::int64_t, cfire::Error> _try_1 = parse_even("42");
+        if (!_try_1.has_value()) {
+            cfire::detail::push_error_frame(_try_1.error(), "error_handling.cf", 22, "main");
+            cfire::detail::report_error(_try_1.error());
+            return 1;
+        }
+        std::int64_t num = std::move(*_try_1);
+        #line 23 "error_handling.cf"
+        std::optional<std::string> _res_2 = find_name(1);
+        if (!_res_2.has_value()) {
+            cfire::detail::report_error(cfire::detail::make_error_at("user not found", "error_handling.cf", 23, "main").error());
+            return 1;
+        }
+        std::string user = std::move(*_res_2);
+        #line 24 "error_handling.cf"
+        (void)(std::println("user {} with num {}", user, num));
+        return 0;
+    });
 }

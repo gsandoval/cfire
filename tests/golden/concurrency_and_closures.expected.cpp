@@ -41,18 +41,19 @@
 
 #line 22 "concurrency_and_closures.cf"
 auto main(int argc, char** argv) -> int {
-    cfire::detail::set_process_args(argc, argv);
-    #line 23 "concurrency_and_closures.cf"
-    std::int32_t base = 10;
-    #line 24 "concurrency_and_closures.cf"
-    auto cl = [&](std::int32_t x) -> std::int32_t {
-        return (x + base);
-    };
-    #line 25 "concurrency_and_closures.cf"
-    std::int32_t res = apply_op(5, cl);
-    #line 26 "concurrency_and_closures.cf"
-    (void)run_tasks();
-    #line 27 "concurrency_and_closures.cf"
-    (void)(std::println("closure result: {}", res));
-    return 0;
+    return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {
+        #line 23 "concurrency_and_closures.cf"
+        std::int32_t base = 10;
+        #line 24 "concurrency_and_closures.cf"
+        auto cl = [&](std::int32_t x) -> std::int32_t {
+            return (x + base);
+        };
+        #line 25 "concurrency_and_closures.cf"
+        std::int32_t res = apply_op(5, cl);
+        #line 26 "concurrency_and_closures.cf"
+        (void)run_tasks();
+        #line 27 "concurrency_and_closures.cf"
+        (void)(std::println("closure result: {}", res));
+        return 0;
+    });
 }

@@ -1,0 +1,19 @@
+package main
+
+fn maybe_files() -> []str! {
+    return ["a.txt"]
+}
+
+test "non-iterable variation" |x in 42| { //~ error cfire/TYPE-MISMATCH
+    _ = x
+}
+
+test "unhandled fallible variation" |x in maybe_files()| { //~ error cfire/UNHANDLED-RESULT
+    _ = x
+}
+
+test "default mismatch" |x: i64 = "bad"| { //~ error cfire/TYPE-MISMATCH
+    _ = x
+}
+
+fn main() {}

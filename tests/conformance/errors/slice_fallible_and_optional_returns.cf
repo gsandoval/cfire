@@ -40,7 +40,7 @@ fn run_ok() -> str! {
         }
         joined += t
     }
-    return format("{} {} {} {} {} {} {}", tags.len(), tags[0], fallback_tags.len(), ports[0], ports[1], pairs[0].val, joined)
+    return format("{} {} {} {} {} {} {}", tags.length(), tags[0], fallback_tags.length(), ports[0], ports[1], pairs[0].val, joined)
 }
 
 fn main() {
