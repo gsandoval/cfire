@@ -1971,6 +1971,42 @@
                 }
                 return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-IDENT", std::format("undeclared identifier '{}'", id->name))));
             }
+            if (!non_value_ctx_exprs_.contains(e) && !is_ident_in_scope_sema(id->name)) {
+                auto is_builtin_callable = [](std::string_view n) -> bool {
+                    return n == "println" || n == "print" || n == "eprintln" || n == "eprint" ||
+                           n == "format" || n == "readln" || n == "input" || n == "black_box" ||
+                           n == "panic" || n == "assert" || n == "assert_eq" || n == "assert_ne" ||
+                           n == "assert_true" || n == "assert_false" || n == "assert_err" || n == "assert_ok" ||
+                           n == "error" || n == "make" || n == "len" || n == "cap" || n == "append" ||
+                           n == "copy" || n == "delete" || n == "close" || n == "exit" || n == "some" ||
+                           n == "ok" || n == "err" || n == "own" || n == "shared" || n == "async";
+                };
+                auto is_primitive_type_kw = [](std::string_view n) -> bool {
+                    return n == "i8" || n == "i16" || n == "i32" || n == "i64" || n == "isize" ||
+                           n == "u8" || n == "u16" || n == "u32" || n == "u64" || n == "usize" ||
+                           n == "byte" || n == "f32" || n == "f64" || n == "bool" || n == "str" ||
+                           n == "char" || n == "void" || n == "any" || n == "c_int" || n == "c_char" ||
+                           n == "c_void" || n == "c_long" || n == "c_ulong" || n == "c_float" ||
+                           n == "c_double";
+                };
+                if (is_builtin_callable(id->name)) {
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
+                        std::format("builtin '{}' must be called with '(...)', not used as a bare value", id->name))));
+                }
+                if (is_primitive_type_kw(id->name)) {
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
+                        std::format("type '{}' cannot be used as a value", id->name))));
+                }
+                if (is_namespace_ident_sema(id->name) && !is_cpp_qualifier_sema(id->name)) {
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
+                        std::format("module namespace '{}' cannot be used as a value; access a member with '{}.<name>'", id->name, id->name))));
+                }
+                if ((cf_.struct_tags.contains(id->name) || cf_.enums.contains(id->name)) &&
+                    !cf_.variant_to_enum.contains(id->name)) {
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
+                        std::format("type '{}' cannot be used as a value", id->name))));
+                }
+            }
             return finalize({});
         }
         if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) {
@@ -3254,6 +3290,7 @@
                 }
             }
         }
+        if (mem.object) non_value_ctx_exprs_.insert(mem.object);
         if (auto r = check_expr(mem.object); !r) return r;
         if (mem.is_namespace && mem.object && !callee_members_.contains(&mem)) {
             const EnumDecl* en = nullptr;

@@ -5177,9 +5177,12 @@ cfire fix src/main.cf
       <tr><td><code>cfire/IMMUTABLE-MUT-ARG</code></td><td>Detailed rule</td><td>Passing Immutable Binding as <code>mut</code> Argument</td></tr>
       <tr><td><code>cfire/INDEX-OUT-OF-BOUNDS</code></td><td>Detailed rule</td><td>Compile-Time Out-of-Bounds or Negative Constant Sequence Index</td></tr>
       <tr><td><code>cfire/INTERNAL-BACKEND-ERROR</code></td><td>Tooling</td><td>Internal compiler error: the C++ backend rejected generated code for a pure .cf program that Sema accepted (please report).</td></tr>
+      <tr><td><code>cfire/INVALID-ASSIGN-TARGET</code></td><td>Types</td><td>An assignment or destructuring assignment target is not an assignable variable, field, or index expression.</td></tr>
       <tr><td><code>cfire/INVALID-ATTRIBUTE</code></td><td>Attributes</td><td>An attribute on a declaration is unknown, misplaced, or has invalid arguments.</td></tr>
       <tr><td><code>cfire/INVALID-BUILD-VALUE</code></td><td>Build manifest</td><td>A field or argument in <code>build.cf</code> cannot be evaluated as a compile-time constant manifest value.</td></tr>
       <tr><td><code>cfire/INVALID-CONSTRUCTOR</code></td><td>Detailed rule</td><td>Associated Function Other Than <code>make</code></td></tr>
+      <tr><td><code>cfire/INVALID-DEFER</code></td><td>Control flow</td><td>A <code>defer</code> statement must defer a function/method call or a <code>{ ... }</code> block.</td></tr>
+      <tr><td><code>cfire/INVALID-EXPR</code></td><td>Types</td><td>A non-value identifier (builtin callable, type name, or module namespace) was used where a value expression is required.</td></tr>
       <tr><td><code>cfire/INVALID-IMPORT</code></td><td>Imports</td><td>A module imported under a non-canonical path or wrong tier prefix (<code>core:</code> vs <code>ext:</code>).</td></tr>
       <tr><td><code>cfire/INVALID-INDEX</code></td><td>Types</td><td>Indexing a value that is not a string, slice, array or map.</td></tr>
       <tr><td><code>cfire/INVALID-INTERPOLATION</code></td><td>Syntax</td><td>An interpolation <code>{...}</code> that is not a valid expression.</td></tr>

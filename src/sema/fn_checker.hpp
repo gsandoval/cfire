@@ -844,6 +844,7 @@ private:
     std::unordered_set<std::string> scalar_primitive_vars_{};
     std::unordered_set<std::string> reported_missing_imports_{};
     std::unordered_set<const MemberExpr*> callee_members_{};  // member expressions that are call targets
+    std::unordered_set<const Expr*> non_value_ctx_exprs_{}; // expressions appearing as call callees or member bases
     std::unordered_set<std::string> shared_ptr_var_names_{};  // smart pointers that are `shared[T]`
     std::unordered_set<std::string> foreign_vars_{};
     std::unordered_map<std::string, std::string> var_types_{};

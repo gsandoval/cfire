@@ -1127,6 +1127,12 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_destructure_assign_stmt(const DestructureAssignStmt& das) -> std::expected<void, std::string> {
         if (auto r = check_expr(das.value); !r) return r;
         for (const auto& targ : das.targets) {
+            if (!targ || (!std::holds_alternative<IdentExpr>(targ->node) &&
+                          !std::holds_alternative<MemberExpr>(targ->node) &&
+                          !std::holds_alternative<IndexExpr>(targ->node))) {
+                return emit_error(diag_at(das.line, 1, "cfire/INVALID-ASSIGN-TARGET",
+                    "invalid destructuring assignment target; expected a variable, field, or index expression"));
+            }
             if (const auto* id = std::get_if<IdentExpr>(&targ->node)) {
                 if (id->name == "_") continue;
                 if (auto r = check_expr(targ); !r) return r;
@@ -1147,6 +1153,12 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_defer_stmt(const DeferStmt& df) -> std::expected<void, std::string> {
         if (df.call) {
+            if (!std::holds_alternative<CallExpr>(df.call->node) &&
+                !std::holds_alternative<TryExpr>(df.call->node) &&
+                !std::holds_alternative<OrExpr>(df.call->node)) {
+                return emit_error(diag_at(df.line, 1, "cfire/INVALID-DEFER",
+                    "'defer' requires a function or method call, or a '{ ... }' block"));
+            }
             unwrapped_exprs_.insert(df.call);
             return check_expr(df.call);
         }

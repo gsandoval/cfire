@@ -2092,9 +2092,12 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/IMMUTABLE-MUT-ARG` | Detailed rule | Passing Immutable Binding as `mut` Argument |
 | `cfire/INDEX-OUT-OF-BOUNDS` | Detailed rule | Compile-Time Out-of-Bounds or Negative Constant Sequence Index |
 | `cfire/INTERNAL-BACKEND-ERROR` | Tooling | Internal compiler error: the C++ backend rejected generated code for a pure .cf program that Sema accepted (please report). |
+| `cfire/INVALID-ASSIGN-TARGET` | Types | An assignment or destructuring assignment target is not an assignable variable, field, or index expression. |
 | `cfire/INVALID-ATTRIBUTE` | Attributes | An attribute on a declaration is unknown, misplaced, or has invalid arguments. |
 | `cfire/INVALID-BUILD-VALUE` | Build manifest | A field or argument in `build.cf` cannot be evaluated as a compile-time constant manifest value. |
 | `cfire/INVALID-CONSTRUCTOR` | Detailed rule | Associated Function Other Than `make` |
+| `cfire/INVALID-DEFER` | Control flow | A `defer` statement must defer a function/method call or a `{ ... }` block. |
+| `cfire/INVALID-EXPR` | Types | A non-value identifier (builtin callable, type name, or module namespace) was used where a value expression is required. |
 | `cfire/INVALID-IMPORT` | Imports | A module imported under a non-canonical path or wrong tier prefix (`core:` vs `ext:`). |
 | `cfire/INVALID-INDEX` | Types | Indexing a value that is not a string, slice, array or map. |
 | `cfire/INVALID-INTERPOLATION` | Syntax | An interpolation `{...}` that is not a valid expression. |

@@ -295,7 +295,7 @@ fuzz-replay:
 	@set -e; for t in $(FUZZ_TARGETS); do \
 		echo "=== fuzz-replay $$t"; \
 		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
-		./.fuzz_replay_$$t $$seeds; \
+		CFIRE_FUZZ_STRICT_IR=1 ./.fuzz_replay_$$t $$seeds; \
 	done
 
 # Coverage-guided libFuzzer run of each target for FUZZ_SECONDS (needs LLVM clang with libclang_rt.fuzzer).

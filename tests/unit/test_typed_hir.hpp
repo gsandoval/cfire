@@ -207,6 +207,71 @@ fn main() { x := 1; _ = x }
             require(!diags.empty() && diags[0].message.contains("unhashable key"),
                 "verify_ir catches Set with unhashable key");
         }
+
+        // (f) Regression guards for fuzz_lower crash (destructure lookahead, bare idents, defer, assign target)
+        {
+            auto parsed = cfire::frontend::parse_source("repro_defer.cf",
+                "package main\nfn main() {\n    defer println(\"first\")\n    defer println(\"second\")\n  =  println(\"body\")\n}\n");
+            require(!parsed.has_value(),
+                "defer println(...) followed by '\\n = ...' fails at parse time cleanly");
+        }
+        {
+            const std::string src = R"(package main
+fn main() {
+    defer println
+}
+)";
+            auto ast = cfire::frontend::parse_source("bad_defer.cf", src);
+            require(ast.has_value(), "parse bad_defer succeeds");
+            auto bchk = cfire::frontend::analyze_resilient(std::move(*ast));
+            require(!bchk.errors.empty(), "defer println rejected by Sema");
+            bool has_invalid_defer = false;
+            bool has_ir_err = false;
+            for (const auto& d : bchk.errors) {
+                if (d.contains("cfire/INVALID-DEFER")) has_invalid_defer = true;
+                if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+            }
+            require(has_invalid_defer && !has_ir_err, "defer println emits cfire/INVALID-DEFER without IR verifier error");
+        }
+        {
+            const std::string src = R"(package main
+fn main() {
+    a := println
+    b := i32
+    _ = a
+    _ = b
+}
+)";
+            auto ast = cfire::frontend::parse_source("bare_non_value.cf", src);
+            require(ast.has_value(), "parse bare_non_value succeeds");
+            auto bchk = cfire::frontend::analyze_resilient(std::move(*ast));
+            require(bchk.errors.size() >= 2, "bare println and i32 rejected by Sema");
+            bool has_invalid_expr = false;
+            bool has_ir_err = false;
+            for (const auto& d : bchk.errors) {
+                if (d.contains("cfire/INVALID-EXPR")) has_invalid_expr = true;
+                if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+            }
+            require(has_invalid_expr && !has_ir_err, "bare non-value idents emit cfire/INVALID-EXPR without IR verifier error");
+        }
+        {
+            const std::string src = R"(package main
+fn main() {
+    mut b := 0
+    ("a", b) = (1, 2)
+    _ = b
+}
+)";
+            auto ast = cfire::frontend::parse_source("bad_destr.cf", src);
+            require(ast.has_value(), "parse bad_destr succeeds");
+            auto bchk = cfire::frontend::analyze_resilient(std::move(*ast));
+            require(!bchk.errors.empty(), "non-lvalue destructure target rejected by Sema");
+            bool has_bad_target = false;
+            for (const auto& d : bchk.errors) {
+                if (d.contains("cfire/INVALID-ASSIGN-TARGET")) has_bad_target = true;
+            }
+            require(has_bad_target, "non-lvalue destructure target emits cfire/INVALID-ASSIGN-TARGET");
+        }
     }
 
     std::println("--- PASS: test_typed_hir_lowering_and_verifier");

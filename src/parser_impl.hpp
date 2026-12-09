@@ -371,18 +371,21 @@ private:
         if (start >= tokens_.size() || tokens_[start].kind != TokenKind::LParen) return {false, false};
         std::size_t i = start + 1;
         int depth = 1;
+        bool has_top_comma = false;
         while (i < tokens_.size() && depth > 0) {
             if (tokens_[i].kind == TokenKind::LParen) {
                 ++depth;
             } else if (tokens_[i].kind == TokenKind::RParen) {
                 --depth;
+            } else if (depth == 1 && tokens_[i].kind == TokenKind::Comma) {
+                has_top_comma = true;
             } else if (tokens_[i].kind == TokenKind::Semicolon || tokens_[i].kind == TokenKind::Eof ||
                        tokens_[i].kind == TokenKind::RBrace) {
                 return {false, false};
             }
             ++i;
         }
-        if (depth == 0 && i < tokens_.size()) {
+        if (has_top_comma && depth == 0 && i < tokens_.size()) {
             if (tokens_[i].kind == TokenKind::ColonEq) return {true, true};
             if (tokens_[i].kind == TokenKind::Assign) return {true, false};
         }

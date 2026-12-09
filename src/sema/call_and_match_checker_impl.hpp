@@ -234,6 +234,7 @@
             return emit_error(diag_at(line, col, "cfire/UNDECLARED-IDENT", std::format("'{0}' is a method, not a function; use '{1}.{2}()'", cid->name, recv, mname)));
         }
         const std::size_t errors_before_callee = errors_.size();
+        if (call.callee) non_value_ctx_exprs_.insert(call.callee);
         if (auto r = check_expr(call.callee); !r) return r;
         record_closure_param_hints(call);
         const FnDecl* target_sig = nullptr;
