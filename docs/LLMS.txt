@@ -47,7 +47,7 @@
   - Sets & Maps (`core:collections`): `collections.Set[T]`, `collections.Map[K, V]`, `collections.SortedSet[T]`, `collections.SortedMap[K, V]`, `collections.Deque[T]`, `collections.PriorityQueue[T]`, `collections.MinQueue[T]`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
   - Foreign Interop Raw Pointers (restricted to `import cpp` FFI boundaries; rejected in pure `.cf` via `cfire/RAW-POINTER`): `*T`, `*mut T`
-  - Struct: `type User struct { id: i64, name: str `json:"name"` }`
+  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
   - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }`
   - Interface: `type Writer interface { fn mut write(b: []byte) -> usize!; fn flush() }` (`fn mut` / `fn (mut self)` for mutable receivers and `mut`/`move` parameter intents)
 - Control Flow & RAII Defer:
@@ -88,6 +88,7 @@
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
   - `cfire eject <file.cf> [out_dir]`: Export standalone ISO C++23 + `CMakeLists.txt`
+  - `cfire emit-ir <file.cf>` / `cfire emit-cpp <file.cf>`: Dump verified typed HIR or emitted ISO C++23
   - `cfire outline [--json] [file|dir]`: AST symbol & test/fuzz/bench outline
   - `cfire inspect <target|cfire/CODE>`: Inspect symbol, header, module, or diagnostic rule (`cfire inspect cfire/USE-AFTER-MOVE`)
   - `cfire install [--user|--prefix <dir>|--portable <dir>]`: Install self-relocating `cfire` binary and `runtime/` headers
@@ -445,7 +446,7 @@ Functions & Methods:
 - `fn (m: SortedMap[K, V]) is_empty() -> bool`: Returns `true` when the sorted map is empty. Guarantees: O(1) constant-time check.
 - `fn (mut m: SortedMap[K, V]) clear()`: Removes every entry from the sorted map. Guarantees: O(n) entry destruction.
 - `type PriorityQueue[T] struct` (call: `collections.PriorityQueue`): Max-first priority queue (`make(collections.PriorityQueue[T])`). Guarantees: Binary max-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. Duplicate equal priorities retain unspecified tie order.
-- `fn make[T]() -> PriorityQueue[T]`: Constructs a max-first `PriorityQueue[T]`. Guarantees: Requires `T` to be `<`-comparable.
+- `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> PriorityQueue[T]`: Constructs a max-first `PriorityQueue[T]` ordered by natural `<`, `less:`, or `by:`. Guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly. Parameters: `less: fn(T, T) -> bool` (Strict weak ordering predicate returning `true` when the first element has lower priority than the second (mutually exclusive with `by:`).) `by: fn(T) -> U` (Sort-key projection ordering items by `by(a) < by(b)` (mutually exclusive with `less:`).)
 - `fn (mut pq: PriorityQueue[T]) push(val: T)`: Pushes `val` into the max-first priority queue. Guarantees: O(log n) worst-case (amortized binary heap push).
 - `fn (pq: PriorityQueue[T]) peek() -> T?`: Returns a copy of the largest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty.
 - `fn (pq: PriorityQueue[T]) top() -> T`: Returns the largest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible.
@@ -454,7 +455,7 @@ Functions & Methods:
 - `fn (pq: PriorityQueue[T]) is_empty() -> bool`: Returns `true` when the priority queue is empty. Guarantees: O(1) constant-time check.
 - `fn (mut pq: PriorityQueue[T]) clear()`: Removes every element from the priority queue. Guarantees: O(n) element destruction.
 - `type MinQueue[T] struct` (call: `collections.MinQueue`): Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first. Guarantees: Binary min-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`.
-- `fn make[T]() -> MinQueue[T]`: Constructs a min-first `MinQueue[T]`. Guarantees: Requires `T` to be `<`-comparable.
+- `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> MinQueue[T]`: Constructs a min-first `MinQueue[T]` ordered by natural `<`, `less:`, or `by:`. Guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly. Parameters: `less: fn(T, T) -> bool` (Strict weak ordering comparator where `less(a, b) == true` pops `a` before `b` (mutually exclusive with `by:`).) `by: fn(T) -> U` (Sort-key projection popping smaller `by(x)` values first (mutually exclusive with `less:`).)
 - `fn (mut q: MinQueue[T]) push(val: T)`: Pushes `val` into the min-first priority queue. Guarantees: O(log n) worst-case (amortized binary min-heap push).
 - `fn (q: MinQueue[T]) peek() -> T?`: Returns a copy of the smallest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty.
 - `fn (q: MinQueue[T]) top() -> T`: Returns the smallest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible.
@@ -692,6 +693,7 @@ Functions & Methods:
 - `fn Response.json(code: i32, json_str: str) -> Response`: Creates an HTTP Response with application/json content-type.
 - `fn Response.html(code: i32, html: str) -> Response`: Creates an HTTP Response with text/html content-type.
 - `fn Response.redirect(location: str, code: i32 = 302) -> Response`: Creates an HTTP redirect Response setting Location header.
+- `fn (mut r: Response) set_header(key: str, val: str) -> void`: Sets or replaces an HTTP response header.
 - `fn (mut r: Router) get(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP GET route with optional path parameters (`:id`) or wildcards (`*path`).
 - `fn (mut r: Router) post(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP POST route handler.
 - `fn (mut r: Router) put(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP PUT route handler.
@@ -1046,6 +1048,8 @@ Functions & Methods:
 - `fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -> Wave` (call: `audio.gen_tone`): Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with smooth ADSR envelope.
 - `fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -> Wave` (call: `audio.gen_chirp`): Synthesizes a frequency-swept tone from `start_hz` to `end_hz`.
 - `fn gen_sfx(preset: SfxPreset) -> Wave` (call: `audio.gen_sfx`): Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`).
+- `fn (w: Wave) frame_count() -> i32`: Returns the total number of audio frames in the waveform.
+- `fn (w: Wave) duration_sec() -> f32`: Returns the duration of the waveform in seconds.
 - `fn encode_wav(wave: Wave) -> []byte` (call: `audio.encode_wav`): Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice.
 - `fn decode_wav(data: []byte) -> Wave!` (call: `audio.decode_wav`): Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a `Wave`.
 - `fn save_wav(wave: Wave, path: str) -> void!` (call: `audio.save_wav`): Writes a `Wave` to disk as a standard `.wav` file.
@@ -1434,6 +1438,7 @@ Functions & Methods:
 - `cfire/INVALID-SMART-PTR-CTOR` (Construction): `own(v)` / `shared(v)` called as functions; write `make(own[T], v)`.
 - `cfire/INVALID-STRUCT-TAG` (Detailed rule): Duplicate or Malformed Struct Reflection Tag
 - `cfire/INVALID-TRY-CONTEXT` (Detailed rule): `try` Inside Short-Circuit Operand or `for` Condition
+- `cfire/IR-VERIFIER-ERROR` (Compiler): Internal compiler error: the lowered Typed HIR failed a structural or semantic invariant before C++ emission.
 - `cfire/ITERATOR-INVALIDATION` (Detailed rule): Structural Mutation or Move of Collection During `for` Iteration
 - `cfire/JSON-UNSUPPORTED-TYPE` (Detailed rule): Unsupported Type in Typed `core:json` Call
 - `cfire/LITERAL-OUT-OF-RANGE` (Numbers): An integer literal that does not fit its target type.
@@ -1449,6 +1454,7 @@ Functions & Methods:
 - `cfire/NON-BOOL-CONDITION` (Types): A condition (`if`, `for`, `&&`, `||`, `!`) that is not `bool`.
 - `cfire/NON-DIVERGING-OR-BLOCK` (Detailed rule): Non-Diverging Error Recovery Block on Value Binding
 - `cfire/NON-EXHAUSTIVE-MATCH` (Detailed rule): Non-Exhaustive `match` Statement Over Algebraic `enum`
+- `cfire/NOT-FORMATTABLE` (Formatting): Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to `println`, `print`, `format`, or `{...}` string interpolation.
 - `cfire/NULL-DEREF` (Detailed rule): Member Access on an Optional Variable That May Be `none`
 - `cfire/OPTIONAL-OR-ERR` (Detailed rule): Binding Error Variable `or err` on Optional `T?`
 - `cfire/OUT-CALLSITE` (Migration): A call-site `out` marker (retired with the `out` intent).
@@ -1476,6 +1482,7 @@ Functions & Methods:
 - `cfire/TRY-IN-DEFER` (Detailed rule): `try` Inside `defer` Block
 - `cfire/TRY-IN-NON-FALLIBLE-FN` (Detailed rule): `try` Inside Non-Fallible Function
 - `cfire/TRY-ON-OPTIONAL` (Detailed rule): Using `try` on Optional `T?` Instead of `or`
+- `cfire/TYPE-CAPABILITY` (Types): A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`).
 - `cfire/TYPE-ERROR` (Tooling): The C++ backend rejected generated code; Sema should have caught it (please report).
 - `cfire/TYPE-MISMATCH` (Types): A value of one type is used where another is required.
 - `cfire/UNDECLARED-IDENT` (Names): A name that is not declared, or a module used under the wrong alias.

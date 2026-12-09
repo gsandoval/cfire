@@ -1,0 +1,42 @@
+package main
+
+type Location enum {
+    Absolute(str, i64, i64),
+    Between(str, str, str)
+}
+
+type Color enum {
+    Red,
+    Blue
+}
+
+fn check_cases(s: str, opt_loc: Location?, loc: Location, n: i64) {
+    match s {
+        Location::Absolute(_, _, _) => println("abs"), //~ error cfire/TYPE-MISMATCH
+        Location::Between(_, _, _) => println("bet") //~ error cfire/TYPE-MISMATCH
+    }
+    match opt_loc {
+        Location::Absolute(_, _, _) => println("abs"), //~ error cfire/TYPE-MISMATCH
+        _ => {}
+    }
+    match loc {
+        Color::Red => println("red"), //~ error cfire/TYPE-MISMATCH
+        _ => {}
+    }
+    match n {
+        Some(x) => println("{}", x), //~ error cfire/TYPE-MISMATCH
+        none => {} //~ error cfire/TYPE-MISMATCH
+    }
+    match n {
+        "hi" => println("hi"), //~ error cfire/TYPE-MISMATCH
+        _ => {}
+    }
+    match n {
+        [_, ..] => println("slice"), //~ error cfire/TYPE-MISMATCH
+        _ => {}
+    }
+}
+
+fn main() {
+    check_cases("a", none, Location::Absolute("A", 1, 2), 5)
+}

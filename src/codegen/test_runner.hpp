@@ -5,21 +5,28 @@ namespace cfire::frontend {
 
 namespace {
 
-[[nodiscard]] inline auto should_check_test_fd_leak(const FileAST& ast, const TestDecl& td) -> bool {
+[[nodiscard]] inline auto should_check_test_fd_leak(
+    const FileAST& ast,
+    const cfire::ir::IrProgram* prog,
+    const cfire::ir::IrTestDecl* ir_td
+) -> bool {
     for (const auto& imp : ast.imports) {
         if (imp.is_cpp) return false;
     }
-    if (Emitter::stmts_reference_ident(td.body, "InitWindow") ||
-        Emitter::stmts_reference_ident(td.body, "run_webview_test") ||
-        Emitter::stmts_reference_ident(td.body, "keychain")) {
+    if (!ir_td) return true;
+    if (Emitter::stmts_reference_ident(ir_td->body, "InitWindow") ||
+        Emitter::stmts_reference_ident(ir_td->body, "run_webview_test") ||
+        Emitter::stmts_reference_ident(ir_td->body, "keychain")) {
         return false;
     }
-    for (const auto& fn : ast.functions) {
-        if (!fn.receiver && Emitter::stmts_reference_ident(td.body, fn.name)) {
-            if (Emitter::stmts_reference_ident(fn.body, "InitWindow") ||
-                Emitter::stmts_reference_ident(fn.body, "run_webview_test") ||
-                Emitter::stmts_reference_ident(fn.body, "keychain")) {
-                return false;
+    if (prog) {
+        for (const auto& fn : prog->functions) {
+            if (!fn.ast.receiver && Emitter::stmts_reference_ident(ir_td->body, fn.ast.name)) {
+                if (Emitter::stmts_reference_ident(fn.body, "InitWindow") ||
+                    Emitter::stmts_reference_ident(fn.body, "run_webview_test") ||
+                    Emitter::stmts_reference_ident(fn.body, "keychain")) {
+                    return false;
+                }
             }
         }
     }
@@ -90,16 +97,16 @@ inline void emit_prep_failure_record(
 
 [[nodiscard]] inline auto emit_test_expr_eval(
     Emitter& em,
-    const ExprPtr& expr,
+    const cfire::ir::IrExprPtr& expr,
     int line
 ) -> std::string {
     if (!expr) return "{}";
-    if (const auto* try_ex = std::get_if<TryExpr>(&expr->node)) {
+    if (const auto* try_ex = std::get_if<cfire::ir::IrTry>(&expr->node)) {
         em.hoist_subexpr_tries(try_ex->inner, false, line, false);
         int id = ++em.try_count_;
         std::string tmp = std::format("_try_hdr_{}", id);
         std::string tmp_t = em.lower_type_id(
-            try_ex->inner ? TypeId{try_ex->inner->resolved_type_id} : TypeId::Unknown(),
+            try_ex->inner ? try_ex->inner->type : TypeId::Unknown(),
             Emitter::LowerContext::Value
         ).value_or("auto");
         em.writeln(std::format("{} {} = {};", tmp_t, tmp, em.emit_expr(try_ex->inner)));
@@ -112,11 +119,12 @@ inline void emit_prep_failure_record(
 
 inline void emit_variation_setup(
     Emitter& em,
-    const TestDecl& td,
+    const cfire::ir::IrTestDecl& ir_td,
     std::size_t v,
     const std::string& base_name,
     const std::string& td_file
 ) {
+    const TestDecl& td = ir_td.ast;
     const auto& bv = td.bench_variations[v];
     std::string elem_t = (bv.resolved_elem_type_id != 0)
         ? em.lower_type_id(TypeId{bv.resolved_elem_type_id}, Emitter::LowerContext::Value).value_or("")
@@ -155,12 +163,13 @@ inline void emit_variation_setup(
     em.writeln("cfire::testing_detail::failure_msg.clear();");
     em.writeln(std::format("if (!cfire::testing_detail::run_test_guarded([&]() {{"));
     ++em.indent_;
-    if (bv.source_expr) {
-        std::string rhs = emit_test_expr_eval(em, bv.source_expr, bv.line);
-        if (em.is_seq_view_expr(bv.source_expr)) {
+    const cfire::ir::IrTestDecl::BenchVariation* ir_bv = (v < ir_td.bench_variations.size()) ? &ir_td.bench_variations[v] : nullptr;
+    if (ir_bv && ir_bv->source_expr) {
+        std::string rhs = emit_test_expr_eval(em, ir_bv->source_expr, bv.line);
+        if (em.is_seq_view_expr(ir_bv->source_expr)) {
             rhs = std::format("cfire::bm::collect({})", rhs);
-        } else if (bv.resolved_elem_type_id == TypeId::Char().index && bv.source_expr->resolved_type_id != 0) {
-            TypeId src_tid{bv.source_expr->resolved_type_id};
+        } else if (bv.resolved_elem_type_id == TypeId::Char().index && ir_bv->source_expr->type.is_valid()) {
+            TypeId src_tid = ir_bv->source_expr->type;
             const auto& sd = em.cf_.type_table.get(src_tid);
             if (src_tid == TypeId::Str() || (sd.kind == TypeKind::Borrow && sd.elem_type == TypeId::Str())) {
                 rhs = std::format("cfire::bm::chars({})", rhs);
@@ -173,15 +182,15 @@ inline void emit_variation_setup(
         em.writeln("} else {");
         em.writeln(std::format("    for (const auto& _el : _src_seq_{}) _bv_{}.push_back(_el);", v, v));
         em.writeln("}");
-    } else if (bv.range_start && bv.range_end) {
-        std::string rs = emit_test_expr_eval(em, bv.range_start, bv.line);
-        std::string re = emit_test_expr_eval(em, bv.range_end, bv.line);
+    } else if (ir_bv && ir_bv->range_start && ir_bv->range_end) {
+        std::string rs = emit_test_expr_eval(em, ir_bv->range_start, bv.line);
+        std::string re = emit_test_expr_eval(em, ir_bv->range_end, bv.line);
         em.writeln(std::format("auto _r_start_{} = static_cast<{}>({});", v, elem_t, rs));
         em.writeln(std::format("auto _r_end_{} = static_cast<{}>({});", v, elem_t, re));
         em.writeln(std::format("for ({0} _rv = _r_start_{1}; _rv {2} _r_end_{1}; ++_rv) {{ _bv_{1}.push_back(_rv); }}",
             elem_t, v, bv.range_inclusive ? "<=" : "<"));
-    } else {
-        for (const auto& vx : bv.values) {
+    } else if (ir_bv) {
+        for (const auto& vx : ir_bv->values) {
             std::string val_cpp = emit_test_expr_eval(em, vx, bv.line);
             em.writeln(std::format("_bv_{}.push_back({});", v, val_cpp));
         }
@@ -206,11 +215,12 @@ inline void emit_variation_setup(
 
 inline void emit_typed_param_setup(
     Emitter& em,
-    const TestDecl& td,
+    const cfire::ir::IrTestDecl& ir_td,
     std::size_t p,
     const std::string& base_name,
     const std::string& td_file
 ) {
+    const TestDecl& td = ir_td.ast;
     const auto& param = td.params[p];
     std::string elem_t = em.lower_owning_type(param.type);
     if (elem_t.empty()) elem_t = "std::int64_t";
@@ -243,12 +253,15 @@ inline void emit_typed_param_setup(
     --em.indent_;
     em.writeln("}");
 
+    const cfire::ir::IrExprPtr* ir_def = (p < ir_td.param_defaults.size() && ir_td.param_defaults[p])
+        ? &ir_td.param_defaults[p]
+        : nullptr;
     em.writeln(std::format("if (_bp_{}.empty()) {{", p));
     ++em.indent_;
     if (td.is_fuzz) {
         em.writeln(std::format("_bp_fuzz_{} = true;", p));
         em.writeln(std::format("_bp_{}.push_back({}{{}});", p, elem_t));
-    } else if (param.default_val) {
+    } else if (ir_def) {
         em.writeln("cfire::testing_detail::current_test_failed = false;");
         em.writeln("cfire::testing_detail::failure_file.clear();");
         em.writeln("cfire::testing_detail::failure_line = 0;");
@@ -256,8 +269,8 @@ inline void emit_typed_param_setup(
         em.writeln("cfire::testing_detail::failure_msg.clear();");
         em.writeln("if (!cfire::testing_detail::run_test_guarded([&]() {");
         ++em.indent_;
-        std::string def_cpp = emit_test_expr_eval(em, param.default_val, param.line);
-        if (em.is_seq_view_expr(param.default_val) && em.type_ref_unwrapped_is_slice(&param.type)) {
+        std::string def_cpp = emit_test_expr_eval(em, *ir_def, param.line);
+        if (em.is_seq_view_expr(*ir_def) && em.type_ref_unwrapped_is_slice(&param.type)) {
             def_cpp = std::format("cfire::bm::collect({})", def_cpp);
         }
         em.writeln(std::format("_bp_{}.push_back({});", p, def_cpp));
@@ -299,10 +312,11 @@ inline void emit_typed_param_setup(
 
 inline void emit_auto_json_and_main_harness(
     Emitter& em,
-    const FileAST& ast,
+    const cfire::ir::IrProgram& prog,
     const std::vector<Emitter::ShardedTestEntry>& entries,
     const std::vector<std::pair<std::string, int>>& auto_json_structs
 ) {
+    const FileAST& ast = em.cf_.ast;
     for (std::size_t j = 0; j < auto_json_structs.size(); ++j) {
         const auto& [sname, sline] = auto_json_structs[j];
         em.writeln(std::format("inline void __cfire_auto_json_{}(std::uint64_t seed) {{", j));
@@ -395,7 +409,8 @@ inline void emit_auto_json_and_main_harness(
     em.writeln("std::vector<cfire::testing_detail::TestResultRecord> records;");
     em.writeln("std::vector<cfire::testing_detail::BenchStats> bench_records;");
     for (const auto& entry : entries) {
-        const auto& td = ast.tests[entry.ast_test_idx];
+        const auto& ir_td = prog.tests[entry.ast_test_idx];
+        const auto& td = ir_td.ast;
         const std::string& sfx = entry.sym_suffix;
         std::string t_name = Emitter::escape_line_path(td.name);
         if (td.is_bench) {
@@ -428,7 +443,7 @@ inline void emit_auto_json_and_main_harness(
         em.writeln("cfire::testing_detail::failure_expr.clear();");
         em.writeln("cfire::testing_detail::failure_msg.clear();");
         em.writeln("cfire::testing_detail::failure_trace.clear();");
-        const bool check_fd_leak = should_check_test_fd_leak(ast, td);
+        const bool check_fd_leak = should_check_test_fd_leak(ast, &prog, &ir_td);
         if (check_fd_leak) {
             em.writeln("const std::size_t fds_before = cfire::testing_detail::count_open_fds();");
         }
@@ -520,11 +535,12 @@ inline void emit_auto_json_and_main_harness(
 
 } // namespace
 
-CFIRE_CG_INLINE auto Emitter::collect_auto_json_structs(const FileAST& ast) const
+CFIRE_CG_INLINE auto Emitter::collect_auto_json_structs(const cfire::ir::IrProgram& prog) const
     -> std::vector<std::pair<std::string, int>> {
     std::vector<std::pair<std::string, int>> auto_json_structs;
     if (test_mode_ && used_core_.contains("json")) {
-        for (const auto& st : ast.structs) {
+        for (const auto& ir_st : prog.structs) {
+            const auto& st = ir_st.ast;
             auto it = cf_.struct_tags.find(st.name);
             if (it == cf_.struct_tags.end()) continue;
             bool has_json_or_desc = false;
@@ -552,35 +568,35 @@ CFIRE_CG_INLINE auto Emitter::collect_auto_json_structs(const FileAST& ast) cons
     return auto_json_structs;
 }
 
-CFIRE_CG_INLINE void Emitter::emit_test_runner(const FileAST& ast, bool has_user_main) {
-    auto auto_json_structs = collect_auto_json_structs(ast);
+CFIRE_CG_INLINE void Emitter::emit_test_runner(const cfire::ir::IrProgram& prog, bool has_user_main) {
+    auto auto_json_structs = collect_auto_json_structs(prog);
 
     std::vector<ShardedTestEntry> entries;
-    entries.reserve(ast.tests.size());
-    for (std::size_t i = 0; i < ast.tests.size(); ++i) {
+    entries.reserve(prog.tests.size());
+    for (std::size_t i = 0; i < prog.tests.size(); ++i) {
         std::string sfx = std::to_string(i);
-        emit_test_decl(ast.tests[i], sfx, false);
+        emit_test_decl(prog.tests[i], sfx, false);
         writeln();
         entries.push_back(ShardedTestEntry{i, std::move(sfx)});
     }
 
     if ((test_mode_ || !has_user_main) && (!entries.empty() || !auto_json_structs.empty())) {
-        emit_auto_json_and_main_harness(*this, ast, entries, auto_json_structs);
+        emit_auto_json_and_main_harness(*this, prog, entries, auto_json_structs);
     }
 }
 
 CFIRE_CG_INLINE void Emitter::emit_sharded_test_main(
-    const FileAST& ast,
+    const cfire::ir::IrProgram& prog,
     bool has_user_main,
     const std::vector<ShardedTestEntry>& entries
 ) {
-    auto auto_json_structs = collect_auto_json_structs(ast);
+    auto auto_json_structs = collect_auto_json_structs(prog);
     if (!((test_mode_ || !has_user_main) && (!entries.empty() || !auto_json_structs.empty()))) {
         return;
     }
 
     for (const auto& entry : entries) {
-        const auto& td = ast.tests[entry.ast_test_idx];
+        const auto& td = prog.tests[entry.ast_test_idx].ast;
         const std::string& sfx = entry.sym_suffix;
         if (td.is_bench) {
             writeln(std::format("void __cfire_bench_runner_{}(bool smoke_only, double budget_ms, bool json_mode, std::string_view filter, std::vector<cfire::testing_detail::BenchStats>& out_stats, int& passed_count, int& failed_count, std::vector<cfire::testing_detail::TestResultRecord>& records, const cfire::testing_detail::TestCliState& cli);", sfx));
@@ -594,14 +610,15 @@ CFIRE_CG_INLINE void Emitter::emit_sharded_test_main(
     }
     if (!entries.empty()) writeln();
 
-    emit_auto_json_and_main_harness(*this, ast, entries, auto_json_structs);
+    emit_auto_json_and_main_harness(*this, prog, entries, auto_json_structs);
 }
 
-CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, std::size_t idx) {
-    emit_test_decl(td, std::to_string(idx), false);
+CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td, std::size_t idx) {
+    emit_test_decl(ir_td, std::to_string(idx), false);
 }
 
-CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::string& sym_suffix, bool non_inline) {
+CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td, const std::string& sym_suffix, bool non_inline) {
+    const TestDecl& td = ir_td.ast;
     struct PkgGuard {
         std::string& slot;
         std::string prev;
@@ -615,19 +632,13 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::stri
     defer_count_ = 0;
     in_test_ = true;
     in_fallible_void_ = false;
-    local_vars_.clear();
-    error_vars_.clear();
-    ptr_vars_.clear();
-    smart_ptr_vars_.clear();
-    map_vars_.clear();
-    fixed_array_vars_.clear();
+    cur_fn_is_fallible_ = false;
 
     std::string param_sig;
     for (std::size_t i = 0; i < td.params.size(); ++i) {
         if (!param_sig.empty()) param_sig += ", ";
         std::string pt = lower_param_type("in", td.params[i].type);
         param_sig += std::format("{} {}", pt, td.params[i].name);
-        local_vars_.insert(td.params[i].name);
     }
     for (std::size_t i = 0; i < td.bench_variations.size(); ++i) {
         if (!param_sig.empty()) param_sig += ", ";
@@ -638,7 +649,6 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::stri
         if (pt.empty()) pt = lower_param_type("in", bv.inferred_type);
         if (pt.empty()) pt = "std::int64_t";
         param_sig += std::format("{} {}", pt, bv.name);
-        local_vars_.insert(bv.name);
     }
 
     const bool is_parameterized_test = !td.is_bench && !td.is_fuzz && (!td.bench_variations.empty() || !td.params.empty());
@@ -648,16 +658,10 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::stri
 
     writeln(std::format("{}void {}({}) {{", body_fn_qual, cur_fn_, param_sig));
     ++indent_;
-    for (const auto& st : td.body) emit_stmt(st, false);
+    for (const auto& st : ir_td.body) emit_stmt(st, false);
     --indent_;
     writeln("}");
     cur_fn_display_name_.clear();
-    local_vars_.clear();
-    error_vars_.clear();
-    ptr_vars_.clear();
-    smart_ptr_vars_.clear();
-    map_vars_.clear();
-    fixed_array_vars_.clear();
 
     if (!has_external_runner) {
         in_test_ = false;
@@ -666,7 +670,7 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::stri
 
     const std::string base_name = escape_line_path(td.name);
     const std::string td_file = escape_line_path(display_source_path(td.source_path));
-    const bool check_fd_leak = should_check_test_fd_leak(cf_.ast, td);
+    const bool check_fd_leak = should_check_test_fd_leak(cf_.ast, prog_, &ir_td);
 
     if (td.is_bench) {
         writeln(std::format("{}void __cfire_bench_runner_{}(bool smoke_only, double budget_ms, bool json_mode, std::string_view filter, std::vector<cfire::testing_detail::BenchStats>& out_stats, int& passed_count, int& failed_count, std::vector<cfire::testing_detail::TestResultRecord>& records, const cfire::testing_detail::TestCliState& cli) {{", runner_qual, sym_suffix));
@@ -706,10 +710,10 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const TestDecl& td, const std::stri
 
     // Prepare variation lists (`|x in expr|`) and typed parameter lists (`|y: T [= default]|`)
     for (std::size_t v = 0; v < td.bench_variations.size(); ++v) {
-        emit_variation_setup(*this, td, v, base_name, td_file);
+        emit_variation_setup(*this, ir_td, v, base_name, td_file);
     }
     for (std::size_t p = 0; p < td.params.size(); ++p) {
-        emit_typed_param_setup(*this, td, p, base_name, td_file);
+        emit_typed_param_setup(*this, ir_td, p, base_name, td_file);
     }
 
     // Open outer Cartesian product loops (variations first, then typed/sweep/default params)

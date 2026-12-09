@@ -1,0 +1,112 @@
+// expect: stdout
+// | ok:2,4,6,20,3,6,6,42,88,7,true,3,9,B
+package main
+
+import "core:collections"
+
+type Location enum {
+    Relative(str, str, i64, i64),
+    Absolute(str, i64, i64),
+    Between(str, str, str)
+}
+
+fn make_pair(a: i64, b: i64) -> (i64, i64) {
+    return (a, b)
+}
+
+fn ignore_two(_: i64, _: str) -> i64 {
+    return 7
+}
+
+fn iter_next(mut left: i64) -> i64? {
+    if left <= 0 {
+        return none
+    }
+    left -= 1
+    return left
+}
+
+fn always_err() -> i64! {
+    return error("boom")
+}
+
+fn or_discard_helper() -> i64 {
+    v1 := always_err() or _ {
+        v2 := always_err() or _ {
+            return 9
+        }
+        return v2
+    }
+    return v1
+}
+
+fn apply2(f: fn(i64, i64) -> i64) -> i64 {
+    return f(1, 2)
+}
+
+fn apply3(f: fn(i64, i64, i64) -> i64) -> i64 {
+    return f(10, 88, 30)
+}
+
+fn main() {
+    (_, a, _) := (1, 2, 3)
+    (_, x) := make_pair(3, 4)
+    (_, y) := make_pair(5, 6)
+    mut z: i64 = 0
+    (_, z) = (10, 20)
+
+    items := [10, 20, 30]
+    mut count: i64 = 0
+    for _, _ in items {
+        count += 1
+    }
+
+    mut m := make(collections.Map[str, i64])
+    m["k"] = 1
+    for _, _ in m {
+        count += 0
+    }
+
+    mut nested_range: i64 = 0
+    for _ in 0..2 {
+        for _ in 0..3 {
+            nested_range += 1
+        }
+    }
+
+    mut nested_items: i64 = 0
+    for _ in items {
+        for _ in items {
+            nested_items += 1
+        }
+    }
+
+    c2 := apply2(|_, _| 42)
+    c3 := apply3(|_, v, _| { return v })
+    f2 := ignore_two(1, "hi")
+
+    opt: i64? = 11
+    mut saw_opt := false
+    if _ := opt {
+        saw_opt = true
+    }
+
+    mut rem: i64 = 3
+    mut consumed: i64 = 0
+    for _ := iter_next(mut rem) {
+        consumed += 1
+    }
+
+    err_val := or_discard_helper()
+
+    loc := Location::Relative("A", "B", 1, 2)
+    mut matched_ref := ""
+    match loc {
+        Location::Relative(_, ref_obj, _, _) => matched_ref = ref_obj
+        Location::Absolute(_, _, _) => matched_ref = "abs"
+        Location::Between(_, _, _) => matched_ref = "bet"
+    }
+
+    println("ok:{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        a, x, y, z, count, nested_range, nested_items - 3, c2, c3, f2, saw_opt, consumed, err_val, matched_ref)
+}

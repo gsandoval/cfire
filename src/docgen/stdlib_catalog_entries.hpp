@@ -394,8 +394,12 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                     "O(n) entry destruction."},
                 {"PriorityQueue", "type PriorityQueue[T] struct", "cfire::collections::PriorityQueue<T>", "Max-first priority queue (`make(collections.PriorityQueue[T])`).", "mut pq := make(collections.PriorityQueue[i32])", {},
                     "Binary max-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. Duplicate equal priorities retain unspecified tie order."},
-                {"PriorityQueue.make", "fn make[T]() -> PriorityQueue[T]", "cfire::collections::make_priority_queue<T>()", "Constructs a max-first `PriorityQueue[T]`.", "mut pq := make(collections.PriorityQueue[i32])", {},
-                    "Requires `T` to be `<`-comparable."},
+                {"PriorityQueue.make", "fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> PriorityQueue[T]", "cfire::collections::make_priority_queue<T>(...)", "Constructs a max-first `PriorityQueue[T]` ordered by natural `<`, `less:`, or `by:`.", "mut pq := make(collections.PriorityQueue[i32])", {},
+                    "Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly.",
+                    {
+                        {"less", "fn(T, T) -> bool", "natural <", "Strict weak ordering predicate returning `true` when the first element has lower priority than the second (mutually exclusive with `by:`).", "order:less"},
+                        {"by", "fn(T) -> U", "identity", "Sort-key projection ordering items by `by(a) < by(b)` (mutually exclusive with `less:`).", "order:by"},
+                    }},
                 {"PriorityQueue.push", "fn (mut pq: PriorityQueue[T]) push(val: T)", "pq.push(val)", "Pushes `val` into the max-first priority queue.", "pq.push(42)", {},
                     "O(log n) worst-case (amortized binary heap push)."},
                 {"PriorityQueue.peek", "fn (pq: PriorityQueue[T]) peek() -> T?", "pq.peek()", "Returns a copy of the largest element without removing it, or `none` when empty.", "top := pq.peek() or 0", {},
@@ -412,8 +416,12 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                     "O(n) element destruction."},
                 {"MinQueue", "type MinQueue[T] struct", "cfire::collections::MinQueue<T>", "Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first.", "mut open := make(collections.MinQueue[i64])", {},
                     "Binary min-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`."},
-                {"MinQueue.make", "fn make[T]() -> MinQueue[T]", "cfire::collections::make_min_queue<T>()", "Constructs a min-first `MinQueue[T]`.", "mut open := make(collections.MinQueue[i64])", {},
-                    "Requires `T` to be `<`-comparable."},
+                {"MinQueue.make", "fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> MinQueue[T]", "cfire::collections::make_min_queue<T>(...)", "Constructs a min-first `MinQueue[T]` ordered by natural `<`, `less:`, or `by:`.", "mut open := make(collections.MinQueue[i64])", {},
+                    "Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly.",
+                    {
+                        {"less", "fn(T, T) -> bool", "natural <", "Strict weak ordering comparator where `less(a, b) == true` pops `a` before `b` (mutually exclusive with `by:`).", "order:less"},
+                        {"by", "fn(T) -> U", "identity", "Sort-key projection popping smaller `by(x)` values first (mutually exclusive with `less:`).", "order:by"},
+                    }},
                 {"MinQueue.push", "fn (mut q: MinQueue[T]) push(val: T)", "q.push(val)", "Pushes `val` into the min-first priority queue.", "q.push(10)", {},
                     "O(log n) worst-case (amortized binary min-heap push)."},
                 {"MinQueue.peek", "fn (q: MinQueue[T]) peek() -> T?", "q.peek()", "Returns a copy of the smallest element without removing it, or `none` when empty.", "lo := q.peek() or 0", {},
@@ -727,6 +735,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Response.json", "fn Response.json(code: i32, json_str: str) -> Response", "cfire::http::Response::json(code, json_str)", "Creates an HTTP Response with application/json content-type.", "return http.Response.json(200, \"{\\\"status\\\":\\\"ok\\\"}\")"},
                 {"Response.html", "fn Response.html(code: i32, html: str) -> Response", "cfire::http::Response::html(code, html)", "Creates an HTTP Response with text/html content-type.", "return http.Response.html(200, \"<h1>Hello</h1>\")"},
                 {"Response.redirect", "fn Response.redirect(location: str, code: i32 = 302) -> Response", "cfire::http::Response::redirect(location, code)", "Creates an HTTP redirect Response setting Location header.", "return http.Response.redirect(\"/login\", 302)"},
+                {"Response.set_header", "fn (mut r: Response) set_header(key: str, val: str) -> void", "r.set_header(key, val)", "Sets or replaces an HTTP response header.", "res.set_header(\"Content-Type\", \"text/event-stream\")"},
                 {"Router.get", "fn (mut r: Router) get(pattern: str, handler: fn(Request) -> Response) -> Router", "r.get(pattern, handler)", "Registers an HTTP GET route with optional path parameters (`:id`) or wildcards (`*path`).", "r.get(\"/users/:id\", |req| http.Response.text(200, req.param(\"id\")))"},
                 {"Router.post", "fn (mut r: Router) post(pattern: str, handler: fn(Request) -> Response) -> Router", "r.post(pattern, handler)", "Registers an HTTP POST route handler.", "r.post(\"/items\", |req| http.Response.json(201, \"{}\"))"},
                 {"Router.put", "fn (mut r: Router) put(pattern: str, handler: fn(Request) -> Response) -> Router", "r.put(pattern, handler)", "Registers an HTTP PUT route handler.", "r.put(\"/items/:id\", |req| http.Response.json(200, req.body))"},
@@ -1091,6 +1100,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"gen_tone", "fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -> Wave", "cfire::audio::gen_tone(kind, freq_hz, duration_sec, volume)", "Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with smooth ADSR envelope.", "w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)"},
                 {"gen_chirp", "fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -> Wave", "cfire::audio::gen_chirp(start_hz, end_hz, duration_sec, kind, volume)", "Synthesizes a frequency-swept tone from `start_hz` to `end_hz`.", "sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)"},
                 {"gen_sfx", "fn gen_sfx(preset: SfxPreset) -> Wave", "cfire::audio::gen_sfx(preset)", "Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`).", "coin := audio.gen_sfx(audio.SfxPreset::Coin)"},
+                {"Wave.frame_count", "fn (w: Wave) frame_count() -> i32", "w.frame_count()", "Returns the total number of audio frames in the waveform.", "frames := w.frame_count()"},
+                {"Wave.duration_sec", "fn (w: Wave) duration_sec() -> f32", "w.duration_sec()", "Returns the duration of the waveform in seconds.", "secs := w.duration_sec()"},
                 {"encode_wav", "fn encode_wav(wave: Wave) -> []byte", "cfire::audio::encode_wav(wave)", "Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice.", "wav_bytes := audio.encode_wav(w)"},
                 {"decode_wav", "fn decode_wav(data: []byte) -> Wave!", "cfire::audio::decode_wav(data)", "Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a `Wave`.", "w := try audio.decode_wav(wav_bytes)"},
                 {"save_wav", "fn save_wav(wave: Wave, path: str) -> void!", "cfire::audio::save_wav(wave, path)", "Writes a `Wave` to disk as a standard `.wav` file.", "try audio.save_wav(w, \"tone.wav\")"},
@@ -1470,12 +1481,14 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/INVALID-INTERPOLATION", "Syntax", "An interpolation `{...}` that is not a valid expression."},
             {"cfire/INVALID-MEMBER", "Types", "A member access on a primitive value that has no such member."},
             {"cfire/INVALID-SMART-PTR-CTOR", "Construction", "`own(v)` / `shared(v)` called as functions; write `make(own[T], v)`."},
+            {"cfire/IR-VERIFIER-ERROR", "Compiler", "Internal compiler error: the lowered Typed HIR failed a structural or semantic invariant before C++ emission."},
             {"cfire/LITERAL-OUT-OF-RANGE", "Numbers", "An integer literal that does not fit its target type."},
             {"cfire/MIXED-SIGN-ARITH", "Numbers", "Binary or compound arithmetic mixing signed and unsigned integers that do not safely widen."},
             {"cfire/MISSING-IMPORT", "Imports", "A stdlib module is used without being imported."},
             {"cfire/MISSING-RETURN", "Control flow", "A function with a return type can fall off its end."},
             {"cfire/MOVE-REQUIRED", "Ownership", "Copying a move-only `own[T]` value or struct containing `own[T]` without `move`."},
             {"cfire/NON-BOOL-CONDITION", "Types", "A condition (`if`, `for`, `&&`, `||`, `!`) that is not `bool`."},
+            {"cfire/NOT-FORMATTABLE", "Formatting", "Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to `println`, `print`, `format`, or `{...}` string interpolation."},
             {"cfire/OUT-CALLSITE", "Migration", "A call-site `out` marker (retired with the `out` intent)."},
             {"cfire/PREFER-ENUM", "Style", "A cluster of related integer constants that should be an enum (warning)."},
             {"cfire/PREFER-MAKE", "Migration", "Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`)."},
@@ -1491,6 +1504,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/SLOT-CAPTURE", "Concurrency", "A slot capture `|mut xs[i]|` used outside `scope.spawn`, or a task that uses its slice other than `xs[i]`, or a slice resized while tasks write it."},
             {"cfire/SPAWN-SHARED-MUT", "Concurrency", "A spawned task writes through a pointer other tasks can reach."},
             {"cfire/SYNTAX", "Syntax", "The source does not parse."},
+            {"cfire/TYPE-CAPABILITY", "Types", "A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`)."},
             {"cfire/TYPE-ERROR", "Tooling", "The C++ backend rejected generated code; Sema should have caught it (please report)."},
             {"cfire/TYPE-MISMATCH", "Types", "A value of one type is used where another is required."},
             {"cfire/UNDECLARED-IDENT", "Names", "A name that is not declared, or a module used under the wrong alias."},
@@ -1792,12 +1806,32 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "fn helper() {\n    break // ERROR [cfire/BREAK-OUTSIDE-LOOP]\n}",
             "fn helper() {\n    for i in 0..10 {\n        if i == 5 { break } // OK\n    }\n}"
         },
-        {
-            "cfire/NO-EFFECT-STMT",
+            {"cfire/NO-EFFECT-STMT",
             "Pure Expression Statement With No Side Effects",
             "Standalone expression statements must perform an effect (such as a function/method call, `try`, `or { ... }`, `match`, `break`, or `continue`). Pure expressions like `x == 1` or `a + b` as statements discard their result and are rejected.",
             "mut x := 0\nx == 1 // ERROR [cfire/NO-EFFECT-STMT]: did you mean '=' assignment?",
             "mut x := 0\nx = 1 // OK"
+        },
+        {
+            "cfire/NOT-FORMATTABLE",
+            "Type Is Not Formattable in Output or Interpolation",
+            "`println`, `print`, `eprintln`, `format`, and `{...}` interpolation require values that implement text formatting (primitives, strings, chars, enums, user structs, tuples, slices, and `core:collections` containers). Closures, function values, raw pointers, and smart pointers cannot be formatted directly.",
+            "f := |x: i64| x + 1\nprintln(\"{}\", f) // ERROR [cfire/NOT-FORMATTABLE]",
+            "f := |x: i64| x + 1\nprintln(\"{}\", f(1)) // OK"
+        },
+        {
+            "cfire/TYPE-CAPABILITY",
+            "Missing Equality, Ordering, or Hashing Capability for Type",
+            "User structs auto-derive value `==` and hashing when all of their fields are pure value types, but never derive an implicit field-order `<`. Ordering a struct (`<`, `SortedSet[S]`, `SortedMap[S, V]`, `PriorityQueue[S]`, `MinQueue[S]`), or keying a `Set`/`Map` on a struct with pointers or containers, requires an explicit `by:`, `less:`, `unique_by:`, or `hash:`/`eq:` policy.",
+            "type Point struct { x: i64, y: i64 }\nmut ss := make(collections.SortedSet[Point]) // ERROR [cfire/TYPE-CAPABILITY]",
+            "type Point struct { x: i64, y: i64 }\nmut ss := make(collections.SortedSet[Point], by: |p| (p.x, p.y)) // OK"
+        },
+        {
+            "cfire/IR-VERIFIER-ERROR",
+            "Lowered Typed HIR Verification Failure",
+            "An internal compiler invariant failed while validating the lowered typed HIR prior to C++23 code generation (for example, an unclassified expression or `Unknown` type leaking out of Sema on a pure `.cf` file). Please report with a minimal reproducer.",
+            "// Triggered only by a compiler bug in Sema -> HIR lowering",
+            "// Fixed in the compiler's Sema or HIR lowerer"
         }
     };
     return diags;

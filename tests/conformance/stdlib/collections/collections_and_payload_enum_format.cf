@@ -1,0 +1,64 @@
+// expect: stdout
+// | [Absolute(A, 1, 2), Relative(B, A, 3, 4), NoneSpot]
+// | Absolute(A, 1, 2)
+// | Absolute
+// | {42}
+// | {1, 2, 3}
+// | {k: 99}
+// | {a: 1, b: 2}
+// | [30, 20, 10]
+// | [10, 20, 30]
+// | deque:[Absolute(A, 1, 2), Relative(B, A, 3, 4), NoneSpot]
+package main
+
+import "core:collections" as c
+
+type Location enum {
+    Relative(str, str, i64, i64),
+    Absolute(str, i64, i64),
+    NoneSpot
+}
+
+fn main() {
+    mut dep_order := make(c.Deque[Location])
+    loc := Location::Absolute("A", 1, 2)
+    dep_order.push_back(loc)
+    dep_order.push_back(Location::Relative("B", "A", 3, 4))
+    dep_order.push_back(Location::NoneSpot)
+    println(dep_order)
+    println("{}", loc)
+    println("{}", loc.to_string())
+
+    mut us := make(c.Set[i64])
+    us.insert(42)
+    println(us)
+
+    mut ss := make(c.SortedSet[i64])
+    ss.insert(3)
+    ss.insert(1)
+    ss.insert(2)
+    println(ss)
+
+    mut um := make(c.Map[str, i64])
+    um["k"] = 99
+    println(um)
+
+    mut sm := make(c.SortedMap[str, i64])
+    sm["b"] = 2
+    sm["a"] = 1
+    println(sm)
+
+    mut pq := make(c.PriorityQueue[i64])
+    pq.push(10)
+    pq.push(30)
+    pq.push(20)
+    println(pq)
+
+    mut mq := make(c.MinQueue[i64])
+    mq.push(30)
+    mq.push(10)
+    mq.push(20)
+    println(mq)
+
+    println("deque:{}", dep_order)
+}

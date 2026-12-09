@@ -1,0 +1,40 @@
+package main
+
+import "core:collections" as c
+
+type Pt struct {
+    x: i64
+    y: i64
+}
+
+type WithOwn struct {
+    id: i64
+    ptr: own[i64]
+}
+
+type WithMap struct {
+    id: i64
+    data: c.Map[str, i64]
+}
+
+fn main() {
+    a := Pt{x: 1, y: 2}
+    b := Pt{x: 2, y: 3}
+    _ = a < b //~ error cfire/TYPE-CAPABILITY
+
+    _ = make(c.SortedSet[Pt]) //~ error cfire/TYPE-CAPABILITY
+    _ = make(c.SortedMap[Pt, i64]) //~ error cfire/TYPE-CAPABILITY
+    _ = make(c.PriorityQueue[Pt]) //~ error cfire/TYPE-CAPABILITY
+    _ = make(c.MinQueue[Pt]) //~ error cfire/TYPE-CAPABILITY
+
+    _ = make(c.Set[WithOwn]) //~ error cfire/TYPE-CAPABILITY
+    _ = make(c.Set[WithMap]) //~ error cfire/TYPE-CAPABILITY
+
+    o1 := WithOwn{id: 1, ptr: make(own[i64], 5)}
+    o2 := WithOwn{id: 1, ptr: make(own[i64], 5)}
+    _ = o1 == o2 //~ error cfire/TYPE-CAPABILITY
+
+    f := |x: i64| x + 1
+    println("{}", f) //~ error cfire/NOT-FORMATTABLE
+    _ = "{f}" //~ error cfire/NOT-FORMATTABLE
+}

@@ -8,6 +8,9 @@
 #include "build/binary_cache.hpp"
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_BUILDSYS_IMPL)
 #include "sema.hpp"
+#include "ir/lower.hpp"
+#include "ir/verify.hpp"
+#include "ir/dump.hpp"
 #include "codegen.hpp"
 #include "build/deps.hpp"
 #include "build/lib_cache.hpp"
@@ -67,6 +70,22 @@ namespace cfire::build {
 ) -> std::expected<void, std::string>;
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto analyze_and_emit(
+    const std::filesystem::path& cf_file,
+    const std::filesystem::path& runtime_dir,
+    bool inspect_clang_ast,
+    bool test_mode = false,
+    const std::string& target_triple = "",
+    const std::string& sysroot = "",
+    const std::string& web_profile = "auto",
+    const std::string& subsystem = "auto",
+    bool sanitize = false,
+    const std::vector<std::string>& extra_link_libs = {},
+    const std::vector<std::string>& extra_pkg_configs = {},
+    const std::vector<std::string>& extra_includes = {},
+    const std::vector<std::string>& extra_defines = {}
+) -> std::expected<std::pair<std::string, BuildPlan>, std::string>;
+
+[[nodiscard]] CFIRE_BUILDSYS_INLINE auto analyze_and_emit_ir(
     const std::filesystem::path& cf_file,
     const std::filesystem::path& runtime_dir,
     bool inspect_clang_ast,
@@ -1108,7 +1127,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     return true;
 }
 
-[[nodiscard]] inline auto analyze_and_emit_impl(
+[[nodiscard]] inline auto prepare_checked_build(
     const std::filesystem::path& cf_file,
     const std::filesystem::path& runtime_dir,
     bool inspect_clang_ast,
@@ -1118,12 +1137,11 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     const std::string& web_profile,
     const std::string& subsystem,
     bool sanitize,
-    frontend::ShardedEmission* sharded_out = nullptr,
     const std::vector<std::string>& extra_link_libs = {},
     const std::vector<std::string>& extra_pkg_configs = {},
     const std::vector<std::string>& extra_includes = {},
     const std::vector<std::string>& extra_defines = {}
-) -> std::expected<std::pair<std::string, BuildPlan>, std::string> {
+) -> std::expected<std::pair<frontend::CheckedFile, BuildPlan>, std::string> {
     auto dir = cf_file.parent_path();
     if (dir.empty()) dir = ".";
     auto plan_res = init_build_plan_flags(
@@ -1217,13 +1235,86 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         return std::unexpected(r.error());
     }
 
-    // 4. C++23 Code Generation (with Clang AST boundary coercions)
-    std::string cpp_code = frontend::emit_cpp(*checked, test_mode);
+    return std::make_pair(std::move(*checked), std::move(plan));
+}
+
+[[nodiscard]] inline auto analyze_and_emit_impl(
+    const std::filesystem::path& cf_file,
+    const std::filesystem::path& runtime_dir,
+    bool inspect_clang_ast,
+    bool test_mode,
+    const std::string& target_triple,
+    const std::string& sysroot,
+    const std::string& web_profile,
+    const std::string& subsystem,
+    bool sanitize,
+    frontend::ShardedEmission* sharded_out = nullptr,
+    const std::vector<std::string>& extra_link_libs = {},
+    const std::vector<std::string>& extra_pkg_configs = {},
+    const std::vector<std::string>& extra_includes = {},
+    const std::vector<std::string>& extra_defines = {}
+) -> std::expected<std::pair<std::string, BuildPlan>, std::string> {
+    auto prep = prepare_checked_build(
+        cf_file, runtime_dir, inspect_clang_ast, test_mode,
+        target_triple, sysroot, web_profile, subsystem, sanitize,
+        extra_link_libs, extra_pkg_configs, extra_includes, extra_defines
+    );
+    if (!prep) return std::unexpected(prep.error());
+    auto& [checked, plan] = *prep;
+
+    // 4. Typed HIR Lowering + Verification + C++23 Code Generation
+    auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
+    if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
+        std::string msg = "IR verifier failure:";
+        for (const auto& d : verrs) {
+            msg += std::format("\n{}:{}: {}: {}", d.file, d.line, d.code, d.message);
+        }
+        return std::unexpected(std::move(msg));
+    }
+    std::string cpp_code = frontend::emit_cpp(ir_prog);
     if (sharded_out != nullptr && !g_no_shard) {
-        *sharded_out = frontend::emit_sharded_cpp(*checked, test_mode);
+        *sharded_out = frontend::emit_sharded_cpp(ir_prog);
     }
 
     return std::make_pair(std::move(cpp_code), std::move(plan));
+}
+
+[[nodiscard]] CFIRE_BUILDSYS_INLINE auto analyze_and_emit_ir(
+    const std::filesystem::path& cf_file,
+    const std::filesystem::path& runtime_dir,
+    bool inspect_clang_ast,
+    bool test_mode,
+    const std::string& target_triple,
+    const std::string& sysroot,
+    const std::string& web_profile,
+    const std::string& subsystem,
+    bool sanitize,
+    const std::vector<std::string>& extra_link_libs,
+    const std::vector<std::string>& extra_pkg_configs,
+    const std::vector<std::string>& extra_includes,
+    const std::vector<std::string>& extra_defines
+) -> std::expected<std::pair<std::string, BuildPlan>, std::string> {
+    auto prep = prepare_checked_build(
+        cf_file, runtime_dir, inspect_clang_ast, test_mode,
+        target_triple, sysroot, web_profile, subsystem, sanitize,
+        extra_link_libs, extra_pkg_configs, extra_includes, extra_defines
+    );
+    if (!prep) return std::unexpected(prep.error());
+    auto& [checked, plan] = *prep;
+
+    auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
+    auto ir_diags = cfire::ir::verify_ir(ir_prog);
+    if (!ir_diags.empty()) {
+        std::string err_msg;
+        for (const auto& d : ir_diags) {
+            if (!err_msg.empty()) err_msg += "\n";
+            err_msg += std::format("{}:{}:{}: error: {} ({})",
+                d.file.empty() ? cf_file.string() : d.file,
+                d.line, d.col, d.message, d.code);
+        }
+        return std::unexpected(std::move(err_msg));
+    }
+    return std::make_pair(cfire::ir::dump_ir(ir_prog), std::move(plan));
 }
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto analyze_and_emit(

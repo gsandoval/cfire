@@ -41,6 +41,8 @@ CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/diagnostics_registry.cpp \
               src/docgen/markdown_renderer.cpp \
               src/docgen/stdlib_catalog.cpp \
+              src/ir/lower.cpp \
+              src/ir/verify.cpp \
               src/main.cpp
 
 CFIRE_OBJS := $(CFIRE_SRCS:.cpp=.o)
@@ -278,7 +280,7 @@ fuzz: build .cfire_test_runner$(EXE)
 	./cfire$(EXE) test tests/stdlib_suite_test.cf --fuzz-runs 500
 
 # --- Structural fuzz targets (tests/fuzz/fuzz_*.cpp) ---
-FUZZ_TARGETS   := parser sema fmt http url websocket json_rpc deflate
+FUZZ_TARGETS   := parser sema lower fmt http url websocket json_rpc deflate
 FUZZ_REPLAY_BINS := $(addprefix .fuzz_replay_,$(FUZZ_TARGETS))
 FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail scripts/audit/probes tests/fuzz/corpus/sema_crashes
 FUZZ_SECONDS   ?= 60
@@ -292,7 +294,7 @@ fuzz-replay:
 	@MAKEFLAGS= $(MAKE) -j$(SAN_JOBS) --no-print-directory $(FUZZ_REPLAY_BINS)
 	@set -e; for t in $(FUZZ_TARGETS); do \
 		echo "=== fuzz-replay $$t"; \
-		case $$t in parser|sema|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
+		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
 		./.fuzz_replay_$$t $$seeds; \
 	done
 
@@ -302,7 +304,7 @@ fuzz-lib:
 		echo "=== fuzz-lib $$t ($(FUZZ_SECONDS)s)"; \
 		mkdir -p .fuzz_corpus/$$t .fuzz_crashes; \
 		$(FUZZ_CXX) -std=c++2b -O1 -g -fsanitize=fuzzer,address,undefined $(LINUX_CXXFLAGS) -Iruntime -Isrc tests/fuzz/fuzz_$$t.cpp $(LDFLAGS) -o .fuzz_$$t; \
-		case $$t in parser|sema|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
+		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
 		./.fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=65536 -artifact_prefix=.fuzz_crashes/$$t- .fuzz_corpus/$$t $$seeds; \
 		rm -f .fuzz_$$t; \
 	done

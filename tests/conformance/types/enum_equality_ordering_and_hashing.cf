@@ -1,0 +1,56 @@
+// expect: stdout
+// | true true true true true 3 3 2 {Absolute(A, 1, 2), Absolute(A, 1, 3), Between(B, C, D)} [Between(B, C, D), Absolute(A, 1, 3), Absolute(A, 1, 2)] [Absolute(A, 1, 2), Absolute(A, 1, 3), Between(B, C, D)]
+package main
+
+import "core:collections" as c
+
+type Color enum {
+    Red,
+    Blue
+}
+
+type Location enum {
+    Absolute(str, i64, i64),
+    Between(str, str, str)
+}
+
+fn main() {
+    a1 := Location::Absolute("A", 1, 2)
+    a2 := Location::Absolute("A", 1, 3)
+    b1 := Location::Between("B", "C", "D")
+
+    mut m := make(c.Map[str, Location])
+    m["A"] = a1
+
+    eq1 := a1 == m["A"]
+    ne1 := a1 != a2
+    lt1 := a1 < a2
+    lt2 := a2 < b1
+    lt_col := Color::Red < Color::Blue
+
+    mut set := make(c.Set[Location])
+    set.insert(a1)
+    set.insert(a2)
+    set.insert(b1)
+    set.insert(Location::Absolute("A", 1, 2))
+
+    mut sset := make(c.SortedSet[Location])
+    sset.insert(b1)
+    sset.insert(a2)
+    sset.insert(a1)
+
+    mut lmap := make(c.SortedMap[Location, i64])
+    lmap[b1] = 30
+    lmap[a1] = 10
+
+    mut pq := make(c.PriorityQueue[Location])
+    pq.push(a1)
+    pq.push(b1)
+    pq.push(a2)
+
+    mut arr := [b1, a2, a1]
+    arr.sort()
+
+    println("{} {} {} {} {} {} {} {} {} {} {}",
+        eq1, ne1, lt1, lt2, lt_col, set.length(), sset.length(), lmap.length(), sset, pq, arr)
+}

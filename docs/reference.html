@@ -2013,7 +2013,7 @@ tr:hover td { background: var(--bg-table-hover); }
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align: text-bottom; margin-right: 0.35rem;"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
         GitHub
       </a>
-      <a href="index.html#install" class="btn-nav-primary">Install v0.13.8</a>
+      <a href="index.html#install" class="btn-nav-primary">Install v0.14.0</a>
     </div>
   </div>
 </nav>
@@ -2070,7 +2070,7 @@ syncCfireThemeBtn();
           <option value="mod-log">core:log (8 fns)</option>
           <option value="mod-math">core:math (10 fns)</option>
           <option value="mod-net">core:net (20 fns)</option>
-          <option value="mod-http">core:net/http (30 fns)</option>
+          <option value="mod-http">core:net/http (31 fns)</option>
           <option value="mod-ipc">core:net/ipc (21 fns)</option>
           <option value="mod-tls">core:net/tls (7 fns)</option>
           <option value="mod-url">core:net/url (3 fns)</option>
@@ -2083,7 +2083,7 @@ syncCfireThemeBtn();
           <option value="mod-time">core:time (34 fns)</option>
           <option value="mod-unicode">core:unicode (6 fns)</option>
           <option value="mod-ai">ext:ai (59 fns)</option>
-          <option value="mod-audio">ext:audio (36 fns)</option>
+          <option value="mod-audio">ext:audio (38 fns)</option>
           <option value="mod-zstd">ext:compress/zstd (4 fns)</option>
           <option value="mod-sodium">ext:crypto/sodium (9 fns)</option>
           <option value="mod-sqlite">ext:db/sqlite (10 fns)</option>
@@ -2091,7 +2091,7 @@ syncCfireThemeBtn();
           <option value="mod-ssh">ext:net/ssh (27 fns)</option>
           <option value="mod-tako">ext:tako (120 fns)</option>
           <option value="mod-webui">ext:webui (72 fns)</option>
-          <option value="diagnostics">Diagnostics (39 Rules)</option>
+          <option value="diagnostics">Diagnostics (42 Rules)</option>
         </select>
         <button type="button" class="mobile-mode-btn" id="ref-mobile-mode-cycle" onclick="setRefMode(currentRefMode==='all'?'module':'all')" title="Switch reading mode">Module</button>
       </div>
@@ -2125,7 +2125,7 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-log" id="nav-pane-mod-log" onclick="navigateToRefPane('mod-log'); return false;"><code>core:log</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
           <li class="nav-item"><a href="#mod-math" id="nav-pane-mod-math" onclick="navigateToRefPane('mod-math'); return false;"><code>core:math</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
           <li class="nav-item"><a href="#mod-net" id="nav-pane-mod-net" onclick="navigateToRefPane('mod-net'); return false;"><code>core:net</code> <span style="color:var(--muted);font-size:0.75rem;">(20)</span></a></li>
-          <li class="nav-item"><a href="#mod-http" id="nav-pane-mod-http" onclick="navigateToRefPane('mod-http'); return false;"><code>core:net/http</code> <span style="color:var(--muted);font-size:0.75rem;">(30)</span></a></li>
+          <li class="nav-item"><a href="#mod-http" id="nav-pane-mod-http" onclick="navigateToRefPane('mod-http'); return false;"><code>core:net/http</code> <span style="color:var(--muted);font-size:0.75rem;">(31)</span></a></li>
           <li class="nav-item"><a href="#mod-ipc" id="nav-pane-mod-ipc" onclick="navigateToRefPane('mod-ipc'); return false;"><code>core:net/ipc</code> <span style="color:var(--muted);font-size:0.75rem;">(21)</span></a></li>
           <li class="nav-item"><a href="#mod-tls" id="nav-pane-mod-tls" onclick="navigateToRefPane('mod-tls'); return false;"><code>core:net/tls</code> <span style="color:var(--muted);font-size:0.75rem;">(7)</span></a></li>
           <li class="nav-item"><a href="#mod-url" id="nav-pane-mod-url" onclick="navigateToRefPane('mod-url'); return false;"><code>core:net/url</code> <span style="color:var(--muted);font-size:0.75rem;">(3)</span></a></li>
@@ -2141,7 +2141,7 @@ syncCfireThemeBtn();
         <h4 style="margin-top:1rem;">Domain Extensions (9)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
           <li class="nav-item"><a href="#mod-ai" id="nav-pane-mod-ai" onclick="navigateToRefPane('mod-ai'); return false;"><code>ext:ai</code> <span style="color:var(--muted);font-size:0.75rem;">(59)</span></a></li>
-          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(36)</span></a></li>
+          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(38)</span></a></li>
           <li class="nav-item"><a href="#mod-zstd" id="nav-pane-mod-zstd" onclick="navigateToRefPane('mod-zstd'); return false;"><code>ext:compress/zstd</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-sodium" id="nav-pane-mod-sodium" onclick="navigateToRefPane('mod-sodium'); return false;"><code>ext:crypto/sodium</code> <span style="color:var(--muted);font-size:0.75rem;">(9)</span></a></li>
           <li class="nav-item"><a href="#mod-sqlite" id="nav-pane-mod-sqlite" onclick="navigateToRefPane('mod-sqlite'); return false;"><code>ext:db/sqlite</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
@@ -2153,7 +2153,7 @@ syncCfireThemeBtn();
         <h4 style="margin-top:1rem;">Vendor Libraries (0)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
         </ul>
-        <h4 style="margin-top:1.25rem;">Diagnostics (39)</h4>
+        <h4 style="margin-top:1.25rem;">Diagnostics (42)</h4>
         <ul class="sidebar-diag-list" style="list-style: none; padding: 0;">
           <li class="nav-item"><a href="#diag-cfire/RETIRED-API" id="nav-diag-cfire/RETIRED-API" onclick="navigateToRefDiag('diag-cfire/RETIRED-API'); return false;"><code>cfire/RETIRED-API</code></a></li>
           <li class="nav-item"><a href="#diag-cfire/INVALID-MAKE" id="nav-diag-cfire/INVALID-MAKE" onclick="navigateToRefDiag('diag-cfire/INVALID-MAKE'); return false;"><code>cfire/INVALID-MAKE</code></a></li>
@@ -2194,6 +2194,9 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#diag-cfire/INVALID-MOVE" id="nav-diag-cfire/INVALID-MOVE" onclick="navigateToRefDiag('diag-cfire/INVALID-MOVE'); return false;"><code>cfire/INVALID-MOVE</code></a></li>
           <li class="nav-item"><a href="#diag-cfire/BREAK-OUTSIDE-LOOP" id="nav-diag-cfire/BREAK-OUTSIDE-LOOP" onclick="navigateToRefDiag('diag-cfire/BREAK-OUTSIDE-LOOP'); return false;"><code>cfire/BREAK-OUTSIDE-LOOP</code></a></li>
           <li class="nav-item"><a href="#diag-cfire/NO-EFFECT-STMT" id="nav-diag-cfire/NO-EFFECT-STMT" onclick="navigateToRefDiag('diag-cfire/NO-EFFECT-STMT'); return false;"><code>cfire/NO-EFFECT-STMT</code></a></li>
+          <li class="nav-item"><a href="#diag-cfire/NOT-FORMATTABLE" id="nav-diag-cfire/NOT-FORMATTABLE" onclick="navigateToRefDiag('diag-cfire/NOT-FORMATTABLE'); return false;"><code>cfire/NOT-FORMATTABLE</code></a></li>
+          <li class="nav-item"><a href="#diag-cfire/TYPE-CAPABILITY" id="nav-diag-cfire/TYPE-CAPABILITY" onclick="navigateToRefDiag('diag-cfire/TYPE-CAPABILITY'); return false;"><code>cfire/TYPE-CAPABILITY</code></a></li>
+          <li class="nav-item"><a href="#diag-cfire/IR-VERIFIER-ERROR" id="nav-diag-cfire/IR-VERIFIER-ERROR" onclick="navigateToRefDiag('diag-cfire/IR-VERIFIER-ERROR'); return false;"><code>cfire/IR-VERIFIER-ERROR</code></a></li>
         </ul>
         <div class="toc-quick-links" style="margin-top: 1.25rem;">
           <h4>Quick Links</h4>
@@ -2229,7 +2232,7 @@ syncCfireThemeBtn();
       </div>
       <article class="ref-pane active" id="ref-pane-overview" data-pane-id="overview" data-pane-short="Overview" data-pane-title="Overview (All 38 Modules)">
         <h1>Standard Library &amp; Diagnostics Reference</h1>
-        <p class="subtitle" style="margin:0 0 1.5rem;">38 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (9 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 39 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
+        <p class="subtitle" style="margin:0 0 1.5rem;">38 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (9 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 42 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
         <div class="ref-category-title">core:* — Text, Containers, Math &amp; Data Formats</div>
         <div class="ref-category-grid">
           <a href="#mod-unicode" class="ref-mod-card" onclick="navigateToRefPane('mod-unicode'); return false;">
@@ -2409,7 +2412,7 @@ syncCfireThemeBtn();
           <a href="#mod-http" class="ref-mod-card" onclick="navigateToRefPane('mod-http'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:net/http</span>
-              <span class="ref-mod-card-count">30 fns</span>
+              <span class="ref-mod-card-count">31 fns</span>
             </div>
             <div class="ref-mod-card-title">HTTP/1.1 &amp; HTTPS Client, Server &amp; Router</div>
             <div class="ref-mod-card-desc">RFC 9112 HTTP/1.1 &amp; HTTPS client (<code>get</code>, <code>post</code>, <code>request</code>), wire parser (<code>parse_request</code>), response serializer (<code>Response</code>), HTTP/HTTPS server (<code>make(http.Server, port)</code>, <code>make(http.Server, port, tls: http.TlsConfig{...})</code>, per-connection <code>http.ServerLimits</code>), and request router (<code>make_router</code>) with integrated WebSocket route upgrade (<code>Router.ws</code>).</div>
@@ -2479,7 +2482,7 @@ syncCfireThemeBtn();
           <a href="#mod-audio" class="ref-mod-card" onclick="navigateToRefPane('mod-audio'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">ext:audio</span>
-              <span class="ref-mod-card-count">36 fns</span>
+              <span class="ref-mod-card-count">38 fns</span>
             </div>
             <div class="ref-mod-card-title">Audio Engine, Polyphonic Mixer, Synth &amp; WAV</div>
             <div class="ref-mod-card-desc">Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, WebAssembly, and Linux.</div>
@@ -2541,12 +2544,12 @@ syncCfireThemeBtn();
             <div class="ref-mod-card-desc">Wails/Tauri-style hybrid desktop and mobile application runtime hosting an OS-native WebView (<code>WKWebView</code> on macOS &amp; iOS, <code>WebKitGTK</code> on Linux, <code>WebView2</code> on Windows) over a custom <code>app://localhost/</code> URI scheme with two-way typed struct RPC (<code>app.bind[T]</code>), live event streaming (<code>app.on</code>, <code>app.emit</code>), reactive key-value state (<code>app.set_state</code>), and an injected <code>window.backend.*</code> ES6 Proxy + <code>window.invoke</code> + <code>window.runtime.*</code> JavaScript bridge.</div>
           </a>
         </div>
-        <div class="ref-category-title">Compiler Semantic Diagnostics (39 Rules)</div>
+        <div class="ref-category-title">Compiler Semantic Diagnostics (42 Rules)</div>
         <div class="ref-category-grid">
           <a href="#diagnostics" class="ref-mod-card" onclick="navigateToRefPane('diagnostics'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">cfire/* Rules</span>
-              <span class="ref-mod-card-count">39 rules</span>
+              <span class="ref-mod-card-count">42 rules</span>
             </div>
             <div class="ref-mod-card-title">Compiler Semantic Diagnostics Catalog</div>
             <div class="ref-mod-card-desc">Rejected vs. Accepted <code>.cf</code> side-by-side verification rules enforced by the semantic checker.</div>
@@ -3031,7 +3034,7 @@ fn main() {
             <tr><td><code>fn (m: SortedMap[K, V]) is_empty() -&gt; bool</code></td><td><code>m.is_empty()</code></td><td>Returns <code>true</code> when the sorted map is empty.<br/><strong>Guarantees:</strong> O(1) constant-time check.<br/><code>if m.is_empty() { return }</code></td></tr>
             <tr><td><code>fn (mut m: SortedMap[K, V]) clear()</code></td><td><code>m.clear()</code></td><td>Removes every entry from the sorted map.<br/><strong>Guarantees:</strong> O(n) entry destruction.<br/><code>m.clear()</code></td></tr>
             <tr><td><code>type PriorityQueue[T] struct</code></td><td><code>cfire::collections::PriorityQueue&lt;T&gt;</code></td><td>Max-first priority queue (<code>make(collections.PriorityQueue[T])</code>).<br/><strong>Guarantees:</strong> Binary max-heap: O(log n) <code>push</code>/<code>pop</code>, O(1) <code>peek</code>/<code>top</code>. Duplicate equal priorities retain unspecified tie order.<br/><code>mut pq := make(collections.PriorityQueue[i32])</code></td></tr>
-            <tr><td><code>fn make[T]() -&gt; PriorityQueue[T]</code></td><td><code>cfire::collections::make_priority_queue&lt;T&gt;()</code></td><td>Constructs a max-first <code>PriorityQueue[T]</code>.<br/><strong>Guarantees:</strong> Requires <code>T</code> to be <code>&lt;</code>-comparable.<br/><code>mut pq := make(collections.PriorityQueue[i32])</code></td></tr>
+            <tr><td><code>fn make[T](less: fn(T, T) -&gt; bool = ..., by: fn(T) -&gt; U = ...) -&gt; PriorityQueue[T]</code></td><td><code>cfire::collections::make_priority_queue&lt;T&gt;(...)</code></td><td>Constructs a max-first <code>PriorityQueue[T]</code> ordered by natural <code>&lt;</code>, <code>less:</code>, or <code>by:</code>.<br/><strong>Guarantees:</strong> Supply at most one ordering policy (<code>less:</code> or <code>by:</code>). Struct elements require <code>less:</code> or <code>by:</code> explicitly.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>less: fn(T, T) -&gt; bool</code> <em>(default: <code>natural &lt;</code>)</em> — Strict weak ordering predicate returning <code>true</code> when the first element has lower priority than the second (mutually exclusive with <code>by:</code>).</li><li><code>by: fn(T) -&gt; U</code> <em>(default: <code>identity</code>)</em> — Sort-key projection ordering items by <code>by(a) &lt; by(b)</code> (mutually exclusive with <code>less:</code>).</li></ul><br/><code>mut pq := make(collections.PriorityQueue[i32])</code></td></tr>
             <tr><td><code>fn (mut pq: PriorityQueue[T]) push(val: T)</code></td><td><code>pq.push(val)</code></td><td>Pushes <code>val</code> into the max-first priority queue.<br/><strong>Guarantees:</strong> O(log n) worst-case (amortized binary heap push).<br/><code>pq.push(42)</code></td></tr>
             <tr><td><code>fn (pq: PriorityQueue[T]) peek() -&gt; T?</code></td><td><code>pq.peek()</code></td><td>Returns a copy of the largest element without removing it, or <code>none</code> when empty.<br/><strong>Guarantees:</strong> O(1). Never panics; returns <code>none</code> when empty.<br/><code>top := pq.peek() or 0</code></td></tr>
             <tr><td><code>fn (pq: PriorityQueue[T]) top() -&gt; T</code></td><td><code>pq.top()</code></td><td>Returns the largest element (panics when empty).<br/><strong>Guarantees:</strong> O(1). Panics if queue is empty; prefer <code>.peek()</code> when emptiness is possible.<br/><code>best := pq.top()</code></td></tr>
@@ -3040,7 +3043,7 @@ fn main() {
             <tr><td><code>fn (pq: PriorityQueue[T]) is_empty() -&gt; bool</code></td><td><code>pq.is_empty()</code></td><td>Returns <code>true</code> when the priority queue is empty.<br/><strong>Guarantees:</strong> O(1) constant-time check.<br/><code>if pq.is_empty() { break }</code></td></tr>
             <tr><td><code>fn (mut pq: PriorityQueue[T]) clear()</code></td><td><code>pq.clear()</code></td><td>Removes every element from the priority queue.<br/><strong>Guarantees:</strong> O(n) element destruction.<br/><code>pq.clear()</code></td></tr>
             <tr><td><code>type MinQueue[T] struct</code></td><td><code>cfire::collections::MinQueue&lt;T&gt;</code></td><td>Min-first priority queue (<code>make(collections.MinQueue[T])</code>), smallest pops first.<br/><strong>Guarantees:</strong> Binary min-heap: O(log n) <code>push</code>/<code>pop</code>, O(1) <code>peek</code>/<code>top</code>.<br/><code>mut open := make(collections.MinQueue[i64])</code></td></tr>
-            <tr><td><code>fn make[T]() -&gt; MinQueue[T]</code></td><td><code>cfire::collections::make_min_queue&lt;T&gt;()</code></td><td>Constructs a min-first <code>MinQueue[T]</code>.<br/><strong>Guarantees:</strong> Requires <code>T</code> to be <code>&lt;</code>-comparable.<br/><code>mut open := make(collections.MinQueue[i64])</code></td></tr>
+            <tr><td><code>fn make[T](less: fn(T, T) -&gt; bool = ..., by: fn(T) -&gt; U = ...) -&gt; MinQueue[T]</code></td><td><code>cfire::collections::make_min_queue&lt;T&gt;(...)</code></td><td>Constructs a min-first <code>MinQueue[T]</code> ordered by natural <code>&lt;</code>, <code>less:</code>, or <code>by:</code>.<br/><strong>Guarantees:</strong> Supply at most one ordering policy (<code>less:</code> or <code>by:</code>). Struct elements require <code>less:</code> or <code>by:</code> explicitly.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>less: fn(T, T) -&gt; bool</code> <em>(default: <code>natural &lt;</code>)</em> — Strict weak ordering comparator where <code>less(a, b) == true</code> pops <code>a</code> before <code>b</code> (mutually exclusive with <code>by:</code>).</li><li><code>by: fn(T) -&gt; U</code> <em>(default: <code>identity</code>)</em> — Sort-key projection popping smaller <code>by(x)</code> values first (mutually exclusive with <code>less:</code>).</li></ul><br/><code>mut open := make(collections.MinQueue[i64])</code></td></tr>
             <tr><td><code>fn (mut q: MinQueue[T]) push(val: T)</code></td><td><code>q.push(val)</code></td><td>Pushes <code>val</code> into the min-first priority queue.<br/><strong>Guarantees:</strong> O(log n) worst-case (amortized binary min-heap push).<br/><code>q.push(10)</code></td></tr>
             <tr><td><code>fn (q: MinQueue[T]) peek() -&gt; T?</code></td><td><code>q.peek()</code></td><td>Returns a copy of the smallest element without removing it, or <code>none</code> when empty.<br/><strong>Guarantees:</strong> O(1). Never panics; returns <code>none</code> when empty.<br/><code>lo := q.peek() or 0</code></td></tr>
             <tr><td><code>fn (q: MinQueue[T]) top() -&gt; T</code></td><td><code>q.top()</code></td><td>Returns the smallest element (panics when empty).<br/><strong>Guarantees:</strong> O(1). Panics if queue is empty; prefer <code>.peek()</code> when emptiness is possible.<br/><code>best := q.top()</code></td></tr>
@@ -3681,7 +3684,7 @@ fn main() {
       </article>
       <article class="ref-pane" id="ref-pane-mod-http" data-pane-id="mod-http" data-pane-short="core:net/http" data-pane-title="core:net/http — HTTP/1.1 &amp; HTTPS Client, Server &amp; Router">
         <h2 id="mod-http" style="margin-top:0.25rem;"><code>import "core:net/http"</code> &mdash; HTTP/1.1 &amp; HTTPS Client, Server &amp; Router</h2>
-        <p>RFC 9112 HTTP/1.1 &amp; HTTPS client (<code>get</code>, <code>post</code>, <code>request</code>), wire parser (<code>parse_request</code>), response serializer (<code>Response</code>), HTTP/HTTPS server (<code>make(http.Server, port)</code>, <code>make(http.Server, port, tls: http.TlsConfig{...})</code>, per-connection <code>http.ServerLimits</code>), and request router (<code>make_router</code>) with integrated WebSocket route upgrade (<code>Router.ws</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(POSIX sockets + TLS)</code> &bull; Namespace: <code>http.*</code> &bull; 30 exported functions</small></p>
+        <p>RFC 9112 HTTP/1.1 &amp; HTTPS client (<code>get</code>, <code>post</code>, <code>request</code>), wire parser (<code>parse_request</code>), response serializer (<code>Response</code>), HTTP/HTTPS server (<code>make(http.Server, port)</code>, <code>make(http.Server, port, tls: http.TlsConfig{...})</code>, per-connection <code>http.ServerLimits</code>), and request router (<code>make_router</code>) with integrated WebSocket route upgrade (<code>Router.ws</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(POSIX sockets + TLS)</code> &bull; Namespace: <code>http.*</code> &bull; 31 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -3743,6 +3746,7 @@ fn main() {
             <tr><td><code>fn Response.json(code: i32, json_str: str) -&gt; Response</code></td><td><code>cfire::http::Response::json(code, json_str)</code></td><td>Creates an HTTP Response with application/json content-type.<br/><code>return http.Response.json(200, &quot;{\&quot;status\&quot;:\&quot;ok\&quot;}&quot;)</code></td></tr>
             <tr><td><code>fn Response.html(code: i32, html: str) -&gt; Response</code></td><td><code>cfire::http::Response::html(code, html)</code></td><td>Creates an HTTP Response with text/html content-type.<br/><code>return http.Response.html(200, &quot;&lt;h1&gt;Hello&lt;/h1&gt;&quot;)</code></td></tr>
             <tr><td><code>fn Response.redirect(location: str, code: i32 = 302) -&gt; Response</code></td><td><code>cfire::http::Response::redirect(location, code)</code></td><td>Creates an HTTP redirect Response setting Location header.<br/><code>return http.Response.redirect(&quot;/login&quot;, 302)</code></td></tr>
+            <tr><td><code>fn (mut r: Response) set_header(key: str, val: str) -&gt; void</code></td><td><code>r.set_header(key, val)</code></td><td>Sets or replaces an HTTP response header.<br/><code>res.set_header(&quot;Content-Type&quot;, &quot;text/event-stream&quot;)</code></td></tr>
             <tr><td><code>fn (mut r: Router) get(pattern: str, handler: fn(Request) -&gt; Response) -&gt; Router</code></td><td><code>r.get(pattern, handler)</code></td><td>Registers an HTTP GET route with optional path parameters (<code>:id</code>) or wildcards (<code>*path</code>).<br/><code>r.get(&quot;/users/:id&quot;, |req| http.Response.text(200, req.param(&quot;id&quot;)))</code></td></tr>
             <tr><td><code>fn (mut r: Router) post(pattern: str, handler: fn(Request) -&gt; Response) -&gt; Router</code></td><td><code>r.post(pattern, handler)</code></td><td>Registers an HTTP POST route handler.<br/><code>r.post(&quot;/items&quot;, |req| http.Response.json(201, &quot;{}&quot;))</code></td></tr>
             <tr><td><code>fn (mut r: Router) put(pattern: str, handler: fn(Request) -&gt; Response) -&gt; Router</code></td><td><code>r.put(pattern, handler)</code></td><td>Registers an HTTP PUT route handler.<br/><code>r.put(&quot;/items/:id&quot;, |req| http.Response.json(200, req.body))</code></td></tr>
@@ -4547,7 +4551,7 @@ fn main() {
       </article>
       <article class="ref-pane" id="ref-pane-mod-audio" data-pane-id="mod-audio" data-pane-short="ext:audio" data-pane-title="ext:audio — Audio Engine, Polyphonic Mixer, Synth &amp; WAV">
         <h2 id="mod-audio" style="margin-top:0.25rem;"><code>import "ext:audio"</code> &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV</h2>
-        <p>Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 36 exported functions</small></p>
+        <p>Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 38 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4596,6 +4600,8 @@ fn main() {
             <tr><td><code>fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -&gt; Wave</code></td><td><code>cfire::audio::gen_tone(kind, freq_hz, duration_sec, volume)</code></td><td>Synthesizes a stereo waveform (<code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code>) with smooth ADSR envelope.<br/><code>w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)</code></td></tr>
             <tr><td><code>fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -&gt; Wave</code></td><td><code>cfire::audio::gen_chirp(start_hz, end_hz, duration_sec, kind, volume)</code></td><td>Synthesizes a frequency-swept tone from <code>start_hz</code> to <code>end_hz</code>.<br/><code>sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)</code></td></tr>
             <tr><td><code>fn gen_sfx(preset: SfxPreset) -&gt; Wave</code></td><td><code>cfire::audio::gen_sfx(preset)</code></td><td>Generates a zero-asset procedural sound effect (<code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code>).<br/><code>coin := audio.gen_sfx(audio.SfxPreset::Coin)</code></td></tr>
+            <tr><td><code>fn (w: Wave) frame_count() -&gt; i32</code></td><td><code>w.frame_count()</code></td><td>Returns the total number of audio frames in the waveform.<br/><code>frames := w.frame_count()</code></td></tr>
+            <tr><td><code>fn (w: Wave) duration_sec() -&gt; f32</code></td><td><code>w.duration_sec()</code></td><td>Returns the duration of the waveform in seconds.<br/><code>secs := w.duration_sec()</code></td></tr>
             <tr><td><code>fn encode_wav(wave: Wave) -&gt; []byte</code></td><td><code>cfire::audio::encode_wav(wave)</code></td><td>Encodes an in-memory <code>Wave</code> into a 16-bit PCM RIFF/WAV byte slice.<br/><code>wav_bytes := audio.encode_wav(w)</code></td></tr>
             <tr><td><code>fn decode_wav(data: []byte) -&gt; Wave!</code></td><td><code>cfire::audio::decode_wav(data)</code></td><td>Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a <code>Wave</code>.<br/><code>w := try audio.decode_wav(wav_bytes)</code></td></tr>
             <tr><td><code>fn save_wav(wave: Wave, path: str) -&gt; void!</code></td><td><code>cfire::audio::save_wav(wave, path)</code></td><td>Writes a <code>Wave</code> to disk as a standard <code>.wav</code> file.<br/><code>try audio.save_wav(w, &quot;tone.wav&quot;)</code></td></tr>
@@ -5235,7 +5241,7 @@ fn main() {
           </a>
           <a href="#diagnostics" class="pager-card next" onclick="navigateToRefPane('diagnostics'); return false;">
             <span class="pager-dir">Diagnostics Reference &rarr;</span>
-            <span class="pager-title">39 Semantic Verification Rules</span>
+            <span class="pager-title">42 Semantic Verification Rules</span>
           </a>
         </nav>
       </article>
@@ -5763,6 +5769,34 @@ y := move buf // OK: transfers ownership of non-Copy 'str'</code></pre></div>
 x == 1 // ERROR [cfire/NO-EFFECT-STMT]: did you mean '=' assignment?</code></pre></div>
             <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>mut x := 0
 x = 1 // OK</code></pre></div>
+          </div>
+        </div>
+        <div class="card" id="diag-cfire/NOT-FORMATTABLE" style="margin-bottom:1.25rem;">
+          <h3><code>[cfire/NOT-FORMATTABLE]</code> &mdash; Type Is Not Formattable in Output or Interpolation</h3>
+          <p style="margin-bottom:0.85rem;"><code>println</code>, <code>print</code>, <code>eprintln</code>, <code>format</code>, and <code>{...}</code> interpolation require values that implement text formatting (primitives, strings, chars, enums, user structs, tuples, slices, and <code>core:collections</code> containers). Closures, function values, raw pointers, and smart pointers cannot be formatted directly.</p>
+          <div class="grid-2">
+            <div><div class="code-header"><span style="color:var(--err);font-weight:700;">Rejected (.cf)</span></div><pre><code>f := |x: i64| x + 1
+println(&quot;{}&quot;, f) // ERROR [cfire/NOT-FORMATTABLE]</code></pre></div>
+            <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>f := |x: i64| x + 1
+println(&quot;{}&quot;, f(1)) // OK</code></pre></div>
+          </div>
+        </div>
+        <div class="card" id="diag-cfire/TYPE-CAPABILITY" style="margin-bottom:1.25rem;">
+          <h3><code>[cfire/TYPE-CAPABILITY]</code> &mdash; Missing Equality, Ordering, or Hashing Capability for Type</h3>
+          <p style="margin-bottom:0.85rem;">User structs auto-derive value <code>==</code> and hashing when all of their fields are pure value types, but never derive an implicit field-order <code>&lt;</code>. Ordering a struct (<code>&lt;</code>, <code>SortedSet[S]</code>, <code>SortedMap[S, V]</code>, <code>PriorityQueue[S]</code>, <code>MinQueue[S]</code>), or keying a <code>Set</code>/<code>Map</code> on a struct with pointers or containers, requires an explicit <code>by:</code>, <code>less:</code>, <code>unique_by:</code>, or <code>hash:</code>/<code>eq:</code> policy.</p>
+          <div class="grid-2">
+            <div><div class="code-header"><span style="color:var(--err);font-weight:700;">Rejected (.cf)</span></div><pre><code>type Point struct { x: i64, y: i64 }
+mut ss := make(collections.SortedSet[Point]) // ERROR [cfire/TYPE-CAPABILITY]</code></pre></div>
+            <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>type Point struct { x: i64, y: i64 }
+mut ss := make(collections.SortedSet[Point], by: |p| (p.x, p.y)) // OK</code></pre></div>
+          </div>
+        </div>
+        <div class="card" id="diag-cfire/IR-VERIFIER-ERROR" style="margin-bottom:1.25rem;">
+          <h3><code>[cfire/IR-VERIFIER-ERROR]</code> &mdash; Lowered Typed HIR Verification Failure</h3>
+          <p style="margin-bottom:0.85rem;">An internal compiler invariant failed while validating the lowered typed HIR prior to C++23 code generation (for example, an unclassified expression or <code>Unknown</code> type leaking out of Sema on a pure <code>.cf</code> file). Please report with a minimal reproducer.</p>
+          <div class="grid-2">
+            <div><div class="code-header"><span style="color:var(--err);font-weight:700;">Rejected (.cf)</span></div><pre><code>// Triggered only by a compiler bug in Sema -&gt; HIR lowering</code></pre></div>
+            <div><div class="code-header"><span style="color:var(--ok);font-weight:700;">Accepted (.cf)</span></div><pre><code>// Fixed in the compiler's Sema or HIR lowerer</code></pre></div>
           </div>
         </div>
         <nav class="chapter-pager" aria-label="Module Pagination">

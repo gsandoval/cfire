@@ -223,7 +223,7 @@
 
     CFIRE_SEMA_INLINE void SemaFnChecker::bind_match_arm_vars(const MatchArm& arm, const std::string& target_t) {
         auto set_arm_var_type = [&](const std::string& name, const std::string& tstr) {
-            if (tstr.empty()) return;
+            if (name.empty() || name == "_" || tstr.empty()) return;
             var_types_[name] = tstr;
             TypeId tid = type_id_of(tstr);
             if (tid.is_valid()) var_type_ids_[name] = tid;
@@ -259,6 +259,7 @@
                     for (const auto& v : en->variants) {
                         if (v.name == arm.variant_name) {
                             for (std::size_t k = 0; k < arm.bindings.size() && k < v.payload_types.size(); ++k) {
+                                if (arm.bindings[k].empty() || arm.bindings[k] == "_") continue;
                                 TypeId p_tid = resolve_typeref(v.payload_types[k]);
                                 if (p_tid.is_valid()) var_type_ids_[arm.bindings[k]] = p_tid;
                                 var_types_[arm.bindings[k]] = format_type_ref_sema(v.payload_types[k]);
@@ -1127,6 +1128,8 @@
         if (auto r = check_expr(das.value); !r) return r;
         for (const auto& targ : das.targets) {
             if (const auto* id = std::get_if<IdentExpr>(&targ->node)) {
+                if (id->name == "_") continue;
+                if (auto r = check_expr(targ); !r) return r;
                 if (das.op == "=") {
                     (void)mark_binding_written(id->name);
                 }
@@ -1596,6 +1599,17 @@
                 var_types_[fs.item_var] = cf_.type_table.to_string(idx_tid);
             } else if (!fs.item_var.empty()) {
                 TypeId raw_ct = infer_expr_type_id_sema(fs.iter_expr);
+                if (fs.index_var.empty() && raw_ct.is_valid() && !raw_ct.is_unknown() && !raw_ct.is_error() && !raw_ct.is_foreign() &&
+                    !cf_.type_table.is_optional(raw_ct) && !cf_.type_table.is_fallible(raw_ct)) {
+                    TypeId ct = unwrap_receiver_type(raw_ct, false);
+                    const auto& cd = cf_.type_table.get(ct);
+                    if (cd.kind == TypeKind::Map || is_map_like_tid(raw_ct) ||
+                        (cd.kind == TypeKind::GenericInst && cd.base_name.ends_with("BTreeMap") && cd.type_args.size() == 2)) {
+                        return emit_error(diag_at(fs.iter_expr->line, fs.iter_expr->col, "cfire/TYPE-MISMATCH",
+                            std::format("cannot iterate directly over map '{}' with a single variable '{}'; use 'for k, v in ...' or iterate explicitly with '.keys()', '.values()', or '.entries()'",
+                                cf_.type_table.to_string(raw_ct), fs.item_var)));
+                    }
+                }
                 auto iter_res = resolve_iterable_types(fs.iter_expr, raw_ct);
                 if (!iter_res) return std::unexpected(iter_res.error());
                 TypeId idx_tid = iter_res->first;
@@ -1713,6 +1727,9 @@
                 return emit_error(diag_at(line, 0, "cfire/SLOT-CAPTURE", std::format("'|mut {}[...]|' needs '{}' to be a 'mut' slice or array", name, name)));
             }
             const auto* iv = index ? std::get_if<IdentExpr>(&index->node) : nullptr;
+            if (index) {
+                if (auto r = check_expr(index); !r) return r;
+            }
             if (!iv || !active_loop_index_vars_.contains(iv->name)) {
                 return emit_error(diag_at(line, 0, "cfire/SPAWN-SHARED-MUT", std::format(
                     "every task would write the same element of '{}' (data race); index the slot with the spawning loop's own index variable ('for i, x in {}' ... '|mut {}[i]|')", name, name, name)));
@@ -1864,7 +1881,7 @@
                 TypeId raw_ct = infer_expr_type_id_sema(bv.source_expr);
                 if (raw_ct.is_valid() && !raw_ct.is_unknown() && !raw_ct.is_error() && !raw_ct.is_foreign()) {
                     TypeId uc = unwrap_receiver_type(raw_ct, false);
-                    if (cf_.type_table.get(uc).kind == TypeKind::Map) {
+                    if (cf_.type_table.get(uc).kind == TypeKind::Map || is_map_like_tid(raw_ct)) {
                         if (auto r = emit_error(diag_at(bv.source_expr->line, bv.source_expr->col, "cfire/TYPE-MISMATCH",
                             std::format("cannot bind single test variation '{}' directly to map '{}'; use '.entries()'",
                                 bv.name, cf_.type_table.to_string(raw_ct)))); !r) return r;

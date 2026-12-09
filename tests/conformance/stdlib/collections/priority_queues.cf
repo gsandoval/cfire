@@ -6,8 +6,8 @@
 // | empty
 package main
 import "core:collections"
-// `pop -> T?` on both queues; `MinQueue` pops the smallest first; tuples and structs order
-// field by field.
+// `pop -> T?` on both queues; `MinQueue` pops the smallest first; tuples order
+// field by field, and structs pass `by:` / `less:`.
 type State struct {
     cost: i64
     cell: i64
@@ -35,7 +35,7 @@ fn main() {
     t := tq.pop() or { return }
     (cost, cell) := t
     println("cost {} cell {}", cost, cell)
-    mut sq := make(collections.MinQueue[State])
+    mut sq := make(collections.MinQueue[State], by: |s| (s.cost, s.cell))
     sq.push(State{cost: 4, cell: 0})
     sq.push(State{cost: 1, cell: 9})
     best := sq.pop() or { return }

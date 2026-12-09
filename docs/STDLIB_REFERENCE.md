@@ -452,7 +452,7 @@ fn main() {
 | `fn (m: SortedMap[K, V]) is_empty() -> bool` | `m.is_empty()` | Returns `true` when the sorted map is empty. Guarantees: O(1) constant-time check. | `if m.is_empty() { return }` |
 | `fn (mut m: SortedMap[K, V]) clear()` | `m.clear()` | Removes every entry from the sorted map. Guarantees: O(n) entry destruction. | `m.clear()` |
 | `type PriorityQueue[T] struct` | `cfire::collections::PriorityQueue<T>` | Max-first priority queue (`make(collections.PriorityQueue[T])`). Guarantees: Binary max-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. Duplicate equal priorities retain unspecified tie order. | `mut pq := make(collections.PriorityQueue[i32])` |
-| `fn make[T]() -> PriorityQueue[T]` | `cfire::collections::make_priority_queue<T>()` | Constructs a max-first `PriorityQueue[T]`. Guarantees: Requires `T` to be `<`-comparable. | `mut pq := make(collections.PriorityQueue[i32])` |
+| `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> PriorityQueue[T]` | `cfire::collections::make_priority_queue<T>(...)` | Constructs a max-first `PriorityQueue[T]` ordered by natural `<`, `less:`, or `by:`. Guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly. Options: `less: fn(T, T) -> bool` (default `natural <`): Strict weak ordering predicate returning `true` when the first element has lower priority than the second (mutually exclusive with `by:`). `by: fn(T) -> U` (default `identity`): Sort-key projection ordering items by `by(a) < by(b)` (mutually exclusive with `less:`). | `mut pq := make(collections.PriorityQueue[i32])` |
 | `fn (mut pq: PriorityQueue[T]) push(val: T)` | `pq.push(val)` | Pushes `val` into the max-first priority queue. Guarantees: O(log n) worst-case (amortized binary heap push). | `pq.push(42)` |
 | `fn (pq: PriorityQueue[T]) peek() -> T?` | `pq.peek()` | Returns a copy of the largest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty. | `top := pq.peek() or 0` |
 | `fn (pq: PriorityQueue[T]) top() -> T` | `pq.top()` | Returns the largest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible. | `best := pq.top()` |
@@ -461,7 +461,7 @@ fn main() {
 | `fn (pq: PriorityQueue[T]) is_empty() -> bool` | `pq.is_empty()` | Returns `true` when the priority queue is empty. Guarantees: O(1) constant-time check. | `if pq.is_empty() { break }` |
 | `fn (mut pq: PriorityQueue[T]) clear()` | `pq.clear()` | Removes every element from the priority queue. Guarantees: O(n) element destruction. | `pq.clear()` |
 | `type MinQueue[T] struct` | `cfire::collections::MinQueue<T>` | Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first. Guarantees: Binary min-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. | `mut open := make(collections.MinQueue[i64])` |
-| `fn make[T]() -> MinQueue[T]` | `cfire::collections::make_min_queue<T>()` | Constructs a min-first `MinQueue[T]`. Guarantees: Requires `T` to be `<`-comparable. | `mut open := make(collections.MinQueue[i64])` |
+| `fn make[T](less: fn(T, T) -> bool = ..., by: fn(T) -> U = ...) -> MinQueue[T]` | `cfire::collections::make_min_queue<T>(...)` | Constructs a min-first `MinQueue[T]` ordered by natural `<`, `less:`, or `by:`. Guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly. Options: `less: fn(T, T) -> bool` (default `natural <`): Strict weak ordering comparator where `less(a, b) == true` pops `a` before `b` (mutually exclusive with `by:`). `by: fn(T) -> U` (default `identity`): Sort-key projection popping smaller `by(x)` values first (mutually exclusive with `less:`). | `mut open := make(collections.MinQueue[i64])` |
 | `fn (mut q: MinQueue[T]) push(val: T)` | `q.push(val)` | Pushes `val` into the min-first priority queue. Guarantees: O(log n) worst-case (amortized binary min-heap push). | `q.push(10)` |
 | `fn (q: MinQueue[T]) peek() -> T?` | `q.peek()` | Returns a copy of the smallest element without removing it, or `none` when empty. Guarantees: O(1). Never panics; returns `none` when empty. | `lo := q.peek() or 0` |
 | `fn (q: MinQueue[T]) top() -> T` | `q.top()` | Returns the smallest element (panics when empty). Guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible. | `best := q.top()` |
@@ -1052,6 +1052,7 @@ fn main() {
 | `fn Response.json(code: i32, json_str: str) -> Response` | `cfire::http::Response::json(code, json_str)` | Creates an HTTP Response with application/json content-type. | `return http.Response.json(200, "{\"status\":\"ok\"}")` |
 | `fn Response.html(code: i32, html: str) -> Response` | `cfire::http::Response::html(code, html)` | Creates an HTTP Response with text/html content-type. | `return http.Response.html(200, "<h1>Hello</h1>")` |
 | `fn Response.redirect(location: str, code: i32 = 302) -> Response` | `cfire::http::Response::redirect(location, code)` | Creates an HTTP redirect Response setting Location header. | `return http.Response.redirect("/login", 302)` |
+| `fn (mut r: Response) set_header(key: str, val: str) -> void` | `r.set_header(key, val)` | Sets or replaces an HTTP response header. | `res.set_header("Content-Type", "text/event-stream")` |
 | `fn (mut r: Router) get(pattern: str, handler: fn(Request) -> Response) -> Router` | `r.get(pattern, handler)` | Registers an HTTP GET route with optional path parameters (`:id`) or wildcards (`*path`). | `r.get("/users/:id", |req| http.Response.text(200, req.param("id")))` |
 | `fn (mut r: Router) post(pattern: str, handler: fn(Request) -> Response) -> Router` | `r.post(pattern, handler)` | Registers an HTTP POST route handler. | `r.post("/items", |req| http.Response.json(201, "{}"))` |
 | `fn (mut r: Router) put(pattern: str, handler: fn(Request) -> Response) -> Router` | `r.put(pattern, handler)` | Registers an HTTP PUT route handler. | `r.put("/items/:id", |req| http.Response.json(200, req.body))` |
@@ -1801,6 +1802,8 @@ fn main() {
 | `fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -> Wave` | `cfire::audio::gen_tone(kind, freq_hz, duration_sec, volume)` | Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with smooth ADSR envelope. | `w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)` |
 | `fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -> Wave` | `cfire::audio::gen_chirp(start_hz, end_hz, duration_sec, kind, volume)` | Synthesizes a frequency-swept tone from `start_hz` to `end_hz`. | `sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)` |
 | `fn gen_sfx(preset: SfxPreset) -> Wave` | `cfire::audio::gen_sfx(preset)` | Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`). | `coin := audio.gen_sfx(audio.SfxPreset::Coin)` |
+| `fn (w: Wave) frame_count() -> i32` | `w.frame_count()` | Returns the total number of audio frames in the waveform. | `frames := w.frame_count()` |
+| `fn (w: Wave) duration_sec() -> f32` | `w.duration_sec()` | Returns the duration of the waveform in seconds. | `secs := w.duration_sec()` |
 | `fn encode_wav(wave: Wave) -> []byte` | `cfire::audio::encode_wav(wave)` | Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice. | `wav_bytes := audio.encode_wav(w)` |
 | `fn decode_wav(data: []byte) -> Wave!` | `cfire::audio::decode_wav(data)` | Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a `Wave`. | `w := try audio.decode_wav(wav_bytes)` |
 | `fn save_wav(wave: Wave, path: str) -> void!` | `cfire::audio::save_wav(wave, path)` | Writes a `Wave` to disk as a standard `.wav` file. | `try audio.save_wav(w, "tone.wav")` |
@@ -3133,5 +3136,51 @@ x == 1 // ERROR [cfire/NO-EFFECT-STMT]: did you mean '=' assignment?
 ```cf
 mut x := 0
 x = 1 // OK
+```
+
+### `[cfire/NOT-FORMATTABLE]` — Type Is Not Formattable in Output or Interpolation
+
+`println`, `print`, `eprintln`, `format`, and `{...}` interpolation require values that implement text formatting (primitives, strings, chars, enums, user structs, tuples, slices, and `core:collections` containers). Closures, function values, raw pointers, and smart pointers cannot be formatted directly.
+
+**Rejected (`.cf`):**
+```cf
+f := |x: i64| x + 1
+println("{}", f) // ERROR [cfire/NOT-FORMATTABLE]
+```
+
+**Accepted (`.cf`):**
+```cf
+f := |x: i64| x + 1
+println("{}", f(1)) // OK
+```
+
+### `[cfire/TYPE-CAPABILITY]` — Missing Equality, Ordering, or Hashing Capability for Type
+
+User structs auto-derive value `==` and hashing when all of their fields are pure value types, but never derive an implicit field-order `<`. Ordering a struct (`<`, `SortedSet[S]`, `SortedMap[S, V]`, `PriorityQueue[S]`, `MinQueue[S]`), or keying a `Set`/`Map` on a struct with pointers or containers, requires an explicit `by:`, `less:`, `unique_by:`, or `hash:`/`eq:` policy.
+
+**Rejected (`.cf`):**
+```cf
+type Point struct { x: i64, y: i64 }
+mut ss := make(collections.SortedSet[Point]) // ERROR [cfire/TYPE-CAPABILITY]
+```
+
+**Accepted (`.cf`):**
+```cf
+type Point struct { x: i64, y: i64 }
+mut ss := make(collections.SortedSet[Point], by: |p| (p.x, p.y)) // OK
+```
+
+### `[cfire/IR-VERIFIER-ERROR]` — Lowered Typed HIR Verification Failure
+
+An internal compiler invariant failed while validating the lowered typed HIR prior to C++23 code generation (for example, an unclassified expression or `Unknown` type leaking out of Sema on a pure `.cf` file). Please report with a minimal reproducer.
+
+**Rejected (`.cf`):**
+```cf
+// Triggered only by a compiler bug in Sema -> HIR lowering
+```
+
+**Accepted (`.cf`):**
+```cf
+// Fixed in the compiler's Sema or HIR lowerer
 ```
 

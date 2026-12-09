@@ -3,6 +3,7 @@
 
 #include "types.hpp"
 #include "json_support.hpp"
+#include "type_capabilities.hpp"
 #include "stdlib_index.hpp"
 #include "builtin_methods.hpp"
 #include <algorithm>

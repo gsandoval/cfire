@@ -1,0 +1,67 @@
+// expect: stdout
+// | eq_ok=true
+// | hash_ok=4
+// | ord_ok=1,4
+package main
+
+import "core:collections" as c
+
+type Pt struct {
+    x: i64
+    y: i64
+}
+
+type Holder struct {
+    id: i64
+    tag: Pt?
+    nums: []i64
+    arr: [2]i64
+}
+
+type OwnedNode struct {
+    key: i64
+    buf: own[i64]
+}
+
+fn main() {
+    h1 := Holder{id: 1, tag: Pt{x: 2, y: 3}, nums: [4, 5], arr: [6, 7]}
+    h2 := Holder{id: 1, tag: Pt{x: 2, y: 3}, nums: [4, 5], arr: [6, 7]}
+    h3 := Holder{id: 1, tag: none, nums: [4, 5], arr: [6, 7]}
+    assert(h1 == h2)
+    assert(h1 != h3)
+
+    mut hs := make(c.Set[Holder])
+    hs.insert(h1)
+    hs.insert(h2)
+    hs.insert(h3)
+    assert_eq(hs.length(), 2)
+
+    mut pm := make(c.Map[Pt, str])
+    pm[Pt{x: 1, y: 2}] = "first"
+    pm[Pt{x: 1, y: 2}] = "updated"
+    assert_eq(pm[Pt{x: 1, y: 2}], "updated")
+
+    mut am := make(c.Map[[2]i64, i64])
+    am[[1, 2]] = 99
+    assert_eq(am[[1, 2]], 99)
+
+    mut owned_set := make(c.Set[OwnedNode], unique_by: |n| n.key)
+    owned_set.insert(OwnedNode{key: 10, buf: make(own[i64], 1)})
+    owned_set.insert(OwnedNode{key: 10, buf: make(own[i64], 2)})
+    assert_eq(owned_set.length(), 1)
+
+    println("eq_ok={}", h1 == h2)
+    println("hash_ok={}", hs.length() + pm.length() + owned_set.length())
+
+    mut ss := make(c.SortedSet[Pt], by: |p| (p.x, p.y))
+    ss.insert(Pt{x: 5, y: 1})
+    ss.insert(Pt{x: 1, y: 9})
+    first_p := ss.first() or { return }
+
+    mut mq := make(c.MinQueue[Pt], by: |p| p.x + p.y)
+    mq.push(Pt{x: 3, y: 4})
+    mq.push(Pt{x: 2, y: 2})
+    best := mq.pop() or { return }
+
+    println("ord_ok={},{}", first_p.x, best.x + best.y)
+}

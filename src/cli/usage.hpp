@@ -51,6 +51,7 @@ inline constexpr CommandHelp kCommandHelp[] = {
     {"ide", "[target|--all|--status] [--global] Configure IDE & AI agents (VS Code, Antigravity, Claude Code, Cursor, Windsurf, Zed, Neovim, CLion)", ""},
     {"doc", "[--check|--llm|<f>]  Generate docs site, guide, or LLM agent reference sheet", ""},
     {"emit-cpp", "<file.cf>            Print generated human-readable C++23 source", ""},
+    {"emit-ir", "<file.cf>             Print verified structured Typed HIR", ""},
     {"eject", "<file.cf> [out_dir]  Export standalone C++23 source tree + CMakeLists.txt", ""},
     {"vendor", "[dest_dir]           Fetch and vendor all build.cf dependencies for offline builds", ""},
     {"install", "[--prefix <dir>|--user|--portable <dir>] Install cfire binary & runtime headers (FHS prefix or portable bundle)", ""},

@@ -1,0 +1,85 @@
+// expect: stdout
+// | Pt{x: 3, y: 4}
+// | tag<alpha:7>
+// | Box{val: Pt{x: 1, y: 2}}
+// | Rich{label: ok, opt_val: some(42), opt_none: none, pair: (1, a), arr: [10, 20], sl: [5, 6]}
+// | North | Leaf(99, Pt{x: 1, y: 2})
+// | (Pt{x: 1, y: 2}, "z")
+// | [Pt{x: 1, y: 2}, Pt{x: 3, y: 4}]
+// | k: Pt{x: 3, y: 4}
+// | dq=[Pt{x: 1, y: 2}]
+// | ss={Pt{x: 1, y: 2}, Pt{x: 3, y: 4}}
+// | pq_empty=true
+package main
+
+import "core:collections" as c
+
+type Pt struct {
+    x: i64
+    y: i64
+}
+
+type CustomTag struct {
+    name: str
+    code: i64
+}
+
+fn (t: CustomTag) to_string() -> str {
+    return "tag<{t.name}:{t.code}>"
+}
+
+type Box[T] struct {
+    val: T
+}
+
+type Rich struct {
+    label: str
+    opt_val: i64?
+    opt_none: i64?
+    pair: (i64, str)
+    arr: [2]i64
+    sl: []i64
+}
+
+type Dir enum {
+    North,
+    South,
+}
+
+type Node enum {
+    Empty,
+    Leaf(i64, Pt),
+}
+
+fn main() {
+    p := Pt{x: 3, y: 4}
+    println("{}", p)
+    println("{}", CustomTag{name: "alpha", code: 7})
+    println("{}", Box[Pt]{val: Pt{x: 1, y: 2}})
+
+    mut o1: i64? = 42
+    mut o2: i64? = none
+    r := Rich{label: "ok", opt_val: o1, opt_none: o2, pair: (1, "a"), arr: [10, 20], sl: [5, 6]}
+    println("{}", r)
+
+    println("{} | {}", Dir::North, Node::Leaf(99, Pt{x: 1, y: 2}))
+    println("{}", (Pt{x: 1, y: 2}, "z"))
+    println("{}", [Pt{x: 1, y: 2}, p])
+
+    mut m := make(c.Map[str, Pt])
+    m["k"] = p
+    entries := m.entries()
+    println("{}", entries[0])
+
+    mut dq := make(c.Deque[Pt])
+    dq.push_back(Pt{x: 1, y: 2})
+    println("dq={}", dq)
+
+    mut ss := make(c.SortedSet[Pt], by: |v| (v.x, v.y))
+    ss.insert(p)
+    ss.insert(Pt{x: 1, y: 2})
+    println("ss={}", ss)
+
+    pq := make(c.PriorityQueue[Pt], by: |v| v.x + v.y)
+    println("pq_empty={}", pq.is_empty())
+}

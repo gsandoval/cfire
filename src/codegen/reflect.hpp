@@ -3,7 +3,8 @@
 
 namespace cfire::frontend {
 
-CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const StructDecl& st) {
+CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDecl& ir_st) {
+    const StructDecl& st = ir_st.ast;
     struct PkgGuard {
         std::string& slot;
         std::string prev;
@@ -460,7 +461,8 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const StructDecl& st) {
     }
 }
 
-CFIRE_CG_INLINE void Emitter::emit_enum_reflection(const EnumDecl& en) {
+CFIRE_CG_INLINE void Emitter::emit_enum_reflection(const cfire::ir::IrEnumDecl& ir_en) {
+    const EnumDecl& en = ir_en.ast;
     const bool emit_meta = (reflect_emit_mode_ == ReflectEmitMode::InlineAll ||
                             reflect_emit_mode_ == ReflectEmitMode::MetaOnly);
     const bool emit_decls_only = (reflect_emit_mode_ == ReflectEmitMode::HeaderDeclsOnly);

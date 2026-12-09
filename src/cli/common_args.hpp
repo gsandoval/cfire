@@ -743,7 +743,7 @@ struct CommonCliArgs {
     }
 
     // `cfire run a.cf` builds a.cf and its imports, like `go run a.go`; a directory builds the package.
-    if (sub == "run" || sub == "build" || sub == "check" || sub == "emit-cpp" || sub == "eject") {
+    if (sub == "run" || sub == "build" || sub == "check" || sub == "emit-cpp" || sub == "emit-ir" || sub == "eject") {
         std::error_code tec;
         auto declares_main_package = [](const std::filesystem::path& p) {
             auto txt = cfire::build::read_file_text(p);
@@ -781,7 +781,7 @@ struct CommonCliArgs {
                         out.target.filename().string(), others, others == 1 ? "" : "s", dir.string(), others == 1 ? "is" : "are", sub, dir.string());
                 }
             }
-        } else if ((sub == "run" || sub == "build" || sub == "emit-cpp" || sub == "eject") && std::filesystem::is_directory(out.target, tec) &&
+        } else if ((sub == "run" || sub == "build" || sub == "emit-cpp" || sub == "emit-ir" || sub == "eject") && std::filesystem::is_directory(out.target, tec) &&
                    !std::filesystem::exists(out.target / "build.cf", tec)) {
             // A package directory: its entry is `main.cf`, or the one file that declares `fn main`.
             std::filesystem::path entry;

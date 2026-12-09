@@ -143,7 +143,7 @@ auto main(int argc, char** argv) -> int {
     if (sub == "check" || sub == "fix") {
         return cfire::cli::run_check_commands(sub, eff_argc, eff_ptr, runtime_dir);
     }
-    if (sub == "clean" || sub == "emit-cpp" || sub == "build" || sub == "run" ||
+    if (sub == "clean" || sub == "emit-cpp" || sub == "emit-ir" || sub == "build" || sub == "run" ||
         sub == "test" || sub == "bench" || sub == "eject") {
         return cfire::cli::run_build_commands(sub, eff_argc, eff_ptr, runtime_dir);
     }

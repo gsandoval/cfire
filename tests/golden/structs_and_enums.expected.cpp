@@ -18,8 +18,26 @@ struct Config {
     std::string Host{};
     std::uint16_t Port{};
     friend auto operator==(const Config&, const Config&) -> bool = default;
-    friend auto operator<=>(const Config&, const Config&) = default;
     template <typename S = Config> requires(true && cfire::detail::key_hashable<std::remove_cvref_t<decltype(std::declval<const S&>().Host)>> && cfire::detail::key_hashable<std::remove_cvref_t<decltype(std::declval<const S&>().Port)>>) [[nodiscard]] auto cfire_hash() const -> std::size_t { std::size_t seed = 2; cfire::detail::hash_field(seed, Host); cfire::detail::hash_field(seed, Port); return seed; }
+};
+
+template <>
+struct std::formatter<::Config, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const ::Config& s, FormatContext& ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), "Config{{");
+        out = std::format_to(std::move(out), "Host: ");
+        out = cfire::detail::format_value_to(std::move(out), s.Host);
+        out = std::format_to(std::move(out), ", Port: ");
+        out = cfire::detail::format_value_to(std::move(out), s.Port);
+        return std::format_to(std::move(out), "}}");
+    }
 };
 
 template <>
@@ -95,16 +113,24 @@ inline auto cfire::json::schema_struct<Config>() -> std::string {
 #line 11 "structs_and_enums.cf"
 struct Shape {
     struct _Circle {
-        double _0{};
+        double _0;
+        _Circle() : _0{} {}
+        explicit _Circle(double a0) : _0(std::move(a0)) {}
         bool operator==(const _Circle&) const = default;
+        auto operator<=>(const _Circle&) const = default;
     };
     struct _Rectangle {
-        double _0{};
-        double _1{};
+        double _0;
+        double _1;
+        _Rectangle() : _0{}, _1{} {}
+        explicit _Rectangle(double a0, double a1) : _0(std::move(a0)), _1(std::move(a1)) {}
         bool operator==(const _Rectangle&) const = default;
+        auto operator<=>(const _Rectangle&) const = default;
     };
     std::variant<_Circle, _Rectangle> _v;
     bool operator==(const Shape&) const = default;
+    auto operator<=>(const Shape&) const = default;
+    template <typename S = Shape> requires(true && cfire::detail::key_hashable<std::remove_cvref_t<decltype(std::declval<const typename S::_Circle&>()._0)>> && cfire::detail::key_hashable<std::remove_cvref_t<decltype(std::declval<const typename S::_Rectangle&>()._0)>> && cfire::detail::key_hashable<std::remove_cvref_t<decltype(std::declval<const typename S::_Rectangle&>()._1)>>) [[nodiscard]] auto cfire_hash() const -> std::size_t { std::size_t seed = _v.index(); if (const auto* _p = std::get_if<_Circle>(&_v)) { cfire::detail::hash_field(seed, _p->_0); } else if (const auto* _p = std::get_if<_Rectangle>(&_v)) { cfire::detail::hash_field(seed, _p->_0); cfire::detail::hash_field(seed, _p->_1); } return seed; }
     explicit operator std::int8_t() const noexcept { return static_cast<std::int8_t>(_v.index()); }
     explicit operator std::int16_t() const noexcept { return static_cast<std::int16_t>(_v.index()); }
     explicit operator std::int32_t() const noexcept { return static_cast<std::int32_t>(_v.index()); }
@@ -140,9 +166,27 @@ struct Shape {
 };
 
 template <>
-struct std::formatter<Shape> : std::formatter<std::string_view> {
-    auto format(const Shape& e, std::format_context& ctx) const {
-        return std::formatter<std::string_view>::format(e.to_string(), ctx);
+struct std::formatter<::Shape, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const ::Shape& e, FormatContext& ctx) const {
+        auto out = ctx.out();
+        if (const auto* _p = std::get_if<::Shape::_Circle>(&e._v)) {
+            out = std::format_to(std::move(out), "Circle(");
+            out = cfire::detail::format_value_to(std::move(out), _p->_0);
+            return std::format_to(std::move(out), ")");
+        } else if (const auto* _p = std::get_if<::Shape::_Rectangle>(&e._v)) {
+            out = std::format_to(std::move(out), "Rectangle(");
+            out = cfire::detail::format_value_to(std::move(out), _p->_0);
+            out = std::format_to(std::move(out), ", ");
+            out = cfire::detail::format_value_to(std::move(out), _p->_1);
+            return std::format_to(std::move(out), ")");
+        }
+        return out;
     }
 };
 

@@ -3,6 +3,8 @@
 
 #include "sema/types.hpp"
 #include "sema/json_support.hpp"
+#include "sema/type_capabilities.hpp"
+#include "ir/ir.hpp"
 #include <string>
 #include <vector>
 
@@ -42,6 +44,10 @@ struct ShardedEmission {
 
 namespace cfire::frontend {
 
+[[nodiscard]] auto emit_cpp(const cfire::ir::IrProgram& prog) -> std::string;
+[[nodiscard]] auto emit_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> std::string;
+[[nodiscard]] auto emit_sharded_cpp(const cfire::ir::IrProgram& prog) -> ShardedEmission;
+[[nodiscard]] auto emit_sharded_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> ShardedEmission;
 [[nodiscard]] auto emit_cpp(const CheckedFile& cf, bool test_mode = false) -> std::string;
 [[nodiscard]] auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode = false) -> ShardedEmission;
 
@@ -59,8 +65,11 @@ namespace cfire::frontend {
 #include "module_registry.hpp"
 #include "sema/types.hpp"
 #include "sema/json_support.hpp"
+#include "sema/type_capabilities.hpp"
 #include "sema/stdlib_index.hpp"
 #include "sema/builtin_methods.hpp"
+#include "ir/lower.hpp"
+#include "ir/verify.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <format>
@@ -68,6 +77,7 @@ namespace cfire::frontend {
 #include <regex>
 #include <sstream>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -78,27 +88,18 @@ namespace cfire::frontend {
 class Emitter {
 
 public:
-    explicit Emitter(const CheckedFile& cf, bool test_mode = false)
-        : cf_(cf), test_mode_(test_mode), source_path_(cf.ast.path) {
+    explicit Emitter(const cfire::ir::IrProgram& prog)
+        : prog_(&prog), cf_(*prog.cf), test_mode_(prog.test_mode), source_path_(prog.cf->ast.path) {
         init_display_anchors();
         init_imports();
     }
 
+    struct SubTag {};
+    Emitter(const cfire::ir::IrProgram* prog, const CheckedFile& cf, bool test_mode, SubTag)
+        : prog_(prog), cf_(cf), test_mode_(test_mode), source_path_(cf.ast.path) {}
+
     [[nodiscard]] auto emit_cpp() -> std::string;
     [[nodiscard]] auto emit_sharded() -> ShardedEmission;
-
-    // `i32`, `f64`, `bool`, ... used as a value prefix (`i32.MAX`, `f64.parse(s)`); returns the C++ type.
-    [[nodiscard]] auto primitive_prefix_cpp(const ExprPtr& obj) const -> std::string {
-        if (!obj) return {};
-        const auto* id = std::get_if<IdentExpr>(&obj->node);
-        if (!id || local_vars_.contains(id->name)) return {};
-        static const std::unordered_map<std::string_view, std::string_view> kPrims = {
-            {"i8", "std::int8_t"}, {"i16", "std::int16_t"}, {"i32", "std::int32_t"}, {"i64", "std::int64_t"},
-            {"u8", "std::uint8_t"}, {"u16", "std::uint16_t"}, {"u32", "std::uint32_t"}, {"u64", "std::uint64_t"},
-            {"isize", "std::ptrdiff_t"}, {"usize", "std::size_t"}, {"f32", "float"}, {"f64", "double"}, {"bool", "bool"}};
-        if (auto it = kPrims.find(id->name); it != kPrims.end()) return std::string(it->second);
-        return {};
-    }
 
     // the C++ for every `make(T, args...)` form. Sema has already checked arity and argument types.
     [[nodiscard]] auto user_ctor_name(const TypeRef& t) const -> std::string {
@@ -120,13 +121,15 @@ public:
         return {};
     }
 
-    [[nodiscard]] auto emit_make(const CallExpr& call) -> std::string;
+    [[nodiscard]] auto emit_make(const cfire::ir::IrMake& mk, TypeId result_type = TypeId::Unknown()) -> std::string;
 
 public:
+    const cfire::ir::IrProgram* prog_ = nullptr;
     const CheckedFile& cf_;
     bool test_mode_ = false;
     bool in_main_ = false;
     bool in_test_ = false;
+    bool cur_fn_is_fallible_ = false;
     bool in_fallible_void_ = false;
     bool in_ptr_return_ = false;
     bool sharded_non_inline_ = false;
@@ -158,7 +161,6 @@ public:
     std::unordered_set<std::string> used_core_{};
     std::unordered_map<std::string, std::string> used_vendor_{};
     std::unordered_map<std::string, std::string> core_aliases_{};
-    std::unordered_set<std::string> error_vars_{};
     std::vector<std::string> active_async_scopes_{};
     // scope variable -> (its `cfire::async::Results<T>` collector, the lowered `T`), for the value-producing
     // scopes being emitted; their `scope.spawn` calls add the task to the collector.
@@ -174,31 +176,20 @@ public:
     };
     [[nodiscard]] auto lower_named_cpp_type(std::string_view raw_name, bool has_type_args) const -> std::string;
     [[nodiscard]] auto lower_type_id(TypeId tid, LowerContext ctx = LowerContext::Value) const -> std::optional<std::string>;
-    [[nodiscard]] auto lower_var_decl_cpp_type(const VarDeclStmt& st) const -> std::string;
-    std::unordered_set<std::string> local_vars_{};
-    std::unordered_set<std::string> ptr_vars_{};
-    std::unordered_set<std::string> ptr_field_names_{};
-    std::unordered_set<std::string> smart_ptr_vars_{};
-    std::unordered_set<std::string> smart_ptr_field_names_{};
-    std::unordered_set<std::string> optional_vars_{};
-    std::unordered_set<std::string> map_vars_{};
+    [[nodiscard]] auto lower_ir_var_decl_cpp_type(const cfire::ir::IrVarDecl& st) const -> std::string;
     bool in_mut_place_{false};
-    std::unordered_map<std::string, std::size_t> fixed_array_vars_{};
-    std::unordered_map<std::string, std::string> loop_index_to_col_{};
-    std::unordered_map<std::string, std::string> var_types_{};
     // / read-only `str` and `[]T` params (lowered to `cfire::str_ref` / `cfire::slice_ref<T>`), with the
     // owned C++ type an escaping closure copies them into.
     std::vector<std::pair<std::string, std::string>> view_params_{};
-    std::unordered_map<const Expr*, std::string> hoisted_tries_{};
+    std::unordered_map<const cfire::ir::IrExpr*, std::string> hoisted_tries_{};
 
-    // an integer constant expression (literals, unary `-`, arithmetic and bitwise operators); Sema types it `i64`.
-    [[nodiscard]] static auto is_int_const_expr(const ExprPtr& e) -> bool {
+    [[nodiscard]] static auto is_int_const_ir_expr(const cfire::ir::IrExprPtr& e) -> bool {
         if (!e) return false;
-        if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) return lit->kind == TokenKind::Int;
-        if (const auto* un = std::get_if<UnaryExpr>(&e->node)) return un->op == "-" && is_int_const_expr(un->operand);
-        if (const auto* b = std::get_if<BinaryExpr>(&e->node)) {
+        if (const auto* lit = std::get_if<cfire::ir::IrLiteral>(&e->node)) return lit->kind == TokenKind::Int;
+        if (const auto* un = std::get_if<cfire::ir::IrUnary>(&e->node)) return un->op == "-" && is_int_const_ir_expr(un->operand);
+        if (const auto* b = std::get_if<cfire::ir::IrBinary>(&e->node)) {
             static const std::unordered_set<std::string_view> ops = {"+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"};
-            return ops.contains(b->op) && is_int_const_expr(b->left) && is_int_const_expr(b->right);
+            return ops.contains(b->op) && is_int_const_ir_expr(b->left) && is_int_const_ir_expr(b->right);
         }
         return false;
     }
@@ -207,7 +198,7 @@ public:
         return cfire::frontend::sanitize_cpp_ident(id);
     }
 
-    [[nodiscard]] auto emit_in_mut_place(const ExprPtr& expr, bool mut_place) -> std::string {
+    [[nodiscard]] auto emit_in_mut_place(const cfire::ir::IrExprPtr& expr, bool mut_place) -> std::string {
         const bool prev = in_mut_place_;
         in_mut_place_ = mut_place;
         std::string out = emit_expr(expr);
@@ -215,9 +206,9 @@ public:
         return out;
     }
 
-    [[nodiscard]] auto is_seq_view_expr(const ExprPtr& e) const -> bool {
-        if (!e || e->resolved_type_id == 0) return false;
-        return cf_.type_table.get(TypeId{e->resolved_type_id}).kind == TypeKind::SeqView;
+    [[nodiscard]] auto is_seq_view_expr(const cfire::ir::IrExprPtr& e) const -> bool {
+        if (!e || !e->type.is_valid() || e->type.is_unknown()) return false;
+        return cf_.type_table.get(e->type).kind == TypeKind::SeqView;
     }
 
     [[nodiscard]] static auto type_ref_unwrapped_is_slice(const TypeRef* tr) -> bool {
@@ -229,7 +220,7 @@ public:
         return false;
     }
 
-    [[nodiscard]] auto maybe_collect_seq_view(const ExprPtr& e, TypeId target_tid, std::string cpp) const -> std::string {
+    [[nodiscard]] auto maybe_collect_seq_view(const cfire::ir::IrExprPtr& e, TypeId target_tid, std::string cpp) const -> std::string {
         if (!is_seq_view_expr(e) || !target_tid.is_valid()) return cpp;
         TypeId inner = target_tid;
         for (int g = 0; g < 4 && inner.is_valid(); ++g) {
@@ -245,101 +236,6 @@ public:
             return std::format("cfire::bm::collect({})", cpp);
         }
         return cpp;
-    }
-
-    [[nodiscard]] auto is_mutating_member_call(const MemberExpr& mem) const -> bool {
-        static const std::unordered_set<std::string_view> kMutBuiltinMethods = {
-            "push", "pop", "insert", "remove", "swap_remove", "clear", "reverse",
-            "sort", "sort_by", "sort_by_key", "extend", "truncate", "replace_range",
-            "push_back", "push_front", "pop_back", "pop_front", "enqueue", "dequeue",
-            "add", "set", "write", "write_bytes", "write_text", "flush", "close",
-        };
-        if (kMutBuiltinMethods.contains(mem.field)) return true;
-        if (mem.object && mem.object->resolved_type_id != 0) {
-            TypeId tid{mem.object->resolved_type_id};
-            for (int g = 0; g < 4 && tid.is_valid(); ++g) {
-                const auto& d = cf_.type_table.get(tid);
-                if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow ||
-                    d.kind == TypeKind::Own || d.kind == TypeKind::Shared ||
-                    d.kind == TypeKind::RawPtr || d.kind == TypeKind::MutPtr ||
-                    d.kind == TypeKind::Optional) {
-                    tid = d.elem_type;
-                    continue;
-                }
-                std::string owner = (d.kind == TypeKind::GenericInst) ? d.base_name : d.name;
-                if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
-                if (!owner.empty()) {
-                    if (auto mit = cf_.methods.find(owner + "::" + mem.field); mit != cf_.methods.end()) {
-                        return mit->second.receiver && mit->second.receiver->intent == "mut";
-                    }
-                    if (auto mit = cf_.methods.find(owner + "." + mem.field); mit != cf_.methods.end()) {
-                        return mit->second.receiver && mit->second.receiver->intent == "mut";
-                    }
-                }
-                break;
-            }
-        }
-        if (auto mit = cf_.methods.find(mem.field); mit != cf_.methods.end()) {
-            return mit->second.receiver && mit->second.receiver->intent == "mut";
-        }
-        return false;
-    }
-
-    [[nodiscard]] auto call_param_expects_slice(const CallExpr& call, std::size_t arg_idx, std::string_view label) const -> bool {
-        auto check_params = [&](const std::vector<ParamDecl>& params) -> bool {
-            const ParamDecl* p = nullptr;
-            if (!label.empty()) {
-                for (const auto& pd : params) {
-                    if (pd.name == label) { p = &pd; break; }
-                }
-            } else if (arg_idx < params.size()) {
-                p = &params[arg_idx];
-            }
-            return p && type_ref_unwrapped_is_slice(&p->type);
-        };
-        if (const auto* id = call.callee ? std::get_if<IdentExpr>(&call.callee->node) : nullptr) {
-            if (!cur_pkg_.empty()) {
-                if (auto it = cf_.fn_sigs.find(cur_pkg_ + "." + id->name); it != cf_.fn_sigs.end()) {
-                    return check_params(it->second.params);
-                }
-            }
-            if (auto it = cf_.fn_sigs.find(id->name); it != cf_.fn_sigs.end()) {
-                return check_params(it->second.params);
-            }
-        } else if (const auto* mem = call.callee ? std::get_if<MemberExpr>(&call.callee->node) : nullptr) {
-            if (const auto* oid = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
-                oid && !local_vars_.contains(oid->name)) {
-                if (auto it = cf_.fn_sigs.find(oid->name + "." + mem->field); it != cf_.fn_sigs.end()) {
-                    return check_params(it->second.params);
-                }
-            }
-            if (mem->object && mem->object->resolved_type_id != 0) {
-                TypeId tid{mem->object->resolved_type_id};
-                for (int g = 0; g < 4 && tid.is_valid(); ++g) {
-                    const auto& d = cf_.type_table.get(tid);
-                    if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow ||
-                        d.kind == TypeKind::Own || d.kind == TypeKind::Shared ||
-                        d.kind == TypeKind::Optional) {
-                        tid = d.elem_type;
-                        continue;
-                    }
-                    std::string owner = (d.kind == TypeKind::GenericInst) ? d.base_name : d.name;
-                    if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
-                    if (!owner.empty()) {
-                        if (auto mit = cf_.methods.find(owner + "::" + mem->field); mit != cf_.methods.end()) {
-                            return check_params(mit->second.params);
-                        }
-                    }
-                    break;
-                }
-            }
-            if (auto oit = cf_.method_owner.find(mem->field); oit != cf_.method_owner.end()) {
-                if (auto mit = cf_.methods.find(oit->second + "::" + mem->field); mit != cf_.methods.end()) {
-                    return check_params(mit->second.params);
-                }
-            }
-        }
-        return false;
     }
 
     [[nodiscard]] static auto escape_line_path(std::string_view p) -> std::string {
@@ -437,7 +333,7 @@ public:
     }
 
     [[nodiscard]] auto make_sub_emitter(bool inherit_return_context = true) const -> Emitter {
-        Emitter sub(cf_, test_mode_);
+        Emitter sub(prog_, cf_, test_mode_, SubTag{});
         sub.indent_ = indent_;
         sub.cur_fn_ = cur_fn_;
         sub.cur_fn_display_name_ = cur_fn_display_name_;
@@ -450,17 +346,6 @@ public:
         sub.used_core_ = used_core_;
         sub.used_vendor_ = used_vendor_;
         sub.core_aliases_ = core_aliases_;
-        sub.error_vars_ = error_vars_;
-        sub.local_vars_ = local_vars_;
-        sub.ptr_vars_ = ptr_vars_;
-        sub.ptr_field_names_ = ptr_field_names_;
-        sub.smart_ptr_vars_ = smart_ptr_vars_;
-        sub.smart_ptr_field_names_ = smart_ptr_field_names_;
-        sub.optional_vars_ = optional_vars_;
-        sub.map_vars_ = map_vars_;
-        sub.fixed_array_vars_ = fixed_array_vars_;
-        sub.loop_index_to_col_ = loop_index_to_col_;
-        sub.var_types_ = var_types_;
         sub.view_params_ = view_params_;
         sub.generic_params_ = generic_params_;
         sub.sharded_non_inline_ = sharded_non_inline_;
@@ -471,6 +356,7 @@ public:
         if (inherit_return_context) {
             sub.in_main_ = in_main_;
             sub.in_test_ = in_test_;
+            sub.cur_fn_is_fallible_ = cur_fn_is_fallible_;
             sub.in_fallible_void_ = in_fallible_void_;
             sub.in_ptr_return_ = in_ptr_return_;
             sub.cur_fn_raw_return_type_ = cur_fn_raw_return_type_;
@@ -498,21 +384,21 @@ public:
         std::string sym_suffix;
     };
 
-    void emit_test_runner(const FileAST& ast, bool has_user_main);
-    void emit_test_decl(const TestDecl& td, std::size_t idx);
-    void emit_test_decl(const TestDecl& td, const std::string& sym_suffix, bool non_inline);
-    void emit_sharded_test_main(const FileAST& ast, bool has_user_main, const std::vector<ShardedTestEntry>& entries);
+    void emit_test_runner(const cfire::ir::IrProgram& prog, bool has_user_main);
+    void emit_test_decl(const cfire::ir::IrTestDecl& td, std::size_t idx);
+    void emit_test_decl(const cfire::ir::IrTestDecl& td, const std::string& sym_suffix, bool non_inline);
+    void emit_sharded_test_main(const cfire::ir::IrProgram& prog, bool has_user_main, const std::vector<ShardedTestEntry>& entries);
 
-    [[nodiscard]] auto collect_auto_json_structs(const FileAST& ast) const -> std::vector<std::pair<std::string, int>>;
+    [[nodiscard]] auto collect_auto_json_structs(const cfire::ir::IrProgram& prog) const -> std::vector<std::pair<std::string, int>>;
 
-    void emit_interface(const InterfaceDecl& iface);
+    void emit_interface(const cfire::ir::IrInterfaceDecl& iface);
 
-    void emit_enum(const EnumDecl& en);
+    void emit_enum(const cfire::ir::IrEnumDecl& en);
 
-    void emit_struct(const StructDecl& st);
+    void emit_struct(const cfire::ir::IrStructDecl& st);
 
-    void emit_struct_reflection(const StructDecl& st);
-    void emit_enum_reflection(const EnumDecl& en);
+    void emit_struct_reflection(const cfire::ir::IrStructDecl& st);
+    void emit_enum_reflection(const cfire::ir::IrEnumDecl& en);
 
     [[nodiscard]] auto emitted_fn_symbol(const FnDecl& fn) const -> std::string {
         if (fn.receiver) return fn.receiver->type.name + "__" + fn.name;
@@ -579,59 +465,91 @@ public:
         return false;
     }
 
-    void emit_function_forward_decl(const FnDecl& fn);
+    void emit_function_forward_decl(const cfire::ir::IrFnDecl& fn);
 
-    void emit_function(const FnDecl& fn);
+    void emit_function(const cfire::ir::IrFnDecl& fn);
 
-    [[nodiscard]] static auto expr_references_ident(const ExprPtr& e, std::string_view ident) -> bool {
+    [[nodiscard]] static auto expr_references_ident(const cfire::ir::IrExprPtr& e, std::string_view ident) -> bool {
         if (!e || ident.empty()) return false;
         return std::visit([&](const auto& ex) -> bool {
             using T = std::decay_t<decltype(ex)>;
-            if constexpr (std::is_same_v<T, IdentExpr>) {
-                return ex.name == ident;
-            } else if constexpr (std::is_same_v<T, LiteralExpr>) {
-                if (ex.kind == TokenKind::String && ex.value.contains('{')) {
-                    return ex.value.find(ident) != std::string::npos;
+            if constexpr (std::is_same_v<T, cfire::ir::IrLocalRef>) {
+                return ex.name == ident || ex.cpp_name == ident;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrGlobalRef> || std::is_same_v<T, cfire::ir::IrFnRef>) {
+                return ex.name == ident || ex.cpp_symbol == ident;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrEnumVariantRef>) {
+                return ex.enum_name == ident || ex.variant_name == ident;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrFormatString>) {
+                for (const auto& sn : ex.snippets) {
+                    if (expr_references_ident(sn.expr, ident)) return true;
                 }
-                return false;
-            } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+                return ex.raw_pattern.find(ident) != std::string::npos;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrUnary>) {
                 return expr_references_ident(ex.operand, ident);
-            } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrBinary>) {
                 return expr_references_ident(ex.left, ident) || expr_references_ident(ex.right, ident);
-            } else if constexpr (std::is_same_v<T, MemberExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrFieldAccess>) {
                 return ex.field == ident || expr_references_ident(ex.object, ident);
-            } else if constexpr (std::is_same_v<T, IndexExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrIndex>) {
                 return expr_references_ident(ex.object, ident) || expr_references_ident(ex.index, ident);
-            } else if constexpr (std::is_same_v<T, SliceExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrSliceRange>) {
                 return expr_references_ident(ex.object, ident) ||
                        expr_references_ident(ex.start, ident) ||
                        expr_references_ident(ex.end, ident);
-            } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrStructLit>) {
                 for (const auto& f : ex.fields) {
                     if (expr_references_ident(f.value, ident)) return true;
                 }
                 return false;
-            } else if constexpr (std::is_same_v<T, ArrayLitExpr> || std::is_same_v<T, TupleExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrArrayLit> || std::is_same_v<T, cfire::ir::IrTupleLit>) {
                 for (const auto& el : ex.elements) {
                     if (expr_references_ident(el, ident)) return true;
                 }
                 return false;
-            } else if constexpr (std::is_same_v<T, ClosureExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrClosureExpr>) {
                 return stmts_reference_ident(ex.body, ident);
-            } else if constexpr (std::is_same_v<T, OrExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrOr>) {
                 return expr_references_ident(ex.inner, ident) ||
                        expr_references_ident(ex.fallback_val, ident) ||
                        stmts_reference_ident(ex.handler_body, ident);
-            } else if constexpr (std::is_same_v<T, TryExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrTry> || std::is_same_v<T, cfire::ir::IrOwnCopy> ||
+                                 std::is_same_v<T, cfire::ir::IrDeref> || std::is_same_v<T, cfire::ir::IrSeqCollect> ||
+                                 std::is_same_v<T, cfire::ir::IrMove>) {
                 return expr_references_ident(ex.inner, ident);
-            } else if constexpr (std::is_same_v<T, CallExpr>) {
-                if (expr_references_ident(ex.callee, ident)) return true;
-                for (const auto& a : ex.args) {
-                    if (expr_references_ident(a.value, ident)) return true;
-                }
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrBuiltinCall>) {
+                if (expr_references_ident(ex.receiver, ident)) return true;
+                for (const auto& a : ex.args) if (expr_references_ident(a, ident)) return true;
+                if (ex.block_arg && stmts_reference_ident(ex.block_arg->body, ident)) return true;
+                return ex.op_name == ident;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrMake>) {
+                for (const auto& a : ex.args) if (expr_references_ident(a.value, ident)) return true;
+                return false;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrFnCall>) {
+                if (ex.callee_name == ident || ex.cpp_symbol == ident) return true;
+                for (const auto& a : ex.args) if (expr_references_ident(a.value, ident)) return true;
                 if (ex.block_arg && stmts_reference_ident(ex.block_arg->body, ident)) return true;
                 return false;
-            } else if constexpr (std::is_same_v<T, MatchExpr>) {
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrMethodCall>) {
+                if (ex.method_name == ident || expr_references_ident(ex.receiver, ident)) return true;
+                for (const auto& a : ex.args) if (expr_references_ident(a.value, ident)) return true;
+                if (ex.block_arg && stmts_reference_ident(ex.block_arg->body, ident)) return true;
+                return false;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrEnumVariantCtor>) {
+                for (const auto& a : ex.args) if (expr_references_ident(a, ident)) return true;
+                return false;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrClosureCall>) {
+                if (expr_references_ident(ex.callee, ident)) return true;
+                for (const auto& a : ex.args) if (expr_references_ident(a.value, ident)) return true;
+                if (ex.block_arg && stmts_reference_ident(ex.block_arg->body, ident)) return true;
+                return false;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrForeignCall>) {
+                if (ex.raw_callee_cpp.find(ident) != std::string::npos || expr_references_ident(ex.raw_callee, ident)) return true;
+                for (const auto& a : ex.args) if (expr_references_ident(a.value, ident)) return true;
+                if (ex.block_arg && stmts_reference_ident(ex.block_arg->body, ident)) return true;
+                return false;
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrForeignExpr>) {
+                return ex.raw_cpp.find(ident) != std::string::npos || expr_references_ident(ex.object, ident);
+            } else if constexpr (std::is_same_v<T, cfire::ir::IrMatchExpr>) {
                 if (expr_references_ident(ex.target, ident)) return true;
                 for (const auto& arm : ex.arms) {
                     if (expr_references_ident(arm.guard, ident)) return true;
@@ -644,57 +562,58 @@ public:
     }
 
     // an escaping closure owns copies of the view parameters it uses, so it cannot outlive their text.
-    [[nodiscard]] auto view_param_captures(const std::vector<StmtPtr>& body) const -> std::string {
+    [[nodiscard]] auto view_param_captures(const std::vector<cfire::ir::IrStmtPtr>& body) const -> std::string {
         std::string caps;
         for (const auto& [name, owned] : view_params_) {
-            if (stmts_reference_ident(body, name)) caps += std::format(", {0} = {1}({0})", name, owned);
+            if (stmts_reference_ident(body, name)) caps += std::format(", {0} = {1}({0})", sanitize_cpp_ident(name), owned);
         }
         return caps;
     }
 
-    [[nodiscard]] static auto stmts_reference_ident(const std::vector<StmtPtr>& stmts, std::string_view ident) -> bool {
+    [[nodiscard]] static auto stmts_reference_ident(const std::vector<cfire::ir::IrStmtPtr>& stmts, std::string_view ident) -> bool {
         if (ident.empty()) return false;
         for (const auto& s : stmts) {
             if (!s) continue;
             bool hit = std::visit([&](const auto& st) -> bool {
                 using T = std::decay_t<decltype(st)>;
-                if constexpr (std::is_same_v<T, VarDeclStmt>) {
+                if constexpr (std::is_same_v<T, cfire::ir::IrVarDecl>) {
                     return expr_references_ident(st.init, ident);
-                } else if constexpr (std::is_same_v<T, DestructureVarDeclStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrDestructureDecl>) {
                     return expr_references_ident(st.init, ident);
-                } else if constexpr (std::is_same_v<T, AssignStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrAssign>) {
                     return expr_references_ident(st.target, ident) || expr_references_ident(st.value, ident);
-                } else if constexpr (std::is_same_v<T, DestructureAssignStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrDestructureAssign>) {
                     for (const auto& t : st.targets) {
-                        if (expr_references_ident(t, ident)) return true;
+                        if (expr_references_ident(t.expr, ident)) return true;
                     }
                     return expr_references_ident(st.value, ident);
-                } else if constexpr (std::is_same_v<T, DeferStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrDefer>) {
                     return expr_references_ident(st.call, ident) ||
                            stmts_reference_ident(st.body, ident);
-                } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrReturn>) {
                     return expr_references_ident(st.value, ident);
-                } else if constexpr (std::is_same_v<T, IfStmt>) {
-                    return expr_references_ident(st.cond, ident) ||
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrIf>) {
+                    return expr_references_ident(st.unwrap_init, ident) ||
+                           expr_references_ident(st.cond, ident) ||
                            stmts_reference_ident(st.then_body, ident) ||
                            stmts_reference_ident(st.else_body, ident);
-                } else if constexpr (std::is_same_v<T, ForStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrFor>) {
                     return expr_references_ident(st.iter_expr, ident) ||
                            expr_references_ident(st.range_end, ident) ||
                            stmts_reference_ident(st.body, ident);
-                } else if constexpr (std::is_same_v<T, MatchStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrMatch>) {
                     if (expr_references_ident(st.target, ident)) return true;
                     for (const auto& arm : st.arms) {
                         if (expr_references_ident(arm.guard, ident)) return true;
                         if (stmts_reference_ident(arm.body, ident)) return true;
                     }
                     return false;
-                } else if constexpr (std::is_same_v<T, AsyncScopeStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrAsyncScope>) {
                     return expr_references_ident(st.workers, ident) ||
                            stmts_reference_ident(st.body, ident);
-                } else if constexpr (std::is_same_v<T, CppBlockStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrForeignBlock>) {
                     return st.raw_code.find(ident) != std::string::npos;
-                } else if constexpr (std::is_same_v<T, ExprStmt>) {
+                } else if constexpr (std::is_same_v<T, cfire::ir::IrExprStmt>) {
                     return expr_references_ident(st.expr, ident);
                 }
                 return false;
@@ -777,7 +696,7 @@ public:
         return false;
     }
 
-    void hoist_subexpr_tries(const ExprPtr& e, bool in_main, int stmt_line, bool is_top_handled = false);
+    void hoist_subexpr_tries(const cfire::ir::IrExprPtr& e, bool in_main, int stmt_line, bool is_top_handled = false);
 
     [[nodiscard]] auto is_core_ns_ident(std::string_view name) const -> bool {
         return cfire::modules::is_known_core_namespace(name) ||
@@ -785,58 +704,23 @@ public:
                core_aliases_.contains(std::string(name));
     }
 
-    [[nodiscard]] auto expr_returns_optional(const ExprPtr& e) const -> bool {
-        if (!e) return false;
-        if (const auto* tr = std::get_if<TryExpr>(&e->node)) {
-            return expr_returns_optional(tr->inner);
-        }
-        if (const auto* call = std::get_if<CallExpr>(&e->node)) {
-            if (const auto* cid = std::get_if<IdentExpr>(&call->callee->node)) {
-                if (auto it = cf_.fn_sigs.find(cid->name); it != cf_.fn_sigs.end()) {
-                    return it->second.return_type.is_optional;
-                }
-            } else if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
-                if (const auto* recv_id = std::get_if<IdentExpr>(&mem->object->node)) {
-                    if (const auto* sfn = cfire::frontend::StdlibCatalogIndex::instance().find_ns_fn(recv_id->name, mem->field)) {
-                        return sfn->is_optional;
-                    }
-                    if (auto it = cf_.fn_sigs.find(recv_id->name + "." + mem->field); it != cf_.fn_sigs.end()) {
-                        return it->second.return_type.is_optional;
-                    }
-                } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem->object->node)) {
-                    if (const auto* sub_id = std::get_if<IdentExpr>(&sub_mem->object->node)) {
-                        if (const auto* sfn = cfire::frontend::StdlibCatalogIndex::instance().find_ns_fn(sub_id->name, sub_mem->field + "." + mem->field)) {
-                            return sfn->is_optional;
-                        }
-                    }
-                }
-                if (auto oit = cf_.method_owner.find(mem->field); oit != cf_.method_owner.end()) {
-                    if (auto mit = cf_.methods.find(oit->second + "::" + mem->field); mit != cf_.methods.end()) {
-                        return mit->second.return_type.is_optional;
-                    }
-                }
-                if (auto uit = cfire::frontend::StdlibCatalogIndex::instance().unambiguous_methods.find(mem->field);
-                    uit != cfire::frontend::StdlibCatalogIndex::instance().unambiguous_methods.end()) {
-                    if (uit->second.is_optional) return true;
-                }
-                if (mem->field == "try_recv" || mem->field == "recv_timeout" ||
-                    mem->field == "read_line" || mem->field == "ignore_error" ||
-                    (mem->field == "getenv" && call->args.size() <= 1)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    void emit_stmt(const StmtPtr& s, bool in_main);
-    void emit_or_handler_body(const OrExpr& or_ex, std::string_view tmp, bool in_main);
-    void emit_match_common(const ExprPtr& target, bool is_move, const std::vector<MatchArm>& arms, bool is_expr, bool in_main, std::ostringstream& sb);
-    void emit_match_stmt(const MatchStmt& ms, bool in_main);
-    void emit_match_arm_body(std::ostringstream& sb, const std::vector<StmtPtr>& body, bool is_expr);
-    [[nodiscard]] auto emit_match_expr(const MatchExpr& me) -> std::string;
+    void emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_main);
+    void emit_or_handler_body(const cfire::ir::IrOr& or_ex, std::string_view tmp, bool in_main);
+    void emit_match_common(
+        const cfire::ir::IrExprPtr& target,
+        TypeId target_type,
+        cfire::ir::IrMatchKind kind,
+        const std::string& enum_hint,
+        bool is_move,
+        const std::vector<cfire::ir::IrMatchArm>& arms,
+        bool is_expr,
+        bool in_main,
+        std::ostringstream& sb
+    );
+    void emit_match_stmt(const cfire::ir::IrMatch& ms, bool in_main);
+    void emit_match_arm_body(std::ostringstream& sb, const std::vector<cfire::ir::IrStmtPtr>& body, bool is_expr);
+    [[nodiscard]] auto emit_match_expr(const cfire::ir::IrMatchExpr& me) -> std::string;
     [[nodiscard]] auto match_lambda_header() const -> std::string;
-    std::string match_expr_result_type_{};
     TypeId match_expr_result_tid_{TypeId::Unknown()};
 
     struct InterpolationResult {
@@ -868,7 +752,7 @@ public:
     }
 
     [[nodiscard]] auto is_ident_in_scope(const std::string& ident) const -> bool {
-        if (local_vars_.contains(ident)) return true;
+        if (cf_.fn_sigs.contains(ident)) return true;
         if (cf_.fn_sigs.contains(ident)) return true;
         if (is_core_ns_ident(ident)) return true;
         if (is_vendor_alias(ident)) return true;
@@ -1139,9 +1023,16 @@ public:
         return escape_unescaped_quotes(rewrite_brace_escapes_preserving_escapes(raw, true));
     }
 
-    [[nodiscard]] auto infer_elem_cpp_type(const ExprPtr& e) const -> std::string {
+    [[nodiscard]] auto infer_elem_cpp_type(const cfire::ir::IrExprPtr& e) const -> std::string {
         if (!e) return "";
-        if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) {
+        if (e->type.is_valid() && !e->type.is_unknown() &&
+            !std::holds_alternative<cfire::ir::IrLiteral>(e->node) &&
+            !std::holds_alternative<cfire::ir::IrArrayLit>(e->node) &&
+            !std::holds_alternative<cfire::ir::IrTupleLit>(e->node) &&
+            !std::holds_alternative<cfire::ir::IrUnary>(e->node)) {
+            if (auto lt = lower_type_id(e->type, LowerContext::Value)) return *lt;
+        }
+        if (const auto* lit = std::get_if<cfire::ir::IrLiteral>(&e->node)) {
             if (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) return "std::string";
             if (lit->kind == TokenKind::Int) return "std::int64_t";
             if (lit->kind == TokenKind::Float) return "double";
@@ -1149,13 +1040,14 @@ public:
             if (lit->kind == TokenKind::Byte) return "std::uint8_t";
             if (lit->kind == TokenKind::KwTrue || lit->kind == TokenKind::KwFalse) return "bool";
         }
-        if (const auto* un = std::get_if<UnaryExpr>(&e->node); un && (un->op == "-" || un->op == "+") && un->operand) {
+        if (std::holds_alternative<cfire::ir::IrFormatString>(e->node)) return "std::string";
+        if (const auto* un = std::get_if<cfire::ir::IrUnary>(&e->node); un && (un->op == "-" || un->op == "+") && un->operand) {
             return infer_elem_cpp_type(un->operand);
         }
-        if (const auto* nested_arr = std::get_if<ArrayLitExpr>(&e->node)) {
+        if (const auto* nested_arr = std::get_if<cfire::ir::IrArrayLit>(&e->node)) {
             return infer_array_lit_cpp_type(*nested_arr);
         }
-        if (const auto* tup = std::get_if<TupleExpr>(&e->node); tup && !tup->elements.empty()) {
+        if (const auto* tup = std::get_if<cfire::ir::IrTupleLit>(&e->node); tup && !tup->elements.empty()) {
             std::string inner;
             for (std::size_t i = 0; i < tup->elements.size(); ++i) {
                 std::string et = infer_elem_cpp_type(tup->elements[i]);
@@ -1165,24 +1057,24 @@ public:
             }
             return std::format("std::tuple<{}>", inner);
         }
-        if (const auto* slit = std::get_if<StructLitExpr>(&e->node); slit && !slit->type_name.empty()) {
+        if (const auto* slit = std::get_if<cfire::ir::IrStructLit>(&e->node); slit && !slit->type_name.empty()) {
             TypeRef tr;
             tr.name = slit->type_name;
             tr.type_args = slit->type_args;
             return lower_owning_type(tr);
         }
-        if (const auto* id = std::get_if<IdentExpr>(&e->node)) {
-            if (auto it = var_types_.find(id->name); it != var_types_.end() && !it->second.empty() && it->second != "str") {
-                TypeRef tr;
-                tr.name = it->second;
-                return lower_owning_type(tr);
-            }
-        }
         return "";
     }
 
-    [[nodiscard]] auto infer_array_lit_cpp_type(const ArrayLitExpr& arr) const -> std::string {
-        if (arr.elements.empty()) return "";
+    [[nodiscard]] auto infer_array_lit_cpp_type(const cfire::ir::IrArrayLit& arr) const -> std::string {
+        if (arr.elements.empty()) {
+            if (arr.elem_type.is_valid() && !arr.elem_type.is_unknown()) {
+                if (auto et = lower_type_id(arr.elem_type, LowerContext::Return)) {
+                    return std::format("std::vector<{}>", *et);
+                }
+            }
+            return "";
+        }
         std::string et = infer_elem_cpp_type(arr.elements[0]);
         if (et.empty()) return "";
         return std::format("std::vector<{}>", et);
@@ -1201,40 +1093,28 @@ public:
         return out;
     }
 
-    [[nodiscard]] static auto expr_root_ident(const ExprPtr& e) -> std::string {
-        if (!e) return "";
-        if (const auto* id = std::get_if<IdentExpr>(&e->node)) return id->name;
-        if (const auto* mem = std::get_if<MemberExpr>(&e->node)) return expr_root_ident(mem->object);
-        if (const auto* idx = std::get_if<IndexExpr>(&e->node)) return expr_root_ident(idx->object);
-        if (const auto* sl = std::get_if<SliceExpr>(&e->node)) return expr_root_ident(sl->object);
-        if (const auto* call = std::get_if<CallExpr>(&e->node)) return expr_root_ident(call->callee);
-        if (const auto* un = std::get_if<UnaryExpr>(&e->node)) return expr_root_ident(un->operand);
-        if (const auto* tr = std::get_if<TryExpr>(&e->node)) return expr_root_ident(tr->inner);
-        if (const auto* or_ex = std::get_if<OrExpr>(&e->node)) return expr_root_ident(or_ex->inner);
-        if (const auto* bin = std::get_if<BinaryExpr>(&e->node)) {
-            auto l = expr_root_ident(bin->left);
-            return !l.empty() ? l : expr_root_ident(bin->right);
-        }
-        return "";
-    }
-
-    [[nodiscard]] auto extract_interpolation(const LiteralExpr& lit, int line) -> std::optional<InterpolationResult>;
-    [[nodiscard]] auto emit_expr(const ExprPtr& e) -> std::string;
-    [[nodiscard]] auto emit_typed_tuple(const TupleExpr& tup, const TypeRef& tr) -> std::string;
-    [[nodiscard]] auto emit_call(const CallExpr& call) -> std::string;
+    [[nodiscard]] auto emit_expr(const cfire::ir::IrExprPtr& e) -> std::string;
+    [[nodiscard]] auto emit_typed_tuple(const cfire::ir::IrTupleLit& tup, const TypeRef& tr) -> std::string;
+    [[nodiscard]] auto emit_format_string_ir(const cfire::ir::IrFormatString& fs, int line) -> std::pair<std::string, std::vector<std::string>>;
     [[nodiscard]] auto infer_closure_expr_cpp_type(
-        const ExprPtr& e,
+        const cfire::ir::IrExprPtr& e,
         const std::unordered_map<std::string, std::string>& local_types
     ) const -> std::string;
     auto analyze_closure_returns(
-        const std::vector<StmtPtr>& stmts,
+        const std::vector<cfire::ir::IrStmtPtr>& stmts,
         std::unordered_map<std::string, std::string>& local_types,
         bool& has_fallible,
         bool& has_val_ret,
         std::string& val_ret_cpp
     ) const -> void;
-    [[nodiscard]] auto emit_closure(const ClosureExpr& cl, int expr_line = -1) -> std::string;
-    [[nodiscard]] auto emit_call_arg(const CallArg& a) -> std::string;
+    [[nodiscard]] auto emit_closure(const cfire::ir::IrClosureExpr& cl, int expr_line = -1) -> std::string;
+    [[nodiscard]] auto emit_ir_arg(std::string_view intent, const cfire::ir::IrExprPtr& val) -> std::string {
+        std::string v = emit_in_mut_place(val, intent == "mut" || intent == "out");
+        if (intent == "move" && !v.starts_with("std::move(")) {
+            return std::format("std::move({})", v);
+        }
+        return v;
+    }
 
     [[nodiscard]] auto lower_raw_owning_type(const TypeRef& tr) const -> std::string;
 
@@ -1366,6 +1246,10 @@ public:
     }
 };
 
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog) -> std::string;
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> std::string;
+[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const cfire::ir::IrProgram& prog) -> ShardedEmission;
+[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> ShardedEmission;
 [[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const CheckedFile& cf, bool test_mode = false) -> std::string;
 [[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode = false) -> ShardedEmission;
 
@@ -1377,14 +1261,46 @@ public:
 #include "codegen/test_runner.hpp"
 
 namespace cfire::frontend {
-[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const CheckedFile& cf, bool test_mode) -> std::string {
-    Emitter em(cf, test_mode);
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog) -> std::string {
+    Emitter em(prog);
     return em.emit_cpp();
 }
 
-[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode) -> ShardedEmission {
-    Emitter em(cf, test_mode);
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> std::string {
+    Emitter em(prog);
+    em.test_mode_ = test_mode;
+    return em.emit_cpp();
+}
+
+[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const cfire::ir::IrProgram& prog) -> ShardedEmission {
+    Emitter em(prog);
     return em.emit_sharded();
+}
+
+[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> ShardedEmission {
+    Emitter em(prog);
+    em.test_mode_ = test_mode;
+    return em.emit_sharded();
+}
+
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const CheckedFile& cf, bool test_mode) -> std::string {
+    auto prog = cfire::ir::lower_to_ir(cf, test_mode);
+    if (cf.errors.empty()) {
+        if (auto verrs = cfire::ir::verify_ir(prog); !verrs.empty()) {
+            throw std::runtime_error(verrs[0].message);
+        }
+    }
+    return emit_cpp(prog);
+}
+
+[[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode) -> ShardedEmission {
+    auto prog = cfire::ir::lower_to_ir(cf, test_mode);
+    if (cf.errors.empty()) {
+        if (auto verrs = cfire::ir::verify_ir(prog); !verrs.empty()) {
+            throw std::runtime_error(verrs[0].message);
+        }
+    }
+    return emit_sharded_cpp(prog);
 }
 } // namespace cfire::frontend
 #endif
@@ -1394,23 +1310,23 @@ namespace cfire::frontend {
 #include "codegen/expr.hpp"
 
 namespace cfire::frontend {
-CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
-    const TypeRef& ta = call.type_args[0];
+CFIRE_CG_INLINE auto Emitter::emit_make(const cfire::ir::IrMake& mk, TypeId /*result_type*/) -> std::string {
+    const TypeRef& ta = mk.target_type;
     std::string args;
-    for (std::size_t i = 0; i < call.args.size(); ++i) {
+    for (std::size_t i = 0; i < mk.args.size(); ++i) {
         if (i > 0) args += ", ";
-        args += emit_call_arg(call.args[i]);
+        args += emit_ir_arg(mk.args[i].intent, mk.args[i].value);
     }
     if (!ta.smart_wrap.empty() && ta.elem_type) {
         const char* helper = ta.smart_wrap == "own" ? "cfire::make_own" : "cfire::make_shared_ptr";
         std::string inner = lower_owning_type(*ta.elem_type);
-        if (std::string ctor = user_ctor_name(*ta.elem_type); !ctor.empty() && !call.make_from_value) {
+        if (std::string ctor = user_ctor_name(*ta.elem_type); !ctor.empty() && !mk.make_from_value) {
             return std::format("{}<{}>({}({}))", helper, inner, ctor, args);
         }
         return std::format("{}<{}>({})", helper, inner, args);
     }
     if (ta.is_slice && ta.elem_type) {
-        if (call.args.empty()) {
+        if (mk.args.empty()) {
             return std::format("std::vector<{}>{{}}", lower_owning_type(*ta.elem_type));
         }
         return std::format("cfire::make_slice<{}>({})", lower_owning_type(*ta.elem_type), args);
@@ -1432,12 +1348,12 @@ CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
                     targs_cpp += lower_owning_type(ta.type_args[ti]);
                 }
                 std::string ctor_args = args;
-                if (sc->ns == "collections" && !call.args.empty()) {
+                if (sc->ns == "collections" && !mk.args.empty()) {
                     std::string opt_args;
-                    for (std::size_t ai = 0; ai < call.args.size(); ++ai) {
+                    for (std::size_t ai = 0; ai < mk.args.size(); ++ai) {
                         if (ai > 0) opt_args += ", ";
-                        std::string val_cpp = emit_call_arg(call.args[ai]);
-                        const auto& lbl = call.args[ai].label;
+                        std::string val_cpp = emit_ir_arg(mk.args[ai].intent, mk.args[ai].value);
+                        const auto& lbl = mk.args[ai].label;
                         if (lbl == "less") opt_args += std::format("cfire::collections::opt_less({})", val_cpp);
                         else if (lbl == "by") opt_args += std::format("cfire::collections::opt_by({})", val_cpp);
                         else if (lbl == "unique_by") opt_args += std::format("cfire::collections::opt_unique_by({})", val_cpp);
@@ -1451,11 +1367,11 @@ CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
             }
             // Labeled arguments (`tls: cfg`) go to their parameter; skipped ones get their declared default.
             if (const auto* sig = StdlibCatalogIndex::instance().find_ns_fn(sc->ns, std::string(sc->type) + ".make");
-                sig && std::any_of(call.args.begin(), call.args.end(), [](const CallArg& a) { return !a.label.empty(); })) {
+                sig && std::any_of(mk.args.begin(), mk.args.end(), [](const auto& a) { return !a.label.empty(); })) {
                 std::vector<std::string> vals(sig->params.size());
                 std::size_t next_pos = 0;
                 std::size_t last = 0;
-                for (const auto& a : call.args) {
+                for (const auto& a : mk.args) {
                     std::size_t slot = vals.size();
                     if (!a.label.empty()) {
                         for (std::size_t k = 0; k < sig->params.size(); ++k) {
@@ -1466,7 +1382,7 @@ CFIRE_CG_INLINE auto Emitter::emit_make(const CallExpr& call) -> std::string {
                         slot = next_pos++;
                     }
                     if (slot < vals.size()) {
-                        vals[slot] = emit_call_arg(a);
+                        vals[slot] = emit_ir_arg(a.intent, a.value);
                         last = std::max(last, slot + 1);
                     }
                 }

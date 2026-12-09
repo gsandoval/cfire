@@ -1688,7 +1688,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - Sets & Maps (`core:collections`): `collections.Set[T]`, `collections.Map[K, V]`, `collections.SortedSet[T]`, `collections.SortedMap[K, V]`, `collections.Deque[T]`, `collections.PriorityQueue[T]`, `collections.MinQueue[T]`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
   - Foreign Interop Raw Pointers (restricted to `import cpp` FFI boundaries; rejected in pure `.cf` via `cfire/RAW-POINTER`): `*T`, `*mut T`
-  - Struct: `type User struct { id: i64, name: str `json:"name"` }`
+  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
   - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }`
   - Interface: `type Writer interface { fn mut write(b: []byte) -> usize!; fn flush() }` (`fn mut` / `fn (mut self)` for mutable receivers and `mut`/`move` parameter intents)
 - Control Flow & RAII Defer:
@@ -1729,6 +1729,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
   - `cfire eject <file.cf> [out_dir]`: Export standalone ISO C++23 + `CMakeLists.txt`
+  - `cfire emit-ir <file.cf>` / `cfire emit-cpp <file.cf>`: Dump verified typed HIR or emitted ISO C++23
   - `cfire outline [--json] [file|dir]`: AST symbol & test/fuzz/bench outline
   - `cfire inspect <target|cfire/CODE>`: Inspect symbol, header, module, or diagnostic rule (`cfire inspect cfire/USE-AFTER-MOVE`)
   - `cfire install [--user|--prefix <dir>|--portable <dir>]`: Install self-relocating `cfire` binary and `runtime/` headers

@@ -2403,7 +2403,8 @@ void test_multiline_lambda_source_mapping([[maybe_unused]] const std::filesystem
     // 3. Verify synthetic line directive resets attribution to <cfire-synthetic>
     {
         cfire::frontend::CheckedFile dummy_cf;
-        cfire::frontend::Emitter emitter(dummy_cf, false);
+        auto dummy_ir = cfire::ir::lower_to_ir(dummy_cf, false);
+        cfire::frontend::Emitter emitter(dummy_ir);
         emitter.set_source_path("some_file.cf");
         emitter.emit_synthetic_line_directive();
         std::string out = emitter.emit_cpp();
@@ -3407,3 +3408,4 @@ fn main() {
 
 #include "test_closed_type_checker.hpp"
 #include "test_pub_and_unused_diagnostics.hpp"
+#include "test_typed_hir.hpp"

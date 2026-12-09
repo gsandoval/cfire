@@ -8,6 +8,8 @@
 #include "../../runtime/cfire_prelude.hpp"
 #include "../parser.hpp"
 #include "../sema.hpp"
+#include "../ir/lower.hpp"
+#include "../ir/verify.hpp"
 #include "../codegen.hpp"
 #include <expected>
 #include <filesystem>
@@ -71,7 +73,11 @@ namespace cfire::doc {
     if (!checked) return std::format("// Sema error: {}\n", checked.error());
     checked->cpp_fn_params = std::move(pre_cpp_fn_params);
     checked->cpp_fn_returns = std::move(pre_cpp_fn_returns);
-    return cfire::frontend::emit_cpp(*checked);
+    auto ir_prog = cfire::ir::lower_to_ir(*checked, false);
+    if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
+        return std::format("// IR verifier error: {}\n", verrs[0].message);
+    }
+    return cfire::frontend::emit_cpp(ir_prog);
 }
 
 [[nodiscard]] inline auto generate_reproducible_metrics() -> std::string {

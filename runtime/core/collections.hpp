@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <functional>
 #include <list>
 #include <map>
@@ -58,7 +59,7 @@ struct SafeHash {
         if constexpr (Hashable<T>) {
             return cfire::detail::KeyHash<T>{}(v);
         } else {
-            return 0;
+            cfire::panic("collections: key type is not hashable; pass 'hash:' and 'eq:' or 'unique_by:'", "", 0);
         }
     }
 
@@ -80,7 +81,7 @@ struct SafeEq {
         if constexpr (EqComparable<T>) {
             return static_cast<bool>(a == b);
         } else {
-            return &a == &b;
+            cfire::panic("collections: key type is not equatable; pass 'eq:' or 'unique_by:'", "", 0);
         }
     }
 
@@ -115,7 +116,7 @@ struct SafeLess {
         if constexpr (LessComparable<T>) {
             return static_cast<bool>(a < b);
         } else {
-            return false;
+            cfire::panic("collections: key type is not ordered; pass 'less:' or 'by:'", "", 0);
         }
     }
 
@@ -135,6 +136,19 @@ struct SafeLess {
             }
         }
         return std::string_view(a) < std::string_view(b);
+    }
+};
+
+template <typename T, bool Invert = false>
+struct SafeHeapLess {
+    SafeLess<T> less{};
+
+    [[nodiscard]] auto operator()(const T& a, const T& b) const -> bool {
+        if constexpr (Invert) {
+            return less(b, a);
+        } else {
+            return less(a, b);
+        }
     }
 };
 
@@ -1173,10 +1187,12 @@ public:
 };
 
 // --- Priority Queues (`PriorityQueue[T]` max-first, `MinQueue[T]` min-first) ---
-template <typename T, typename Compare = std::less<T>>
+template <typename T, typename Compare = detail::SafeHeapLess<T, false>>
 class PriorityQueue {
 public:
     PriorityQueue() = default;
+    explicit PriorityQueue(const detail::ContainerOpts<T>& opts)
+        : cmp_(Compare{detail::SafeLess<T>{opts.less}}), pq_(cmp_) {}
 
     void push(const T& val) { pq_.push(val); }
     void push(T&& val) { pq_.push(std::move(val)); }
@@ -1203,14 +1219,26 @@ public:
     [[nodiscard]] auto len() const -> std::size_t { return pq_.size(); }
     [[nodiscard]] auto empty() const -> bool { return pq_.empty(); }
     [[nodiscard]] auto is_empty() const -> bool { return pq_.empty(); }
-    void clear() { pq_ = {}; }
+    void clear() { pq_ = std::priority_queue<T, std::vector<T>, Compare>(cmp_); }
+
+    [[nodiscard]] auto to_sorted_snapshot() const -> std::vector<T> {
+        auto copy = pq_;
+        std::vector<T> out;
+        out.reserve(copy.size());
+        while (!copy.empty()) {
+            out.push_back(copy.top());
+            copy.pop();
+        }
+        return out;
+    }
 
 private:
+    Compare cmp_{};
     std::priority_queue<T, std::vector<T>, Compare> pq_{};
 };
 
 template <typename T>
-using MinQueue = PriorityQueue<T, std::greater<T>>;
+using MinQueue = PriorityQueue<T, detail::SafeHeapLess<T, true>>;
 
 // --- Double-Ended Queue (`Deque[T]`) ---
 template <typename T>
@@ -1299,11 +1327,19 @@ template <typename K, typename V, typename... Opts>
 template <typename T>
 [[nodiscard]] inline auto make_deque() -> Deque<T> { return Deque<T>{}; }
 
-template <typename T>
-[[nodiscard]] inline auto make_priority_queue() -> PriorityQueue<T> { return PriorityQueue<T>{}; }
+template <typename T, typename... Opts>
+[[nodiscard]] inline auto make_priority_queue(Opts&&... args) -> PriorityQueue<T> {
+    detail::ContainerOpts<T> opts;
+    (detail::apply_option(opts, std::forward<Opts>(args)), ...);
+    return PriorityQueue<T>(opts);
+}
 
-template <typename T>
-[[nodiscard]] inline auto make_min_queue() -> MinQueue<T> { return MinQueue<T>{}; }
+template <typename T, typename... Opts>
+[[nodiscard]] inline auto make_min_queue(Opts&&... args) -> MinQueue<T> {
+    detail::ContainerOpts<T> opts;
+    (detail::apply_option(opts, std::forward<Opts>(args)), ...);
+    return MinQueue<T>(opts);
+}
 
 } // namespace cfire::collections
 
@@ -1335,3 +1371,154 @@ template <typename T, typename U = T>
 }
 
 } // namespace cfire::sort
+
+// --- `std::formatter` Specializations for `core:collections` Containers ---
+#if defined(__cpp_lib_format_ranges) && __cpp_lib_format_ranges >= 202207L
+template <typename T>
+inline constexpr auto std::format_kind<cfire::collections::Deque<T>> = std::range_format::disabled;
+template <typename T>
+inline constexpr auto std::format_kind<cfire::collections::Set<T>> = std::range_format::disabled;
+template <typename T>
+inline constexpr auto std::format_kind<cfire::collections::SortedSet<T>> = std::range_format::disabled;
+template <typename K, typename V>
+inline constexpr auto std::format_kind<cfire::collections::Map<K, V>> = std::range_format::disabled;
+template <typename K, typename V>
+inline constexpr auto std::format_kind<cfire::collections::SortedMap<K, V>> = std::range_format::disabled;
+#endif
+
+template <typename T>
+struct std::formatter<cfire::collections::Deque<T>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::Deque<T>& d, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '[';
+        bool first = true;
+        for (const auto& item : d) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), item);
+        }
+        *out++ = ']';
+        return out;
+    }
+};
+
+template <typename T>
+struct std::formatter<cfire::collections::Set<T>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::Set<T>& s, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '{';
+        bool first = true;
+        for (const auto& item : s) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), item);
+        }
+        *out++ = '}';
+        return out;
+    }
+};
+
+template <typename T>
+struct std::formatter<cfire::collections::SortedSet<T>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::SortedSet<T>& s, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '{';
+        bool first = true;
+        for (const auto& item : s) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), item);
+        }
+        *out++ = '}';
+        return out;
+    }
+};
+
+template <typename K, typename V>
+struct std::formatter<cfire::collections::Map<K, V>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::Map<K, V>& m, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '{';
+        bool first = true;
+        for (const auto& [k, v] : m) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), k);
+            out = std::format_to(std::move(out), ": ");
+            out = cfire::detail::format_value_to(std::move(out), v);
+        }
+        *out++ = '}';
+        return out;
+    }
+};
+
+template <typename K, typename V>
+struct std::formatter<cfire::collections::SortedMap<K, V>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::SortedMap<K, V>& m, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '{';
+        bool first = true;
+        for (const auto& [k, v] : m) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), k);
+            out = std::format_to(std::move(out), ": ");
+            out = cfire::detail::format_value_to(std::move(out), v);
+        }
+        *out++ = '}';
+        return out;
+    }
+};
+
+template <typename T, typename Compare>
+struct std::formatter<cfire::collections::PriorityQueue<T, Compare>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::collections::PriorityQueue<T, Compare>& q, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '[';
+        const auto items = q.to_sorted_snapshot();
+        bool first = true;
+        for (const auto& item : items) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_value_to(std::move(out), item);
+        }
+        *out++ = ']';
+        return out;
+    }
+};

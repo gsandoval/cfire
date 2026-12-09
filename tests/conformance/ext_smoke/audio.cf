@@ -20,6 +20,8 @@ fn main() {
     chirp := audio.gen_chirp(220.0, 880.0, 0.05, audio.Waveform::Sine, 0.4)
     coin := audio.gen_sfx(audio.SfxPreset::Coin)
     assert(tone.samples.length() > 0)
+    assert(tone.frame_count() > 0)
+    assert(tone.duration_sec() > 0.0)
     assert(chirp.samples.length() > 0)
     assert(coin.samples.length() > 0)
 

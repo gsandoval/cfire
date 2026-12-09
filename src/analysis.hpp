@@ -8,6 +8,8 @@
 #include "build/package_loader.hpp"
 #include "build/syntax_check.hpp"
 #include "diagnostics.hpp"
+#include "ir/lower.hpp"
+#include "ir/verify.hpp"
 #include "codegen.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
@@ -475,39 +477,50 @@ struct ScopedDevDebugGuard {
         diags.push_back(std::move(d));
     }
 
-    // 5. Conditional single-pass C++23 backend syntax check over stdin (no redundant re-parse or disk writes)
-    if (chk.errors.empty() && !unresolved_local_package && want_clang && !file_path.empty() && !rt_dir.empty()) {
-        (void)cfire::build::populate_checked_build_plan(chk, local_plan, rt_dir, /*inspect_clang_ast=*/false);
-        const std::string backend_code = local_plan.has_cpp_interop ? "cfire/TYPE-ERROR" : "cfire/INTERNAL-BACKEND-ERROR";
-        std::string cpp_code = cfire::frontend::emit_cpp(chk, is_test_f);
-        auto syntax_check = cfire::build::verify_cpp_syntax_only(fpath, cpp_code, local_plan, rt_dir, opts.extra_includes);
-        if (!syntax_check) {
-            auto clang_lines = cfire::diag::split_lines(syntax_check.error());
-            bool found_diag = false;
-            for (const auto& cl : clang_lines) {
-                const bool is_err = cl.contains(": error:") || cl.contains(": fatal error:") || cl.starts_with("error: ");
-                const bool is_warn = cl.contains(": warning:");
-                if (is_err || is_warn) {
-                    auto d = cfire::diag::parse_clang_diagnostic_line(
-                        cl, file_path, is_err ? "error" : "warning", backend_code);
-                    if (d.file == file_path && d.line == 1) {
-                        for (const auto& imp : chk.ast.imports) {
-                            if (imp.is_cpp && !imp.path.empty() && d.message.contains(imp.path)) {
-                                d.line = imp.line;
-                                d.end_line = imp.line;
-                                break;
-                            }
-                        }
-                        cfire::diag::resolve_diagnostic_range(d, lines);
-                    }
-                    diags.push_back(std::move(d));
-                    found_diag = true;
+    // 5. Always verify HIR invariants; conditionally run single-pass C++23 backend syntax check over stdin
+    if (chk.errors.empty() && !unresolved_local_package) {
+        auto ir_prog = cfire::ir::lower_to_ir(chk, is_test_f);
+        if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
+            for (auto& d : verrs) {
+                if (d.file.empty()) d.file = std::string(file_path);
+                if (d.file == file_path) {
+                    cfire::diag::resolve_diagnostic_range(d, lines);
                 }
-            }
-            if (!found_diag && !syntax_check.error().empty()) {
-                auto d = cfire::diag::parse_clang_diagnostic_line(
-                    syntax_check.error(), file_path, "error", backend_code);
                 diags.push_back(std::move(d));
+            }
+        } else if (want_clang && !file_path.empty() && !rt_dir.empty()) {
+            (void)cfire::build::populate_checked_build_plan(chk, local_plan, rt_dir, /*inspect_clang_ast=*/false);
+            const std::string backend_code = local_plan.has_cpp_interop ? "cfire/TYPE-ERROR" : "cfire/INTERNAL-BACKEND-ERROR";
+            std::string cpp_code = cfire::frontend::emit_cpp(ir_prog);
+            auto syntax_check = cfire::build::verify_cpp_syntax_only(fpath, cpp_code, local_plan, rt_dir, opts.extra_includes);
+            if (!syntax_check) {
+                auto clang_lines = cfire::diag::split_lines(syntax_check.error());
+                bool found_diag = false;
+                for (const auto& cl : clang_lines) {
+                    const bool is_err = cl.contains(": error:") || cl.contains(": fatal error:") || cl.starts_with("error: ");
+                    const bool is_warn = cl.contains(": warning:");
+                    if (is_err || is_warn) {
+                        auto d = cfire::diag::parse_clang_diagnostic_line(
+                            cl, file_path, is_err ? "error" : "warning", backend_code);
+                        if (d.file == file_path && d.line == 1) {
+                            for (const auto& imp : chk.ast.imports) {
+                                if (imp.is_cpp && !imp.path.empty() && d.message.contains(imp.path)) {
+                                    d.line = imp.line;
+                                    d.end_line = imp.line;
+                                    break;
+                                }
+                            }
+                            cfire::diag::resolve_diagnostic_range(d, lines);
+                        }
+                        diags.push_back(std::move(d));
+                        found_diag = true;
+                    }
+                }
+                if (!found_diag && !syntax_check.error().empty()) {
+                    auto d = cfire::diag::parse_clang_diagnostic_line(
+                        syntax_check.error(), file_path, "error", backend_code);
+                    diags.push_back(std::move(d));
+                }
             }
         }
     }

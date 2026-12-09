@@ -2500,6 +2500,15 @@
                         return emit_error(diag_at(line, expr_col, "cfire/TYPE-MISMATCH",
                             "cannot interpolate 'void' expression in string"));
                     }
+                    if (!cf_.type_table.contains_foreign(it) && !cf_.type_table.contains_type_param(it)) {
+                        TypeCapabilities icaps = compute_type_capabilities(cf_, it);
+                        if (!icaps.formattable) {
+                            return emit_error(diag_at(line, expr_col, "cfire/NOT-FORMATTABLE",
+                                icaps.non_formattable_reason.empty()
+                                    ? std::format("cannot interpolate value of type '{}'", cf_.type_table.to_string(it))
+                                    : icaps.non_formattable_reason));
+                        }
+                    }
                 }
             }
             if (!lit.interp_snippets.empty() && has_double_brace_outside_placeholders(lit.value, active_phs)) {
@@ -2685,6 +2694,8 @@
                             return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                                 std::format("cannot compare '{}' with 'none'", cf_.type_table.to_string(other))));
                         }
+                        if (l_none && bin.left) bin.left->resolved_type_id = other.index;
+                        if (r_none && bin.right) bin.right->resolved_type_id = other.index;
                     }
                 } else if (!lt.is_unknown() && !rt.is_unknown() && !lt.is_error() && !rt.is_error() &&
                            !lt.is_foreign() && !rt.is_foreign() && !lt.is_never() && !rt.is_never()) {
@@ -2693,6 +2704,15 @@
                             std::format("cannot compare fallible result with '{}'; unwrap with 'try' or 'or'", bin.op)));
                     }
                     if (!is_type_comparable_sema(lt) || !is_type_comparable_sema(rt)) {
+                        if (lt == rt) {
+                            const auto& kd = cf_.type_table.get(lt).kind;
+                            if (kd == TypeKind::NominalStruct || kd == TypeKind::GenericInst || kd == TypeKind::NominalEnum) {
+                                TypeCapabilities eqc = compute_type_capabilities(cf_, lt);
+                                if (!eqc.equatable && !eqc.non_equatable_reason.empty()) {
+                                    return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY", eqc.non_equatable_reason));
+                                }
+                            }
+                        }
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("type '{}' cannot be compared with '{}'", cf_.type_table.to_string(lt), bin.op)));
                     }
@@ -2797,6 +2817,15 @@
                     const bool both_str = (lt == TypeId::Str() && rt == TypeId::Str());
                     const bool both_same_ordered = (lt == rt && is_type_ordered_sema(lt));
                     if (!both_num && !both_str && !both_same_ordered) {
+                        if (lt == rt) {
+                            const auto& kd = cf_.type_table.get(lt).kind;
+                            if (kd == TypeKind::NominalStruct || kd == TypeKind::GenericInst || kd == TypeKind::NominalEnum) {
+                                TypeCapabilities oc = compute_type_capabilities(cf_, lt);
+                                if (!oc.ordered && !oc.non_ordered_reason.empty()) {
+                                    return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY", oc.non_ordered_reason));
+                                }
+                            }
+                        }
                         return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
                             std::format("comparison operator '{}' cannot compare expressions of type '{}' and '{}'",
                                 bin.op, cf_.type_table.to_string(lt), cf_.type_table.to_string(rt))));
@@ -2957,7 +2986,15 @@
             }
             if (!f.value) continue;
             TypeId want = type_id_of(fit->type);
+            if (const auto* lit = std::get_if<LiteralExpr>(&f.value->node);
+                lit && lit->kind == TokenKind::KwNone && want.is_valid() && !want.is_unknown() &&
+                cf_.type_table.is_optional(want)) {
+                f.value->resolved_type_id = want.index;
+            }
             TypeId got = infer_expr_type_id_sema(f.value);
+            if (f.value->resolved_type_id == 0 && fit->type == "any") {
+                f.value->resolved_type_id = (want.is_valid() && !want.is_unknown()) ? want.index : TypeId::Foreign().index;
+            }
             if (cf_.type_table.is_numeric(want) && cf_.type_table.is_numeric(got) && is_numeric_literal_expr(f.value)) continue;
             if (auto r = check_type_compatible(want, got, f.value,
                     std::format("field '{}.{}.{}'", sst.ns, sst.name, f.name),
@@ -3063,6 +3100,11 @@
                 }
                 if (!f.value) continue;
                 TypeId want = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(fit->type, sdef.package_name), &env);
+                if (const auto* lit = std::get_if<LiteralExpr>(&f.value->node);
+                    lit && lit->kind == TokenKind::KwNone && want.is_valid() && !want.is_unknown() &&
+                    cf_.type_table.is_optional(want)) {
+                    f.value->resolved_type_id = want.index;
+                }
                 TypeId got = infer_expr_type_id_sema(f.value);
                 if (auto r = check_type_compatible(want, got, f.value,
                         std::format("field '{}.{}'", st.type_name, f.name), f.value->line, f.value->col); !r) {
@@ -3087,6 +3129,11 @@
                     bool handled = false;
                     if (auto r = check_value_for(want, f.value, handled); !r) return r;
                     continue;
+                }
+                if (const auto* lit = std::get_if<LiteralExpr>(&f.value->node);
+                    lit && lit->kind == TokenKind::KwNone && want.is_valid() && !want.is_unknown() &&
+                    cf_.type_table.is_optional(want)) {
+                    f.value->resolved_type_id = want.index;
                 }
                 TypeId got = infer_expr_type_id_sema(f.value);
                 if (auto r = check_type_compatible(want, got, f.value,
@@ -3208,6 +3255,41 @@
             }
         }
         if (auto r = check_expr(mem.object); !r) return r;
+        if (mem.is_namespace && mem.object && !callee_members_.contains(&mem)) {
+            const EnumDecl* en = nullptr;
+            std::string eprefix;
+            if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node);
+                obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                if (auto eit = cf_.enums.find(obj_id->name); eit != cf_.enums.end()) {
+                    en = &eit->second;
+                    eprefix = obj_id->name;
+                }
+            } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
+                if (const auto* sid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr;
+                    sid && !is_ident_in_scope_sema(sid->name)) {
+                    en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field);
+                    if (!en) {
+                        if (auto eit = cf_.enums.find(sub_mem->field); eit != cf_.enums.end()) en = &eit->second;
+                    }
+                    eprefix = sid->name + "." + sub_mem->field;
+                }
+            }
+            if (en && mem.field != "from_i32" && mem.field != "from_i64" && mem.field != "from_string") {
+                const EnumVariant* found_v = nullptr;
+                for (const auto& v : en->variants) {
+                    if (v.name == mem.field) { found_v = &v; break; }
+                }
+                if (!found_v) {
+                    return emit_error(diag_at(line, col, "cfire/UNKNOWN-ENUM-VARIANT",
+                        std::format("unknown variant '{}' for enum '{}'", mem.field, eprefix)));
+                }
+                if (!found_v->payload_types.empty()) {
+                    return emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                        std::format("enum variant '{}::{}' requires {} payload argument(s)",
+                            eprefix, mem.field, found_v->payload_types.size())));
+                }
+            }
+        }
         if (!mem.is_namespace && mem.object) {
             if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node)) {
                 if (cf_.enums.contains(obj_id->name)) {

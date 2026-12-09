@@ -1,0 +1,21 @@
+package main
+
+type Location enum {
+    Relative(str, str, i64, i64),
+    Absolute(str, i64, i64),
+    Between(str, str, str)
+}
+
+fn main() {
+    coord := (1, 2)
+    _ = Location::Absolute("A", coord) //~ error cfire/ARITY-MISMATCH
+    _ = Location::Absolute(123, 1, 2) //~ error cfire/TYPE-MISMATCH
+    _ = Location::UnknownVariant(1) //~ error cfire/UNKNOWN-ENUM-VARIANT
+    _ = Location::Absolute //~ error cfire/ARITY-MISMATCH
+    loc := Location::Absolute("B", 3, 4)
+    match loc {
+        Location::Absolute(a, b) => println("{} {}", a, b) //~ error cfire/ARITY-MISMATCH
+        Location::Relative(_, _, _, _) => println("rel")
+        Location::Between(_, _, _) => println("bet")
+    }
+}

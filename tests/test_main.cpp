@@ -33,6 +33,7 @@ void run_test_golden_codegen_snapshots(const std::filesystem::path& rt_dir) {
 void run_test_error_binding_and_named_arg_validation(const std::filesystem::path&) { test_error_binding_and_named_arg_validation(); }
 void run_test_in_process_sha256_file_hashing(const std::filesystem::path&) { test_in_process_sha256_file_hashing(); }
 void run_test_closed_type_checker(const std::filesystem::path&) { test_closed_type_checker(); }
+void run_test_typed_hir_lowering_and_verifier(const std::filesystem::path&) { test_typed_hir_lowering_and_verifier(); }
 void run_test_closure_callbacks_mut_places_and_void_guards(const std::filesystem::path&) { test_closure_callbacks_mut_places_and_void_guards(); }
 
 inline constexpr SuiteEntry kSuites[] = {
@@ -101,6 +102,7 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_package_fixes_and_generics", test_package_fixes_and_generics, false, false, 30},
     {"unit", "test_error_binding_and_named_arg_validation", run_test_error_binding_and_named_arg_validation, false, false, 1},
     {"unit", "test_closed_type_checker", run_test_closed_type_checker, false, false, 2},
+    {"unit", "test_typed_hir_lowering_and_verifier", run_test_typed_hir_lowering_and_verifier, false, false, 2},
     {"unit", "test_pub_and_unused_diagnostics", test_pub_and_unused_diagnostics, false, false, 15},
     {"unit", "test_webui_security_and_desktop", test_webui_security_and_desktop, true, false, 75},
     {"unit", "test_build_manifest_ios", test_build_manifest_ios, false, false, 20},

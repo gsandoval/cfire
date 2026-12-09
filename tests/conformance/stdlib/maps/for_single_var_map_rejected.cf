@@ -1,0 +1,17 @@
+package main
+
+import "core:collections" as c
+
+fn main() {
+    mut m := make(c.Map[str, i64])
+    m["a"] = 1
+    for x in m { //~ error cfire/TYPE-MISMATCH
+        _ = x
+    }
+
+    mut sm := make(c.SortedMap[str, i64])
+    sm["b"] = 2
+    for y in sm { //~ error cfire/TYPE-MISMATCH
+        _ = y
+    }
+}

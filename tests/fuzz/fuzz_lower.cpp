@@ -1,0 +1,29 @@
+// Parse + Sema + Typed HIR Lowering + HIR Verifier + C++ Emission fuzzer.
+#include "../../src/sema.hpp"
+#include "../../src/ir/lower.hpp"
+#include "../../src/ir/verify.hpp"
+#include "../../src/codegen.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    if (size == 0 || size > 64 * 1024) return 0;
+    std::string_view src(reinterpret_cast<const char*>(data), size);
+    auto ast = cfire::frontend::parse_source("fuzz.cf", src);
+    if (!ast) return 0;
+    auto checked = cfire::frontend::analyze(std::move(*ast));
+    if (!checked || !checked->errors.empty()) return 0;
+    auto prog = cfire::ir::lower_to_ir(*checked, !checked->ast.tests.empty());
+    auto verrs = cfire::ir::verify_ir(prog);
+    if (!verrs.empty()) {
+        std::fprintf(stderr, "fuzz_lower IR verifier violation (%d:%d): %s\n",
+            verrs[0].line, verrs[0].col, verrs[0].message.c_str());
+        std::abort();
+    }
+    auto cpp = cfire::frontend::emit_cpp(prog);
+    (void)cpp;
+    return 0;
+}

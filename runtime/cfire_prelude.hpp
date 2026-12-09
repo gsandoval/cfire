@@ -1,6 +1,6 @@
 #pragma once
 // cfire_prelude.hpp — Zero-overhead C++23 Runtime Prelude for cfire (.cf)
-// CFIRE_RUNTIME_VERSION: 0.13.8
+// CFIRE_RUNTIME_VERSION: 0.14.0
 // CFIRE_RUNTIME_ARCHIVE_SHA: $Format:%h$
 
 #if defined(__clang__) && !defined(__apple_build_version__)
@@ -1067,6 +1067,12 @@ inline void hash_mix(std::size_t& seed, std::size_t h) noexcept {
     seed ^= h + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
 }
 template <typename T>
+struct is_std_optional : std::false_type {};
+template <typename T>
+struct is_std_optional<std::optional<T>> : std::true_type {};
+template <typename T>
+inline constexpr bool is_std_optional_v = is_std_optional<std::remove_cvref_t<T>>::value;
+template <typename T>
 struct KeyHash {
     KeyHash() = delete;  // not hashable
 };
@@ -1075,8 +1081,37 @@ concept std_hashable = requires(const T& v) { { std::hash<T>{}(v) } -> std::conv
 template <typename T>
 concept key_hashable = requires(const T& v) { { KeyHash<T>{}(v) } -> std::convertible_to<std::size_t>; };
 template <std_hashable T>
+    requires(!is_std_optional_v<T>)
 struct KeyHash<T> {
     [[nodiscard]] auto operator()(const T& v) const noexcept -> std::size_t { return std::hash<T>{}(v); }
+};
+template <typename T>
+    requires key_hashable<T>
+struct KeyHash<std::optional<T>> {
+    [[nodiscard]] auto operator()(const std::optional<T>& v) const -> std::size_t {
+        if (!v.has_value()) return 0x9e3779b97f4a7c15ULL;
+        std::size_t seed = 1;
+        hash_mix(seed, KeyHash<T>{}(*v));
+        return seed;
+    }
+};
+template <typename T, std::size_t N>
+    requires key_hashable<T>
+struct KeyHash<std::array<T, N>> {
+    [[nodiscard]] auto operator()(const std::array<T, N>& v) const -> std::size_t {
+        std::size_t seed = N;
+        for (const auto& e : v) hash_mix(seed, KeyHash<T>{}(e));
+        return seed;
+    }
+};
+template <typename T>
+    requires key_hashable<T>
+struct KeyHash<std::vector<T>> {
+    [[nodiscard]] auto operator()(const std::vector<T>& v) const -> std::size_t {
+        std::size_t seed = v.size();
+        for (const auto& e : v) hash_mix(seed, KeyHash<T>{}(e));
+        return seed;
+    }
 };
 template <typename... Ts>
     requires(key_hashable<Ts> && ...)
@@ -4379,6 +4414,90 @@ struct std::formatter<cfire::Error, CharT> : std::formatter<std::string, CharT> 
         return std::formatter<std::string, CharT>::format(e.message(), ctx);
     }
 };
+
+namespace cfire::detail {
+template <typename T>
+concept FormatWritable = std::default_initializable<std::formatter<std::remove_cvref_t<T>, char>> &&
+    requires(const std::remove_cvref_t<T>& v, std::format_context& ctx) {
+        std::formatter<std::remove_cvref_t<T>, char>{}.format(v, ctx);
+    };
+
+template <typename T> struct is_std_expected : std::false_type {};
+template <typename T, typename E> struct is_std_expected<std::expected<T, E>> : std::true_type {};
+template <typename T> struct is_std_vector : std::false_type {};
+template <typename T, typename A> struct is_std_vector<std::vector<T, A>> : std::true_type {};
+template <typename T> struct is_std_array : std::false_type {};
+template <typename T, std::size_t N> struct is_std_array<std::array<T, N>> : std::true_type {};
+template <typename T> struct is_std_tuple : std::false_type {};
+template <typename... Ts> struct is_std_tuple<std::tuple<Ts...>> : std::true_type {};
+
+template <typename T, typename OutIt>
+inline auto format_value_to(OutIt out, const T& v) -> OutIt;
+} // namespace cfire::detail
+
+// --- Formatter specialization for cfire::MapEntry<K, V> ---
+template <typename K, typename V>
+struct std::formatter<cfire::MapEntry<K, V>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const cfire::MapEntry<K, V>& e, FormatContext& ctx) const {
+        auto out = ctx.out();
+        out = cfire::detail::format_value_to(std::move(out), e.key);
+        out = std::format_to(std::move(out), ": ");
+        return cfire::detail::format_value_to(std::move(out), e.value);
+    }
+};
+
+namespace cfire::detail {
+template <typename T, typename OutIt>
+inline auto format_value_to(OutIt out, const T& v) -> OutIt {
+    using D = std::remove_cvref_t<T>;
+    if constexpr (is_std_optional<D>::value) {
+        if (!v.has_value()) return std::format_to(std::move(out), "none");
+        out = std::format_to(std::move(out), "some(");
+        out = format_value_to(std::move(out), *v);
+        return std::format_to(std::move(out), ")");
+    } else if constexpr (is_std_expected<D>::value) {
+        if (!v.has_value()) {
+            return std::format_to(std::move(out), "err({})", v.error().message());
+        }
+        if constexpr (std::is_void_v<typename D::value_type>) {
+            return std::format_to(std::move(out), "ok()");
+        } else {
+            out = std::format_to(std::move(out), "ok(");
+            out = format_value_to(std::move(out), *v);
+            return std::format_to(std::move(out), ")");
+        }
+    } else if constexpr (is_std_vector<D>::value || is_std_array<D>::value) {
+        out = std::format_to(std::move(out), "[");
+        bool first = true;
+        for (const auto& elem : v) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = format_value_to(std::move(out), elem);
+        }
+        return std::format_to(std::move(out), "]");
+    } else if constexpr (is_std_tuple<D>::value) {
+        out = std::format_to(std::move(out), "(");
+        std::size_t idx = 0;
+        std::apply([&](const auto&... elems) {
+            (([&] {
+                if (idx++ > 0) out = std::format_to(std::move(out), ", ");
+                out = format_value_to(std::move(out), elems);
+            }()), ...);
+        }, v);
+        return std::format_to(std::move(out), ")");
+    } else if constexpr (FormatWritable<T>) {
+        return std::format_to(std::move(out), "{}", v);
+    } else {
+        return std::format_to(std::move(out), "<...>");
+    }
+}
+} // namespace cfire::detail
 
 #if defined(__GLIBCXX__)
 namespace cfire::detail {

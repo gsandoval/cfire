@@ -409,6 +409,7 @@ void test_build_manifest_ios(const std::filesystem::path& rt_dir);
 void test_closed_type_checker();
 void test_closure_callbacks_mut_places_and_void_guards();
 void test_pub_and_unused_diagnostics(const std::filesystem::path& rt_dir);
+void test_typed_hir_lowering_and_verifier();
 
 // E2E Suites
 void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir);

@@ -956,7 +956,7 @@ tr:hover td { background: var(--table-hover-bg); }
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align: text-bottom; margin-right: 0.35rem;"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
         GitHub
       </a>
-      <a href="#install" class="btn-nav-primary">Install v0.13.8</a>
+      <a href="#install" class="btn-nav-primary">Install v0.14.0</a>
     </div>
   </div>
 </nav>
@@ -1065,7 +1065,7 @@ syncCfireThemeBtn();
       <div class="stat-lbl">Line-Mapped Lowering</div>
     </div>
     <div class="stat-pill">
-      <div class="stat-val">39 Rules</div>
+      <div class="stat-val">42 Rules</div>
       <div class="stat-lbl">Static Intent &amp; Match Checks</div>
     </div>
     <div class="stat-pill">
@@ -1259,8 +1259,24 @@ struct Box;
 struct Box {
     std::int32_t value{};
     friend auto operator==(const Box&amp;, const Box&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const Box&amp;, const Box&amp;) = default;
     template &lt;typename S = Box&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().value)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 1; cfire::detail::hash_field(seed, value); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::Box, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::Box&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;Box{{&quot;);
+        out = std::format_to(std::move(out), &quot;value: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.value);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -1318,7 +1334,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">b=42 p=100</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1369,18 +1385,27 @@ struct Token;
 #line 3 &quot;snippet_patterns.cf&quot;
 struct Token {
     struct _Ident {
-        std::string _0{};
+        std::string _0;
+        _Ident() : _0{} {}
+        explicit _Ident(std::string a0) : _0(std::move(a0)) {}
         bool operator==(const _Ident&amp;) const = default;
+        auto operator&lt;=&gt;(const _Ident&amp;) const = default;
     };
     struct _Number {
-        std::int64_t _0{};
+        std::int64_t _0;
+        _Number() : _0{} {}
+        explicit _Number(std::int64_t a0) : _0(std::move(a0)) {}
         bool operator==(const _Number&amp;) const = default;
+        auto operator&lt;=&gt;(const _Number&amp;) const = default;
     };
     struct _Eof {
         bool operator==(const _Eof&amp;) const = default;
+        auto operator&lt;=&gt;(const _Eof&amp;) const = default;
     };
     std::variant&lt;_Ident, _Number, _Eof&gt; _v;
     bool operator==(const Token&amp;) const = default;
+    auto operator&lt;=&gt;(const Token&amp;) const = default;
+    template &lt;typename S = Token&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const typename S::_Ident&amp;&gt;()._0)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const typename S::_Number&amp;&gt;()._0)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = _v.index(); if (const auto* _p = std::get_if&lt;_Ident&gt;(&amp;_v)) { cfire::detail::hash_field(seed, _p-&gt;_0); } else if (const auto* _p = std::get_if&lt;_Number&gt;(&amp;_v)) { cfire::detail::hash_field(seed, _p-&gt;_0); } return seed; }
     explicit operator std::int8_t() const noexcept { return static_cast&lt;std::int8_t&gt;(_v.index()); }
     explicit operator std::int16_t() const noexcept { return static_cast&lt;std::int16_t&gt;(_v.index()); }
     explicit operator std::int32_t() const noexcept { return static_cast&lt;std::int32_t&gt;(_v.index()); }
@@ -1420,9 +1445,27 @@ struct Token {
 };
 
 template &lt;&gt;
-struct std::formatter&lt;Token&gt; : std::formatter&lt;std::string_view&gt; {
-    auto format(const Token&amp; e, std::format_context&amp; ctx) const {
-        return std::formatter&lt;std::string_view&gt;::format(e.to_string(), ctx);
+struct std::formatter&lt;::Token, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::Token&amp; e, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        if (const auto* _p = std::get_if&lt;::Token::_Ident&gt;(&amp;e._v)) {
+            out = std::format_to(std::move(out), &quot;Ident(&quot;);
+            out = cfire::detail::format_value_to(std::move(out), _p-&gt;_0);
+            return std::format_to(std::move(out), &quot;)&quot;);
+        } else if (const auto* _p = std::get_if&lt;::Token::_Number&gt;(&amp;e._v)) {
+            out = std::format_to(std::move(out), &quot;Number(&quot;);
+            out = cfire::detail::format_value_to(std::move(out), _p-&gt;_0);
+            return std::format_to(std::move(out), &quot;)&quot;);
+        } else if (std::holds_alternative&lt;::Token::_Eof&gt;(e._v)) {
+            return std::format_to(std::move(out), &quot;Eof&quot;);
+        }
+        return out;
     }
 };
 
@@ -1495,7 +1538,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">result: alpha..(1)..gamma</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1589,7 +1632,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">received: ping-payload</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1640,8 +1683,28 @@ struct Metric {
     double latency{};
     bool healthy{};
     friend auto operator==(const Metric&amp;, const Metric&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const Metric&amp;, const Metric&amp;) = default;
     template &lt;typename S = Metric&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().service)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().latency)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().healthy)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 3; cfire::detail::hash_field(seed, service); cfire::detail::hash_field(seed, latency); cfire::detail::hash_field(seed, healthy); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::Metric, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::Metric&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;Metric{{&quot;);
+        out = std::format_to(std::move(out), &quot;service: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.service);
+        out = std::format_to(std::move(out), &quot;, latency: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.latency);
+        out = std::format_to(std::move(out), &quot;, healthy: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.healthy);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -1738,7 +1801,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">service=auth latency=1.42ms</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1801,7 +1864,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">fnv1a hash: 0x268ccafd</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1891,7 +1954,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rms=0.24 peak=0.40</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1973,8 +2036,26 @@ struct QueryPlan {
     std::string target{};
     std::int64_t top_k{};
     friend auto operator==(const QueryPlan&amp;, const QueryPlan&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const QueryPlan&amp;, const QueryPlan&amp;) = default;
     template &lt;typename S = QueryPlan&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().target)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().top_k)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 2; cfire::detail::hash_field(seed, target); cfire::detail::hash_field(seed, top_k); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::QueryPlan, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::QueryPlan&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;QueryPlan{{&quot;);
+        out = std::format_to(std::move(out), &quot;target: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.target);
+        out = std::format_to(std::move(out), &quot;, top_k: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.top_k);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -2039,8 +2120,28 @@ struct DocEntry {
     std::string title{};
     std::string snippet{};
     friend auto operator==(const DocEntry&amp;, const DocEntry&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const DocEntry&amp;, const DocEntry&amp;) = default;
     template &lt;typename S = DocEntry&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().id)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().title)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().snippet)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 3; cfire::detail::hash_field(seed, id); cfire::detail::hash_field(seed, title); cfire::detail::hash_field(seed, snippet); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::DocEntry, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::DocEntry&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;DocEntry{{&quot;);
+        out = std::format_to(std::move(out), &quot;id: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.id);
+        out = std::format_to(std::move(out), &quot;, title: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.title);
+        out = std::format_to(std::move(out), &quot;, snippet: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.snippet);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -2202,7 +2303,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">Match [Transpiler]: cfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -2269,8 +2370,26 @@ struct GreetReq {
     std::string name{};
     std::int32_t count{};
     friend auto operator==(const GreetReq&amp;, const GreetReq&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const GreetReq&amp;, const GreetReq&amp;) = default;
     template &lt;typename S = GreetReq&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().name)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().count)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 2; cfire::detail::hash_field(seed, name); cfire::detail::hash_field(seed, count); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::GreetReq, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::GreetReq&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;GreetReq{{&quot;);
+        out = std::format_to(std::move(out), &quot;name: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.name);
+        out = std::format_to(std::move(out), &quot;, count: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.count);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -2334,8 +2453,26 @@ struct GreetRes {
     std::string message{};
     std::int32_t count{};
     friend auto operator==(const GreetRes&amp;, const GreetRes&amp;) -&gt; bool = default;
-    friend auto operator&lt;=&gt;(const GreetRes&amp;, const GreetRes&amp;) = default;
     template &lt;typename S = GreetRes&gt; requires(true &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().message)&gt;&gt; &amp;&amp; cfire::detail::key_hashable&lt;std::remove_cvref_t&lt;decltype(std::declval&lt;const S&amp;&gt;().count)&gt;&gt;) [[nodiscard]] auto cfire_hash() const -&gt; std::size_t { std::size_t seed = 2; cfire::detail::hash_field(seed, message); cfire::detail::hash_field(seed, count); return seed; }
+};
+
+template &lt;&gt;
+struct std::formatter&lt;::GreetRes, char&gt; {
+    constexpr auto parse(std::format_parse_context&amp; ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() &amp;&amp; *it != '}') throw std::format_error(&quot;invalid format spec&quot;);
+        return it;
+    }
+    template &lt;typename FormatContext&gt;
+    auto format(const ::GreetRes&amp; s, FormatContext&amp; ctx) const {
+        auto out = ctx.out();
+        out = std::format_to(std::move(out), &quot;GreetRes{{&quot;);
+        out = std::format_to(std::move(out), &quot;message: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.message);
+        out = std::format_to(std::move(out), &quot;, count: &quot;);
+        out = cfire::detail::format_value_to(std::move(out), s.count);
+        return std::format_to(std::move(out), &quot;}}&quot;);
+    }
 };
 
 template &lt;&gt;
@@ -2440,7 +2577,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rpc={"message":"Hello, Ada!","count":2} events=1</strong></span>
         <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">104/104 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">107/107 cfire/* rules</span></span>
       </div>
     </div>
   </div>
