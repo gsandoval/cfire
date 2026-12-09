@@ -272,6 +272,21 @@ fn main() {
             }
             require(has_bad_target, "non-lvalue destructure target emits cfire/INVALID-ASSIGN-TARGET");
         }
+
+        // (g) C++23 format_range_elem_to helper coverage (always compiled on every platform)
+        {
+            std::string s_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(s_out), "z");
+            require(s_out == "\"z\"", "format_range_elem_to quotes string literals");
+
+            std::string c_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(c_out), 'a');
+            require(c_out == "'a'", "format_range_elem_to quotes char values");
+
+            std::string i_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(i_out), std::int64_t{42});
+            require(i_out == "42", "format_range_elem_to formats integers cleanly");
+        }
     }
 
     std::println("--- PASS: test_typed_hir_lowering_and_verifier");

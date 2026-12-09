@@ -417,10 +417,6 @@ template <typename V>
     }
 }
 } // namespace cfire
-template <typename T>
-struct std::formatter<cfire::slice_ref<T>, char> : std::formatter<std::vector<T>, char> {
-    auto format(const cfire::slice_ref<T>& s, std::format_context& ctx) const { return std::formatter<std::vector<T>, char>::format(s.to_vector(), ctx); }
-};
 
 // Allow comparison between smart pointers, raw pointers, optionals, and `none`
 namespace cfire {
@@ -4497,7 +4493,157 @@ inline auto format_value_to(OutIt out, const T& v) -> OutIt {
         return std::format_to(std::move(out), "<...>");
     }
 }
+
+template <typename T, typename OutIt>
+inline auto format_range_elem_to(OutIt out, const T& v) -> OutIt {
+    using D = std::decay_t<T>;
+    if constexpr (std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view> ||
+                  std::is_same_v<D, cfire::str_ref> || std::is_same_v<D, const char*> ||
+                  std::is_same_v<D, char*>) {
+        std::string_view sv;
+        if constexpr (std::is_pointer_v<D>) {
+            sv = v ? std::string_view(v) : std::string_view{};
+        } else {
+            sv = std::string_view(v);
+        }
+        *out++ = '"';
+        for (char c : sv) {
+            if (c == '"' || c == '\\') *out++ = '\\';
+            *out++ = c;
+        }
+        *out++ = '"';
+        return out;
+    } else if constexpr (std::is_same_v<D, char>) {
+        *out++ = '\'';
+        if (v == '\'' || v == '\\') *out++ = '\\';
+        *out++ = v;
+        *out++ = '\'';
+        return out;
+    } else {
+        return format_value_to(std::move(out), v);
+    }
+}
 } // namespace cfire::detail
+
+#if !defined(__cpp_lib_format_ranges)
+template <typename T, typename Alloc>
+struct std::formatter<std::vector<T, Alloc>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const std::vector<T, Alloc>& v, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '[';
+        bool first = true;
+        for (auto&& item : v) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            if constexpr (std::is_same_v<T, bool>) {
+                bool b = item;
+                out = cfire::detail::format_range_elem_to(std::move(out), b);
+            } else {
+                out = cfire::detail::format_range_elem_to(std::move(out), item);
+            }
+        }
+        *out++ = ']';
+        return out;
+    }
+};
+
+template <typename T, std::size_t N>
+struct std::formatter<std::array<T, N>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const std::array<T, N>& a, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '[';
+        bool first = true;
+        for (const auto& item : a) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_range_elem_to(std::move(out), item);
+        }
+        *out++ = ']';
+        return out;
+    }
+};
+
+template <typename T, std::size_t Extent>
+struct std::formatter<std::span<T, Extent>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(std::span<T, Extent> sp, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '[';
+        bool first = true;
+        for (const auto& item : sp) {
+            if (!first) out = std::format_to(std::move(out), ", ");
+            first = false;
+            out = cfire::detail::format_range_elem_to(std::move(out), item);
+        }
+        *out++ = ']';
+        return out;
+    }
+};
+
+template <typename... Ts>
+struct std::formatter<std::tuple<Ts...>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const std::tuple<Ts...>& tup, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '(';
+        std::size_t idx = 0;
+        std::apply([&](const auto&... elems) {
+            (([&] {
+                if (idx++ > 0) out = std::format_to(std::move(out), ", ");
+                out = cfire::detail::format_range_elem_to(std::move(out), elems);
+            }()), ...);
+        }, tup);
+        *out++ = ')';
+        return out;
+    }
+};
+
+template <typename T1, typename T2>
+struct std::formatter<std::pair<T1, T2>, char> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        auto it = ctx.begin();
+        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
+        return it;
+    }
+    template <typename FormatContext>
+    auto format(const std::pair<T1, T2>& p, FormatContext& ctx) const {
+        auto out = ctx.out();
+        *out++ = '(';
+        out = cfire::detail::format_range_elem_to(std::move(out), p.first);
+        out = std::format_to(std::move(out), ", ");
+        out = cfire::detail::format_range_elem_to(std::move(out), p.second);
+        *out++ = ')';
+        return out;
+    }
+};
+#endif
+
+template <typename T>
+struct std::formatter<cfire::slice_ref<T>, char> : std::formatter<std::vector<T>, char> {
+    auto format(const cfire::slice_ref<T>& s, std::format_context& ctx) const { return std::formatter<std::vector<T>, char>::format(s.to_vector(), ctx); }
+};
 
 #if defined(__GLIBCXX__)
 namespace cfire::detail {
