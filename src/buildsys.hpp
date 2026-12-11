@@ -563,6 +563,11 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                            !checked.cpp_qualifiers.empty() || !checked.vendor_aliases.empty() ||
                            std::any_of(checked.ast.imports.begin(), checked.ast.imports.end(),
                                [](const auto& imp) { return imp.is_cpp || imp.path.starts_with("vendor:"); });
+    if (!plan.has_cpp_interop && !compiler_is_gcc_driver(resolve_cxx_compiler(plan.target_triple))) {
+        if (std::ranges::find(plan.cflags, "-Werror=dangling") == plan.cflags.end()) {
+            plan.cflags.push_back("-Werror=dangling");
+        }
+    }
     const auto& effective_extra_links = extra_link_libs.empty() ? plan.extra_link_libs : extra_link_libs;
 
     auto install_root = derive_install_root(runtime_dir);

@@ -287,6 +287,81 @@ fn main() {
             cfire::detail::format_range_elem_to(std::back_inserter(i_out), std::int64_t{42});
             require(i_out == "42", "format_range_elem_to formats integers cleanly");
         }
+
+        // (h) Persistent-view vs owning-materialization lowering and verify_ir() enforcement
+        {
+            const std::string src = R"(package main
+fn pick(word: str, ok: bool) -> str {
+    ch := if ok { word[0..1] } else { "?" }
+    sub := word[0..1]
+    return "{ch}:{sub}"
+}
+fn main() {
+    println("{}", pick("hello", true))
+}
+)";
+            auto ast = cfire::frontend::parse_source("view_vs_owned.cf", src);
+            require(ast.has_value(), "parse view_vs_owned succeeds");
+            auto vchk = cfire::frontend::analyze(std::move(*ast));
+            require(vchk.has_value() && vchk->errors.empty(), "sema view_vs_owned succeeds");
+            auto prog = cfire::ir::lower_to_ir(*vchk, false);
+            auto diags = cfire::ir::verify_ir(prog);
+            require(diags.empty(), "verify_ir view_vs_owned passes cleanly");
+            std::string cpp = cfire::frontend::emit_cpp(prog);
+            require(cpp.contains("std::string ch = "),
+                "if-expression Borrow(Str) local materializes as std::string");
+            require(!cpp.contains("cfire::str_ref ch = "),
+                "if-expression Borrow(Str) local must never emit dangling cfire::str_ref");
+            require(cpp.contains("cfire::str_ref sub = "),
+                "persistent slice Borrow(Str) local preserves zero-copy cfire::str_ref");
+        }
+        {
+            cfire::ir::IrProgram bad_str;
+            bad_str.cf = &*chk;
+            cfire::ir::IrFnDecl fn;
+            fn.ast.name = "main";
+            auto init = std::make_unique<cfire::ir::IrExpr>();
+            init->type = chk->type_table.make_borrow(cfire::frontend::TypeId::Str());
+            init->node = cfire::ir::IrMatchExpr{};
+            auto st = std::make_unique<cfire::ir::IrStmt>();
+            cfire::ir::IrVarDecl vd;
+            vd.name = "ch";
+            vd.cpp_name = "ch";
+            vd.type = chk->type_table.make_borrow(cfire::frontend::TypeId::Str());
+            vd.force_str_view = true;
+            vd.init = std::move(init);
+            st->node = std::move(vd);
+            fn.body.push_back(std::move(st));
+            bad_str.functions.push_back(std::move(fn));
+            auto diags = cfire::ir::verify_ir(bad_str);
+            require(!diags.empty() && diags[0].message.contains("str view binding"),
+                "verify_ir rejects force_str_view on IrMatchExpr initializer");
+        }
+        {
+            cfire::ir::IrProgram bad_sl;
+            bad_sl.cf = &*chk;
+            cfire::ir::IrFnDecl fn;
+            fn.ast.name = "main";
+            auto init = std::make_unique<cfire::ir::IrExpr>();
+            init->type = chk->type_table.make_slice(cfire::frontend::TypeId::Int64());
+            cfire::ir::IrFnCall bad_call;
+            bad_call.callee_name = "mk";
+            bad_call.cpp_symbol = "mk";
+            init->node = std::move(bad_call);
+            auto st = std::make_unique<cfire::ir::IrStmt>();
+            cfire::ir::IrVarDecl vd;
+            vd.name = "sv";
+            vd.cpp_name = "sv";
+            vd.type = init->type;
+            vd.force_slice_view = true;
+            vd.init = std::move(init);
+            st->node = std::move(vd);
+            fn.body.push_back(std::move(st));
+            bad_sl.functions.push_back(std::move(fn));
+            auto diags = cfire::ir::verify_ir(bad_sl);
+            require(!diags.empty() && diags[0].message.contains("slice view binding"),
+                "verify_ir rejects force_slice_view on IrFnCall initializer");
+        }
     }
 
     std::println("--- PASS: test_typed_hir_lowering_and_verifier");

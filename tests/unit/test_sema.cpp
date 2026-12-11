@@ -641,6 +641,42 @@ fn main() {
 
         require_sema_error(R"(package main
 fn main() {
+    mut xs: []i32 = [3, 1, 2]
+   .xs.push(9)
+}
+)", "cfire/INVALID-MEMBER", "slice_dot_field_chaining.cf");
+
+        require_sema_error(R"(package main
+fn main() {
+    xs := [1, 2, 3]
+    println("{}", xs.bogus)
+}
+)", "cfire/INVALID-MEMBER", "slice_invalid_member.cf");
+
+        require_sema_error(R"(package main
+fn main() {
+    s := "abc"
+    println("{}", s.bogus)
+}
+)", "cfire/INVALID-MEMBER", "str_invalid_member.cf");
+
+        require_sema_error(R"(package main
+fn main() {
+    t := (1, "a")
+    println("{}", t.bogus)
+}
+)", "cfire/INVALID-MEMBER", "tuple_invalid_member.cf");
+
+        require_sema_error(R"(package main
+type Color enum { Red, Green }
+fn main() {
+    c := Color::Red
+    println("{}", c.bogus)
+}
+)", "cfire/INVALID-MEMBER", "enum_invalid_member.cf");
+
+        require_sema_error(R"(package main
+fn main() {
     count := 42
     println("{}", count[0])
 }

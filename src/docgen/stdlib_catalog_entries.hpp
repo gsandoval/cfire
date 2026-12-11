@@ -1482,7 +1482,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/INVALID-IMPORT", "Imports", "A module imported under a non-canonical path or wrong tier prefix (`core:` vs `ext:`)."},
             {"cfire/INVALID-INDEX", "Types", "Indexing a value that is not a string, slice, array or map."},
             {"cfire/INVALID-INTERPOLATION", "Syntax", "An interpolation `{...}` that is not a valid expression."},
-            {"cfire/INVALID-MEMBER", "Types", "A member access on a primitive value that has no such member."},
+            {"cfire/INVALID-MEMBER", "Types", "A field access on a non-struct value (primitive, slice, array, str, container, tuple, enum, interface, or function) that has no fields."},
             {"cfire/INVALID-SMART-PTR-CTOR", "Construction", "`own(v)` / `shared(v)` called as functions; write `make(own[T], v)`."},
             {"cfire/IR-VERIFIER-ERROR", "Compiler", "Internal compiler error: the lowered Typed HIR failed a structural or semantic invariant before C++ emission."},
             {"cfire/LITERAL-OUT-OF-RANGE", "Numbers", "An integer literal that does not fit its target type."},

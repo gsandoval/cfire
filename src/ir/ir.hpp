@@ -456,6 +456,57 @@ struct IrExpr {
     const frontend::Expr* ast_expr = nullptr;
 };
 
+[[nodiscard]] inline auto is_persistent_owner_place(const IrExprPtr& e) -> bool {
+    if (!e) return false;
+    return std::visit([](const auto& ex) -> bool {
+        using T = std::decay_t<decltype(ex)>;
+        if constexpr (std::is_same_v<T, IrLocalRef>) {
+            return !ex.is_move;
+        } else if constexpr (std::is_same_v<T, IrGlobalRef>) {
+            return true;
+        } else if constexpr (std::is_same_v<T, IrLiteral>) {
+            return ex.kind == frontend::TokenKind::String || ex.kind == frontend::TokenKind::RawString;
+        } else if constexpr (std::is_same_v<T, IrFieldAccess> || std::is_same_v<T, IrIndex>) {
+            return is_persistent_owner_place(ex.object);
+        } else if constexpr (std::is_same_v<T, IrDeref>) {
+            return is_persistent_owner_place(ex.inner);
+        }
+        return false;
+    }, e->node);
+}
+
+[[nodiscard]] inline auto is_provably_persistent_view_init(const IrExprPtr& e, bool is_str_view) -> bool {
+    if (!e) return false;
+    return std::visit([&](const auto& ex) -> bool {
+        using T = std::decay_t<decltype(ex)>;
+        if (is_str_view) {
+            if constexpr (std::is_same_v<T, IrLiteral>) {
+                return ex.kind == frontend::TokenKind::String || ex.kind == frontend::TokenKind::RawString;
+            } else if constexpr (std::is_same_v<T, IrLocalRef>) {
+                return !ex.is_move;
+            } else if constexpr (std::is_same_v<T, IrGlobalRef>) {
+                return true;
+            } else if constexpr (std::is_same_v<T, IrSliceRange> ||
+                                 std::is_same_v<T, IrFieldAccess> ||
+                                 std::is_same_v<T, IrIndex>) {
+                return is_persistent_owner_place(ex.object);
+            }
+            return false;
+        } else {
+            if constexpr (std::is_same_v<T, IrSliceRange>) {
+                return is_persistent_owner_place(ex.object);
+            } else if constexpr (std::is_same_v<T, IrMethodCall>) {
+                return ex.method_name == "bytes" && ex.args.empty() && is_persistent_owner_place(ex.receiver);
+            } else if constexpr (std::is_same_v<T, IrLocalRef>) {
+                return !ex.is_move;
+            } else if constexpr (std::is_same_v<T, IrGlobalRef>) {
+                return true;
+            }
+            return false;
+        }
+    }, e->node);
+}
+
 // --- Statements ---
 
 struct IrVarDecl {
@@ -468,6 +519,7 @@ struct IrVarDecl {
     bool force_owned_text = false;
     bool force_owned_slice = false;
     bool force_slice_view = false;
+    bool force_str_view = false;
     bool force_int64 = false;
 };
 

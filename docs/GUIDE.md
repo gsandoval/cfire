@@ -2102,7 +2102,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/INVALID-INDEX` | Types | Indexing a value that is not a string, slice, array or map. |
 | `cfire/INVALID-INTERPOLATION` | Syntax | An interpolation `{...}` that is not a valid expression. |
 | `cfire/INVALID-MAKE` | Detailed rule | Invalid `make(T, ...)` Arguments |
-| `cfire/INVALID-MEMBER` | Types | A member access on a primitive value that has no such member. |
+| `cfire/INVALID-MEMBER` | Types | A field access on a non-struct value (primitive, slice, array, str, container, tuple, enum, interface, or function) that has no fields. |
 | `cfire/INVALID-MOVE` | Detailed rule | No-Op `move` on Rvalue or Scalar `Copy` Variable |
 | `cfire/INVALID-OR-BLOCK-CONTEXT` | Detailed rule | Block `or { ... }` Inside Short-Circuit Operand or `for` Condition |
 | `cfire/INVALID-RELEASE` | Detailed rule | `release` on a Shared Pointer |

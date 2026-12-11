@@ -3393,6 +3393,56 @@
                         std::format("cannot access '.{}' on fallible result without unwrapping with 'try' or 'or'", mem.field)));
                 }
             }
+            if (!callee_members_.contains(&mem)) {
+                TypeId raw_mo = infer_expr_type_id_sema(mem.object);
+                if (raw_mo.is_valid() && !raw_mo.is_unknown() && !raw_mo.is_error() && !raw_mo.is_foreign() &&
+                    !cf_.type_table.is_optional(raw_mo) && !cf_.type_table.is_fallible(raw_mo)) {
+                    TypeId uo = unwrap_receiver_type(raw_mo, /*unwrap_opt=*/false);
+                    if (uo.is_valid() && !uo.is_unknown() && !uo.is_error() && !uo.is_foreign()) {
+                        const auto& uod = cf_.type_table.get(uo);
+                        bool non_struct_no_fields = false;
+                        switch (uod.kind) {
+                            case TypeKind::Void:
+                            case TypeKind::Never:
+                            case TypeKind::Bool:
+                            case TypeKind::Int8:
+                            case TypeKind::Int16:
+                            case TypeKind::Int32:
+                            case TypeKind::Int64:
+                            case TypeKind::Uint8:
+                            case TypeKind::Uint16:
+                            case TypeKind::Uint32:
+                            case TypeKind::Uint64:
+                            case TypeKind::Isize:
+                            case TypeKind::Usize:
+                            case TypeKind::Float32:
+                            case TypeKind::Float64:
+                            case TypeKind::Str:
+                            case TypeKind::Byte:
+                            case TypeKind::Char:
+                            case TypeKind::Slice:
+                            case TypeKind::SeqView:
+                            case TypeKind::Array:
+                            case TypeKind::Map:
+                            case TypeKind::Tuple:
+                            case TypeKind::Function:
+                            case TypeKind::NominalEnum:
+                            case TypeKind::Interface:
+                                non_struct_no_fields = true;
+                                break;
+                            case TypeKind::GenericInst:
+                                non_struct_no_fields = (classify_std_container(uod.base_name) != StdContainerKind::None);
+                                break;
+                            default:
+                                break;
+                        }
+                        if (non_struct_no_fields) {
+                            return emit_error(diag_at(line, col, "cfire/INVALID-MEMBER",
+                                std::format("type '{}' has no field '.{}'", cf_.type_table.to_string(uo), mem.field)));
+                        }
+                    }
+                }
+            }
         }
         return {};
     }
@@ -3671,8 +3721,7 @@
         });
         ScopeGuard sg(*this);
         auto hint_it = closure_param_hints_.find(&cl);
-        const TypeDesc* exp_fn = (expected.is_valid() && cf_.type_table.get(expected).kind == TypeKind::Function)
-            ? &cf_.type_table.get(expected) : nullptr;
+        const bool has_exp_fn = (expected.is_valid() && cf_.type_table.get(expected).kind == TypeKind::Function);
         TypeId expected_ret = TypeId::Unknown();
         if (cl.return_type.has_value()) {
             record_typeref_use_and_check_visibility(*cl.return_type, line, col);
@@ -3683,9 +3732,12 @@
                 closure_ret_types_[&cl] = cf_.type_table.to_string(rt);
                 expected_ret = rt;
             }
-        } else if (exp_fn && exp_fn->ret_type.is_valid() && !exp_fn->ret_type.is_unknown() &&
-                   !cf_.type_table.contains_type_param(exp_fn->ret_type)) {
-            expected_ret = exp_fn->ret_type;
+        } else if (has_exp_fn) {
+            const auto& exp_fn = cf_.type_table.get(expected);
+            if (exp_fn.ret_type.is_valid() && !exp_fn.ret_type.is_unknown() &&
+                !cf_.type_table.contains_type_param(exp_fn.ret_type)) {
+                expected_ret = exp_fn.ret_type;
+            }
         }
         closure_expected_ret_stack_.emplace_back(expected_ret, in_closure_depth_);
         auto exp_ret_guard = cfire::scope_exit([this] { closure_expected_ret_stack_.pop_back(); });
@@ -3702,11 +3754,17 @@
                 record_typeref_use_and_check_visibility(*cl.param_types[i], line, col);
                 pt = resolve_typeref(*cl.param_types[i]);
                 var_types_[cl.params[i]] = format_type_ref_sema(*cl.param_types[i]);
-            } else if (exp_fn && i < exp_fn->param_types.size() && exp_fn->param_types[i].is_valid() &&
-                       !exp_fn->param_types[i].is_unknown() &&
-                       !cf_.type_table.contains_type_param(exp_fn->param_types[i])) {
-                pt = exp_fn->param_types[i];
-                var_types_[cl.params[i]] = cf_.type_table.to_string(pt);
+            } else if (has_exp_fn) {
+                const auto& exp_fn = cf_.type_table.get(expected);
+                if (i < exp_fn.param_types.size() && exp_fn.param_types[i].is_valid() &&
+                    !exp_fn.param_types[i].is_unknown() &&
+                    !cf_.type_table.contains_type_param(exp_fn.param_types[i])) {
+                    pt = exp_fn.param_types[i];
+                    var_types_[cl.params[i]] = cf_.type_table.to_string(pt);
+                } else if (hint_it != closure_param_hints_.end() && i < hint_it->second.size() && !hint_it->second[i].empty()) {
+                    pt = type_id_of(hint_it->second[i]);
+                    var_types_[cl.params[i]] = hint_it->second[i];
+                }
             } else if (hint_it != closure_param_hints_.end() && i < hint_it->second.size() && !hint_it->second[i].empty()) {
                 pt = type_id_of(hint_it->second[i]);
                 var_types_[cl.params[i]] = hint_it->second[i];
@@ -3736,8 +3794,13 @@
                 }
             }
             if (has_err_ret) {
-                if (exp_fn && exp_fn->ret_type.is_valid() && cf_.type_table.is_fallible(exp_fn->ret_type)) {
-                    ret_t = exp_fn->ret_type;
+                if (has_exp_fn) {
+                    const auto& exp_fn = cf_.type_table.get(expected);
+                    if (exp_fn.ret_type.is_valid() && cf_.type_table.is_fallible(exp_fn.ret_type)) {
+                        ret_t = exp_fn.ret_type;
+                    } else {
+                        ret_t = cf_.type_table.make_fallible(TypeId::Void());
+                    }
                 } else {
                     ret_t = cf_.type_table.make_fallible(TypeId::Void());
                 }

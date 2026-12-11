@@ -84,6 +84,14 @@ private:
                     (!st.init || !std::holds_alternative<IrClosureExpr>(st.init->node))) {
                     report(s->span, std::format("variable '{}' has Unknown type in pure .cf HIR", st.name));
                 }
+                if (st.force_str_view && (st.is_mut || st.force_owned_text ||
+                                          !is_provably_persistent_view_init(st.init, /*is_str_view=*/true))) {
+                    report(s->span, std::format("str view binding '{}' initialized from non-persistent expression", st.name));
+                }
+                if (st.force_slice_view && (st.is_mut || st.force_owned_slice ||
+                                            !is_provably_persistent_view_init(st.init, /*is_str_view=*/false))) {
+                    report(s->span, std::format("slice view binding '{}' initialized from non-persistent expression", st.name));
+                }
             } else if constexpr (std::is_same_v<T, IrDestructureDecl>) {
                 verify_expr(st.init, false);
                 for (const auto& b : st.bindings) {

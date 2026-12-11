@@ -12,6 +12,9 @@ CFIRE_CG_INLINE auto Emitter::lower_ir_var_decl_cpp_type(const cfire::ir::IrVarD
         if (const auto* un = std::get_if<cfire::ir::IrUnary>(&st.init->node); un && (un->op == "&" || un->op == "&mut")) {
             return "auto";
         }
+        if (st.force_str_view && !st.is_mut && !st.force_owned_text) {
+            return "cfire::str_ref";
+        }
         if (st.force_slice_view && !st.is_mut && !st.force_owned_slice && st.type.is_valid()) {
             const TypeDesc& vd = cf_.type_table.get(st.type);
             if (vd.kind == TypeKind::Slice) {
@@ -897,11 +900,8 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         const TypeDesc& prim_td = cf_.type_table.get(target_type);
         std::string target_decl = "const auto&";
         std::string catchall_decl = "const auto&";
-        if (prim_td.kind == TypeKind::Borrow && prim_td.elem_type == TypeId::Str()) {
-            target_decl = "cfire::str_ref";
-            catchall_decl = "cfire::str_ref";
-        } else if (target_type == TypeId::Str()) {
-            if (target && std::holds_alternative<cfire::ir::IrLocalRef>(target->node)) {
+        if ((prim_td.kind == TypeKind::Borrow && prim_td.elem_type == TypeId::Str()) || target_type == TypeId::Str()) {
+            if (cfire::ir::is_provably_persistent_view_init(target, /*is_str_view=*/true)) {
                 target_decl = "cfire::str_ref";
                 catchall_decl = "cfire::str_ref";
             } else {

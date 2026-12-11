@@ -1,0 +1,107 @@
+// expect: stdout
+// | abcdefghijklmnopqrstuvwxyz012345
+// | fallback-thirty-two-char-string-value
+// | abcdefghijklmnopqrstuvwxyz012345
+// | fallback-thirty-two-char-string-value
+// | abcdefghijklmnopqrstuvwxyz0123456789!
+// | abcdefghijklmnopqrstuvwxyz012345
+// | fallback-thirty-two-char-string-value
+// | abcdefghijklmnopqrstuvwxyz012345
+// | fallback-thirty-two-char-string-value
+// | optional-heap-allocated-string-payload-0123
+// | optional-heap-allocated-string-payload-0123
+// | abcdefghijklmnopqrstuvwxyz012345|fallback-thirty-two-char-string-value|boom:fallback
+// | abcdefghijklmnopqrstuvwxyz012345
+package main
+
+fn pick_if(word: str, ok: bool) -> str {
+    ch := if ok { word[0..32] } else { "fallback-thirty-two-char-string-value" }
+    return "{ch}"
+}
+
+fn pick_match(word: str, idx: i64) -> str {
+    m := match idx {
+        0 => word[0..32],
+        1 => "fallback-thirty-two-char-string-value",
+        _ => "{word}!"
+    }
+    return "{m}"
+}
+
+fn match_target_expr(word: str, ok: bool) -> str {
+    match (if ok { word[0..32] } else { "fallback-thirty-two-char-string-value" }) {
+        other => {
+            return "{other}"
+        }
+    }
+}
+
+fn ret_borrow(word: str, ok: bool) -> str {
+    if ok {
+        return word[0..32]
+    }
+    return "fallback-thirty-two-char-string-value"
+}
+
+fn caller_ret_borrow(word: str, ok: bool) -> str {
+    s := ret_borrow(word, ok)
+    return "{s}"
+}
+
+fn unwrap_opt(o: str?) -> str {
+    if val := o {
+        return "{val}"
+    }
+    return "none"
+}
+
+fn match_opt(o: str?) -> str {
+    match o {
+        Some(v) => { return "{v}" },
+        none => { return "none" }
+    }
+}
+
+fn fallible_str(word: str, ok: bool) -> str! {
+    if !ok {
+        return error("boom")
+    }
+    return word[0..32]
+}
+
+fn test_fallible_handler(word: str) -> str {
+    v := fallible_str(word, false) or e {
+        return "{e}:fallback"
+    }
+    return "{v}"
+}
+
+fn test_fallible(word: str) -> str! {
+    a := try fallible_str(word, true)
+    b := fallible_str(word, false) or "fallback-thirty-two-char-string-value"
+    c := test_fallible_handler(word)
+    return "{a}|{b}|{c}"
+}
+
+fn main() {
+    w := "abcdefghijklmnopqrstuvwxyz0123456789"
+    println("{}", pick_if(w, true))
+    println("{}", pick_if(w, false))
+    println("{}", pick_match(w, 0))
+    println("{}", pick_match(w, 1))
+    println("{}", pick_match(w, 2))
+    println("{}", match_target_expr(w, true))
+    println("{}", match_target_expr(w, false))
+    println("{}", caller_ret_borrow(w, true))
+    println("{}", caller_ret_borrow(w, false))
+
+    opt: str? = "optional-heap-allocated-string-payload-0123"
+    println("{}", unwrap_opt(opt))
+    println("{}", match_opt(opt))
+
+    res := test_fallible(w) or "err"
+    println("{}", res)
+
+    sub := w[0..32]
+    println("{}", sub)
+}

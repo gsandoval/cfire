@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <format>
 #include <optional>
@@ -137,7 +138,6 @@ struct TypeDesc {
 class TypeTable {
 public:
     TypeTable() {
-        types_.reserve(64);
         types_.push_back(TypeDesc{TypeKind::Unknown, "unknown"});
         types_.push_back(TypeDesc{TypeKind::Never, "never"});
         types_.push_back(TypeDesc{TypeKind::Void, "void"});
@@ -1204,7 +1204,7 @@ private:
         }
     }
 
-    mutable std::vector<TypeDesc> types_{};
+    mutable std::deque<TypeDesc> types_{};
     mutable std::unordered_map<std::string, TypeId> name_to_id_{};
     mutable std::unordered_map<std::string, TypeId> type_param_cache_{};
     mutable std::unordered_map<std::string, TypeId> param_structural_cache_{};

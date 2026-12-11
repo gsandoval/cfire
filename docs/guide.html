@@ -5187,7 +5187,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/INVALID-INDEX</code></td><td>Types</td><td>Indexing a value that is not a string, slice, array or map.</td></tr>
       <tr><td><code>cfire/INVALID-INTERPOLATION</code></td><td>Syntax</td><td>An interpolation <code>{...}</code> that is not a valid expression.</td></tr>
       <tr><td><code>cfire/INVALID-MAKE</code></td><td>Detailed rule</td><td>Invalid <code>make(T, ...)</code> Arguments</td></tr>
-      <tr><td><code>cfire/INVALID-MEMBER</code></td><td>Types</td><td>A member access on a primitive value that has no such member.</td></tr>
+      <tr><td><code>cfire/INVALID-MEMBER</code></td><td>Types</td><td>A field access on a non-struct value (primitive, slice, array, str, container, tuple, enum, interface, or function) that has no fields.</td></tr>
       <tr><td><code>cfire/INVALID-MOVE</code></td><td>Detailed rule</td><td>No-Op <code>move</code> on Rvalue or Scalar <code>Copy</code> Variable</td></tr>
       <tr><td><code>cfire/INVALID-OR-BLOCK-CONTEXT</code></td><td>Detailed rule</td><td>Block <code>or { ... }</code> Inside Short-Circuit Operand or <code>for</code> Condition</td></tr>
       <tr><td><code>cfire/INVALID-RELEASE</code></td><td>Detailed rule</td><td><code>release</code> on a Shared Pointer</td></tr>

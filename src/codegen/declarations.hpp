@@ -2038,8 +2038,8 @@ namespace cfire::frontend {
                 return wrap_param("std::string", false);
             case TypeKind::Borrow: {
                 if (d.elem_type == TypeId::Str()) {
-                    if (ctx == LowerContext::Return) return std::string("std::string");
-                    return std::string("cfire::str_ref");
+                    if (ctx == LowerContext::ParamIn) return std::string("cfire::str_ref");
+                    return std::string("std::string");
                 }
                 const auto& ed = cf_.type_table.get(d.elem_type);
                 if (ed.kind == TypeKind::Slice) {

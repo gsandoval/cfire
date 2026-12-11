@@ -550,33 +550,26 @@ private:
                         vd.init = std::move(copy_node);
                     }
                     if (vd.type.is_unknown() && vd.init) vd.type = vd.init->type;
+                    if (!st.is_mut && !vd.force_owned_text && !st.type && vd.type.is_valid()) {
+                        const auto& td = cf_.type_table.get(vd.type);
+                        if (td.kind == frontend::TypeKind::Borrow && td.elem_type == frontend::TypeId::Str() &&
+                            is_provably_persistent_view_init(vd.init, /*is_str_view=*/true)) {
+                            vd.force_str_view = true;
+                        }
+                    }
                     if (!st.is_mut && !vd.force_owned_slice && !st.type && vd.type.is_valid() &&
                         cf_.type_table.get(vd.type).kind == frontend::TypeKind::Slice) {
-                        bool is_sv = std::holds_alternative<frontend::SliceExpr>(st.init->node);
-                        if (!is_sv) {
-                            if (const auto* c = std::get_if<frontend::CallExpr>(&st.init->node)) {
-                                if (const auto* m = c->callee ? std::get_if<frontend::MemberExpr>(&c->callee->node) : nullptr;
-                                    m && m->field == "bytes" && c->args.empty()) {
-                                    auto is_persistent = [](const frontend::ExprPtr& obj, const auto& self_fn) -> bool {
-                                        if (!obj) return false;
-                                        if (std::holds_alternative<frontend::IdentExpr>(obj->node)) return true;
-                                        if (const auto* lit = std::get_if<frontend::LiteralExpr>(&obj->node);
-                                            lit && (lit->kind == frontend::TokenKind::String || lit->kind == frontend::TokenKind::RawString)) {
-                                            return true;
-                                        }
-                                        if (const auto* mem = std::get_if<frontend::MemberExpr>(&obj->node); mem && !mem->is_namespace) {
-                                            return self_fn(mem->object, self_fn);
-                                        }
-                                        if (const auto* idx = std::get_if<frontend::IndexExpr>(&obj->node)) {
-                                            return self_fn(idx->object, self_fn);
-                                        }
-                                        return false;
-                                    };
-                                    if (is_persistent(m->object, is_persistent)) is_sv = true;
-                                }
-                            } else if (const auto* id = std::get_if<frontend::IdentExpr>(&st.init->node)) {
-                                if (view_slice_params_.contains(id->name)) is_sv = true;
+                        bool is_sv = false;
+                        if (const auto* id = std::get_if<frontend::IdentExpr>(&st.init->node)) {
+                            if (view_slice_params_.contains(id->name) &&
+                                is_provably_persistent_view_init(vd.init, /*is_str_view=*/false)) {
+                                is_sv = true;
                             }
+                        } else if (vd.init &&
+                                   (std::holds_alternative<IrSliceRange>(vd.init->node) ||
+                                    std::holds_alternative<IrMethodCall>(vd.init->node)) &&
+                                   is_provably_persistent_view_init(vd.init, /*is_str_view=*/false)) {
+                            is_sv = true;
                         }
                         vd.force_slice_view = is_sv;
                     }
