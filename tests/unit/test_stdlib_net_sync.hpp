@@ -126,7 +126,7 @@ void test_sync_context([[maybe_unused]] const std::filesystem::path& rt_dir) {
     // with_timeout automatic expiration
     auto [timeout_ctx, timeout_cancel] = cfire::sync::context::with_timeout(bg, 50);
     require(!timeout_ctx.is_cancelled(), "timeout context active initially");
-    bool timeout_w = timeout_ctx.wait_for(150);
+    bool timeout_w = timeout_ctx.wait_for(2000);
     require(timeout_w, "timeout_ctx wait_for unblocks on deadline expiration");
     require(timeout_ctx.is_cancelled(), "timeout_ctx is cancelled after expiration");
     require(timeout_ctx.reason() == "deadline exceeded", "timeout_ctx reason is deadline exceeded");

@@ -6,8 +6,10 @@ import "ext:audio"
 import "ext:db/sqlite"
 import "ext:haptics"
 import "ext:platform"
+import "core:os"
 
 fn main() {
+    os.setenv("CFIRE_HEADLESS_TEST", "1")
     // 1. ext:audio SessionMode, idle suspend, hardware query & Wave burst DSP
     audio.set_session_mode(audio.SessionMode::Ambient)
     audio.set_session_mode(audio.SessionMode::Playback)

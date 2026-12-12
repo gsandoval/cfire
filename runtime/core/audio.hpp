@@ -591,10 +591,29 @@ struct Engine {
     using snd_pcm_writei_fn = long (*)(void*, const void*, unsigned long);
     using snd_pcm_recover_fn = int (*)(void*, int, int);
     using snd_pcm_close_fn = int (*)(void*);
+    using snd_config_free_fn = int (*)();
 
     snd_pcm_writei_fn fn_writei = nullptr;
     snd_pcm_recover_fn fn_recover = nullptr;
     snd_pcm_close_fn fn_close = nullptr;
+
+    void close_alsa_linux() noexcept {
+        if (pcm_handle && fn_close) {
+            fn_close(pcm_handle);
+            pcm_handle = nullptr;
+        }
+        if (asound_handle) {
+            // Free ALSA's global snd_config cache before dlclose so LSan does not flag internal allocations.
+            if (auto fn_free_cfg = reinterpret_cast<snd_config_free_fn>(dlsym(asound_handle, "snd_config_update_free_global"))) {
+                (void)fn_free_cfg();
+            }
+            dlclose(asound_handle);
+            asound_handle = nullptr;
+        }
+        fn_writei = nullptr;
+        fn_recover = nullptr;
+        fn_close = nullptr;
+    }
 
     static auto linux_audio_thread(void* arg) noexcept -> void* {
         auto* eng = static_cast<Engine*>(arg);
@@ -833,6 +852,7 @@ inline void wasm_pump_audio() noexcept {
                 return {};
             }
         }
+        eng.close_alsa_linux();
         eng.headless.store(true, std::memory_order_relaxed);
 #else
         eng.headless.store(true, std::memory_order_relaxed);
@@ -878,14 +898,7 @@ inline void close() noexcept {
     if (eng.thread_running.exchange(false, std::memory_order_relaxed)) {
         pthread_join(eng.audio_thread, nullptr);
     }
-    if (eng.pcm_handle && eng.fn_close) {
-        eng.fn_close(eng.pcm_handle);
-        eng.pcm_handle = nullptr;
-    }
-    if (eng.asound_handle) {
-        dlclose(eng.asound_handle);
-        eng.asound_handle = nullptr;
-    }
+    eng.close_alsa_linux();
 #endif
     std::lock_guard<std::mutex> lock(eng.mtx);
     eng.voices.clear();
