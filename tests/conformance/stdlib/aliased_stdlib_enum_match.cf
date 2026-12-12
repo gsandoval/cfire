@@ -1,0 +1,24 @@
+// expect: stdout
+// | aliased stdlib enum match ok
+package main
+
+import "ext:gfx/surface" as gfx
+
+fn main() {
+    gfx.init_headless(200.0, 200.0, 2.0)
+    defer gfx.shutdown_headless()
+
+    gfx.inject_touch(gfx.TouchKind::Down, 12.0, 24.0, 0.0, 0.0, 0)
+    ev := gfx.pop_input()
+
+    mut k := gfx.TouchKind::None
+    k = ev.kind
+    mut got := i32(0)
+    match k {
+        gfx.TouchKind::Down => { got = 1 }
+        gfx.TouchKind::Up => { got = 3 }
+        _ => { got = -1 }
+    }
+    assert_eq(got, 1)
+    println("aliased stdlib enum match ok")
+}

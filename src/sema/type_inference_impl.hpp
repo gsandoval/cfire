@@ -343,11 +343,13 @@
             if (const auto* sig = resolve_member_call_sig(*mem)) return !returns_view_type(sig->return_type);
             const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
             const auto& idx = StdlibCatalogIndex::instance();
-            if (obj_id && idx.has_namespace(obj_id->name) && !is_ident_in_scope_sema(obj_id->name)) {
-                if (const auto* sfn = idx.find_ns_fn(obj_id->name, mem->field)) {
-                    return !(sfn->return_type.starts_with("&") || sfn->return_type.starts_with("*"));
+            if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                if (std::string ns = resolve_stdlib_ns_sema(obj_id->name); !ns.empty() && idx.has_namespace(ns)) {
+                    if (const auto* sfn = idx.find_ns_fn(ns, mem->field)) {
+                        return !(sfn->return_type.starts_with("&") || sfn->return_type.starts_with("*"));
+                    }
+                    return false;  // unknown stdlib member: don't guess
                 }
-                return false;  // unknown stdlib member: don't guess
             }
             // Builtin view-returning members borrow from their receiver, not from a temporary;
             // `.bytes()` on an rvalue `str` materializes an owned `[]byte` temporary.
@@ -733,7 +735,7 @@
         if (auto it = cf_.core_aliases.find(std::string(qualifier)); it != cf_.core_aliases.end()) {
             return it->second;
         }
-        if (StdlibCatalogIndex::instance().has_namespace(qualifier)) {
+        if (!cf_.local_package_names.contains(std::string(qualifier)) && StdlibCatalogIndex::instance().has_namespace(qualifier)) {
             return std::string(qualifier);
         }
         return "";
@@ -936,23 +938,24 @@
                 }
                 const auto& idx = StdlibCatalogIndex::instance();
                 if (const auto* recv_id = std::get_if<IdentExpr>(&mem->object->node)) {
-                    if ((is_namespace_ident_sema(recv_id->name) || idx.has_namespace(recv_id->name)) &&
-                        !is_ident_in_scope_sema(recv_id->name)) {
-                        if (const auto* sfn = idx.find_ns_fn(recv_id->name, mem->field)) {
-                            if (sfn->is_optional) return true;
-                        }
-                        if (recv_id->name == "os" && mem->field == "getenv" && call->args.size() <= 1) {
-                            return true;
-                        }
-                        if (recv_id->name == "str" && mem->field == "find") {
-                            return true;
-                        }
-                        if (recv_id->name == "cli" &&
-                            (mem->field == "prompt" || mem->field == "prompt_password")) {
-                            return true;
-                        }
+                    if (is_namespace_ident_sema(recv_id->name) && !is_ident_in_scope_sema(recv_id->name)) {
                         if (const auto* sig = resolve_member_call_sig(*mem)) {
                             return sig->return_type.is_optional && !sig->return_type.is_fallible;
+                        }
+                        if (std::string ns = resolve_stdlib_ns_sema(recv_id->name); !ns.empty()) {
+                            if (const auto* sfn = idx.find_ns_fn(ns, mem->field)) {
+                                if (sfn->is_optional) return true;
+                            }
+                            if (ns == "os" && mem->field == "getenv" && call->args.size() <= 1) {
+                                return true;
+                            }
+                            if (ns == "str" && mem->field == "find") {
+                                return true;
+                            }
+                            if (ns == "cli" &&
+                                (mem->field == "prompt" || mem->field == "prompt_password")) {
+                                return true;
+                            }
                         }
                         return false;
                     }
@@ -1114,6 +1117,13 @@
                         if (const auto* en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field)) {
                             std::string ename = en->package_name.empty() ? en->name : (en->package_name + "." + en->name);
                             return type_id_of(ename);
+                        }
+                        if (std::string ns = resolve_stdlib_ns_sema(sid->name); !ns.empty()) {
+                            const auto& idx = StdlibCatalogIndex::instance();
+                            if (auto nit = idx.ns_types_and_consts.find(ns);
+                                nit != idx.ns_types_and_consts.end() && nit->second.contains(sub_mem->field)) {
+                                return type_id_of(sid->name + "." + sub_mem->field);
+                            }
                         }
                         if (is_cpp_qualifier_sema(sid->name)) return TypeId::Foreign();
                     }
@@ -1345,8 +1355,7 @@
                         return TypeId::Foreign();
                     }
                     std::string ns_name = resolve_stdlib_ns_sema(recv_id->name);
-                    if (ns_name.empty()) ns_name = recv_id->name;
-                    if (!is_ident_in_scope_sema(recv_id->name)) {
+                    if (!ns_name.empty() && !is_ident_in_scope_sema(recv_id->name)) {
                         if (const auto* std_sig = StdlibCatalogIndex::instance().find_ns_fn(ns_name, mem->field)) {
                             const std::string& ur = std_sig->unwrapped_return_type;
                             if (!call->type_args.empty() && (ur == "T" || ur == "[]T" || ur == "T?")) {
@@ -1555,6 +1564,9 @@
                             if (mem->field == "as_float") return TypeId::Float64();
                             if (mem->field == "as_bool" || mem->field.starts_with("is_")) return TypeId::Bool();
                             if (mem->field == "get" || mem->field == "at") return cf_.type_table.make_optional(un_recv);
+                            if (mem->field == "keys") return cf_.type_table.make_slice(TypeId::Str());
+                            if (mem->field == "size" || mem->field == "length") return TypeId::Usize();
+                            if (mem->field == "as_array") return cf_.type_table.make_slice(un_recv);
                         }
 
                         if (base_recv == "async.Task" && mem->field == "join") {
@@ -1921,6 +1933,19 @@
                 }
                 if (is_cpp_qualifier_sema(oid->name)) return TypeId::Foreign();
                 if (is_unresolved_local_pkg_alias_sema(oid->name)) return TypeId::Error();
+                if (auto it = var_type_ids_.find(oid->name + "." + mem->field); it != var_type_ids_.end() && !it->second.is_unknown()) {
+                    return it->second;
+                }
+                for (const auto& imp : cf_.ast.imports) {
+                    if (!imp.is_cpp && !imp.alias.empty() && imp.alias == oid->name &&
+                        !imp.path.starts_with("core:") && !imp.path.starts_with("ext:")) {
+                        auto slash = imp.path.rfind('/');
+                        std::string tail = (slash == std::string::npos) ? imp.path : imp.path.substr(slash + 1);
+                        if (auto it = var_type_ids_.find(tail + "." + mem->field); it != var_type_ids_.end() && !it->second.is_unknown()) {
+                            return it->second;
+                        }
+                    }
+                }
                 std::string canon = resolve_stdlib_ns_sema(oid->name);
                 if (!canon.empty()) {
                     if (auto cty = StdlibCatalogIndex::instance().find_ns_const_type(canon, mem->field); !cty.empty()) {
@@ -1958,8 +1983,17 @@
                             for (const auto& f : td.fields) {
                                 if (f.name != mem->field) continue;
                                 std::string ft = f.type;
+                                auto qualify_own = [&](std::string_view own) {
+                                    if (ft == own) ft = raw_ns + "." + std::string(own);
+                                    else if (ft == "[]" + std::string(own)) ft = "[]" + raw_ns + "." + std::string(own);
+                                    else if (ft == std::string(own) + "?") ft = raw_ns + "." + std::string(own) + "?";
+                                };
                                 for (const auto& own : mod.types) {
-                                    if (ft == "[]" + own) ft = "[]" + raw_ns + "." + own;
+                                    qualify_own(own);
+                                }
+                                if (auto nit = StdlibCatalogIndex::instance().ns_types_and_consts.find(ns);
+                                    nit != StdlibCatalogIndex::instance().ns_types_and_consts.end()) {
+                                    for (const auto& own : nit->second) qualify_own(own);
                                 }
                                 if (TypeId t = type_id_of(ft); t.is_valid() && !t.is_unknown()) return t;
                             }
@@ -1968,7 +2002,13 @@
                     if (const StdlibStruct* sst = lookup_stdlib_struct(ot)) {
                         for (const auto& sf : stdlib_struct_fields(*sst)) {
                             if (sf.name != mem->field) continue;
-                            if (TypeId t = type_id_of(sf.type); t.is_valid() && !t.is_unknown()) return t;
+                            std::string sft(sf.type);
+                            if (auto nit = StdlibCatalogIndex::instance().ns_types_and_consts.find(ns);
+                                nit != StdlibCatalogIndex::instance().ns_types_and_consts.end() &&
+                                nit->second.contains(sft)) {
+                                sft = raw_ns + "." + sft;
+                            }
+                            if (TypeId t = type_id_of(sft); t.is_valid() && !t.is_unknown()) return t;
                         }
                     }
                 }

@@ -163,6 +163,12 @@ struct Time {
     [[nodiscard]] inline auto second() const noexcept -> std::int32_t {
         return to_display_tm().tm_sec;
     }
+    [[nodiscard]] inline auto weekday() const noexcept -> std::int32_t {
+        return to_display_tm().tm_wday;
+    }
+    [[nodiscard]] inline auto day_of_year() const noexcept -> std::int32_t {
+        return to_display_tm().tm_yday + 1;
+    }
 
     [[nodiscard]] inline auto format_rfc3339() const -> std::string {
         auto tm_buf = to_display_tm();
@@ -278,6 +284,32 @@ struct Time {
     return unix(sec, 0);
 }
 
+[[nodiscard]] inline auto from_ymd(std::int32_t year, std::int32_t month, std::int32_t day) -> std::expected<Time, cfire::Error> {
+    if (month < 1 || month > 12 || day < 1 || day > 31) {
+        return cfire::make_error(std::format("invalid calendar date {:04d}-{:02d}-{:02d}", year, month, day));
+    }
+    const bool is_leap = (year % 4 == 0) && ((year % 100 != 0) || (year % 400 == 0));
+    static constexpr int kDaysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const int max_day = kDaysInMonth[month - 1] + ((month == 2 && is_leap) ? 1 : 0);
+    if (day > max_day) {
+        return cfire::make_error(std::format("calendar day out of range for {:04d}-{:02d}-{:02d}", year, month, day));
+    }
+    std::tm tm_buf{};
+    tm_buf.tm_year = year - 1900;
+    tm_buf.tm_mon = month - 1;
+    tm_buf.tm_mday = day;
+    tm_buf.tm_isdst = 0;
+#if defined(_WIN32)
+    std::time_t tt = ::_mkgmtime(&tm_buf);
+#else
+    std::time_t tt = ::timegm(&tm_buf);
+#endif
+    if (tt == static_cast<std::time_t>(-1)) {
+        return cfire::make_error(std::format("calendar date out of range for timegm: {:04d}-{:02d}-{:02d}", year, month, day));
+    }
+    return Time{std::chrono::system_clock::from_time_t(tt), 0, false};
+}
+
 [[nodiscard]] inline auto parse_rfc3339(std::string_view s) -> std::expected<Time, cfire::Error> {
     if (s.size() < 20) {
         return cfire::make_error("invalid RFC 3339 timestamp length");
@@ -390,6 +422,11 @@ inline void sleep(const Duration& d) {
 [[nodiscard]] inline auto now_ms() noexcept -> std::int64_t {
     auto now_dur = std::chrono::steady_clock::now().time_since_epoch();
     return std::chrono::duration_cast<std::chrono::milliseconds>(now_dur).count();
+}
+
+[[nodiscard]] inline auto now_us() noexcept -> std::int64_t {
+    auto now_dur = std::chrono::steady_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::microseconds>(now_dur).count();
 }
 
 [[nodiscard]] inline auto unix_seconds() noexcept -> std::int64_t {

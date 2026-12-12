@@ -90,6 +90,7 @@ struct ExecutableSpec {
     std::string provisioning_profile{};
     std::string entitlements{};
     std::string privacy_manifest{};
+    std::string scene_delegate{};
     std::string swift_bridging_header{};
     std::string compiled_metallib{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
@@ -196,6 +197,9 @@ struct BuildPlan {
     std::vector<std::string> resources{};
     bool has_explicit_resources{false};
     bool has_cpp_interop{false};
+    bool uses_webui{false};
+    bool uses_surface{false};
+    std::string scene_delegate{};
     std::string ios_min{};
     std::vector<std::string> ios_orientations{};
     std::vector<int> ios_device_family{};
@@ -212,6 +216,7 @@ struct BuildPlan {
     std::string ios_ipa_path{};
     bool use_vendored_sqlite3{false};
     bool use_vendored_simdjson{false};
+    bool use_vendored_stb{false};
     std::vector<std::string> portable_notes{};
 };
 
@@ -778,6 +783,8 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 exe_spec.entitlements = eval_str(*fld.value);
             } else if (fld.name == "PrivacyManifest" || fld.name == "privacy_manifest") {
                 exe_spec.privacy_manifest = eval_str(*fld.value);
+            } else if (fld.name == "SceneDelegate" || fld.name == "scene_delegate") {
+                exe_spec.scene_delegate = eval_str(*fld.value);
             } else if (fld.name == "SwiftBridgingHeader" || fld.name == "swift_bridging_header") {
                 exe_spec.swift_bridging_header = eval_str(*fld.value);
             } else if (fld.name == "InfoPlist" || fld.name == "info_plist") {

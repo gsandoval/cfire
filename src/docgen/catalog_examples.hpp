@@ -588,6 +588,40 @@ fn main() {
     println("Audio RMS: {}, Peak: {}", audio.rms_level(), audio.peak_level())
 })CF";
     }
+    if (mod == "ext:gfx/raster") {
+        return R"CF(package main
+
+import "core:fs"
+import "ext:gfx/raster"
+
+fn main() {
+    tmp := try fs.mkdtemp("cfire-card-")
+    defer { _ = fs.remove_all(tmp) or {} }
+
+    mut img := raster.create(320, 180, raster.from_hex(0x0B162B))
+    img.draw_rounded_rect(16.0, 16.0, 288.0, 148.0, 12.0, 2.0, raster.from_hex(0x13223F), raster.from_hex(0x3B82F6))
+    img.draw_icon(56.0, 64.0, 28.0, raster.Icon::Star, 2.2, raster.from_hex(0xFFB000))
+    img.draw_text(160.0, 96.0, 20.0, raster.Align::Center, 0, raster.rgb(1.0, 1.0, 1.0), "DAILY SCORE — 100")
+
+    try raster.save_png(img, "{tmp}/share_card.png")
+})CF";
+    }
+    if (mod == "ext:gfx/surface") {
+        return R"CF(package main
+
+import "ext:gfx/surface"
+
+fn main() {
+    surface.init_headless(320.0, 200.0, 2.0)
+    defer surface.shutdown_headless()
+
+    surface.begin_frame(surface.from_hex(0x0B162B))
+    surface.push_rect(surface.rect(16.0, 16.0, 288.0, 168.0), 12.0, 1.5, surface.from_hex(0x13223F), surface.from_hex(0x3B82F6))
+    surface.push_text(160.0, 32.0, 18.0, surface.Align::Center, 0, surface.rgb(1.0, 1.0, 1.0), "cfire surface")
+    img := try surface.render_offscreen(true)
+    assert(img.luma_spread() > 0.1)
+})CF";
+    }
     if (mod == "ext:haptics") {
         return R"CF(package main
 
@@ -602,6 +636,24 @@ fn main() {
         haptics.notify(0)
     }
     haptics.on_lifecycle(false)
+})CF";
+    }
+    if (mod == "ext:platform") {
+        return R"CF(package main
+
+import "core:fs"
+import "ext:platform"
+
+fn main() {
+    tmp := try fs.mkdtemp("cfire-plat-")
+    defer { fs.remove_all(tmp) or {} }
+    f := "{tmp}/share.txt"
+    try fs.write_text(f, "hello from cfire")
+    if platform.is_share_supported() {
+        platform.share_file(f, "Greeting") or |e| {
+            println("share unavailable: {}", e.message())
+        }
+    }
 })CF";
     }
     if (mod == "ext:ai") {

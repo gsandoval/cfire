@@ -6,11 +6,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <csignal>
 #include <mutex>
 #if __has_include(<print>)
 #include <print>
 #endif
 #include <sstream>
+#include <thread>
 
 namespace cfire::build {
 
@@ -371,7 +374,17 @@ inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) 
     if (!bundle_detail::plan_has_plist_extra(plan, "UILaunchScreen")) {
         plist << "    <key>UILaunchScreen</key>\n    <dict/>\n";
     }
-    if (!bundle_detail::plan_has_plist_extra(plan, "UIApplicationSceneManifest")) {
+    std::string effective_scene_delegate;
+    if (!plan.scene_delegate.empty()) {
+        if (plan.scene_delegate != "none") {
+            effective_scene_delegate = plan.scene_delegate;
+        }
+    } else if (plan.uses_surface) {
+        effective_scene_delegate = "CfireSurfaceSceneDelegate";
+    } else {
+        effective_scene_delegate = "CfireWebUISceneDelegate";
+    }
+    if (!effective_scene_delegate.empty() && !bundle_detail::plan_has_plist_extra(plan, "UIApplicationSceneManifest")) {
         plist << "    <key>UIApplicationSceneManifest</key>\n"
               << "    <dict>\n"
               << "        <key>UIApplicationSupportsMultipleScenes</key>\n"
@@ -384,7 +397,7 @@ inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) 
               << "                    <key>UISceneConfigurationName</key>\n"
               << "                    <string>Default Configuration</string>\n"
               << "                    <key>UISceneDelegateClassName</key>\n"
-              << "                    <string>CfireWebUISceneDelegate</string>\n"
+              << std::format("                    <string>{}</string>\n", xml_escape_plist(effective_scene_delegate))
               << "                </dict>\n"
               << "            </array>\n"
               << "        </dict>\n"
@@ -1389,11 +1402,18 @@ struct IosDeviceInfo {
 #endif
 }
 
+struct IosSimLaunchOptions {
+    double expect_alive_sec{0.0};
+    std::string screenshot_path{};
+    bool print_data_dir{false};
+};
+
 [[nodiscard]] inline auto launch_ios_simulator(
     const std::filesystem::path& app_bundle,
     const std::string& bundle_id,
     const std::string& preferred_device = "",
-    const std::vector<std::string>& run_args = {}
+    const std::vector<std::string>& run_args = {},
+    const IosSimLaunchOptions& qa = {}
 ) -> std::expected<int, std::string> {
 #if defined(__APPLE__)
     if (!std::filesystem::exists(app_bundle)) {
@@ -1424,6 +1444,68 @@ struct IosDeviceInfo {
     for (const auto& a : run_args) {
         args_suffix += " " + bridge::shell_quote(a);
     }
+
+    const bool qa_mode = (qa.expect_alive_sec > 0.0 || !qa.screenshot_path.empty() || qa.print_data_dir);
+    if (qa_mode) {
+        std::string plain_cmd = std::format("xcrun simctl launch booted {}{} 2>&1",
+            bridge::shell_quote(bundle_id), args_suffix);
+        int lrc = 0;
+        std::string launch_out = bridge::run_command_capture(plain_cmd, lrc);
+        if (lrc != 0) {
+            return std::unexpected(std::format("simctl launch failed for '{}':\n{}", bundle_id, trim_bundle_ws(launch_out)));
+        }
+        pid_t sim_pid = 0;
+        if (auto colon = launch_out.rfind(':'); colon != std::string::npos) {
+            std::string pid_str = trim_bundle_ws(std::string_view(launch_out).substr(colon + 1));
+            char* ep = nullptr;
+            long v = std::strtol(pid_str.c_str(), &ep, 10);
+            if (ep && ep != pid_str.c_str() && v > 0) sim_pid = static_cast<pid_t>(v);
+        }
+        if (qa.print_data_dir) {
+            int drc = 0;
+            std::string data_out = trim_bundle_ws(bridge::run_command_capture(
+                std::format("xcrun simctl get_app_container booted {} data 2>&1", bridge::shell_quote(bundle_id)), drc));
+            if (drc == 0 && !data_out.empty()) {
+                std::println("DATA_DIR={}", data_out);
+            }
+        }
+        const double wait_sec = (qa.expect_alive_sec > 0.0)
+            ? qa.expect_alive_sec
+            : (!qa.screenshot_path.empty() ? 1.0 : 0.0);
+        if (wait_sec > 0.0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long long>(wait_sec * 1000.0)));
+        }
+        if (qa.expect_alive_sec > 0.0) {
+            bool alive = (sim_pid > 0 && ::kill(sim_pid, 0) == 0);
+            if (!alive) {
+                return std::unexpected(std::format("iOS app '{}' (pid {}) exited before {:.2f}s --expect-alive window",
+                    bundle_id, static_cast<long>(sim_pid), qa.expect_alive_sec));
+            }
+            std::println("✓ iOS app '{}' remained alive for {:.2f}s (pid {})",
+                bundle_id, qa.expect_alive_sec, static_cast<long>(sim_pid));
+        }
+        if (!qa.screenshot_path.empty()) {
+            std::error_code sec;
+            std::filesystem::path sp(qa.screenshot_path);
+            if (sp.has_parent_path()) std::filesystem::create_directories(sp.parent_path(), sec);
+            int src = 0;
+            std::string s_out = bridge::run_command_capture(
+                std::format("xcrun simctl io booted screenshot {} 2>&1", bridge::shell_quote(sp.string())), src);
+            if (src != 0) {
+                if (qa.expect_alive_sec > 0.0) {
+                    (void)bridge::run_command_capture(std::format("xcrun simctl terminate booted {} 2>/dev/null", bridge::shell_quote(bundle_id)), rc);
+                }
+                return std::unexpected(std::format("simctl screenshot failed: {}", trim_bundle_ws(s_out)));
+            }
+            std::println("✓ Captured simulator screenshot: {}", sp.string());
+        }
+        if (qa.expect_alive_sec > 0.0 || !qa.screenshot_path.empty()) {
+            (void)bridge::run_command_capture(
+                std::format("xcrun simctl terminate booted {} 2>/dev/null", bridge::shell_quote(bundle_id)), rc);
+        }
+        return 0;
+    }
+
     int status = 1;
     if (::isatty(STDIN_FILENO)) {
         std::string pty_cmd = std::format("xcrun simctl launch --console-pty booted {}{} 2>/dev/null",
@@ -1439,7 +1521,7 @@ struct IosDeviceInfo {
     }
     return status;
 #else
-    (void)app_bundle; (void)bundle_id; (void)preferred_device; (void)run_args;
+    (void)app_bundle; (void)bundle_id; (void)preferred_device; (void)run_args; (void)qa;
     return std::unexpected("running iOS Simulator requires macOS with Xcode installed.");
 #endif
 }

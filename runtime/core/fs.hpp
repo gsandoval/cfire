@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 #include <expected>
+#include <atomic>
+#include <chrono>
 #include <random>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -162,6 +164,10 @@ template <typename St>
         return cfire::make_error(std::format("remove failed for {}: {}", p.string(), ec.message()), detail::classify_error_code(ec));
     }
     return {};
+}
+
+[[nodiscard]] inline auto remove_all(const std::filesystem::path& p) -> std::expected<void, cfire::Error> {
+    return cfire::fs::remove(p);
 }
 
 [[nodiscard]] inline auto rename(const std::filesystem::path& from, const std::filesystem::path& to) -> std::expected<void, cfire::Error> {
@@ -659,6 +665,59 @@ private:
     (void)::fchmod(fd, static_cast<mode_t>(mode & 0777U));
     return File(fd, true);
 #endif
+}
+
+[[nodiscard]] inline auto write_atomic(
+    const std::filesystem::path& p,
+    std::span<const std::uint8_t> data
+) -> std::expected<void, cfire::Error> {
+    auto rp = detail::resolve_path(p, true);
+    std::error_code ec;
+    if (rp.has_parent_path()) {
+        std::filesystem::create_directories(rp.parent_path(), ec);
+        if (ec) {
+            return cfire::make_error(std::format("write_atomic mkdir failed for {}: {}", p.string(), ec.message()), detail::classify_error_code(ec));
+        }
+    }
+    static std::atomic<std::uint64_t> seq{0};
+    const std::uint64_t id = seq.fetch_add(1, std::memory_order_relaxed);
+    const std::uint64_t tick = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    auto tmp = rp;
+    tmp += std::format(".cfire_tmp.{}.{}", tick, id);
+    auto f = cfire::fs::create_new(tmp, 0644);
+    if (!f) {
+        return std::unexpected(f.error());
+    }
+    auto cleanup = [&]() {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+    };
+    if (!data.empty()) {
+        auto wr = f->write_bytes(data);
+        if (!wr) {
+            f->close();
+            cleanup();
+            return std::unexpected(wr.error());
+        }
+    }
+    if (auto sy = f->sync(); !sy) {
+        f->close();
+        cleanup();
+        return std::unexpected(sy.error());
+    }
+    f->close();
+    if (auto rn = cfire::fs::rename(tmp, rp); !rn) {
+        cleanup();
+        return std::unexpected(rn.error());
+    }
+    return {};
+}
+
+[[nodiscard]] inline auto write_text_atomic(
+    const std::filesystem::path& p,
+    std::string_view text
+) -> std::expected<void, cfire::Error> {
+    return write_atomic(p, to_bytes(text));
 }
 
 [[nodiscard]] inline auto stat(const std::filesystem::path& p)

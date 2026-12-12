@@ -337,7 +337,7 @@ Types:
 - `PackageTarget`: In `build.cf`: what `build.Package` returns.
 Functions & Methods:
 - `fn Package(cfg: any, extra: any = {}) -> PackageTarget` (call: `build.Package`): Declares package metadata and manifest-level native defaults (`Name`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `Defines`, `Entry`, `OutDir`).
-- `fn Executable(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.Executable`): Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.
+- `fn Executable(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.Executable`): Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Version`, `BuildNumber`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Resources`, `SceneDelegate`, `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.
 - `fn App(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.App`): Alias for `build.Executable` declaring an application executable target.
 - `fn Library(name_or_cfg: any, cfg: any = {}) -> Target` (call: `build.Library`): Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`.
 - `fn Test(name_or_cfg: any, cfg: any = {}) -> TestTarget` (call: `build.Test`): Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags.
@@ -549,6 +549,8 @@ Types:
 Functions & Methods:
 - `fn read_bytes(path: str) -> []byte!` (call: `fs.read_bytes`): Reads an entire binary file into a byte buffer. Guarantees: Opens and reads the entire file without newline or UTF-8 translation; returns `Error` (`ERR_NOT_FOUND`, `ERR_PERMISSION`) if unreadable.
 - `fn write_bytes(path: str, data: []byte) -> void!` (call: `fs.write_bytes`): Writes a byte slice to disk (truncating any existing file). Guarantees: Loops across partial OS writes and `EINTR` until all bytes are written or an OS error occurs.
+- `fn write_atomic(path: str, data: []byte) -> void!` (call: `fs.write_atomic`): Atomically writes a byte slice via a sibling temp file, durable `sync()`, and `rename()`.
+- `fn write_text_atomic(path: str, text: str) -> void!` (call: `fs.write_text_atomic`): Atomically writes a UTF-8 string via a sibling temp file, durable `sync()`, and `rename()`.
 - `fn append_bytes(path: str, data: []byte) -> void!` (call: `fs.append_bytes`): Appends a byte slice to a file on disk (creating the file if it does not exist). Guarantees: Creates file if missing and appends atomically per write call, handling partial writes and `EINTR`.
 - `fn read_text(path: str) -> str!` (call: `fs.read_text`): Reads an entire UTF-8 text file into a `str`. Guarantees: Reads full file contents into memory (`Error` on missing/permission failure).
 - `fn write_text(path: str, text: str) -> void!` (call: `fs.write_text`): Writes a UTF-8 string to disk. Guarantees: Creates or truncates target file and writes all bytes, looping on `EINTR` / partial writes.
@@ -591,6 +593,7 @@ Functions & Methods:
 - `fn is_file(path: str) -> bool` (call: `fs.is_file`): Returns `true` if `path` exists and is a regular file.
 - `fn mkdir_all(path: str) -> void!` (call: `fs.mkdir_all`): Recursively creates a directory and all parent directories.
 - `fn remove(path: str) -> void!` (call: `fs.remove`): Removes a file or directory tree recursively.
+- `fn remove_all(path: str) -> void!` (call: `fs.remove_all`): Recursively removes a file or directory tree (alias of `fs.remove`).
 - `fn list_dir(path: str) -> []str!` (call: `fs.list_dir`): Lists sorted filenames inside a directory.
 
 ### `import "core:json"` (alias: `json`)
@@ -641,6 +644,10 @@ Functions & Methods:
 - `fn hypot(x: f64, y: f64) -> f64` (call: `math.hypot`): `sqrt(x*x + y*y)` without intermediate overflow or underflow.
 - `fn gcd(a: i64, b: i64) -> i64` (call: `math.gcd`): Greatest common divisor (non-negative); `gcd(0, 0) == 0`. Panics for the minimum `i64`. Guarantees: O(log min(|a|, |b|)). Result is always `>= 0`; panics if `a == i64.MIN` or `b == i64.MIN` (`|MIN|` unrepresentable).
 - `fn lcm(a: i64, b: i64) -> i64` (call: `math.lcm`): Least common multiple (non-negative); panics on overflow. Guarantees: O(log min(|a|, |b|)). Result is always `>= 0` (`0` if either input is `0`); panics on `i64` overflow.
+- `fn lerp(a: f64, b: f64, t: f64) -> f64` (call: `math.lerp`): Linearly interpolates `a + (b - a) * t` (`f32` or `f64`).
+- `fn inv_lerp(a: f64, b: f64, v: f64) -> f64` (call: `math.inv_lerp`): Inverse linear interpolation `(v - a) / (b - a)` (returns `0` when `a == b`).
+- `fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64` (call: `math.smoothstep`): Hermite smoothstep interpolation in `[0, 1]` between `edge0` and `edge1`.
+- `fn remap(v: f64, in_lo: f64, in_hi: f64, out_lo: f64, out_hi: f64) -> f64` (call: `math.remap`): Maps `v` linearly from `[in_lo, in_hi]` to `[out_lo, out_hi]`.
 
 ### `import "core:net"` (alias: `net`)
 RAII TCP client, listener, and connected socketpair handles backed by BSD `AF_INET` / `AF_UNIX` sockets with non-blocking `poll` timeouts and strict `_bytes` / `_text` I/O symmetry.
@@ -818,6 +825,9 @@ Functions & Methods:
 - `fn data_dir(app: str = "") -> str!` (call: `os.data_dir`): Returns (and creates with `0700` permissions if missing) the OS-standard persistent application data directory (`Application Support` on Apple, `XDG_DATA_HOME` on Linux, `FOLDERID_RoamingAppData` on Windows).
 - `fn cache_dir(app: str = "") -> str!` (call: `os.cache_dir`): Returns (and creates with `0700` permissions if missing) the OS-standard cache directory (`Library/Caches` on Apple, `XDG_CACHE_HOME` on Linux, `FOLDERID_LocalAppData\\Cache` on Windows).
 - `fn documents_dir() -> str!` (call: `os.documents_dir`): Returns (and creates with `0700` permissions if missing) the user's OS-standard Documents directory (`~/Documents` on Apple, `XDG_DOCUMENTS_DIR` on Linux, `FOLDERID_Documents` on Windows).
+- `fn resource_dir() -> str!` (call: `os.resource_dir`): Returns the directory containing bundled read-only resources (iOS `.app/`, macOS `Contents/Resources`, exe dir on Linux/Windows, `/` on WASM, fallback `os.cwd()`).
+- `fn app_version() -> str` (call: `os.app_version`): Returns the `Version` declared in `build.cf` (or `"0.0.0"` if unset).
+- `fn app_build() -> str` (call: `os.app_build`): Returns the `BuildNumber` declared in `build.cf` (or `"0"` if unset).
 - `fn open_url(url: str) -> void!` (call: `os.open_url`): Opens a validated external URL (`http://`, `https://`, `mailto:`, `tel:`, or custom schemes; rejects `file:` / `javascript:` schemes and control characters) via the OS handler without shell interpretation.
 - `fn getpid() -> i64` (call: `os.getpid`): Returns the process ID (PID) of the current process.
 - `fn stdin() -> File` (call: `os.stdin`): Returns a non-owning `fs.File` stream handle wrapping standard input (FD 0).
@@ -834,11 +844,19 @@ Functions & Methods:
 
 ### `import "core:rand"` (alias: `rand`)
 Fast, thread-safe pseudo-random and OS-entropy CSPRNG random generation.
+Types:
+- `Rng`: Deterministic SplitMix64 pseudo-random generator created by `rand.seeded(seed)`. Guarantees: Deterministic and reproducible across platforms; pass as `mut r: rand.Rng`.
 Functions & Methods:
 - `fn u64() -> u64` (call: `rand.u64`): Generates a random 64-bit unsigned integer. Guarantees: Thread-local PRNG (`mt19937_64`); fast and lock-free, NOT cryptographically secure (use `rand.bytes` or `sha256.random_bytes` for keys/tokens).
 - `fn range_i64(min_incl: i64, max_incl: i64) -> i64` (call: `rand.range_i64`): Generates a uniform integer in `[min_incl, max_incl]`. Guarantees: Thread-local unbiased uniform distribution (`[min_incl, max_incl]` inclusive).
 - `fn f64_unit() -> f64` (call: `rand.f64_unit`): Generates a uniform `f64` in `[0.0, 1.0)`. Guarantees: Thread-local PRNG; result always satisfies `0.0 <= p && p < 1.0`.
 - `fn bytes(n: usize) -> []byte` (call: `rand.bytes`): Generates `n` cryptographically secure random bytes from OS entropy. Guarantees: Backed by OS CSPRNG (`arc4random_buf` / `getrandom` / `BCryptGenRandom`); safe for nonces, salts, and session keys.
+- `fn seeded(seed: u64) -> Rng` (call: `rand.seeded`): Creates a deterministic SplitMix64 `Rng` seeded with `seed`.
+- `fn (mut r: Rng) u64() -> u64`: Advances the SplitMix64 generator and returns the next 64-bit unsigned integer.
+- `fn (mut r: Rng) range_i64(min_incl: i64, max_incl: i64) -> i64`: Returns an unbiased deterministic integer in `[min_incl, max_incl]`.
+- `fn (mut r: Rng) f64_unit() -> f64`: Returns a deterministic uniform `f64` in `[0.0, 1.0)`.
+- `fn (mut r: Rng) f32_unit() -> f32`: Returns a deterministic uniform `f32` in `[0.0, 1.0)`.
+- `fn (mut r: Rng) bool_with(p: f64) -> bool`: Returns `true` with probability `p` using the deterministic `Rng`.
 
 ### `import "core:regex"` (alias: `regex`)
 Pattern matching, group extraction, and text substitution backed by C++23 `<regex>`.
@@ -909,6 +927,8 @@ Types:
 - `Time`: A point in wall-clock time, from `time.now()`, `time.unix(sec)` or `time.from_unix_seconds(sec)`. Guarantees: Wall-clock instant (nanosecond epoch timestamp + UTC/local formatting tag); use `time.now_ms()` for monotonic intervals.
 Functions & Methods:
 - `fn now_ms() -> i64` (call: `time.now_ms`): Returns monotonic milliseconds from `std::chrono::steady_clock`. Guarantees: Monotonic (never jumps backwards on NTP/wall-clock changes); suitable for timeouts and elapsed measurements.
+- `fn now_us() -> i64` (call: `time.now_us`): Returns monotonic microseconds from `std::chrono::steady_clock`.
+- `fn from_ymd(year: i32, month: i32, day: i32) -> Time!` (call: `time.from_ymd`): Constructs a UTC midnight `Time` from a validated calendar date `(year, month, day)`.
 - `fn unix_seconds() -> i64` (call: `time.unix_seconds`): Returns current UTC Unix timestamp in seconds.
 - `fn sleep_ms(ms: i64)` (call: `time.sleep_ms`): Sleeps the current thread for `ms` milliseconds.
 - `fn sleep_ctx(ctx: context.Context, ms: i64) -> bool` (call: `time.sleep_ctx`): Sleeps the current thread for `ms` or until `ctx` is cancelled; returns true if completed without cancellation.
@@ -933,6 +953,8 @@ Functions & Methods:
 - `fn (t: Time) year() -> i32`: Returns calendar year in `t`'s offset (UTC or local).
 - `fn (t: Time) month() -> i32`: Returns calendar month (`1..=12`) in `t`'s offset.
 - `fn (t: Time) day() -> i32`: Returns day of month (`1..=31`) in `t`'s offset.
+- `fn (t: Time) weekday() -> i32`: Returns day of week (`0 = Sunday .. 6 = Saturday`) in `t`'s offset.
+- `fn (t: Time) day_of_year() -> i32`: Returns 1-based day of year (`1..=366`) in `t`'s offset.
 - `fn (t: Time) hour() -> i32`: Returns hour (`0..=23`) in `t`'s offset.
 - `fn (t: Time) minute() -> i32`: Returns minute (`0..=59`) in `t`'s offset.
 - `fn (t: Time) second() -> i32`: Returns second (`0..=59`) in `t`'s offset.
@@ -1030,8 +1052,9 @@ Functions & Methods:
 - `fn create_zip(entries: []ZipEntry) -> []byte` (call: `ai.create_zip`): Constructs an in-memory zip archive from `ZipEntry{name, content}` entries.
 
 ### `import "ext:audio"` (alias: `audio`)
-Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic `Sound` playback with pitch/pan/looping, and real-time float32 `Stream` DSP across macOS, iOS, WebAssembly, and Linux.
+Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic `Sound` playback with pitch/pan/looping, and real-time float32 `Stream` DSP across macOS, iOS, Windows, WebAssembly, and Linux.
 Types:
+- `SessionMode`: Audio session behavior on mobile targets (`Ambient` mixes & obeys silent switch, `Playback` mixes & ignores silent switch, `Solo` pauses other background audio).
 - `Waveform`: Oscillator shape for `audio.gen_tone` and `audio.gen_chirp`.
 - `SfxPreset`: A procedural sound effect for `audio.gen_sfx`.
 - `Wave`: An in-memory waveform: interleaved `f32` samples in `-1.0`..`1.0`.
@@ -1041,15 +1064,22 @@ Functions & Methods:
 - `fn init(sample_rate: i32 = 48000, channels: i32 = 2) -> void!` (call: `audio.init`): Initializes the hardware audio output queue (or headless software mixer in CI).
 - `fn close()` (call: `audio.close`): Stops all active sounds and streams and releases audio hardware resources.
 - `fn is_ready() -> bool` (call: `audio.is_ready`): Returns `true` if the audio subsystem is initialized.
+- `fn has_hardware_output() -> bool` (call: `audio.has_hardware_output`): Returns `true` when audio is backed by a live OS hardware output device rather than the headless software mixer.
+- `fn set_session_mode(mode: SessionMode)` (call: `audio.set_session_mode`): Configures the OS audio session category (`Ambient`, `Playback`, `Solo`) for mixing and silent-switch behavior on mobile platforms.
+- `fn set_idle_suspend_ms(ms: i64)` (call: `audio.set_idle_suspend_ms`): Opts into automatic engine pause after `ms` milliseconds of silence (`0` disables idle suspend, default).
 - `fn set_master_volume(vol: f32)` (call: `audio.set_master_volume`): Sets the master output volume multiplier (`0.0` to `1.0`).
 - `fn master_volume() -> f32` (call: `audio.master_volume`): Returns the current master output volume multiplier.
 - `fn rms_level() -> f32` (call: `audio.rms_level`): Returns the live master RMS amplitude (`0.0` to `1.0`) for UI audio meters.
 - `fn peak_level() -> f32` (call: `audio.peak_level`): Returns the live master peak amplitude (`0.0` to `1.0`) for UI visualizers.
+- `fn create_wave(duration_sec: f32, sample_rate: i32 = 48000, channels: i32 = 2) -> Wave` (call: `audio.create_wave`): Creates a zero-initialized in-memory `Wave` buffer for layering procedural tone and noise bursts.
 - `fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -> Wave` (call: `audio.gen_tone`): Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with smooth ADSR envelope.
 - `fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -> Wave` (call: `audio.gen_chirp`): Synthesizes a frequency-swept tone from `start_hz` to `end_hz`.
 - `fn gen_sfx(preset: SfxPreset) -> Wave` (call: `audio.gen_sfx`): Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`).
 - `fn (w: Wave) frame_count() -> i32`: Returns the total number of audio frames in the waveform.
 - `fn (w: Wave) duration_sec() -> f32`: Returns the duration of the waveform in seconds.
+- `fn (mut w: Wave) mix_tone_burst(start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32 = 8.0, kind: Waveform = Waveform::Sine)`: Mixes an exponentially decaying swept oscillator burst into an existing `Wave` buffer.
+- `fn (mut w: Wave) mix_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = 12.0, seed: u32 = 0x51A7F00D)`: Mixes an exponentially decaying deterministic noise transient into an existing `Wave` buffer.
+- `fn (mut w: Wave) clamp_samples(limit: f32 = 0.98)`: Clamps all samples in the `Wave` buffer to `[-limit, limit]`.
 - `fn encode_wav(wave: Wave) -> []byte` (call: `audio.encode_wav`): Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice.
 - `fn decode_wav(data: []byte) -> Wave!` (call: `audio.decode_wav`): Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a `Wave`.
 - `fn save_wav(wave: Wave, path: str) -> void!` (call: `audio.save_wav`): Writes a `Wave` to disk as a standard `.wav` file.
@@ -1109,10 +1139,140 @@ Functions & Methods:
 - `fn (mut db: Conn) rekey(new_key: str) -> void!`: Rotates the database encryption key (`sqlite3_rekey` / `PRAGMA rekey`).
 - `fn (mut db: Conn) exec(sql: str, ...args) -> void!`: Executes a parameterized SQL statement (`?1`, `?2`, ...), including `[]f32` vector and `[]byte` BLOB parameters.
 - `fn (mut db: Conn) query[T](sql: str, ...args) -> []T!`: Executes a `SELECT` query and maps rows directly into struct `T` via `sql:"..."` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`).
+- `fn (mut db: Conn) query_scalar_i64(sql: str, ...args) -> i64?!`: Executes a parameterized query returning at most one integer column value (`none` if 0 rows or SQL `NULL`).
+- `fn (mut db: Conn) query_scalar_f64(sql: str, ...args) -> f64?!`: Executes a parameterized query returning at most one float column value (`none` if 0 rows or SQL `NULL`).
+- `fn (mut db: Conn) query_scalar_str(sql: str, ...args) -> str?!`: Executes a parameterized query returning at most one string column value (`none` if 0 rows or SQL `NULL`).
+- `fn (mut db: Conn) user_version() -> i64!`: Reads SQLite `PRAGMA user_version` for database schema migration tracking.
+- `fn (mut db: Conn) set_user_version(version: i64) -> void!`: Updates SQLite `PRAGMA user_version` after applying a schema migration.
 - `fn (mut db: Conn) load_extension(path: str, entry_point: str = "") -> void!`: Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`). Guarantees: Temporarily enables extension loading for this `load_extension` call and checks SQLite error status. Parameters: `path: str` (Shared library path to load into this connection.) `entry_point: str` (Optional custom C init symbol (`""` lets SQLite derive the default entry point).)
 - `fn (mut db: Conn) tx(block: fn(mut tx: Conn) -> void!) -> void!`: Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error. Guarantees: Commits if `block` succeeds and rolls back automatically (`ROLLBACK`) if `block` returns an `Error`.
 - `fn (db: Conn) has_cipher_support() -> bool`: Returns `true` when linked against SQLCipher encryption support.
 - `fn (mut db: Conn) close()`: Closes the database handle early (also closed automatically on scope exit).
+
+### `import "ext:gfx/raster"` (alias: `raster`)
+Portable RGBA8 offscreen raster images with cached `stb_image`/`stb_image_write` PNG/JPEG codecs, `stb_truetype` UTF-8 typography with semantic `FontRole` OS defaults + embedded fallback font, 25 crisp vector icons, CPU SDF shape primitives matching the GPU surface renderer, and automated pixel/luma QA helpers.
+Types:
+- `Color`: Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).
+- `TextMetrics`: Measured dimensions of a UTF-8 string at a given point size.
+- `Align`: Horizontal text alignment anchor relative to `x`.
+- `FontRole`: Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.
+- `Icon`: Built-in vector UI icons rendered consistently across CPU and GPU backends.
+- `Image`: Offscreen RGBA8 pixel image buffer with CPU SDF drawing and PNG/JPEG encoding.
+Functions & Methods:
+- `fn create(width: i32, height: i32, fill: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}) -> Image` (call: `raster.create`): Allocates an in-memory `width x height` RGBA8 image filled with `fill`.
+- `fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color` (call: `raster.rgba`): Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).
+- `fn rgb(r: f32, g: f32, b: f32) -> Color` (call: `raster.rgb`): Constructs an opaque straight-alpha `Color` (`a = 1.0`).
+- `fn from_hex(hex: u32, a: f32 = 1.0) -> Color` (call: `raster.from_hex`): Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.
+- `fn encode_png(img: Image) -> []byte!` (call: `raster.encode_png`): Encodes an `Image` into compressed PNG bytes in memory.
+- `fn encode_jpeg(img: Image, quality: i32 = 90) -> []byte!` (call: `raster.encode_jpeg`): Encodes an `Image` into baseline JPEG bytes at `quality` (`1..100`).
+- `fn decode_image(data: []byte) -> Image!` (call: `raster.decode_image`): Decodes PNG, JPEG, BMP, GIF, or TGA bytes into an RGBA8 `Image`.
+- `fn save_png(img: Image, path: str) -> void!` (call: `raster.save_png`): Encodes an `Image` as PNG and writes it to disk.
+- `fn save_jpeg(img: Image, path: str, quality: i32 = 90) -> void!` (call: `raster.save_jpeg`): Encodes an `Image` as JPEG and writes it to disk.
+- `fn load_image(path: str) -> Image!` (call: `raster.load_image`): Loads and decodes an image file from disk or app bundle into RGBA8.
+- `fn font_id(role: FontRole) -> i32` (call: `raster.font_id`): Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.
+- `fn load_font(path: str) -> i32!` (call: `raster.load_font`): Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id` for `draw_text`/`measure_text`.
+- `fn load_font_bytes(data: []byte) -> i32!` (call: `raster.load_font_bytes`): Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.
+- `fn set_font(role: FontRole, path: str) -> void!` (call: `raster.set_font`): Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.
+- `fn set_font_bytes(role: FontRole, data: []byte) -> void!` (call: `raster.set_font_bytes`): Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and resets cached glyphs.
+- `fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics` (call: `raster.measure_text`): Measures UTF-8 string width, line height, ascent, and descent in points.
+- `fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str` (call: `raster.wrap_text`): Word-wraps UTF-8 text into lines fitting within `max_width` points.
+- `fn (mut img: Image) clear(col: Color)`: Fills the entire image with `col`.
+- `fn (mut img: Image) set_pixel(x: i32, y: i32, col: Color)`: Sets the RGBA8 pixel at `(x, y)` (out-of-bounds writes are safely ignored).
+- `fn (img: Image) get_pixel(x: i32, y: i32) -> Color`: Reads the normalized straight-alpha `Color` at `(x, y)`.
+- `fn (mut img: Image) blit(src: Image, dst_x: i32, dst_y: i32)`: Alpha-composites `src` onto `img` at `(dst_x, dst_y)`.
+- `fn (mut img: Image) draw_rect(x: f32, y: f32, w: f32, h: f32, fill: Color)`: Draws a filled axis-aligned rectangle using straight-alpha compositing.
+- `fn (mut img: Image) draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, fill: Color, border: Color)`: Draws an antialiased rounded rectangle with optional border stroke.
+- `fn (mut img: Image) draw_dashed_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)`: Draws an antialiased rounded rectangle with a dashed border.
+- `fn (mut img: Image) draw_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)`: Draws an antialiased filled/stroked circle centered at `(cx, cy)`.
+- `fn (mut img: Image) draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)`: Draws an antialiased solid or dashed capsule line segment.
+- `fn (mut img: Image) draw_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)`: Draws an antialiased filled triangle.
+- `fn (mut img: Image) draw_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)`: Draws a quadratic Bezier curve with optional dashing and terminal arrowhead.
+- `fn (mut img: Image) draw_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)`: Renders one of the 25 built-in vector UI icons using CPU SDF geometry.
+- `fn (mut img: Image) draw_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)`: Renders antialiased UTF-8 text from the dynamic glyph atlas onto the image.
+- `fn (img: Image) count_pixels_in_rgb_range(min_r: i32, max_r: i32, min_g: i32, max_g: i32, min_b: i32, max_b: i32) -> i64`: Counts pixels whose RGB channels fall within the inclusive byte bounds (useful for automated visual QA).
+- `fn (img: Image) luma_spread() -> f32`: Returns `max_luma - min_luma` (`0.0..1.0`) across the image to detect blank/flat renders.
+- `fn (img: Image) mean_abs_diff(other: Image) -> f32`: Computes average normalized RGBA channel difference against another same-sized image (GPU-vs-CPU parity gate).
+
+### `import "ext:gfx/surface"` (alias: `surface`)
+Battery-efficient 0/30/120 Hz adaptive GPU 2D SDF canvas backed by Metal on macOS and iOS (with embedded `.metallib` / `MTLBinaryArchive` cache, `CfireSurfaceSceneDelegate`, dirty sub-rect `stb_truetype` UTF-8 atlas uploads, 2-PSO Fast/Rich batching, isolated custom shader effects, and offscreen GPU-vs-CPU parity rendering via `ext:gfx/raster`).
+Types:
+- `Color`: Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).
+- `Align`: Horizontal text alignment anchor relative to `x`.
+- `FontRole`: Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.
+- `Icon`: Built-in vector UI icons rendered consistently across CPU and GPU backends.
+- `CustomEvalCtx`: Per-pixel evaluation context passed to CPU fallback callbacks registered via `surface.set_custom_cpu_fallback`.
+- `TextMetrics`: Measured dimensions of a UTF-8 string at a given point size.
+- `Rect`: Axis-aligned rectangle in logical points.
+- `Spring`: Damped spring animator that integrates smoothly with adaptive frame pacing.
+- `MomentumScroll`: Vertical inertial scroll controller with drag tracking and bounds clamping.
+- `FrameMode`: Display refresh pacing mode.
+- `TouchKind`: Pointer, touch, scroll, and keyboard input event kind.
+- `InputEvent`: Queued input event returned by `surface.pop_input()`.
+- `Metrics`: Live viewport, DPI scale, safe-area, and power metrics.
+Functions & Methods:
+- `fn is_windowed_supported() -> bool` (call: `surface.is_windowed_supported`): Returns `true` if a live native GPU window can be opened in the current environment (`false` when `CFIRE_HEADLESS_TEST=1` or headless).
+- `fn is_low_power_mode() -> bool` (call: `surface.is_low_power_mode`): Returns `true` when OS Low Power Mode is active so apps can simplify non-essential ambient motion.
+- `fn set_frame_mode(mode: FrameMode)` (call: `surface.set_frame_mode`): Selects frame pacing policy (`Adaptive` 0/30/120 Hz default, `OnDemand`, or `Continuous`).
+- `fn request_redraw()` (call: `surface.request_redraw`): Wakes an idle/on-demand surface to render the next frame immediately.
+- `fn request_active_frames(frames: i32 = 2)` (call: `surface.request_active_frames`): Requests `frames` consecutive active full-rate frames during UI transitions before returning to idle 0 Hz.
+- `fn request_ambient_fps(fps: i32 = 30)` (call: `surface.request_ambient_fps`): Sets background/ambient animation cadence (`0..120`, clamped by Low Power and Thermal state).
+- `fn metrics() -> Metrics` (call: `surface.metrics`): Returns current logical viewport size, DPI scale, safe-area insets, dark mode, and low-power state.
+- `fn pop_input() -> InputEvent` (call: `surface.pop_input`): Pops the next queued pointer, touch, scroll, or key event (`TouchKind::None` when empty).
+- `fn inject_touch(kind: TouchKind, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0, key_code: i32 = 0)` (call: `surface.inject_touch`): Injects a synthetic input event into the surface queue for deterministic automated playtesting.
+- `fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect` (call: `surface.rect`): Constructs a `Rect` from origin `(x, y)` and size `(w, h)`.
+- `fn hit_test(rc: Rect, px: f32, py: f32) -> bool` (call: `surface.hit_test`): Returns `true` if point `(px, py)` lies inside `rc`.
+- `fn inset(rc: Rect, dx: f32, dy: f32) -> Rect` (call: `surface.inset`): Returns `rc` shrunk inward symmetrically by `(dx, dy)`.
+- `fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color` (call: `surface.rgba`): Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).
+- `fn rgb(r: f32, g: f32, b: f32) -> Color` (call: `surface.rgb`): Constructs an opaque straight-alpha `Color`.
+- `fn from_hex(hex: u32, a: f32 = 1.0) -> Color` (call: `surface.from_hex`): Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.
+- `fn make_spring(initial: f32, stiffness: f32 = 240.0, damping: f32 = 22.0) -> Spring` (call: `surface.make_spring`): Creates a damped spring animator that automatically wakes adaptive frame pacing while moving.
+- `fn (mut s: Spring) step(dt: f32, target: f32) -> f32`: Advances the damped spring toward `target` by `dt` seconds and wakes adaptive pacing while unsettled.
+- `fn (s: Spring) is_settled(target: f32, eps: f32 = 0.01) -> bool`: Returns `true` once position and velocity have settled within `eps` of `target`.
+- `fn make_scroll(max_scroll: f32) -> MomentumScroll` (call: `surface.make_scroll`): Creates a vertical inertial scroll state bounded to `[0, max_scroll]`.
+- `fn (mut m: MomentumScroll) begin_drag()`: Starts a touch/mouse drag gesture on the scroll container.
+- `fn (mut m: MomentumScroll) drag(dy: f32, dt: f32)`: Applies pointer delta `dy` over `dt` seconds and estimates release velocity.
+- `fn (mut m: MomentumScroll) end_drag()`: Releases the drag gesture and transitions into inertial glide.
+- `fn (mut m: MomentumScroll) step(dt: f32) -> f32`: Integrates inertial deceleration and wakes adaptive pacing while moving.
+- `fn (m: MomentumScroll) is_moving() -> bool`: Returns `true` while dragging or coasting with non-zero velocity.
+- `fn begin_frame(clear_color: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 1.0})` (call: `surface.begin_frame`): Clears the frame command list and clip stack, and sets the clear color.
+- `fn push_clip(rc: Rect)` (call: `surface.push_clip`): Pushes a clip rectangle intersected with the active clip onto the stack.
+- `fn pop_clip()` (call: `surface.pop_clip`): Pops the top clip rectangle from the clip stack.
+- `fn push_rect(rc: Rect, radius: f32, border_w: f32, fill: Color, border: Color)` (call: `surface.push_rect`): Queues an antialiased rounded rectangle with optional border stroke.
+- `fn push_rounded_rect(rc: Rect, r_tl: f32, r_tr: f32, r_br: f32, r_bl: f32, border_w: f32, fill: Color, border: Color)` (call: `surface.push_rounded_rect`): Queues a rectangle with independent per-corner radii.
+- `fn push_dashed_rect(rc: Rect, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)` (call: `surface.push_dashed_rect`): Queues a rounded rectangle with a dashed perimeter border.
+- `fn push_glow_rect(rc: Rect, radius: f32, spread: f32, col: Color)` (call: `surface.push_glow_rect`): Queues a soft optical bloom glow surrounding `rc`.
+- `fn push_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)` (call: `surface.push_circle`): Queues an antialiased filled/stroked circle centered at `(cx, cy)`.
+- `fn push_dashed_circle(cx: f32, cy: f32, radius: f32, border_w: f32, dash_count: f32, rot_rad: f32, fill: Color, border: Color)` (call: `surface.push_dashed_circle`): Queues a dashed ring with configurable dash count and rotation angle.
+- `fn push_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)` (call: `surface.push_line`): Queues an antialiased solid or dashed capsule segment.
+- `fn push_glow_line(x1: f32, y1: f32, x2: f32, y2: f32, core_w: f32, bloom_r: f32, cadence: i32, casing: bool, col: Color)` (call: `surface.push_glow_line`): Queues a glowing beam with 5 line cadences and optional crossing bridge casing.
+- `fn push_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)` (call: `surface.push_tri`): Queues an antialiased filled triangle.
+- `fn push_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)` (call: `surface.push_arc`): Queues a quadratic Bezier arc with optional dashing and terminal arrowhead.
+- `fn push_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)` (call: `surface.push_icon`): Queues one of the 25 built-in vector UI icons.
+- `fn push_grid(rc: Rect, step_pt: f32, thickness: f32, col: Color)` (call: `surface.push_grid`): Queues uniform blueprint grid lines spaced by `step_pt` inside `rc`.
+- `fn push_hatch_rect(rc: Rect, radius: f32, border_w: f32, spacing_pt: f32, fill: Color, hatch: Color, border: Color)` (call: `surface.push_hatch_rect`): Queues a filled rectangle overlaid with clipped 45-degree diagonal hatching and border.
+- `fn push_scanlines(rc: Rect, spacing_pt: f32, col: Color)` (call: `surface.push_scanlines`): Queues subtle horizontal CRT/instrument scanline strips over `rc`.
+- `fn push_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)` (call: `surface.push_text`): Queues antialiased UTF-8 text from the dynamic dirty-tracked glyph atlas.
+- `fn font_id(role: FontRole) -> i32` (call: `surface.font_id`): Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.
+- `fn load_font(path: str) -> i32!` (call: `surface.load_font`): Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id`.
+- `fn load_font_bytes(data: []byte) -> i32!` (call: `surface.load_font_bytes`): Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.
+- `fn set_font(role: FontRole, path: str) -> void!` (call: `surface.set_font`): Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.
+- `fn set_font_bytes(role: FontRole, data: []byte) -> void!` (call: `surface.set_font_bytes`): Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and invalidates cached atlas glyphs.
+- `fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics` (call: `surface.measure_text`): Measures UTF-8 string width, height, ascent, and descent in logical points.
+- `fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str` (call: `surface.wrap_text`): Word-wraps UTF-8 text into lines fitting within `max_width` points.
+- `fn upload_texture(img: raster.Image) -> i32!` (call: `surface.upload_texture`): Uploads an `ext:gfx/raster` `Image` to a texture slot (`> 0`) for GPU/CPU sampling.
+- `fn free_texture(slot: i32)` (call: `surface.free_texture`): Releases a previously uploaded texture slot.
+- `fn push_texture(slot: i32, dst: Rect, tint: Color = Color{r: 1.0, g: 1.0, b: 1.0, a: 1.0}, corner_radius: f32 = 0.0)` (call: `surface.push_texture`): Draws an uploaded texture slot into `dst` with optional tint and rounded corners.
+- `fn register_custom_effect(name: str, metal_fn_src: str, glsl_fn_src: str = "") -> i32!` (call: `surface.register_custom_effect`): Compiles an isolated custom fragment shader effect (`cfire_custom_effect`) cached via `MTLBinaryArchive` and returns its `effect_id`.
+- `fn set_custom_cpu_fallback(effect_id: i32, cb: fn(CustomEvalCtx) -> Color)` (call: `surface.set_custom_cpu_fallback`): Registers a CPU fallback evaluator used by `render_offscreen(false)` or targets without GPU offscreen shader execution.
+- `fn has_gpu_offscreen() -> bool` (call: `surface.has_gpu_offscreen`): Returns `true` when GPU-accelerated offscreen custom shader execution is supported in the current environment.
+- `fn push_custom(effect_id: i32, rc: Rect, col: Color, border_col: Color, p0_x: f32 = 0.0, p0_y: f32 = 0.0, p0_z: f32 = 0.0, p0_w: f32 = 0.0, p1_x: f32 = 0.0, p1_y: f32 = 0.0)` (call: `surface.push_custom`): Invokes a registered custom shader effect inside `rc` without polluting core UI shaders.
+- `fn init_headless(width_pt: f32 = 430.0, height_pt: f32 = 932.0, scale: f32 = 2.0)` (call: `surface.init_headless`): Initializes an offscreen/headless surface session with synthetic viewport metrics for CI QA.
+- `fn set_headless_metrics(width_pt: f32, height_pt: f32, scale: f32 = 2.0)` (call: `surface.set_headless_metrics`): Updates logical viewport dimensions and DPI scale during headless QA.
+- `fn advance_headless_time(dt_sec: f32)` (call: `surface.advance_headless_time`): Advances shader `time_sec` deterministically during headless QA tests.
+- `fn headless_cmd_count() -> i32` (call: `surface.headless_cmd_count`): Returns the number of queued draw commands in the current frame after clip-culling.
+- `fn render_offscreen(prefer_gpu: bool = true) -> raster.Image!` (call: `surface.render_offscreen`): Renders the current frame offscreen (Metal GPU when `prefer_gpu` is true, or CPU reference renderer when false) into a `raster.Image`.
+- `fn shutdown_headless()` (call: `surface.shutdown_headless`): Clears queued commands and resets headless surface state.
+- `fn run(title: str, width: i32, height: i32, on_frame: fn(f32) -> void, on_lifecycle: fn(bool) -> void) -> void!` (call: `surface.run`): Opens the native GPU window/scene loop and invokes `on_frame(dt)` and `on_lifecycle(active)` callbacks.
 
 ### `import "ext:haptics"` (alias: `haptics`)
 Cross-platform tactile feedback API backed by `CoreHaptics` and UIKit feedback generators on iOS, `NSHapticFeedbackManager` on macOS trackpads, and honest capability reporting (`is_supported() == false`, documented safe no-op) on Linux, Windows, and WebAssembly.
@@ -1161,6 +1321,14 @@ Functions & Methods:
 - `fn (mut ch: Channel) resize_pty(cols: i32, rows: i32) -> void!`: Dynamically resizes an open interactive PTY (`ssh_channel_change_pty_size`).
 - `fn (ch: Channel) is_eof() -> bool`: Returns `true` if the remote channel has reached EOF.
 - `fn (mut ch: Channel) close()`: Sends EOF and closes the SSH channel.
+
+### `import "ext:platform"` (alias: `platform`)
+Thin, graceful cross-platform bridge for native OS share sheets (`UIActivityViewController` on iOS, `NSSharingServicePicker` on macOS, Web Share/Download on WebAssembly) and file explorer reveal (`Finder`, `Explorer`, `xdg-open`), returning clean typed errors on headless or unsupported targets.
+Functions & Methods:
+- `fn is_share_supported() -> bool` (call: `platform.is_share_supported`): Returns `true` if native share sheet UI is supported in the current environment (`false` when headless or on Linux/Windows desktop).
+- `fn share_file(path: str, title: str = "") -> void!` (call: `platform.share_file`): Opens the OS share sheet (or triggers browser file download on WebAssembly) for the file at `path`.
+- `fn share_text(text: str, title: str = "") -> void!` (call: `platform.share_text`): Opens the OS share sheet (or Web Share / clipboard on WebAssembly) for plain text.
+- `fn reveal_file(path: str) -> void!` (call: `platform.reveal_file`): Reveals a file in Finder (macOS), Windows Explorer (`explorer /select`), or the desktop file manager (`xdg-open`).
 
 ### `import "ext:tako"` (alias: `tako`)
 Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (`ext:tako`).

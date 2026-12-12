@@ -214,6 +214,57 @@ public:
         return rows;
     }
 
+    template <typename... Args>
+    [[nodiscard]] auto query_scalar_i64(std::string_view sql, const Args&... args)
+        -> std::expected<std::optional<std::int64_t>, cfire::Error>
+    {
+        return query_scalar_impl<std::int64_t>(
+            sql,
+            [](sqlite3_stmt* stmt) -> std::int64_t {
+                return static_cast<std::int64_t>(sqlite3_column_int64(stmt, 0));
+            },
+            args...
+        );
+    }
+
+    template <typename... Args>
+    [[nodiscard]] auto query_scalar_f64(std::string_view sql, const Args&... args)
+        -> std::expected<std::optional<double>, cfire::Error>
+    {
+        return query_scalar_impl<double>(
+            sql,
+            [](sqlite3_stmt* stmt) -> double {
+                return sqlite3_column_double(stmt, 0);
+            },
+            args...
+        );
+    }
+
+    template <typename... Args>
+    [[nodiscard]] auto query_scalar_str(std::string_view sql, const Args&... args)
+        -> std::expected<std::optional<std::string>, cfire::Error>
+    {
+        return query_scalar_impl<std::string>(
+            sql,
+            [](sqlite3_stmt* stmt) -> std::string {
+                const unsigned char* txt = sqlite3_column_text(stmt, 0);
+                int len = sqlite3_column_bytes(stmt, 0);
+                return (txt && len > 0) ? std::string(reinterpret_cast<const char*>(txt), static_cast<std::size_t>(len)) : std::string{};
+            },
+            args...
+        );
+    }
+
+    [[nodiscard]] auto user_version() -> std::expected<std::int64_t, cfire::Error> {
+        auto v = query_scalar_i64("PRAGMA user_version;");
+        if (!v) return std::unexpected(v.error());
+        return v->value_or(0);
+    }
+
+    [[nodiscard]] auto set_user_version(std::int64_t version) -> std::expected<void, cfire::Error> {
+        return exec(std::format("PRAGMA user_version = {};", version));
+    }
+
     template <typename F>
     [[nodiscard]] auto tx(F&& fn) -> std::expected<void, cfire::Error> {
         CFIRE_TRY(exec("BEGIN IMMEDIATE"));
@@ -335,6 +386,31 @@ public:
 
 
 private:
+    template <typename T, typename ExtractFn, typename... Args>
+    [[nodiscard]] auto query_scalar_impl(std::string_view sql, ExtractFn&& extract, const Args&... args)
+        -> std::expected<std::optional<T>, cfire::Error>
+    {
+        if (!db_) return cfire::make_error("sqlite connection is closed");
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql.data(), static_cast<int>(sql.size()), &stmt, nullptr) != SQLITE_OK) {
+            return cfire::make_error(std::format("sqlite prepare error: {}", sqlite3_errmsg(db_)));
+        }
+        auto guard = cfire::scope_exit([stmt] { sqlite3_finalize(stmt); });
+        int idx = 1;
+        (bind_arg(stmt, idx++, args), ...);
+        int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE) {
+            return std::optional<T>{std::nullopt};
+        }
+        if (rc == SQLITE_ROW) {
+            if (sqlite3_column_type(stmt, 0) == SQLITE_NULL) {
+                return std::optional<T>{std::nullopt};
+            }
+            return std::optional<T>{extract(stmt)};
+        }
+        return cfire::make_error(std::format("sqlite step error: {}", sqlite3_errmsg(db_)));
+    }
+
     sqlite3* db_ = nullptr;
 };
 

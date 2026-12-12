@@ -893,7 +893,7 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
     std::string enum_name = resolve_enum_cpp_name(enum_hint);
     bool is_primitive_match = (kind == cfire::ir::IrMatchKind::Literal || kind == cfire::ir::IrMatchKind::Range ||
                                kind == cfire::ir::IrMatchKind::Bool || kind == cfire::ir::IrMatchKind::CatchAll);
-    if (!is_primitive_match && enum_name.empty()) is_primitive_match = true;
+    if (!is_primitive_match && (enum_name.empty() || !cf_.enums.contains(enum_name))) is_primitive_match = true;
 
     if (is_primitive_match) {
         std::string target_expr = emit_expr(target);
@@ -959,7 +959,23 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                         cond += std::format("(_target >= {} && _target {} {})",
                             lower_match_lit(pats[pi].range_start), op, lower_match_lit(pats[pi].range_end));
                     } else {
-                        std::string pat = !pats[pi].literal_val.empty() ? lower_match_lit(pats[pi].literal_val) : pats[pi].variant_name;
+                        std::string pat;
+                        if (!pats[pi].literal_val.empty()) {
+                            pat = lower_match_lit(pats[pi].literal_val);
+                        } else if (!pats[pi].enum_prefix.empty()) {
+                            std::string ep = pats[pi].enum_prefix;
+                            if (auto dot = ep.find('.'); dot != std::string::npos) {
+                                std::string mod = ep.substr(0, dot);
+                                std::string ename = ep.substr(dot + 1);
+                                if (auto it = core_aliases_.find(mod); it != core_aliases_.end()) mod = it->second;
+                                else if (auto it2 = cf_.core_aliases.find(mod); it2 != cf_.core_aliases.end()) mod = it2->second;
+                                pat = std::format("cfire::{}::{}::{}", mod, ename, pats[pi].variant_name);
+                            } else {
+                                pat = std::format("{}::{}", ep, pats[pi].variant_name);
+                            }
+                        } else {
+                            pat = pats[pi].variant_name;
+                        }
                         cond += std::format("(_target == {})", pat);
                     }
                 }

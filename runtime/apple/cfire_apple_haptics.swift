@@ -146,6 +146,7 @@ private final class CfireIosHaptics: @unchecked Sendable {
         if engine == nil {
             do {
                 let eng = try CHHapticEngine()
+                eng.isAutoShutdownEnabled = true
                 eng.stoppedHandler = { [weak self] _ in
                     self?.lock.lock()
                     self?.engineStarted = false

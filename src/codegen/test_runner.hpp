@@ -11,7 +11,7 @@ namespace {
     const cfire::ir::IrTestDecl* ir_td
 ) -> bool {
     for (const auto& imp : ast.imports) {
-        if (imp.is_cpp) return false;
+        if (imp.is_cpp || imp.path == "ext:gfx/surface") return false;
     }
     if (!ir_td) return true;
     if (Emitter::stmts_reference_ident(ir_td->body, "InitWindow") ||

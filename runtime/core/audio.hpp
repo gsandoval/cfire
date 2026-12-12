@@ -24,6 +24,10 @@
 #include <objc/runtime.h>
 #include <objc/message.h>
 #endif
+#elif defined(_WIN32)
+#include <mmsystem.h>
+#include <chrono>
+#include <thread>
 #elif defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
 #include <emscripten.h>
 #elif defined(__linux__)
@@ -38,10 +42,19 @@ extern "C" {
     std::int32_t cfire_ios_audio_start(std::int32_t sample_rate, CfireAudioPullFn pull_fn);
     void cfire_ios_audio_ensure_running(void);
     void cfire_ios_audio_stop(void);
+    void cfire_ios_audio_set_session_mode(std::int32_t mode);
+    void cfire_ios_audio_pause(void);
+    void cfire_ios_audio_resume(void);
 }
 #endif
 
 namespace cfire::audio {
+
+enum class SessionMode : std::int32_t {
+    Ambient = 0,
+    Playback = 1,
+    Solo = 2
+};
 
 enum class Waveform : std::int32_t {
     Sine = 0,
@@ -101,6 +114,102 @@ struct Wave {
             for (std::int32_t c = 0; c < channels; ++c) {
                 samples[static_cast<std::size_t>(f * channels + c)] *= env;
             }
+        }
+    }
+
+    void mix_tone_burst(
+        float start_sec,
+        float duration_sec,
+        float start_hz,
+        float end_hz,
+        float amp,
+        float decay_rate = 8.0f,
+        Waveform kind = Waveform::Sine
+    ) noexcept {
+        std::int32_t total = frame_count();
+        if (total <= 0 || sample_rate <= 0 || channels <= 0 || duration_sec <= 0.0f) return;
+        float sr = static_cast<float>(sample_rate);
+        std::int32_t start_f = std::max<std::int32_t>(0, static_cast<std::int32_t>(start_sec * sr));
+        std::int32_t len_f = std::max<std::int32_t>(1, static_cast<std::int32_t>(duration_sec * sr));
+        std::int32_t end_f = std::min(total, start_f + len_f);
+        if (start_f >= end_f) return;
+
+        float phase = 0.0f;
+        std::uint32_t rng = 0x2468ACE1u;
+        float atk_sec = std::min(0.004f, duration_sec * 0.25f);
+        for (std::int32_t f = start_f; f < end_f; ++f) {
+            float local_t = static_cast<float>(f - start_f) / sr;
+            float norm_t = static_cast<float>(f - start_f) / static_cast<float>(std::max<std::int32_t>(1, len_f));
+            float freq = start_hz + (end_hz - start_hz) * norm_t;
+            float env = std::exp(-std::max(0.0f, decay_rate) * local_t);
+            if (atk_sec > 0.0f && local_t < atk_sec) {
+                env *= (local_t / atk_sec);
+            }
+            float osc = 0.0f;
+            float p = phase - std::floor(phase);
+            switch (kind) {
+                case Waveform::Sine:
+                    osc = std::sin(p * 6.28318530717958647692f);
+                    break;
+                case Waveform::Square:
+                    osc = p < 0.5f ? 1.0f : -1.0f;
+                    break;
+                case Waveform::Saw:
+                    osc = 2.0f * p - 1.0f;
+                    break;
+                case Waveform::Triangle:
+                    osc = 1.0f - 4.0f * std::abs(p - 0.5f);
+                    break;
+                case Waveform::Noise:
+                    rng = rng * 1664525u + 1013904223u;
+                    osc = static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x00800000u) - 1.0f;
+                    break;
+            }
+            float val = osc * amp * env;
+            for (std::int32_t c = 0; c < channels; ++c) {
+                samples[static_cast<std::size_t>(f * channels + c)] += val;
+            }
+            phase += std::max(1.0f, freq) / sr;
+        }
+    }
+
+    void mix_noise_burst(
+        float start_sec,
+        float duration_sec,
+        float amp,
+        float decay_rate = 12.0f,
+        std::uint32_t seed = 0x51A7F00Du
+    ) noexcept {
+        std::int32_t total = frame_count();
+        if (total <= 0 || sample_rate <= 0 || channels <= 0 || duration_sec <= 0.0f) return;
+        float sr = static_cast<float>(sample_rate);
+        std::int32_t start_f = std::max<std::int32_t>(0, static_cast<std::int32_t>(start_sec * sr));
+        std::int32_t len_f = std::max<std::int32_t>(1, static_cast<std::int32_t>(duration_sec * sr));
+        std::int32_t end_f = std::min(total, start_f + len_f);
+        if (start_f >= end_f) return;
+
+        std::uint32_t rng = seed != 0u ? seed : 0x51A7F00Du;
+        float atk_sec = std::min(0.002f, duration_sec * 0.2f);
+        for (std::int32_t f = start_f; f < end_f; ++f) {
+            float local_t = static_cast<float>(f - start_f) / sr;
+            float env = std::exp(-std::max(0.0f, decay_rate) * local_t);
+            if (atk_sec > 0.0f && local_t < atk_sec) {
+                env *= (local_t / atk_sec);
+            }
+            rng = rng * 1664525u + 1013904223u;
+            float n = static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x00800000u) - 1.0f;
+            float val = n * amp * env;
+            for (std::int32_t c = 0; c < channels; ++c) {
+                samples[static_cast<std::size_t>(f * channels + c)] += val;
+            }
+        }
+    }
+
+    void clamp_samples(float limit = 0.98f) noexcept {
+        float lim = std::clamp(limit, 0.05f, 1.0f);
+        for (float& s : samples) {
+            if (s > lim) s = lim;
+            else if (s < -lim) s = -lim;
         }
     }
 };
@@ -236,9 +345,9 @@ struct StreamState {
 };
 
 #if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
-inline void activate_ios_audio_session() noexcept {
-    // Dynamically configure AVAudioSessionCategoryPlayback via Objective-C runtime
-    // so both .cpp and .mm targets on iOS play audio cleanly even with the silent switch on.
+inline void activate_ios_audio_session(SessionMode mode = SessionMode::Playback) noexcept {
+    // Dynamically configure AVAudioSession category via Objective-C runtime
+    // so both .cpp and .mm targets on iOS configure mixing/silent-switch behavior cleanly.
     Class session_cls = objc_getClass("AVAudioSession");
     if (!session_cls) return;
     SEL shared_sel = sel_registerName("sharedInstance");
@@ -250,13 +359,29 @@ inline void activate_ios_audio_session() noexcept {
     if (!nsstr_cls) return;
     SEL utf8_sel = sel_registerName("stringWithUTF8String:");
     using StrFn = id (*)(Class, SEL, const char*);
-    id category = reinterpret_cast<StrFn>(objc_msgSend)(nsstr_cls, utf8_sel, "AVAudioSessionCategoryPlayback");
+    const char* cat_name = "AVAudioSessionCategoryPlayback";
+    std::uint64_t opts = 1ULL; // AVAudioSessionCategoryOptionMixWithOthers
+    if (mode == SessionMode::Ambient) {
+        cat_name = "AVAudioSessionCategoryAmbient";
+        opts = 1ULL;
+    } else if (mode == SessionMode::Solo) {
+        cat_name = "AVAudioSessionCategorySoloAmbient";
+        opts = 0ULL;
+    }
+    id category = reinterpret_cast<StrFn>(objc_msgSend)(nsstr_cls, utf8_sel, cat_name);
 
-    SEL set_cat_sel = sel_registerName("setCategory:error:");
-    if (class_respondsToSelector(object_getClass(session), set_cat_sel)) {
-        using SetCatFn = bool (*)(id, SEL, id, id*);
+    SEL set_cat_opts_sel = sel_registerName("setCategory:withOptions:error:");
+    if (class_respondsToSelector(object_getClass(session), set_cat_opts_sel)) {
+        using SetCatOptsFn = bool (*)(id, SEL, id, std::uint64_t, id*);
         id err = nullptr;
-        (void)reinterpret_cast<SetCatFn>(objc_msgSend)(session, set_cat_sel, category, &err);
+        (void)reinterpret_cast<SetCatOptsFn>(objc_msgSend)(session, set_cat_opts_sel, category, opts, &err);
+    } else {
+        SEL set_cat_sel = sel_registerName("setCategory:error:");
+        if (class_respondsToSelector(object_getClass(session), set_cat_sel)) {
+            using SetCatFn = bool (*)(id, SEL, id, id*);
+            id err = nullptr;
+            (void)reinterpret_cast<SetCatFn>(objc_msgSend)(session, set_cat_sel, category, &err);
+        }
     }
     SEL set_act_sel = sel_registerName("setActive:error:");
     if (class_respondsToSelector(object_getClass(session), set_act_sel)) {
@@ -273,6 +398,10 @@ struct Engine {
     std::atomic<bool> headless{false};
     std::int32_t sample_rate = 48000;
     std::int32_t channels = 2;
+    std::atomic<std::int32_t> session_mode{static_cast<std::int32_t>(SessionMode::Playback)};
+    std::atomic<std::int64_t> idle_suspend_ms{0}; // 0 = disabled by default (opt-in battery idle suspend)
+    std::atomic<std::int64_t> idle_frames{0};
+    std::atomic<bool> suspended_for_idle{false};
     std::atomic<float> master_vol{1.0f};
     std::atomic<float> master_rms{0.0f};
     std::atomic<float> master_peak{0.0f};
@@ -284,6 +413,16 @@ struct Engine {
     static constexpr int kNumBuffers = 3;
     static constexpr int kBufferFrames = 1024;
     AudioQueueBufferRef buffers[kNumBuffers]{};
+#elif defined(_WIN32)
+    static constexpr int kWinNumBuffers = 3;
+    static constexpr int kWinBufferFrames = 1024;
+    HWAVEOUT h_wave_out = nullptr;
+    WAVEHDR win_hdrs[kWinNumBuffers]{};
+    std::vector<std::int16_t> win_pcm[kWinNumBuffers]{};
+    bool win_prepared[kWinNumBuffers]{};
+    bool win_submitted[kWinNumBuffers]{};
+    std::thread win_thread{};
+    std::atomic<bool> win_thread_running{false};
 #elif defined(__linux__)
     void* asound_handle = nullptr;
     void* pcm_handle = nullptr;
@@ -294,11 +433,13 @@ struct Engine {
     void mix_frames(float* out_stereo, std::int32_t frames) noexcept {
         std::memset(out_stereo, 0, static_cast<std::size_t>(frames * 2) * sizeof(float));
         float mvol = master_vol.load(std::memory_order_relaxed);
+        bool any_active = false;
         {
             std::lock_guard<std::mutex> lock(mtx);
             // 1. Mix active polyphonic Sound voices
             for (auto& v : voices) {
                 if (!v.active || v.paused || !v.data) continue;
+                any_active = true;
                 const auto& sd = *v.data;
                 std::int32_t total_frames = (sd.channels > 0)
                     ? static_cast<std::int32_t>(sd.samples.size() / static_cast<std::size_t>(sd.channels))
@@ -355,7 +496,9 @@ struct Engine {
             // 2. Mix active real-time AudioStreams
             for (auto& st : streams) {
                 if (st && !st->closed.load(std::memory_order_relaxed)) {
-                    (void)st->pop_stereo_add(out_stereo, frames, sample_rate);
+                    if (st->pop_stereo_add(out_stereo, frames, sample_rate) > 0) {
+                        any_active = true;
+                    }
                 }
             }
         }
@@ -379,6 +522,26 @@ struct Engine {
             master_rms.store(std::max(rms, prev_rms * 0.75f), std::memory_order_relaxed);
             master_peak.store(std::max(pk, prev_pk * 0.75f), std::memory_order_relaxed);
         }
+
+        // 4. Opt-in idle suspend tracking for battery hygiene
+        const std::int64_t suspend_ms = idle_suspend_ms.load(std::memory_order_relaxed);
+        if (suspend_ms > 0) {
+            if (any_active || pk >= 1e-5f) {
+                idle_frames.store(0, std::memory_order_relaxed);
+            } else {
+                const std::int64_t acc = idle_frames.fetch_add(frames, std::memory_order_relaxed) + frames;
+                const std::int64_t sr64 = static_cast<std::int64_t>(std::max(1, sample_rate));
+                if ((acc * 1000LL) >= (suspend_ms * sr64)) {
+                    if (!suspended_for_idle.exchange(true, std::memory_order_relaxed)) {
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+                        if (!headless.load(std::memory_order_relaxed)) {
+                            cfire_ios_audio_pause();
+                        }
+#endif
+                    }
+                }
+            }
+        }
     }
 
 #if defined(__APPLE__)
@@ -387,13 +550,40 @@ struct Engine {
         if (!eng || !buf) return;
         std::int32_t frames = static_cast<std::int32_t>(buf->mAudioDataBytesCapacity / (2 * sizeof(float)));
         auto* out = static_cast<float*>(buf->mAudioData);
-        if (eng->ready.load(std::memory_order_relaxed)) {
+        if (eng->ready.load(std::memory_order_relaxed) && !eng->suspended_for_idle.load(std::memory_order_relaxed)) {
             eng->mix_frames(out, frames);
         } else {
             std::memset(out, 0, buf->mAudioDataBytesCapacity);
         }
         buf->mAudioDataByteSize = static_cast<UInt32>(frames * 2 * sizeof(float));
         AudioQueueEnqueueBuffer(q, buf, 0, nullptr);
+    }
+#elif defined(_WIN32)
+    static void win_audio_thread(Engine* eng) noexcept {
+        if (!eng) return;
+        float scratch[kWinBufferFrames * 2]{};
+        int idx = 0;
+        while (eng->win_thread_running.load(std::memory_order_relaxed)) {
+            if (eng->suspended_for_idle.load(std::memory_order_relaxed)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                continue;
+            }
+            WAVEHDR& hdr = eng->win_hdrs[idx];
+            if (eng->win_submitted[idx] && ((hdr.dwFlags & WHDR_DONE) == 0)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            eng->mix_frames(scratch, kWinBufferFrames);
+            auto& pcm = eng->win_pcm[idx];
+            for (int i = 0; i < kWinBufferFrames * 2; ++i) {
+                float s = std::clamp(scratch[i], -1.0f, 1.0f);
+                pcm[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(s * 32767.0f);
+            }
+            if (::waveOutWrite(eng->h_wave_out, &hdr, sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
+                eng->win_submitted[idx] = true;
+            }
+            idx = (idx + 1) % kWinNumBuffers;
+        }
     }
 #elif defined(__linux__)
     using snd_pcm_open_fn = int (*)(void**, const char*, int, int);
@@ -429,6 +619,18 @@ struct Engine {
 inline auto engine() noexcept -> Engine& {
     static Engine eng{};
     return eng;
+}
+
+inline void wake_if_idle_suspended() noexcept {
+    auto& eng = engine();
+    eng.idle_frames.store(0, std::memory_order_relaxed);
+    if (eng.suspended_for_idle.exchange(false, std::memory_order_relaxed)) {
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+        if (!eng.headless.load(std::memory_order_relaxed)) {
+            cfire_ios_audio_resume();
+        }
+#endif
+    }
 }
 
 #if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
@@ -493,6 +695,7 @@ inline void wasm_pump_audio() noexcept {
     if (!force_headless) {
 #if defined(__APPLE__)
 #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
+        cfire_ios_audio_set_session_mode(eng.session_mode.load(std::memory_order_relaxed));
         eng.ready.store(true, std::memory_order_relaxed);
         if (cfire_ios_audio_start(eng.sample_rate, &detail::ios_audio_pull_cb) != 0) {
             return {};
@@ -501,7 +704,7 @@ inline void wasm_pump_audio() noexcept {
         eng.headless.store(true, std::memory_order_relaxed);
 #else
 #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
-        detail::activate_ios_audio_session();
+        detail::activate_ios_audio_session(static_cast<SessionMode>(eng.session_mode.load(std::memory_order_relaxed)));
 #endif
         AudioStreamBasicDescription fmt{};
         fmt.mSampleRate = static_cast<Float64>(eng.sample_rate);
@@ -568,6 +771,50 @@ inline void wasm_pump_audio() noexcept {
                 }
             }
         }, eng.sample_rate);
+#elif defined(_WIN32)
+        WAVEFORMATEX wfx{};
+        wfx.wFormatTag = WAVE_FORMAT_PCM;
+        wfx.nChannels = 2;
+        wfx.nSamplesPerSec = static_cast<DWORD>(eng.sample_rate);
+        wfx.wBitsPerSample = 16;
+        wfx.nBlockAlign = static_cast<WORD>(wfx.nChannels * (wfx.wBitsPerSample / 8));
+        wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+        wfx.cbSize = 0;
+
+        if (::waveOutOpen(&eng.h_wave_out, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR &&
+            eng.h_wave_out != nullptr) {
+            bool all_ok = true;
+            const std::size_t buf_samples = static_cast<std::size_t>(detail::Engine::kWinBufferFrames * 2);
+            const DWORD buf_bytes = static_cast<DWORD>(buf_samples * sizeof(std::int16_t));
+            for (int i = 0; i < detail::Engine::kWinNumBuffers; ++i) {
+                eng.win_pcm[i].assign(buf_samples, 0);
+                std::memset(&eng.win_hdrs[i], 0, sizeof(WAVEHDR));
+                eng.win_hdrs[i].lpData = reinterpret_cast<LPSTR>(eng.win_pcm[i].data());
+                eng.win_hdrs[i].dwBufferLength = buf_bytes;
+                eng.win_submitted[i] = false;
+                if (::waveOutPrepareHeader(eng.h_wave_out, &eng.win_hdrs[i], sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
+                    eng.win_prepared[i] = true;
+                } else {
+                    eng.win_prepared[i] = false;
+                    all_ok = false;
+                }
+            }
+            if (all_ok) {
+                eng.ready.store(true, std::memory_order_relaxed);
+                eng.win_thread_running.store(true, std::memory_order_relaxed);
+                eng.win_thread = std::thread(detail::Engine::win_audio_thread, &eng);
+                return {};
+            }
+            for (int i = 0; i < detail::Engine::kWinNumBuffers; ++i) {
+                if (eng.win_prepared[i]) {
+                    ::waveOutUnprepareHeader(eng.h_wave_out, &eng.win_hdrs[i], sizeof(WAVEHDR));
+                    eng.win_prepared[i] = false;
+                }
+            }
+            ::waveOutClose(eng.h_wave_out);
+            eng.h_wave_out = nullptr;
+        }
+        eng.headless.store(true, std::memory_order_relaxed);
 #elif defined(__linux__)
         eng.asound_handle = dlopen("libasound.so.2", RTLD_LAZY);
         if (eng.asound_handle) {
@@ -608,6 +855,25 @@ inline void close() noexcept {
         AudioQueueDispose(eng.queue, true);
         eng.queue = nullptr;
     }
+#elif defined(_WIN32)
+    if (eng.win_thread_running.exchange(false, std::memory_order_relaxed)) {
+        if (eng.win_thread.joinable()) {
+            eng.win_thread.join();
+        }
+    }
+    if (eng.h_wave_out) {
+        ::waveOutReset(eng.h_wave_out);
+        for (int i = 0; i < detail::Engine::kWinNumBuffers; ++i) {
+            if (eng.win_prepared[i]) {
+                ::waveOutUnprepareHeader(eng.h_wave_out, &eng.win_hdrs[i], sizeof(WAVEHDR));
+                eng.win_prepared[i] = false;
+            }
+            eng.win_submitted[i] = false;
+            eng.win_pcm[i].clear();
+        }
+        ::waveOutClose(eng.h_wave_out);
+        eng.h_wave_out = nullptr;
+    }
 #elif defined(__linux__)
     if (eng.thread_running.exchange(false, std::memory_order_relaxed)) {
         pthread_join(eng.audio_thread, nullptr);
@@ -630,6 +896,38 @@ inline void close() noexcept {
 
 [[nodiscard]] inline auto is_ready() noexcept -> bool {
     return detail::engine().ready.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline auto has_hardware_output() noexcept -> bool {
+    const auto& eng = detail::engine();
+    return eng.ready.load(std::memory_order_relaxed) && !eng.headless.load(std::memory_order_relaxed);
+}
+
+inline void set_session_mode(SessionMode mode) noexcept {
+    auto& eng = detail::engine();
+    eng.session_mode.store(static_cast<std::int32_t>(mode), std::memory_order_relaxed);
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    if (!eng.headless.load(std::memory_order_relaxed)) {
+#if defined(CFIRE_IOS_AUDIO_SWIFT)
+        cfire_ios_audio_set_session_mode(static_cast<std::int32_t>(mode));
+#else
+        if (eng.ready.load(std::memory_order_relaxed)) {
+            detail::activate_ios_audio_session(mode);
+        }
+#endif
+    }
+#endif
+}
+
+inline void set_idle_suspend_ms(std::int64_t ms) noexcept {
+    auto& eng = detail::engine();
+    std::int64_t clamped = ms <= 0 ? 0 : ms;
+    eng.idle_suspend_ms.store(clamped, std::memory_order_relaxed);
+    if (clamped == 0) {
+        detail::wake_if_idle_suspended();
+    } else {
+        eng.idle_frames.store(0, std::memory_order_relaxed);
+    }
 }
 
 inline void set_master_volume(float vol) noexcept {
@@ -667,6 +965,19 @@ inline void step_mixer(std::int32_t frames = 256) noexcept {
 // ============================================================================
 // Procedural Waveform & SFX Synthesis
 // ============================================================================
+
+[[nodiscard]] inline auto create_wave(
+    float duration_sec,
+    std::int32_t sample_rate = 48000,
+    std::int32_t channels = 2
+) -> Wave {
+    Wave w;
+    w.sample_rate = std::clamp(sample_rate, 8000, 96000);
+    w.channels = std::clamp(channels, 1, 2);
+    std::int32_t frames = std::max(1, static_cast<std::int32_t>(duration_sec * static_cast<float>(w.sample_rate)));
+    w.samples.assign(static_cast<std::size_t>(frames * w.channels), 0.0f);
+    return w;
+}
 
 [[nodiscard]] inline auto gen_tone(
     Waveform kind,
@@ -926,6 +1237,7 @@ struct Sound {
         if (!eng.ready.load(std::memory_order_relaxed)) {
             (void)init();
         }
+        detail::wake_if_idle_suspended();
 #if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE && defined(CFIRE_IOS_AUDIO_SWIFT)
         if (!eng.headless.load(std::memory_order_relaxed)) {
             cfire_ios_audio_ensure_running();
@@ -976,6 +1288,7 @@ struct Sound {
 
     void resume() const noexcept {
         if (!data) return;
+        detail::wake_if_idle_suspended();
         auto& eng = detail::engine();
         std::lock_guard<std::mutex> lock(eng.mtx);
         for (auto& v : eng.voices) {
@@ -1035,6 +1348,7 @@ struct Stream {
 
     void push_samples(std::span<const float> samples) const noexcept {
         if (!state) return;
+        detail::wake_if_idle_suspended();
         state->push_interleaved(samples);
         auto& eng = detail::engine();
         if (eng.headless.load(std::memory_order_relaxed)) {
@@ -1067,6 +1381,7 @@ struct Stream {
     }
 
     void play() const noexcept {
+        detail::wake_if_idle_suspended();
         if (state) state->playing.store(true, std::memory_order_relaxed);
     }
 

@@ -66,6 +66,31 @@ template <std::integral A, std::integral B>
     return std::clamp(v, lo, hi);
 }
 
+template <std::floating_point T>
+[[nodiscard]] constexpr auto lerp(T a, T b, T t) noexcept -> T {
+    return a + (b - a) * t;
+}
+
+template <std::floating_point T>
+[[nodiscard]] constexpr auto inv_lerp(T a, T b, T v) noexcept -> T {
+    if (b == a) return T{0};
+    return (v - a) / (b - a);
+}
+
+template <std::floating_point T>
+[[nodiscard]] constexpr auto smoothstep(T edge0, T edge1, T x) noexcept -> T {
+    if (edge0 == edge1) return (x >= edge0) ? T{1} : T{0};
+    T t = (x - edge0) / (edge1 - edge0);
+    if (t < T{0}) t = T{0};
+    if (t > T{1}) t = T{1};
+    return t * t * (T{3} - T{2} * t);
+}
+
+template <std::floating_point T>
+[[nodiscard]] constexpr auto remap(T v, T in_lo, T in_hi, T out_lo, T out_hi) noexcept -> T {
+    return lerp(out_lo, out_hi, inv_lerp(in_lo, in_hi, v));
+}
+
 template <typename A, typename B>
 [[nodiscard]] constexpr auto checked_add(A a, B b) noexcept -> std::optional<std::common_type_t<A, B>> {
     using T = std::common_type_t<A, B>;
@@ -209,6 +234,48 @@ inline auto get_rng() -> std::mt19937_64& {
     }
 #endif
     return buf;
+}
+
+// Deterministic SplitMix64 PRNG for procedural generation and reproducible tests.
+struct Rng {
+    std::uint64_t state{0};
+
+    [[nodiscard]] constexpr auto u64() noexcept -> std::uint64_t {
+        state += 0x9e3779b97f4a7c15ULL;
+        std::uint64_t z = state;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+
+    [[nodiscard]] constexpr auto f64_unit() noexcept -> double {
+        return static_cast<double>(u64() >> 11) * (1.0 / 9007199254740992.0);
+    }
+
+    [[nodiscard]] constexpr auto f32_unit() noexcept -> float {
+        return static_cast<float>(u64() >> 40) * (1.0f / 16777216.0f);
+    }
+
+    [[nodiscard]] constexpr auto range_i64(std::int64_t lo, std::int64_t hi) noexcept -> std::int64_t {
+        if (hi <= lo) return lo;
+        const std::uint64_t span = static_cast<std::uint64_t>(hi) - static_cast<std::uint64_t>(lo) + 1ULL;
+        if (span == 0ULL) return static_cast<std::int64_t>(u64());
+        // Lemire / rejection sampling for unbiased inclusive range
+        const std::uint64_t limit = (std::numeric_limits<std::uint64_t>::max() / span) * span;
+        std::uint64_t r = u64();
+        while (r >= limit && limit > 0) {
+            r = u64();
+        }
+        return static_cast<std::int64_t>(static_cast<std::uint64_t>(lo) + (r % span));
+    }
+
+    [[nodiscard]] constexpr auto bool_with(double p) noexcept -> bool {
+        return f64_unit() < p;
+    }
+};
+
+[[nodiscard]] constexpr auto seeded(std::uint64_t seed) noexcept -> Rng {
+    return Rng{seed};
 }
 
 } // namespace cfire::rand

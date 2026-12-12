@@ -201,6 +201,7 @@ private:
             core_ns_in_scope_.contains(std::string(q))) {
             return true;
         }
+        if (cf_.local_package_names.contains(std::string(q))) return false;
         return frontend::StdlibCatalogIndex::instance().has_namespace(q);
     }
     [[nodiscard]] auto is_user_field_name(std::string_view name) const -> bool {
@@ -1391,6 +1392,25 @@ private:
                     ev.is_static_factory = (mem->field == "from_i32" || mem->field == "from_i64" || mem->field == "from_string");
                     ev.args = lower_call_args_generic(call);
                     return ev;
+                }
+                if (mem->resolution && mem->resolution->kind == frontend::SymbolKind::Function &&
+                    !mem->resolution->package_name.empty() &&
+                    cf_.local_package_names.contains(mem->resolution->package_name)) {
+                    IrFnCall fc;
+                    fc.callee_name = mem->field;
+                    fc.package_name = mem->resolution->package_name;
+                    fc.cpp_symbol = mem->resolution->canonical_name;
+                    fc.type_args = call.type_args;
+                    for (std::size_t i = 0; i < call.args.size(); ++i) {
+                        const auto& a = call.args[i];
+                        auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
+                        const bool coll = val && val->type.is_valid() &&
+                            cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
+                            call_param_expects_slice(call, i, a.label);
+                        fc.args.push_back({a.label, a.intent, std::move(val), coll});
+                    }
+                    if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+                    return fc;
                 }
                 if (!is_local(oid->name) && is_core_ns_ident(oid->name)) {
                     std::string ns = resolve_core_ns(oid->name);

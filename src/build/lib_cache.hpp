@@ -58,6 +58,11 @@ struct VendoredArchiveSpec {
     const BuildPlan& plan
 ) -> std::expected<std::filesystem::path, std::string>;
 
+[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_vendored_stb_archive(
+    const std::filesystem::path& runtime_dir,
+    const BuildPlan& plan
+) -> std::expected<std::filesystem::path, std::string>;
+
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)
 
 namespace detail {
@@ -356,6 +361,16 @@ struct LibDirLockGuard {
         "simdjson", "simdjson", "simdjson.cpp", "simdjson.h", "libcfire_simdjson.a", true
     };
     return detail::ensure_vendored_amalgamation_archive(runtime_dir, plan, kSimdjsonSpec);
+}
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_vendored_stb_archive(
+    const std::filesystem::path& runtime_dir,
+    const BuildPlan& plan
+) -> std::expected<std::filesystem::path, std::string> {
+    static constexpr VendoredArchiveSpec kStbSpec{
+        "stb", "stb", "stb_cfire.cpp", "stb_cfire.h", "libcfire_stb.a", true
+    };
+    return detail::ensure_vendored_amalgamation_archive(runtime_dir, plan, kStbSpec);
 }
 
 #endif // !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)

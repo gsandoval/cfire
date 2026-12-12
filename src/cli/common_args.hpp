@@ -41,6 +41,9 @@ struct CommonCliArgs {
     std::string entitlements;
     bool emit_ipa = false;
     bool ios_device = false;
+    double expect_alive_sec = 0.0;
+    std::string screenshot_path;
+    bool print_data_dir = false;
     std::string fix_only_codes;
     bool bench_mode = false;
     std::string filter_pattern;
@@ -491,6 +494,32 @@ struct CommonCliArgs {
             out.ios_device_override = arg.substr(9);
             continue;
         }
+        if ((arg == "--expect-alive" || arg == "-expect-alive") && i + 1 < argc) {
+            try { out.expect_alive_sec = std::stod(argv[++i]); } catch (...) {
+                std::println(stderr, "error: --expect-alive requires a numeric duration in seconds");
+                return 2;
+            }
+            continue;
+        }
+        if (arg.starts_with("--expect-alive=")) {
+            try { out.expect_alive_sec = std::stod(std::string(arg.substr(15))); } catch (...) {
+                std::println(stderr, "error: --expect-alive requires a numeric duration in seconds");
+                return 2;
+            }
+            continue;
+        }
+        if ((arg == "--screenshot" || arg == "-screenshot") && i + 1 < argc) {
+            out.screenshot_path = argv[++i];
+            continue;
+        }
+        if (arg.starts_with("--screenshot=")) {
+            out.screenshot_path = arg.substr(13);
+            continue;
+        }
+        if (arg == "--print-data-dir") {
+            out.print_data_dir = true;
+            continue;
+        }
         if (arg.starts_with("--web-profile=")) {
             out.web_profile = arg.substr(14);
             continue;
@@ -618,6 +647,7 @@ struct CommonCliArgs {
                 "--bench", "--changed", "--fuzz", "--fuzz-runs", "--seed", "--bench-time", "--timeout", "--mem-limit", "--filter", "--arg",
                 "--output", "-o", "--icon", "--name", "--app-name", "--bundle-id", "--device",
                 "--ios", "--ios-sim", "--ios-device", "--ios-min", "--ipa",
+                "--expect-alive", "--screenshot", "--print-data-dir",
                 "--sign", "--provisioning-profile", "--entitlements",
                 "--web", "--web-profile", "--subsystem",
                 "--no-open", "--open", "--port", "-p", "--target", "--sysroot",

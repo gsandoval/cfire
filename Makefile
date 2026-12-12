@@ -286,8 +286,11 @@ FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail scrip
 FUZZ_SECONDS   ?= 60
 FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++ /usr/lib/llvm-*/bin/clang++) clang++)
 
-.fuzz_replay_%: tests/fuzz/fuzz_%.cpp tests/fuzz/replay_main.cpp .cfire_gitsha
-	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp tests/fuzz/replay_main.cpp $(ASAN_LDFLAGS) -o $@
+.fuzz_replay_main.o: tests/fuzz/replay_main.cpp .cfire_gitsha
+	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d -c tests/fuzz/replay_main.cpp -o $@
+
+.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o .cfire_gitsha
+	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(ASAN_LDFLAGS) -o $@
 
 # Replays every committed seed through every target under ASan+UBSan; works without libFuzzer.
 fuzz-replay:
@@ -337,6 +340,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
 
--include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(FUZZ_REPLAY_BINS:=.d)
+-include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d

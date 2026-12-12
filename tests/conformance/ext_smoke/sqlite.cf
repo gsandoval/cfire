@@ -19,13 +19,23 @@ fn compile_all_sqlite_surface(mut db: sqlite.Conn) -> void! {
 
 fn main() {
     mut db := try sqlite.open(":memory:")
-    try db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+    assert_eq(try db.user_version(), 0)
+    try db.set_user_version(3)
+    assert_eq(try db.user_version(), 3)
+    try db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, score REAL)")
     try db.tx |mut tx| {
-        try tx.exec("INSERT INTO items (id, name) VALUES (?1, ?2)", 1, "alpha")
+        try tx.exec("INSERT INTO items (id, name, score) VALUES (?1, ?2, ?3)", 1, "alpha", 2.5)
     }
     rows := try db.query[ItemRow]("SELECT id, name FROM items WHERE id = ?1", 1)
     assert_eq(rows.length(), 1)
     assert_eq(rows[0].name, "alpha")
+
+    si := try db.query_scalar_i64("SELECT id FROM items WHERE name = ?1", "alpha")
+    assert_eq(si or -1, 1)
+    sf := try db.query_scalar_f64("SELECT score FROM items WHERE id = ?1", 1)
+    assert(((sf or 0.0) - 2.5).abs() < 1e-6)
+    ss := try db.query_scalar_str("SELECT name FROM items WHERE id = ?1", 1)
+    assert_eq(ss or "", "alpha")
 
     if os.args().length() > 999999 {
         _ = compile_all_sqlite_surface(mut db) or {}

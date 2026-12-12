@@ -112,6 +112,23 @@ namespace detail {
            canon == "MinQueue";
 }
 
+[[nodiscard]] inline auto is_stdlib_enum_name(std::string_view canon) -> bool {
+    return canon == "fs.OpenMode" || canon == "fs.SeekWhence" ||
+           canon == "audio.SessionMode" || canon == "audio.Waveform" || canon == "audio.SfxPreset" ||
+           canon == "ai.Provider" || canon == "webui.StatusBarStyle" ||
+           canon == "log.Level" || canon == "log.Format" ||
+           canon == "surface.FrameMode" || canon == "surface.TouchKind" ||
+           canon == "surface.Icon" || canon == "surface.Align" ||
+           canon == "surface.FontRole" ||
+           canon == "raster.Icon" || canon == "raster.Align" ||
+           canon == "raster.FontRole" ||
+           canon == "OpenMode" || canon == "SeekWhence" ||
+           canon == "SessionMode" || canon == "Waveform" || canon == "SfxPreset" ||
+           canon == "Provider" || canon == "StatusBarStyle" ||
+           canon == "FrameMode" || canon == "TouchKind" ||
+           canon == "Icon" || canon == "Align" || canon == "FontRole";
+}
+
 } // namespace detail
 
 [[nodiscard]] inline auto compute_type_capabilities(
@@ -521,6 +538,16 @@ namespace detail {
                 }
                 return caps;
             }
+            if (detail::is_stdlib_enum_name(canon)) {
+                caps.equatable = true;
+                caps.ordered = true;
+                caps.hashable = false;
+                caps.formattable = false;
+                caps.default_constructible = true;
+                caps.non_hashable_reason = std::format("'{}' is not hashable", canon);
+                caps.non_formattable_reason = std::format("'{}' cannot be formatted directly", canon);
+                return caps;
+            }
             if (detail::is_collection_container_name(canon)) {
                 caps.equatable = false;
                 caps.ordered = false;
@@ -561,6 +588,16 @@ namespace detail {
                 if (!caps.ordered) caps.non_ordered_reason = !kc.ordered ? kc.non_ordered_reason : vc.non_ordered_reason;
                 if (!caps.hashable) caps.non_hashable_reason = !kc.hashable ? kc.non_hashable_reason : vc.non_hashable_reason;
                 if (!caps.formattable) caps.non_formattable_reason = !kc.formattable ? kc.non_formattable_reason : vc.non_formattable_reason;
+                return caps;
+            }
+            if (detail::is_stdlib_enum_name(canon)) {
+                caps.equatable = true;
+                caps.ordered = true;
+                caps.hashable = false;
+                caps.formattable = false;
+                caps.default_constructible = true;
+                caps.non_hashable_reason = std::format("'{}' is not hashable", canon);
+                caps.non_formattable_reason = std::format("'{}' cannot be formatted directly", canon);
                 return caps;
             }
             if (detail::is_collection_container_name(canon)) {

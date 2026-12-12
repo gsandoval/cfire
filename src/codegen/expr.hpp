@@ -192,11 +192,21 @@ namespace cfire::frontend {
             if (sep_pos != std::string::npos) {
                 bool is_dcolon = (tname[sep_pos] == ':' && sep_pos + 1 < tname.size() && tname[sep_pos + 1] == ':');
                 std::string mod = tname.substr(0, sep_pos);
+                std::string orig_mod = mod;
                 std::string rest = tname.substr(sep_pos + (is_dcolon ? 2 : 1));
-                if (auto it = core_aliases_.find(mod); it != core_aliases_.end()) mod = it->second;
-                else if (auto it2 = cf_.core_aliases.find(mod); it2 != cf_.core_aliases.end()) mod = it2->second;
-                if (used_core_.contains(mod)) {
+                if (!cf_.local_package_names.contains(orig_mod) || core_aliases_.contains(orig_mod)) {
+                    if (auto it = core_aliases_.find(mod); it != core_aliases_.end()) mod = it->second;
+                    else if (auto it2 = cf_.core_aliases.find(mod); it2 != cf_.core_aliases.end()) mod = it2->second;
+                }
+                std::string mangled = std::format("cfire_pkg_{}__{}", mod, rest);
+                if (mod == orig_mod && is_local_type(mangled)) {
+                    tname = std::move(mangled);
+                } else if (mod == orig_mod && cf_.local_package_names.contains(orig_mod) && is_local_type(rest)) {
+                    tname = rest;
+                } else if (used_core_.contains(mod)) {
                     tname = std::format("cfire::{}::{}", mod, rest);
+                } else if (is_local_type(mangled)) {
+                    tname = std::move(mangled);
                 } else if (is_local_type(rest) || is_vendor_alias(mod) || is_cpp_qualifier(mod)) {
                     tname = rest;
                 } else if (cfire::frontend::StdlibCatalogIndex::instance().has_namespace(mod)) {
@@ -317,9 +327,9 @@ namespace cfire::frontend {
             }
             if (ex.is_namespace) return obj + "::" + ex.field;
             if (obj.ends_with("::Response") || obj.ends_with("::Request") || obj.ends_with("::Router") || obj.ends_with("::HttpServer") ||
-                obj.ends_with("::ServerContext") || obj.ends_with("::Waveform") || obj.ends_with("::SfxPreset") || obj.ends_with("::Provider") ||
+                obj.ends_with("::ServerContext") || obj.ends_with("::Waveform") || obj.ends_with("::SfxPreset") || obj.ends_with("::SessionMode") || obj.ends_with("::Align") || obj.ends_with("::Icon") || obj.ends_with("::FontRole") || obj.ends_with("::FrameMode") || obj.ends_with("::TouchKind") || obj.ends_with("::Provider") ||
                 obj == "Response" || obj == "Request" || obj == "Router" || obj == "HttpServer" || obj == "ServerContext" ||
-                obj == "Waveform" || obj == "SfxPreset" || obj == "Provider") {
+                obj == "Waveform" || obj == "SfxPreset" || obj == "SessionMode" || obj == "Align" || obj == "Icon" || obj == "FontRole" || obj == "FrameMode" || obj == "TouchKind" || obj == "Provider") {
                 return obj + "::" + ex.field;
             }
             if (!ex.is_user_field && ex.field == "length") {
@@ -1027,8 +1037,10 @@ namespace cfire::frontend {
                 std::string obj = ex.object ? emit_expr(ex.object) : std::string{};
                 if (obj.empty() || obj == "cpp" || is_cpp_qualifier(obj) || is_vendor_alias(obj)) return ex.field;
                 if (ex.is_namespace) return obj + "::" + ex.field;
-                if (obj.ends_with("::Waveform") || obj.ends_with("::SfxPreset") ||
-                    obj == "Waveform" || obj == "SfxPreset") {
+                if (obj.ends_with("::Waveform") || obj.ends_with("::SfxPreset") || obj.ends_with("::SessionMode") ||
+                    obj.ends_with("::Align") || obj.ends_with("::Icon") || obj.ends_with("::FontRole") ||
+                    obj.ends_with("::FrameMode") || obj.ends_with("::TouchKind") ||
+                    obj == "Waveform" || obj == "SfxPreset" || obj == "SessionMode" || obj == "Align" || obj == "Icon" || obj == "FontRole" || obj == "FrameMode" || obj == "TouchKind") {
                     return obj + "::" + ex.field;
                 }
                 return obj + "." + sanitize_cpp_ident(ex.field);

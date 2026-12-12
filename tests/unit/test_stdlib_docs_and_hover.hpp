@@ -74,10 +74,17 @@ void test_stdlib_type_docs_and_hover(const std::filesystem::path& rt_dir) {
         auto r = run_process(argv, sub, 300);
         const std::string all = r.out + r.err;
         if (p.manifest) {
-            if (r.exit_code == 0 || !all.contains("cfire/UNKNOWN-STDLIB-TYPE") || !all.contains("build.cf"))
-                failures[i] = std::format("{} outside build.cf must be cfire/UNKNOWN-STDLIB-TYPE, got: {}", p.spelled, all.substr(0, 300));
+            if (r.exit_code == 0 || !all.contains("cfire/UNKNOWN-STDLIB-TYPE") || !all.contains("build.cf")) {
+                auto vargv = argv;
+                vargv.push_back("--verbose");
+                auto vr = run_process(vargv, sub, 300);
+                failures[i] = std::format("{} outside build.cf must be cfire/UNKNOWN-STDLIB-TYPE, got:\n{}", p.spelled, vr.out + vr.err);
+            }
         } else if (r.exit_code != 0) {
-            failures[i] = std::format("`fn take(x: {})` does not check: {}", p.spelled, all.substr(0, 300));
+            auto vargv = argv;
+            vargv.push_back("--verbose");
+            auto vr = run_process(vargv, sub, 300);
+            failures[i] = std::format("`fn take(x: {})` does not check:\n{}", p.spelled, vr.out + vr.err);
         }
     });
     for (const auto& f : failures) {

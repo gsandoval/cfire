@@ -35,6 +35,7 @@ namespace detail {
 // clang-format off
 [[nodiscard]] inline auto module_type_docs(std::string_view mod) -> std::vector<StdTypeDoc> {
     if (mod == "ext:audio") return {
+        {"SessionMode", "enum", "Audio session behavior on mobile targets (`Ambient` mixes & obeys silent switch, `Playback` mixes & ignores silent switch, `Solo` pauses other background audio).", {}, {"Ambient", "Playback", "Solo"}},
         {"Waveform", "enum", "Oscillator shape for `audio.gen_tone` and `audio.gen_chirp`.", {}, {"Sine", "Square", "Saw", "Triangle", "Noise"}},
         {"SfxPreset", "enum", "A procedural sound effect for `audio.gen_sfx`.", {}, {"Tap", "Coin", "Laser", "Explosion", "PowerUp", "Jump", "Alert"}},
         {"Wave", "struct", "An in-memory waveform: interleaved `f32` samples in `-1.0`..`1.0`.", {
@@ -185,6 +186,11 @@ namespace detail {
             {"rows", "i32", "Rows (default `24`)."}}},
         {"RawTerminal", "handle", "The terminal in raw mode (no echo, no line buffering); restored when it goes out of scope."},
     };
+    if (mod == "core:rand") return {
+        {"Rng", "struct", "Deterministic SplitMix64 pseudo-random generator created by `rand.seeded(seed)`.", {
+            {"state", "u64", "Internal 64-bit SplitMix64 state."}}, {},
+            "Deterministic and reproducible across platforms; pass as `mut r: rand.Rng`."},
+    };
     if (mod == "core:regex") return {
         {"Regex", "handle", "A compiled regular expression, from `regex.compile`.", {}, {},
             "Pre-compiled immutable ECMAScript regex value (`std::regex`); safe to reuse repeatedly without recompiling the pattern."},
@@ -258,6 +264,99 @@ namespace detail {
     if (mod == "ext:db/sqlite") return {
         {"Conn", "handle", "An open SQLite database; `exec` runs statements and `query[T]` maps rows to structs.", {}, {},
             "RAII connection with `WAL` mode enabled on `sqlite.open`; closed automatically when dropped and rolls back active `tx` closures on error."},
+    };
+    if (mod == "ext:gfx/raster") return {
+        {"Color", "struct", "Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).", {
+            {"r", "f32", "Red channel component."},
+            {"g", "f32", "Green channel component."},
+            {"b", "f32", "Blue channel component."},
+            {"a", "f32", "Alpha channel component (default `1.0`)."}}},
+        {"TextMetrics", "struct", "Measured dimensions of a UTF-8 string at a given point size.", {
+            {"width", "f32", "Total horizontal advance in logical points."},
+            {"height", "f32", "Recommended line height in logical points."},
+            {"ascent", "f32", "Distance from top of em-box to baseline."},
+            {"descent", "f32", "Distance below baseline."}}},
+        {"Align", "enum", "Horizontal text alignment anchor relative to `x`.", {}, {"Left", "Center", "Right"}},
+        {"FontRole", "enum", "Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.", {}, {"Sans", "Mono", "Bold", "MonoBold"}},
+        {"Icon", "enum", "Built-in vector UI icons rendered consistently across CPU and GPU backends.", {}, {
+            "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Check", "Lock", "Undo", "Close",
+            "Star", "Grid", "Reset", "Hint", "Play", "Calendar", "Sliders", "ChevronRight",
+            "ChevronLeft", "Book", "SoundOn", "SoundOff", "Layers", "Split", "Pinch",
+            "ChevronUp", "ChevronDown"}},
+        {"Image", "struct", "Offscreen RGBA8 pixel image buffer with CPU SDF drawing and PNG/JPEG encoding.", {
+            {"width", "i32", "Image width in pixels."},
+            {"height", "i32", "Image height in pixels."},
+            {"pixels", "[]byte", "Tightly packed RGBA8 pixel data (`width * height * 4` bytes)."}}},
+    };
+    if (mod == "ext:gfx/surface") return {
+        {"Color", "struct", "Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).", {
+            {"r", "f32", "Red channel component."},
+            {"g", "f32", "Green channel component."},
+            {"b", "f32", "Blue channel component."},
+            {"a", "f32", "Alpha channel component (default `1.0`)."}}},
+        {"Align", "enum", "Horizontal text alignment anchor relative to `x`.", {}, {"Left", "Center", "Right"}},
+        {"FontRole", "enum", "Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.", {}, {"Sans", "Mono", "Bold", "MonoBold"}},
+        {"Icon", "enum", "Built-in vector UI icons rendered consistently across CPU and GPU backends.", {}, {
+            "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Check", "Lock", "Undo", "Close",
+            "Star", "Grid", "Reset", "Hint", "Play", "Calendar", "Sliders", "ChevronRight",
+            "ChevronLeft", "Book", "SoundOn", "SoundOff", "Layers", "Split", "Pinch",
+            "ChevronUp", "ChevronDown"}},
+        {"CustomEvalCtx", "struct", "Per-pixel evaluation context passed to CPU fallback callbacks registered via `surface.set_custom_cpu_fallback`.", {
+            {"local_x", "f32", "X coordinate inside the quad in logical points."},
+            {"local_y", "f32", "Y coordinate inside the quad in logical points."},
+            {"size_w", "f32", "Quad width in logical points."},
+            {"size_h", "f32", "Quad height in logical points."},
+            {"fill", "Color", "Primary straight-alpha color passed to `push_custom`."},
+            {"border", "Color", "Secondary/border color passed to `push_custom`."},
+            {"p0_x", "f32", "Custom parameter 0 X component."},
+            {"p0_y", "f32", "Custom parameter 0 Y component."},
+            {"p0_z", "f32", "Custom parameter 0 Z component."},
+            {"p0_w", "f32", "Custom parameter 0 W component."},
+            {"p1_x", "f32", "Custom parameter 1 X component."},
+            {"p1_y", "f32", "Custom parameter 1 Y component."},
+            {"time_sec", "f32", "Elapsed surface animation time in seconds."},
+            {"aa", "f32", "Antialiasing pixel width in logical points."}}},
+        {"TextMetrics", "struct", "Measured dimensions of a UTF-8 string at a given point size.", {
+            {"width", "f32", "Total horizontal advance in logical points."},
+            {"height", "f32", "Recommended line height in logical points."},
+            {"ascent", "f32", "Distance from top of em-box to baseline."},
+            {"descent", "f32", "Distance below baseline."}}},
+        {"Rect", "struct", "Axis-aligned rectangle in logical points.", {
+            {"x", "f32", "Left X coordinate."},
+            {"y", "f32", "Top Y coordinate."},
+            {"w", "f32", "Rectangle width."},
+            {"h", "f32", "Rectangle height."}}},
+        {"Spring", "struct", "Damped spring animator that integrates smoothly with adaptive frame pacing.", {
+            {"val", "f32", "Current spring value."},
+            {"vel", "f32", "Current spring velocity."},
+            {"stiffness", "f32", "Spring stiffness constant."},
+            {"damping", "f32", "Damping coefficient."}}},
+        {"MomentumScroll", "struct", "Vertical inertial scroll controller with drag tracking and bounds clamping.", {
+            {"offset_y", "f32", "Current vertical scroll offset in points."},
+            {"vel_y", "f32", "Current inertial scroll velocity in points/sec."},
+            {"max_scroll", "f32", "Maximum scroll offset in points."},
+            {"dragging", "bool", "`true` while a drag gesture is active."}}},
+        {"FrameMode", "enum", "Display refresh pacing mode.", {}, {"Adaptive", "OnDemand", "Continuous"}},
+        {"TouchKind", "enum", "Pointer, touch, scroll, and keyboard input event kind.", {}, {
+            "None", "Down", "Move", "Up", "Cancel", "KeyDown", "KeyUp", "Scroll"}},
+        {"InputEvent", "struct", "Queued input event returned by `surface.pop_input()`.", {
+            {"kind", "TouchKind", "Event kind (`TouchKind::None` if queue is empty)."},
+            {"x", "f32", "Logical X coordinate."},
+            {"y", "f32", "Logical Y coordinate."},
+            {"dx", "f32", "Horizontal delta."},
+            {"dy", "f32", "Vertical delta."},
+            {"key_code", "i32", "UTF-16 key code on key events."},
+            {"timestamp_us", "i64", "Monotonic event timestamp in microseconds."}}},
+        {"Metrics", "struct", "Live viewport, DPI scale, safe-area, and power metrics.", {
+            {"width_pt", "f32", "Viewport width in logical points."},
+            {"height_pt", "f32", "Viewport height in logical points."},
+            {"scale", "f32", "Display backing scale factor."},
+            {"safe_top", "f32", "Top safe-area inset in points."},
+            {"safe_bottom", "f32", "Bottom safe-area inset in points."},
+            {"safe_left", "f32", "Left safe-area inset in points."},
+            {"safe_right", "f32", "Right safe-area inset in points."},
+            {"dark_mode", "bool", "`true` when dark appearance is active."},
+            {"low_power_mode", "bool", "`true` when OS Low Power Mode is active."}}},
     };
     if (mod == "ext:net/ssh") return {
         {"Session", "handle", "An authenticated SSH connection; run commands or open channels on it."},

@@ -72,6 +72,15 @@ struct ResolvedImport {
     if (raw_path == "core:haptics") {
         return "ext:haptics";
     }
+    if (raw_path == "core:platform") {
+        return "ext:platform";
+    }
+    if (raw_path == "core:gfx/raster" || raw_path == "core:raster" || raw_path == "ext:raster") {
+        return "ext:gfx/raster";
+    }
+    if (raw_path == "core:gfx/surface" || raw_path == "core:surface" || raw_path == "ext:surface") {
+        return "ext:gfx/surface";
+    }
     if (raw_path == "core:tako" || raw_path == "pkg:tako") {
         return "ext:tako";
     }

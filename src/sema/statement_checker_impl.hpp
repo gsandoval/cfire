@@ -643,9 +643,17 @@
                                 is_scalar_prim = true;
                             }
                         } else if (const auto* mem = std::get_if<MemberExpr>(&call_ex->callee->node)) {
-                            if (const auto* recv_id = std::get_if<IdentExpr>(&mem->object->node)) {
-                                if (const auto* std_sig = StdlibCatalogIndex::instance().find_ns_fn(recv_id->name, mem->field)) {
-                                    is_scalar_prim = is_scalar_primitive_type_name(std_sig->unwrapped_return_type);
+                            if (const auto* sig = resolve_member_call_sig(*mem)) {
+                                TypeRef rt = sig->return_type;
+                                rt.is_fallible = false;
+                                rt.is_optional = false;
+                                is_scalar_prim = is_scalar_primitive_typeref(rt);
+                            } else if (const auto* recv_id = std::get_if<IdentExpr>(&mem->object->node)) {
+                                std::string ns = resolve_stdlib_ns_sema(recv_id->name);
+                                if (!ns.empty()) {
+                                    if (const auto* std_sig = StdlibCatalogIndex::instance().find_ns_fn(ns, mem->field)) {
+                                        is_scalar_prim = is_scalar_primitive_type_name(std_sig->unwrapped_return_type);
+                                    }
                                 }
                             }
                         }

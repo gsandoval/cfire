@@ -1,0 +1,86 @@
+// expect: stdout
+// | ext:gfx/raster ok
+package main
+
+import "core:fs"
+import "core:os"
+import "ext:gfx/raster"
+
+fn main() {
+    os.setenv("CFIRE_HEADLESS_TEST", "1")
+    tmp := try fs.mkdtemp("cfire-raster-")
+    defer { _ = fs.remove_all(tmp) or {} }
+
+    bg := raster.from_hex(0x0B162B)
+    accent := raster.rgba(1.0, 0.69, 0.0, 1.0)
+    border := raster.rgb(0.25, 0.45, 0.85)
+    mut img := raster.create(160, 120, bg)
+    assert_eq(img.width, 160)
+    assert_eq(img.height, 120)
+
+    img.clear(bg)
+    img.set_pixel(2, 2, raster.rgb(1.0, 1.0, 1.0))
+    px := img.get_pixel(2, 2)
+    assert(px.r > 0.95)
+
+    img.draw_rect(8.0, 8.0, 40.0, 20.0, raster.from_hex(0x162440))
+    img.draw_rounded_rect(56.0, 8.0, 92.0, 28.0, 6.0, 1.5, raster.from_hex(0x142038), border)
+    img.draw_dashed_rect(8.0, 36.0, 44.0, 24.0, 5.0, 1.5, 8.0, raster.from_hex(0x101C30), accent)
+    img.draw_circle(100.0, 60.0, 16.0, 2.0, accent, border)
+    img.draw_line(10.0, 72.0, 70.0, 72.0, 2.5, accent, true)
+    img.draw_tri(120.0, 40.0, 148.0, 68.0, 112.0, 68.0, accent)
+    img.draw_arc(12.0, 96.0, 60.0, 76.0, 110.0, 96.0, 2.0, border, true, true)
+    img.draw_icon(140.0, 96.0, 20.0, raster.Icon::Star, 2.0, accent)
+    img.draw_icon(126.0, 96.0, 12.0, raster.Icon::ChevronUp, 1.8, border)
+    img.draw_icon(152.0, 96.0, 12.0, raster.Icon::ChevronDown, 1.8, border)
+
+    sans_id := raster.font_id(raster.FontRole::Sans)
+    mono_id := raster.font_id(raster.FontRole::Mono)
+    bold_id := raster.font_id(raster.FontRole::Bold)
+    mono_bold_id := raster.font_id(raster.FontRole::MonoBold)
+    assert_eq(sans_id, 0)
+    assert_eq(mono_id, 1)
+    assert_eq(bold_id, 2)
+    assert_eq(mono_bold_id, 3)
+
+    tm := raster.measure_text("KEYR — 4×4 · é", 14.0, sans_id)
+    assert(tm.width > 0.0 && tm.height > 0.0)
+    tm_mono := raster.measure_text("0123", 12.0, mono_id)
+    assert(tm_mono.width > 0.0)
+    wrapped := raster.wrap_text("Hello cross platform graphics", 80.0, 12.0, bold_id)
+    assert(wrapped.length() >= 2)
+    img.draw_text(80.0, 12.0, 14.0, raster.Align::Center, bold_id, raster.rgb(1.0, 1.0, 1.0), "KEYR — 4×4 · é")
+    img.draw_text(16.0, 26.0, 11.0, raster.Align::Left, mono_bold_id, accent, "99")
+
+    mut badge := raster.create(12, 12, raster.rgba(0.1, 0.8, 0.4, 0.9))
+    img.blit(badge, 4, 102)
+
+    if os.args().length() > 999999 {
+        _ = raster.load_font("/nonexistent.ttf") or { return }
+        empty_bytes: []byte = []
+        _ = raster.load_font_bytes(empty_bytes) or { return }
+        _ = raster.set_font(raster.FontRole::Mono, "/nonexistent.ttf") or { return }
+        _ = raster.set_font_bytes(raster.FontRole::Bold, empty_bytes) or { return }
+    }
+
+    gold_px := img.count_pixels_in_rgb_range(200, 255, 140, 220, 0, 50)
+    assert(gold_px > 20)
+    assert(img.luma_spread() > 0.1)
+    assert(img.mean_abs_diff(img) < 0.0001)
+
+    png_bytes := try raster.encode_png(img)
+    jpg_bytes := try raster.encode_jpeg(img, 88)
+    dec_png := try raster.decode_image(png_bytes)
+    dec_jpg := try raster.decode_image(jpg_bytes)
+    assert_eq(dec_png.width, 160)
+    assert_eq(dec_jpg.height, 120)
+    assert(img.mean_abs_diff(dec_png) < 0.001)
+
+    try raster.save_png(img, "{tmp}/out.png")
+    try raster.save_jpeg(img, "{tmp}/out.jpg", 85)
+    loaded := try raster.load_image("{tmp}/out.png")
+    assert_eq(loaded.width, 160)
+    assert(loaded.mean_abs_diff(img) < 0.001)
+
+    println("ext:gfx/raster ok")
+}

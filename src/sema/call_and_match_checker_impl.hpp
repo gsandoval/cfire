@@ -552,17 +552,24 @@
                     if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD", std::format("unknown str method '{}'; use '{}' instead (returns 'i64?')", mem->field, canonical))); !r) return r;
                 }
             }
-            if (errors_.size() == errors_before_callee && mem->object &&
-                !(obj_id && catalog_idx.has_namespace(obj_id->name) && !is_ident_in_scope_sema(obj_id->name))) {
-                if (auto r = check_builtin_method_surface(*mem, line, col); !r) return r;
-                if (auto r = check_builtin_method_call(call, *mem, line, col); !r) return r;
+            if (errors_.size() == errors_before_callee && mem->object) {
+                std::string std_ns = (obj_id && !is_ident_in_scope_sema(obj_id->name))
+                    ? resolve_stdlib_ns_sema(obj_id->name)
+                    : std::string{};
+                if (std_ns.empty() || !catalog_idx.has_namespace(std_ns)) {
+                    if (auto r = check_builtin_method_surface(*mem, line, col); !r) return r;
+                    if (auto r = check_builtin_method_call(call, *mem, line, col); !r) return r;
+                }
             }
             target_sig = resolve_member_call_sig(*mem);
             if (!target_sig) {
                 iface_sig = resolve_interface_method_sig_sema(*mem);
             }
             bool deprecated_call_reported = false;
-            if (!target_sig && !iface_sig && (!obj_id || !catalog_idx.has_namespace(obj_id->name) || is_ident_in_scope_sema(obj_id->name))) {
+            std::string dep_ns = (obj_id && !is_ident_in_scope_sema(obj_id->name))
+                ? resolve_stdlib_ns_sema(obj_id->name)
+                : std::string{};
+            if (!target_sig && !iface_sig && (dep_ns.empty() || !catalog_idx.has_namespace(dep_ns))) {
                 if (mem->field == "read_str") {
                     deprecated_call_reported = true;
                     if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'.read_str' has been renamed to '.read_text'"), {{"from", ".read_str"}, {"to", ".read_text"}})); !r) return r;
@@ -1942,20 +1949,38 @@
                         }
                     } else if (!pat.enum_prefix.empty()) {
                         if (!target_enum) {
-                            pattern_type_error = true;
-                            mismatched_enum_pats.insert(&pat);
-                            if (is_opt) {
-                                if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
-                                    std::format("cannot match optional '{}' directly against enum variant '{}::{}'; unwrap it first or match 'Some(v)' / 'none'",
-                                        target_t, pat.enum_prefix, pat.variant_name))); !r) return r;
-                            } else if (is_res) {
-                                if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
-                                    std::format("cannot match fallible '{}' directly against enum variant '{}::{}'; handle it with 'try' or match 'Ok(v)' / 'Err(e)'",
-                                        target_t, pat.enum_prefix, pat.variant_name))); !r) return r;
-                            } else {
-                                if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
-                                    std::format("enum variant pattern '{}::{}' cannot match target of type '{}'",
-                                        pat.enum_prefix, pat.variant_name, target_t))); !r) return r;
+                            bool stdlib_enum_match = false;
+                            if (auto pdot = pat.enum_prefix.find('.'); pdot != std::string::npos) {
+                                std::string qual = pat.enum_prefix.substr(0, pdot);
+                                std::string ename = pat.enum_prefix.substr(pdot + 1);
+                                std::string ns = resolve_stdlib_ns_sema(qual);
+                                if (!ns.empty()) {
+                                    const auto& idx = StdlibCatalogIndex::instance();
+                                    if (auto nit = idx.ns_types_and_consts.find(ns);
+                                        nit != idx.ns_types_and_consts.end() && nit->second.contains(ename)) {
+                                        std::string tbase = target_t;
+                                        if (auto td = tbase.rfind('.'); td != std::string::npos) tbase = tbase.substr(td + 1);
+                                        if (auto tc = tbase.rfind("::"); tc != std::string::npos) tbase = tbase.substr(tc + 2);
+                                        if (tbase == ename) stdlib_enum_match = true;
+                                    }
+                                }
+                            }
+                            if (!stdlib_enum_match) {
+                                pattern_type_error = true;
+                                mismatched_enum_pats.insert(&pat);
+                                if (is_opt) {
+                                    if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                        std::format("cannot match optional '{}' directly against enum variant '{}::{}'; unwrap it first or match 'Some(v)' / 'none'",
+                                            target_t, pat.enum_prefix, pat.variant_name))); !r) return r;
+                                } else if (is_res) {
+                                    if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                        std::format("cannot match fallible '{}' directly against enum variant '{}::{}'; handle it with 'try' or match 'Ok(v)' / 'Err(e)'",
+                                            target_t, pat.enum_prefix, pat.variant_name))); !r) return r;
+                                } else {
+                                    if (auto r = emit_error(diag_at(pat.line, 1, "cfire/TYPE-MISMATCH",
+                                        std::format("enum variant pattern '{}::{}' cannot match target of type '{}'",
+                                            pat.enum_prefix, pat.variant_name, target_t))); !r) return r;
+                                }
                             }
                         } else {
                             const EnumDecl* pat_en = resolve_enum_by_prefix_sema(pat.enum_prefix);

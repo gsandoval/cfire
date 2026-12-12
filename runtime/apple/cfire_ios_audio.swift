@@ -16,12 +16,16 @@ private final class CfireIosAudioHost: @unchecked Sendable {
     static let shared = CfireIosAudioHost()
 
     private let lock = NSLock()
+    private let controlQueue = DispatchQueue(label: "net.cfire.ios_audio.control", qos: .utility)
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
     private var pullFn: CfireAudioPullFn?
     private var sampleRate: Double = 48000.0
+    private var sessionMode: Int32 = 1 // 0=Ambient, 1=Playback, 2=Solo
     private var observersInstalled = false
     private var isInterrupted = false
+    private var isBackgrounded = false
+    private var isIdleSuspended = false
 
     func start(sampleRate sr: Int32, pullFn fn: CfireAudioPullFn?) -> Int32 {
         lock.lock()
@@ -29,6 +33,7 @@ private final class CfireIosAudioHost: @unchecked Sendable {
 
         self.pullFn = fn
         self.sampleRate = Double(max(8000, min(96000, Int(sr))))
+        self.isIdleSuspended = false
         installObserversIfNeededLocked()
 
         if configureSessionAndStartLocked() {
@@ -37,12 +42,56 @@ private final class CfireIosAudioHost: @unchecked Sendable {
         return 0
     }
 
+    func setSessionMode(_ modeRaw: Int32) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let clamped = max(Int32(0), min(Int32(2), modeRaw))
+        sessionMode = clamped
+        if pullFn != nil && !isBackgrounded {
+            _ = applySessionCategoryLocked(active: true)
+        }
+    }
+
     func ensureRunning() {
         lock.lock()
         defer { lock.unlock() }
 
         guard pullFn != nil else { return }
-        if isInterrupted { return }
+        isIdleSuspended = false
+        if isInterrupted || isBackgrounded { return }
+        if let eng = engine, eng.isRunning { return }
+        _ = configureSessionAndStartLocked()
+    }
+
+    func pauseForIdleAsync() {
+        controlQueue.async { [weak self] in
+            self?.pauseForIdle()
+        }
+    }
+
+    func resumeFromIdleAsync() {
+        controlQueue.async { [weak self] in
+            self?.resumeFromIdle()
+        }
+    }
+
+    private func pauseForIdle() {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard pullFn != nil else { return }
+        isIdleSuspended = true
+        engine?.pause()
+    }
+
+    private func resumeFromIdle() {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard pullFn != nil else { return }
+        isIdleSuspended = false
+        if isInterrupted || isBackgrounded { return }
         if let eng = engine, eng.isRunning { return }
         _ = configureSessionAndStartLocked()
     }
@@ -60,6 +109,7 @@ private final class CfireIosAudioHost: @unchecked Sendable {
         sourceNode = nil
         engine = nil
         pullFn = nil
+        isIdleSuspended = false
     }
 
     private func installObserversIfNeededLocked() {
@@ -81,7 +131,7 @@ private final class CfireIosAudioHost: @unchecked Sendable {
             } else if rawType == AVAudioSession.InterruptionType.ended.rawValue {
                 self.lock.lock()
                 self.isInterrupted = false
-                if self.pullFn != nil {
+                if self.pullFn != nil && !self.isBackgrounded && !self.isIdleSuspended {
                     _ = self.configureSessionAndStartLocked()
                 }
                 self.lock.unlock()
@@ -95,9 +145,23 @@ private final class CfireIosAudioHost: @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
-            if !self.isInterrupted, self.pullFn != nil, let eng = self.engine, !eng.isRunning {
+            if !self.isInterrupted && !self.isBackgrounded && !self.isIdleSuspended,
+               self.pullFn != nil, let eng = self.engine, !eng.isRunning {
                 _ = self.configureSessionAndStartLocked()
             }
+            self.lock.unlock()
+        }
+
+        nc.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.isBackgrounded = true
+            self.engine?.pause()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             self.lock.unlock()
         }
 
@@ -108,20 +172,37 @@ private final class CfireIosAudioHost: @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
+            self.isBackgrounded = false
             self.isInterrupted = false
-            if self.pullFn != nil {
+            if self.pullFn != nil && !self.isIdleSuspended {
                 _ = self.configureSessionAndStartLocked()
             }
             self.lock.unlock()
         }
     }
 
-    private func configureSessionAndStartLocked() -> Bool {
+    private func applySessionCategoryLocked(active: Bool) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
+            switch sessionMode {
+            case 0: // Ambient: mixes with other audio and respects silent switch
+                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            case 2: // Solo: silences other background audio and respects silent switch
+                try session.setCategory(.soloAmbient, mode: .default, options: [])
+            default: // Playback (default): plays audio with mixWithOthers
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
+            if active {
+                try session.setActive(true)
+            }
+            return true
         } catch {
+            return false
+        }
+    }
+
+    private func configureSessionAndStartLocked() -> Bool {
+        if !applySessionCategoryLocked(active: true) {
             return false
         }
 
@@ -188,6 +269,21 @@ public func cfire_ios_audio_ensure_running() {
 public func cfire_ios_audio_stop() {
     CfireIosAudioHost.shared.stop()
 }
+
+@_cdecl("cfire_ios_audio_set_session_mode")
+public func cfire_ios_audio_set_session_mode(_ mode: Int32) {
+    CfireIosAudioHost.shared.setSessionMode(mode)
+}
+
+@_cdecl("cfire_ios_audio_pause")
+public func cfire_ios_audio_pause() {
+    CfireIosAudioHost.shared.pauseForIdleAsync()
+}
+
+@_cdecl("cfire_ios_audio_resume")
+public func cfire_ios_audio_resume() {
+    CfireIosAudioHost.shared.resumeFromIdleAsync()
+}
 #else
 @_cdecl("cfire_ios_audio_start")
 public func cfire_ios_audio_start(_ sampleRate: Int32, _ pullFn: CfireAudioPullFn?) -> Int32 {
@@ -201,4 +297,15 @@ public func cfire_ios_audio_ensure_running() {}
 
 @_cdecl("cfire_ios_audio_stop")
 public func cfire_ios_audio_stop() {}
+
+@_cdecl("cfire_ios_audio_set_session_mode")
+public func cfire_ios_audio_set_session_mode(_ mode: Int32) {
+    _ = mode
+}
+
+@_cdecl("cfire_ios_audio_pause")
+public func cfire_ios_audio_pause() {}
+
+@_cdecl("cfire_ios_audio_resume")
+public func cfire_ios_audio_resume() {}
 #endif

@@ -2052,7 +2052,7 @@ syncCfireThemeBtn();
           <span class="material-symbols-outlined sidebar-chevron" aria-hidden="true">expand_more</span>
         </button>
         <select class="mobile-topic-select" id="ref-mobile-pane-select" aria-label="Jump to module" onchange="if(this.value)navigateToRefPane(this.value)">
-          <option value="overview">Overview (38 Modules)</option>
+          <option value="overview">Overview (41 Modules)</option>
           <option value="mod-builtin">builtin (202 fns)</option>
           <option value="mod-build">core:build (23 fns)</option>
           <option value="mod-cli">core:cli (6 fns)</option>
@@ -2064,31 +2064,34 @@ syncCfireThemeBtn();
           <option value="mod-base64">core:encoding/base64 (4 fns)</option>
           <option value="mod-csv">core:encoding/csv (4 fns)</option>
           <option value="mod-hex">core:encoding/hex (4 fns)</option>
-          <option value="mod-fs">core:fs (45 fns)</option>
+          <option value="mod-fs">core:fs (48 fns)</option>
           <option value="mod-json">core:json (6 fns)</option>
           <option value="mod-keychain">core:keychain (4 fns)</option>
           <option value="mod-log">core:log (8 fns)</option>
-          <option value="mod-math">core:math (10 fns)</option>
+          <option value="mod-math">core:math (14 fns)</option>
           <option value="mod-net">core:net (20 fns)</option>
           <option value="mod-http">core:net/http (31 fns)</option>
           <option value="mod-ipc">core:net/ipc (21 fns)</option>
           <option value="mod-tls">core:net/tls (7 fns)</option>
           <option value="mod-url">core:net/url (3 fns)</option>
           <option value="mod-websocket">core:net/websocket (25 fns)</option>
-          <option value="mod-os">core:os (25 fns)</option>
-          <option value="mod-rand">core:rand (4 fns)</option>
+          <option value="mod-os">core:os (28 fns)</option>
+          <option value="mod-rand">core:rand (10 fns)</option>
           <option value="mod-regex">core:regex (10 fns)</option>
           <option value="mod-sync">core:sync (22 fns)</option>
           <option value="mod-context">core:sync/context (8 fns)</option>
-          <option value="mod-time">core:time (34 fns)</option>
+          <option value="mod-time">core:time (38 fns)</option>
           <option value="mod-unicode">core:unicode (6 fns)</option>
           <option value="mod-ai">ext:ai (59 fns)</option>
-          <option value="mod-audio">ext:audio (38 fns)</option>
+          <option value="mod-audio">ext:audio (45 fns)</option>
           <option value="mod-zstd">ext:compress/zstd (4 fns)</option>
           <option value="mod-sodium">ext:crypto/sodium (9 fns)</option>
-          <option value="mod-sqlite">ext:db/sqlite (10 fns)</option>
+          <option value="mod-sqlite">ext:db/sqlite (15 fns)</option>
+          <option value="mod-raster">ext:gfx/raster (33 fns)</option>
+          <option value="mod-surface">ext:gfx/surface (63 fns)</option>
           <option value="mod-haptics">ext:haptics (8 fns)</option>
           <option value="mod-ssh">ext:net/ssh (27 fns)</option>
+          <option value="mod-platform">ext:platform (4 fns)</option>
           <option value="mod-tako">ext:tako (120 fns)</option>
           <option value="mod-webui">ext:webui (72 fns)</option>
           <option value="diagnostics">Diagnostics (42 Rules)</option>
@@ -2101,7 +2104,7 @@ syncCfireThemeBtn();
           <div id="ref-search-results" class="search-results-dropdown"></div>
         </div>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0; margin-bottom: 0.75rem;">
-          <li class="nav-item"><a href="#overview" id="nav-pane-overview" class="active" onclick="navigateToRefPane('overview'); return false;"><strong>Overview (All 38 Modules)</strong></a></li>
+          <li class="nav-item"><a href="#overview" id="nav-pane-overview" class="active" onclick="navigateToRefPane('overview'); return false;"><strong>Overview (All 41 Modules)</strong></a></li>
         </ul>
         <h4>Builtin Types</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
@@ -2119,34 +2122,37 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-base64" id="nav-pane-mod-base64" onclick="navigateToRefPane('mod-base64'); return false;"><code>core:encoding/base64</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-csv" id="nav-pane-mod-csv" onclick="navigateToRefPane('mod-csv'); return false;"><code>core:encoding/csv</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-hex" id="nav-pane-mod-hex" onclick="navigateToRefPane('mod-hex'); return false;"><code>core:encoding/hex</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
-          <li class="nav-item"><a href="#mod-fs" id="nav-pane-mod-fs" onclick="navigateToRefPane('mod-fs'); return false;"><code>core:fs</code> <span style="color:var(--muted);font-size:0.75rem;">(45)</span></a></li>
+          <li class="nav-item"><a href="#mod-fs" id="nav-pane-mod-fs" onclick="navigateToRefPane('mod-fs'); return false;"><code>core:fs</code> <span style="color:var(--muted);font-size:0.75rem;">(48)</span></a></li>
           <li class="nav-item"><a href="#mod-json" id="nav-pane-mod-json" onclick="navigateToRefPane('mod-json'); return false;"><code>core:json</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
           <li class="nav-item"><a href="#mod-keychain" id="nav-pane-mod-keychain" onclick="navigateToRefPane('mod-keychain'); return false;"><code>core:keychain</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-log" id="nav-pane-mod-log" onclick="navigateToRefPane('mod-log'); return false;"><code>core:log</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
-          <li class="nav-item"><a href="#mod-math" id="nav-pane-mod-math" onclick="navigateToRefPane('mod-math'); return false;"><code>core:math</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
+          <li class="nav-item"><a href="#mod-math" id="nav-pane-mod-math" onclick="navigateToRefPane('mod-math'); return false;"><code>core:math</code> <span style="color:var(--muted);font-size:0.75rem;">(14)</span></a></li>
           <li class="nav-item"><a href="#mod-net" id="nav-pane-mod-net" onclick="navigateToRefPane('mod-net'); return false;"><code>core:net</code> <span style="color:var(--muted);font-size:0.75rem;">(20)</span></a></li>
           <li class="nav-item"><a href="#mod-http" id="nav-pane-mod-http" onclick="navigateToRefPane('mod-http'); return false;"><code>core:net/http</code> <span style="color:var(--muted);font-size:0.75rem;">(31)</span></a></li>
           <li class="nav-item"><a href="#mod-ipc" id="nav-pane-mod-ipc" onclick="navigateToRefPane('mod-ipc'); return false;"><code>core:net/ipc</code> <span style="color:var(--muted);font-size:0.75rem;">(21)</span></a></li>
           <li class="nav-item"><a href="#mod-tls" id="nav-pane-mod-tls" onclick="navigateToRefPane('mod-tls'); return false;"><code>core:net/tls</code> <span style="color:var(--muted);font-size:0.75rem;">(7)</span></a></li>
           <li class="nav-item"><a href="#mod-url" id="nav-pane-mod-url" onclick="navigateToRefPane('mod-url'); return false;"><code>core:net/url</code> <span style="color:var(--muted);font-size:0.75rem;">(3)</span></a></li>
           <li class="nav-item"><a href="#mod-websocket" id="nav-pane-mod-websocket" onclick="navigateToRefPane('mod-websocket'); return false;"><code>core:net/websocket</code> <span style="color:var(--muted);font-size:0.75rem;">(25)</span></a></li>
-          <li class="nav-item"><a href="#mod-os" id="nav-pane-mod-os" onclick="navigateToRefPane('mod-os'); return false;"><code>core:os</code> <span style="color:var(--muted);font-size:0.75rem;">(25)</span></a></li>
-          <li class="nav-item"><a href="#mod-rand" id="nav-pane-mod-rand" onclick="navigateToRefPane('mod-rand'); return false;"><code>core:rand</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
+          <li class="nav-item"><a href="#mod-os" id="nav-pane-mod-os" onclick="navigateToRefPane('mod-os'); return false;"><code>core:os</code> <span style="color:var(--muted);font-size:0.75rem;">(28)</span></a></li>
+          <li class="nav-item"><a href="#mod-rand" id="nav-pane-mod-rand" onclick="navigateToRefPane('mod-rand'); return false;"><code>core:rand</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
           <li class="nav-item"><a href="#mod-regex" id="nav-pane-mod-regex" onclick="navigateToRefPane('mod-regex'); return false;"><code>core:regex</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
           <li class="nav-item"><a href="#mod-sync" id="nav-pane-mod-sync" onclick="navigateToRefPane('mod-sync'); return false;"><code>core:sync</code> <span style="color:var(--muted);font-size:0.75rem;">(22)</span></a></li>
           <li class="nav-item"><a href="#mod-context" id="nav-pane-mod-context" onclick="navigateToRefPane('mod-context'); return false;"><code>core:sync/context</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
-          <li class="nav-item"><a href="#mod-time" id="nav-pane-mod-time" onclick="navigateToRefPane('mod-time'); return false;"><code>core:time</code> <span style="color:var(--muted);font-size:0.75rem;">(34)</span></a></li>
+          <li class="nav-item"><a href="#mod-time" id="nav-pane-mod-time" onclick="navigateToRefPane('mod-time'); return false;"><code>core:time</code> <span style="color:var(--muted);font-size:0.75rem;">(38)</span></a></li>
           <li class="nav-item"><a href="#mod-unicode" id="nav-pane-mod-unicode" onclick="navigateToRefPane('mod-unicode'); return false;"><code>core:unicode</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
         </ul>
-        <h4 style="margin-top:1rem;">Domain Extensions (9)</h4>
+        <h4 style="margin-top:1rem;">Domain Extensions (12)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
           <li class="nav-item"><a href="#mod-ai" id="nav-pane-mod-ai" onclick="navigateToRefPane('mod-ai'); return false;"><code>ext:ai</code> <span style="color:var(--muted);font-size:0.75rem;">(59)</span></a></li>
-          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(38)</span></a></li>
+          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(45)</span></a></li>
           <li class="nav-item"><a href="#mod-zstd" id="nav-pane-mod-zstd" onclick="navigateToRefPane('mod-zstd'); return false;"><code>ext:compress/zstd</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-sodium" id="nav-pane-mod-sodium" onclick="navigateToRefPane('mod-sodium'); return false;"><code>ext:crypto/sodium</code> <span style="color:var(--muted);font-size:0.75rem;">(9)</span></a></li>
-          <li class="nav-item"><a href="#mod-sqlite" id="nav-pane-mod-sqlite" onclick="navigateToRefPane('mod-sqlite'); return false;"><code>ext:db/sqlite</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
+          <li class="nav-item"><a href="#mod-sqlite" id="nav-pane-mod-sqlite" onclick="navigateToRefPane('mod-sqlite'); return false;"><code>ext:db/sqlite</code> <span style="color:var(--muted);font-size:0.75rem;">(15)</span></a></li>
+          <li class="nav-item"><a href="#mod-raster" id="nav-pane-mod-raster" onclick="navigateToRefPane('mod-raster'); return false;"><code>ext:gfx/raster</code> <span style="color:var(--muted);font-size:0.75rem;">(33)</span></a></li>
+          <li class="nav-item"><a href="#mod-surface" id="nav-pane-mod-surface" onclick="navigateToRefPane('mod-surface'); return false;"><code>ext:gfx/surface</code> <span style="color:var(--muted);font-size:0.75rem;">(63)</span></a></li>
           <li class="nav-item"><a href="#mod-haptics" id="nav-pane-mod-haptics" onclick="navigateToRefPane('mod-haptics'); return false;"><code>ext:haptics</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
           <li class="nav-item"><a href="#mod-ssh" id="nav-pane-mod-ssh" onclick="navigateToRefPane('mod-ssh'); return false;"><code>ext:net/ssh</code> <span style="color:var(--muted);font-size:0.75rem;">(27)</span></a></li>
+          <li class="nav-item"><a href="#mod-platform" id="nav-pane-mod-platform" onclick="navigateToRefPane('mod-platform'); return false;"><code>ext:platform</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-tako" id="nav-pane-mod-tako" onclick="navigateToRefPane('mod-tako'); return false;"><code>ext:tako</code> <span style="color:var(--muted);font-size:0.75rem;">(120)</span></a></li>
           <li class="nav-item"><a href="#mod-webui" id="nav-pane-mod-webui" onclick="navigateToRefPane('mod-webui'); return false;"><code>ext:webui</code> <span style="color:var(--muted);font-size:0.75rem;">(72)</span></a></li>
         </ul>
@@ -2217,12 +2223,12 @@ syncCfireThemeBtn();
           <span>/</span>
           <a href="#overview" onclick="navigateToRefPane('overview'); return false;">Stdlib Reference</a>
           <span>/</span>
-          <span class="crumb-current" id="ref-active-crumb">Overview (All 38 Modules)</span>
+          <span class="crumb-current" id="ref-active-crumb">Overview (All 41 Modules)</span>
         </div>
         <div class="toolbar-actions">
           <div class="reader-mode-toggle" role="group" aria-label="Reference Reading Mode">
             <button type="button" class="mode-btn active" id="btn-ref-module" onclick="setRefMode('module')" title="Single-module focused view">Module View</button>
-            <button type="button" class="mode-btn" id="btn-ref-all" onclick="setRefMode('all')" title="Continuous all-modules view">View All (38)</button>
+            <button type="button" class="mode-btn" id="btn-ref-all" onclick="setRefMode('all')" title="Continuous all-modules view">View All (41)</button>
           </div>
           <button type="button" class="btn-toolbar-ai" onclick="openAiModal()" title="Generate context-rich AI prompt for this module">
             <span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">auto_awesome</span>
@@ -2230,9 +2236,9 @@ syncCfireThemeBtn();
           </button>
         </div>
       </div>
-      <article class="ref-pane active" id="ref-pane-overview" data-pane-id="overview" data-pane-short="Overview" data-pane-title="Overview (All 38 Modules)">
+      <article class="ref-pane active" id="ref-pane-overview" data-pane-id="overview" data-pane-short="Overview" data-pane-title="Overview (All 41 Modules)">
         <h1>Standard Library &amp; Diagnostics Reference</h1>
-        <p class="subtitle" style="margin:0 0 1.5rem;">38 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (9 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 42 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
+        <p class="subtitle" style="margin:0 0 1.5rem;">41 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (12 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 42 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
         <div class="ref-category-title">core:* — Text, Containers, Math &amp; Data Formats</div>
         <div class="ref-category-grid">
           <a href="#mod-unicode" class="ref-mod-card" onclick="navigateToRefPane('mod-unicode'); return false;">
@@ -2262,7 +2268,7 @@ syncCfireThemeBtn();
           <a href="#mod-math" class="ref-mod-card" onclick="navigateToRefPane('mod-math'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:math</span>
-              <span class="ref-mod-card-count">10 fns</span>
+              <span class="ref-mod-card-count">14 fns</span>
             </div>
             <div class="ref-mod-card-title">Math Constants &amp; Multi-Input Functions</div>
             <div class="ref-mod-card-desc">Mathematical constants (<code>math.PI</code>, <code>math.E</code>, <code>math.TAU</code>, <code>math.SQRT_2</code>, <code>math.LN_2</code>, <code>math.LN_10</code>) and functions with no natural receiver (<code>atan2</code>, <code>hypot</code>, <code>gcd</code>, <code>lcm</code>). Single-value operations are methods on the number itself (<code>x.abs()</code>, <code>f.sqrt()</code>, <code>x.clamp(lo, hi)</code>, <code>a.checked_add(b)</code>); type limits and parsing are associated with the type (<code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s)</code>). See the builtin method reference.</div>
@@ -2270,7 +2276,7 @@ syncCfireThemeBtn();
           <a href="#mod-rand" class="ref-mod-card" onclick="navigateToRefPane('mod-rand'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:rand</span>
-              <span class="ref-mod-card-count">4 fns</span>
+              <span class="ref-mod-card-count">10 fns</span>
             </div>
             <div class="ref-mod-card-title">Thread-Local MT19937_64 &amp; CSPRNG Generator</div>
             <div class="ref-mod-card-desc">Fast, thread-safe pseudo-random and OS-entropy CSPRNG random generation.</div>
@@ -2313,7 +2319,7 @@ syncCfireThemeBtn();
           <a href="#mod-fs" class="ref-mod-card" onclick="navigateToRefPane('mod-fs'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:fs</span>
-              <span class="ref-mod-card-count">45 fns</span>
+              <span class="ref-mod-card-count">48 fns</span>
             </div>
             <div class="ref-mod-card-title">Filesystem &amp; Zero-Copy Byte I/O</div>
             <div class="ref-mod-card-desc">Provides RAII file and directory utilities backed by <code>std::filesystem</code> and <code>std::vector&lt;std::uint8_t&gt;</code> with strict <code>_bytes</code> / <code>_text</code> symmetry.</div>
@@ -2321,7 +2327,7 @@ syncCfireThemeBtn();
           <a href="#mod-os" class="ref-mod-card" onclick="navigateToRefPane('mod-os'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:os</span>
-              <span class="ref-mod-card-count">25 fns</span>
+              <span class="ref-mod-card-count">28 fns</span>
             </div>
             <div class="ref-mod-card-title">Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses</div>
             <div class="ref-mod-card-desc">Process environment inspection, working directory and persistent OS app directory queries (<code>data_dir</code>, <code>cache_dir</code>, <code>documents_dir</code>), safe external URL launching (<code>open_url</code>), standard stream handles (<code>os.stdin()</code>, <code>os.stdout()</code>, <code>os.stderr()</code>), RAII pipes (<code>os.pipe()</code>), raw terminal control (<code>is_tty</code>, <code>term_size</code>, <code>make(os.RawTerminal)</code>, <code>on_signal</code>), and subprocess execution (<code>command</code>, <code>exec_output</code>).</div>
@@ -2329,7 +2335,7 @@ syncCfireThemeBtn();
           <a href="#mod-time" class="ref-mod-card" onclick="navigateToRefPane('mod-time'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:time</span>
-              <span class="ref-mod-card-count">34 fns</span>
+              <span class="ref-mod-card-count">38 fns</span>
             </div>
             <div class="ref-mod-card-title">Time, Calendar Dates, Durations &amp; RFC 3339 Formatting</div>
             <div class="ref-mod-card-desc">High-resolution monotonic timing, duration arithmetic, and RFC 3339 / ISO 8601 formatting backed by <code>std::chrono</code>.</div>
@@ -2482,10 +2488,10 @@ syncCfireThemeBtn();
           <a href="#mod-audio" class="ref-mod-card" onclick="navigateToRefPane('mod-audio'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">ext:audio</span>
-              <span class="ref-mod-card-count">38 fns</span>
+              <span class="ref-mod-card-count">45 fns</span>
             </div>
             <div class="ref-mod-card-title">Audio Engine, Polyphonic Mixer, Synth &amp; WAV</div>
-            <div class="ref-mod-card-desc">Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, WebAssembly, and Linux.</div>
+            <div class="ref-mod-card-desc">Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, Windows, WebAssembly, and Linux.</div>
           </a>
           <a href="#mod-haptics" class="ref-mod-card" onclick="navigateToRefPane('mod-haptics'); return false;">
             <div class="ref-mod-card-head">
@@ -2514,7 +2520,7 @@ syncCfireThemeBtn();
           <a href="#mod-sqlite" class="ref-mod-card" onclick="navigateToRefPane('mod-sqlite'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">ext:db/sqlite</span>
-              <span class="ref-mod-card-count">10 fns</span>
+              <span class="ref-mod-card-count">15 fns</span>
             </div>
             <div class="ref-mod-card-title">Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping</div>
             <div class="ref-mod-card-desc">RAII SQLite3 &amp; SQLCipher wrapper enabling <code>PRAGMA journal_mode=WAL</code>, <code>open_encrypted</code> full-database encryption, parameterized queries, <code>[]f32</code> embedding BLOB binding, built-in SQL vector similarity functions (<code>vec_cosine_similarity</code>, <code>vec_l2_distance</code>, <code>vec_dot</code>), dynamic extension loading (<code>sqlite-vec</code>), atomic transactions, and compile-time <code>sql:&quot;...&quot;</code> struct row mapping.</div>
@@ -2776,10 +2782,10 @@ syncCfireThemeBtn();
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#overview" class="pager-card prev" onclick="navigateToRefPane('overview'); return false;">
             <span class="pager-dir">&larr; Overview</span>
-            <span class="pager-title">All 38 Standard Library Modules</span>
+            <span class="pager-title">All 41 Standard Library Modules</span>
           </a>
           <a href="#mod-build" class="pager-card next" onclick="navigateToRefPane('mod-build'); return false;">
-            <span class="pager-dir">Next Module (2/38) &rarr;</span>
+            <span class="pager-dir">Next Module (2/41) &rarr;</span>
             <span class="pager-title">core:build &mdash; Declarative Project &amp; Cross-Platform Build System (`build.cf`)</span>
           </a>
         </nav>
@@ -2840,7 +2846,7 @@ fn main() {
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
             <tr><td><code>fn Package(cfg: any, extra: any = {}) -&gt; PackageTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares package metadata and manifest-level native defaults (<code>Name</code>, <code>PkgConfig</code>, <code>Libraries</code>, <code>Frameworks</code>, <code>Includes</code>, <code>Defines</code>, <code>Entry</code>, <code>OutDir</code>).<br/><code>build.Package({ Name: &quot;myapp&quot;, PkgConfig: [&quot;libzstd&quot;] })</code></td></tr>
-            <tr><td><code>fn Executable(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Declares an executable build target with <code>Entry</code>, <code>Subsystem</code> (<code>&quot;cli&quot;</code> or <code>&quot;gui&quot;</code>), <code>OutDir</code>, <code>Targets</code> (<code>[&quot;native&quot;, &quot;wasm&quot;, &quot;ios-sim&quot;]</code>), <code>WebProfile</code>, <code>BundleId</code>, <code>AppName</code>, <code>Icon</code> (<code>.png</code>/<code>.svg</code>/<code>.icns</code>/<code>.ico</code>), <code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>PkgConfig</code>, <code>Libraries</code>, <code>Frameworks</code>, <code>Portable</code>, <code>Static</code>, <code>Universal</code>, <code>UrlSchemes</code>, and <code>SignIdentity</code>.<br/><code>app := build.Executable(&quot;Flint&quot;, { Entry: &quot;src/main.cf&quot;, Subsystem: &quot;gui&quot;, BundleId: &quot;dev.flint.app&quot;, Icon: &quot;assets/icon.png&quot; })</code></td></tr>
+            <tr><td><code>fn Executable(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Declares an executable build target with <code>Entry</code>, <code>Subsystem</code> (<code>&quot;cli&quot;</code> or <code>&quot;gui&quot;</code>), <code>OutDir</code>, <code>Targets</code> (<code>[&quot;native&quot;, &quot;wasm&quot;, &quot;ios-sim&quot;]</code>), <code>WebProfile</code>, <code>BundleId</code>, <code>AppName</code>, <code>Version</code>, <code>BuildNumber</code>, <code>Icon</code> (<code>.png</code>/<code>.svg</code>/<code>.icns</code>/<code>.ico</code>), <code>Resources</code>, <code>SceneDelegate</code>, <code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>PkgConfig</code>, <code>Libraries</code>, <code>Frameworks</code>, <code>Portable</code>, <code>Static</code>, <code>Universal</code>, <code>UrlSchemes</code>, and <code>SignIdentity</code>.<br/><code>app := build.Executable(&quot;Flint&quot;, { Entry: &quot;src/main.cf&quot;, Subsystem: &quot;gui&quot;, BundleId: &quot;dev.flint.app&quot;, Icon: &quot;assets/icon.png&quot; })</code></td></tr>
             <tr><td><code>fn App(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Alias for <code>build.Executable</code> declaring an application executable target.<br/><code>app := build.App(&quot;Flint&quot;, { Entry: &quot;src/main.cf&quot;, Subsystem: &quot;gui&quot; })</code></td></tr>
             <tr><td><code>fn Library(name_or_cfg: any, cfg: any = {}) -&gt; Target</code></td><td><code>(buildsys manifest)</code></td><td>Declares a static or shared C/C++/cfire library target with <code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code>, <code>PkgConfig</code>, <code>Libraries</code>, and <code>Frameworks</code>.<br/><code>lib := build.Library(&quot;corelib&quot;, { Sources: [&quot;native/bridge.cpp&quot;], Includes: [&quot;native&quot;] })</code></td></tr>
             <tr><td><code>fn Test(name_or_cfg: any, cfg: any = {}) -&gt; TestTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares a parameterized test/benchmark configuration in <code>build.cf</code> with <code>Entry</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code> (globs/paths tracked by <code>cfire test</code> result cache), <code>Filter</code>, <code>FuzzRuns</code>, <code>Seed</code>, <code>BenchTime</code>, <code>Timeout</code>, <code>MemLimit</code>, <code>Release</code>, <code>Sanitize</code>, and native flags.<br/><code>day5 := build.Test(&quot;day5&quot;, { Entry: &quot;day5.cf&quot;, Timeout: 10, MemLimit: 512, Params: { path: [&quot;day5_sample.txt&quot;, &quot;day5_input.txt&quot;] }, Inputs: [&quot;day5_*.txt&quot;] })</code></td></tr>
@@ -2866,11 +2872,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-builtin" class="pager-card prev" onclick="navigateToRefPane('mod-builtin'); return false;">
-            <span class="pager-dir">&larr; Previous Module (1/38)</span>
+            <span class="pager-dir">&larr; Previous Module (1/41)</span>
             <span class="pager-title">builtin &mdash; Builtin Types: Methods, Associated Items &amp; make</span>
           </a>
           <a href="#mod-cli" class="pager-card next" onclick="navigateToRefPane('mod-cli'); return false;">
-            <span class="pager-dir">Next Module (3/38) &rarr;</span>
+            <span class="pager-dir">Next Module (3/41) &rarr;</span>
             <span class="pager-title">core:cli &mdash; Struct-Tag Command-Line Parser &amp; Interactive Prompts</span>
           </a>
         </nav>
@@ -2909,11 +2915,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-build" class="pager-card prev" onclick="navigateToRefPane('mod-build'); return false;">
-            <span class="pager-dir">&larr; Previous Module (2/38)</span>
+            <span class="pager-dir">&larr; Previous Module (2/41)</span>
             <span class="pager-title">core:build &mdash; Declarative Project &amp; Cross-Platform Build System (`build.cf`)</span>
           </a>
           <a href="#mod-collections" class="pager-card next" onclick="navigateToRefPane('mod-collections'); return false;">
-            <span class="pager-dir">Next Module (4/38) &rarr;</span>
+            <span class="pager-dir">Next Module (4/41) &rarr;</span>
             <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</span>
           </a>
         </nav>
@@ -3067,11 +3073,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-cli" class="pager-card prev" onclick="navigateToRefPane('mod-cli'); return false;">
-            <span class="pager-dir">&larr; Previous Module (3/38)</span>
+            <span class="pager-dir">&larr; Previous Module (3/41)</span>
             <span class="pager-title">core:cli &mdash; Struct-Tag Command-Line Parser &amp; Interactive Prompts</span>
           </a>
           <a href="#mod-aes" class="pager-card next" onclick="navigateToRefPane('mod-aes'); return false;">
-            <span class="pager-dir">Next Module (5/38) &rarr;</span>
+            <span class="pager-dir">Next Module (5/41) &rarr;</span>
             <span class="pager-title">core:crypto/aes &mdash; NIST FIPS 197 AES-256 Symmetric Encryption &amp; GCM AEAD</span>
           </a>
         </nav>
@@ -3120,11 +3126,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-collections" class="pager-card prev" onclick="navigateToRefPane('mod-collections'); return false;">
-            <span class="pager-dir">&larr; Previous Module (4/38)</span>
+            <span class="pager-dir">&larr; Previous Module (4/41)</span>
             <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque)</span>
           </a>
           <a href="#mod-blake3" class="pager-card next" onclick="navigateToRefPane('mod-blake3'); return false;">
-            <span class="pager-dir">Next Module (6/38) &rarr;</span>
+            <span class="pager-dir">Next Module (6/41) &rarr;</span>
             <span class="pager-title">core:crypto/blake3 &mdash; Cryptographic 256-Bit Digest (Alias)</span>
           </a>
         </nav>
@@ -3150,11 +3156,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-aes" class="pager-card prev" onclick="navigateToRefPane('mod-aes'); return false;">
-            <span class="pager-dir">&larr; Previous Module (5/38)</span>
+            <span class="pager-dir">&larr; Previous Module (5/41)</span>
             <span class="pager-title">core:crypto/aes &mdash; NIST FIPS 197 AES-256 Symmetric Encryption &amp; GCM AEAD</span>
           </a>
           <a href="#mod-hmac" class="pager-card next" onclick="navigateToRefPane('mod-hmac'); return false;">
-            <span class="pager-dir">Next Module (7/38) &rarr;</span>
+            <span class="pager-dir">Next Module (7/41) &rarr;</span>
             <span class="pager-title">core:crypto/hmac &mdash; RFC 2104 HMAC-SHA256, RFC 5869 HKDF &amp; PBKDF2-SHA256</span>
           </a>
         </nav>
@@ -3192,11 +3198,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-blake3" class="pager-card prev" onclick="navigateToRefPane('mod-blake3'); return false;">
-            <span class="pager-dir">&larr; Previous Module (6/38)</span>
+            <span class="pager-dir">&larr; Previous Module (6/41)</span>
             <span class="pager-title">core:crypto/blake3 &mdash; Cryptographic 256-Bit Digest (Alias)</span>
           </a>
           <a href="#mod-sha256" class="pager-card next" onclick="navigateToRefPane('mod-sha256'); return false;">
-            <span class="pager-dir">Next Module (8/38) &rarr;</span>
+            <span class="pager-dir">Next Module (8/41) &rarr;</span>
             <span class="pager-title">core:crypto/sha256 &mdash; Standard FIPS 180-4 SHA-256 Digest &amp; CSPRNG</span>
           </a>
         </nav>
@@ -3226,11 +3232,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-hmac" class="pager-card prev" onclick="navigateToRefPane('mod-hmac'); return false;">
-            <span class="pager-dir">&larr; Previous Module (7/38)</span>
+            <span class="pager-dir">&larr; Previous Module (7/41)</span>
             <span class="pager-title">core:crypto/hmac &mdash; RFC 2104 HMAC-SHA256, RFC 5869 HKDF &amp; PBKDF2-SHA256</span>
           </a>
           <a href="#mod-base64" class="pager-card next" onclick="navigateToRefPane('mod-base64'); return false;">
-            <span class="pager-dir">Next Module (9/38) &rarr;</span>
+            <span class="pager-dir">Next Module (9/41) &rarr;</span>
             <span class="pager-title">core:encoding/base64 &mdash; RFC 4648 Base64 &amp; URL-Safe Encoding/Decoding</span>
           </a>
         </nav>
@@ -3262,11 +3268,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sha256" class="pager-card prev" onclick="navigateToRefPane('mod-sha256'); return false;">
-            <span class="pager-dir">&larr; Previous Module (8/38)</span>
+            <span class="pager-dir">&larr; Previous Module (8/41)</span>
             <span class="pager-title">core:crypto/sha256 &mdash; Standard FIPS 180-4 SHA-256 Digest &amp; CSPRNG</span>
           </a>
           <a href="#mod-csv" class="pager-card next" onclick="navigateToRefPane('mod-csv'); return false;">
-            <span class="pager-dir">Next Module (10/38) &rarr;</span>
+            <span class="pager-dir">Next Module (10/41) &rarr;</span>
             <span class="pager-title">core:encoding/csv &mdash; RFC 4180 CSV Parsing &amp; Stringification</span>
           </a>
         </nav>
@@ -3301,11 +3307,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-base64" class="pager-card prev" onclick="navigateToRefPane('mod-base64'); return false;">
-            <span class="pager-dir">&larr; Previous Module (9/38)</span>
+            <span class="pager-dir">&larr; Previous Module (9/41)</span>
             <span class="pager-title">core:encoding/base64 &mdash; RFC 4648 Base64 &amp; URL-Safe Encoding/Decoding</span>
           </a>
           <a href="#mod-hex" class="pager-card next" onclick="navigateToRefPane('mod-hex'); return false;">
-            <span class="pager-dir">Next Module (11/38) &rarr;</span>
+            <span class="pager-dir">Next Module (11/41) &rarr;</span>
             <span class="pager-title">core:encoding/hex &mdash; Hexadecimal Encoding &amp; Decoding</span>
           </a>
         </nav>
@@ -3337,18 +3343,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-csv" class="pager-card prev" onclick="navigateToRefPane('mod-csv'); return false;">
-            <span class="pager-dir">&larr; Previous Module (10/38)</span>
+            <span class="pager-dir">&larr; Previous Module (10/41)</span>
             <span class="pager-title">core:encoding/csv &mdash; RFC 4180 CSV Parsing &amp; Stringification</span>
           </a>
           <a href="#mod-fs" class="pager-card next" onclick="navigateToRefPane('mod-fs'); return false;">
-            <span class="pager-dir">Next Module (12/38) &rarr;</span>
+            <span class="pager-dir">Next Module (12/41) &rarr;</span>
             <span class="pager-title">core:fs &mdash; Filesystem &amp; Zero-Copy Byte I/O</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-fs" data-pane-id="mod-fs" data-pane-short="core:fs" data-pane-title="core:fs — Filesystem &amp; Zero-Copy Byte I/O">
         <h2 id="mod-fs" style="margin-top:0.25rem;"><code>import "core:fs"</code> &mdash; Filesystem &amp; Zero-Copy Byte I/O</h2>
-        <p>Provides RAII file and directory utilities backed by <code>std::filesystem</code> and <code>std::vector&lt;std::uint8_t&gt;</code> with strict <code>_bytes</code> / <code>_text</code> symmetry. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>fs.*</code> &bull; 45 exported functions</small></p>
+        <p>Provides RAII file and directory utilities backed by <code>std::filesystem</code> and <code>std::vector&lt;std::uint8_t&gt;</code> with strict <code>_bytes</code> / <code>_text</code> symmetry. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>fs.*</code> &bull; 48 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -3383,6 +3389,8 @@ fn main() {
           <tbody>
             <tr><td><code>fn read_bytes(path: str) -&gt; []byte!</code></td><td><code>cfire::fs::read_bytes(path)</code></td><td>Reads an entire binary file into a byte buffer.<br/><strong>Guarantees:</strong> Opens and reads the entire file without newline or UTF-8 translation; returns <code>Error</code> (<code>ERR_NOT_FOUND</code>, <code>ERR_PERMISSION</code>) if unreadable.<br/><code>raw := try fs.read_bytes(&quot;input.bin&quot;)</code></td></tr>
             <tr><td><code>fn write_bytes(path: str, data: []byte) -&gt; void!</code></td><td><code>cfire::fs::write_bytes(path, data)</code></td><td>Writes a byte slice to disk (truncating any existing file).<br/><strong>Guarantees:</strong> Loops across partial OS writes and <code>EINTR</code> until all bytes are written or an OS error occurs.<br/><code>try fs.write_bytes(&quot;out.bin&quot;, raw)</code></td></tr>
+            <tr><td><code>fn write_atomic(path: str, data: []byte) -&gt; void!</code></td><td><code>cfire::fs::write_atomic(path, data)</code></td><td>Atomically writes a byte slice via a sibling temp file, durable <code>sync()</code>, and <code>rename()</code>.<br/><code>try fs.write_atomic(&quot;state.bin&quot;, raw)</code></td></tr>
+            <tr><td><code>fn write_text_atomic(path: str, text: str) -&gt; void!</code></td><td><code>cfire::fs::write_text_atomic(path, text)</code></td><td>Atomically writes a UTF-8 string via a sibling temp file, durable <code>sync()</code>, and <code>rename()</code>.<br/><code>try fs.write_text_atomic(&quot;state.json&quot;, body)</code></td></tr>
             <tr><td><code>fn append_bytes(path: str, data: []byte) -&gt; void!</code></td><td><code>cfire::fs::append_bytes(path, data)</code></td><td>Appends a byte slice to a file on disk (creating the file if it does not exist).<br/><strong>Guarantees:</strong> Creates file if missing and appends atomically per write call, handling partial writes and <code>EINTR</code>.<br/><code>try fs.append_bytes(&quot;out.bin&quot;, raw)</code></td></tr>
             <tr><td><code>fn read_text(path: str) -&gt; str!</code></td><td><code>cfire::fs::read_text(path)</code></td><td>Reads an entire UTF-8 text file into a <code>str</code>.<br/><strong>Guarantees:</strong> Reads full file contents into memory (<code>Error</code> on missing/permission failure).<br/><code>txt := try fs.read_text(&quot;config.json&quot;)</code></td></tr>
             <tr><td><code>fn write_text(path: str, text: str) -&gt; void!</code></td><td><code>cfire::fs::write_text(path, text)</code></td><td>Writes a UTF-8 string to disk.<br/><strong>Guarantees:</strong> Creates or truncates target file and writes all bytes, looping on <code>EINTR</code> / partial writes.<br/><code>try fs.write_text(&quot;hello.txt&quot;, &quot;sapphire&quot;)</code></td></tr>
@@ -3425,16 +3433,17 @@ fn main() {
             <tr><td><code>fn is_file(path: str) -&gt; bool</code></td><td><code>cfire::fs::is_file(path)</code></td><td>Returns <code>true</code> if <code>path</code> exists and is a regular file.<br/><code>if fs.is_file(&quot;build.cf&quot;) { ... }</code></td></tr>
             <tr><td><code>fn mkdir_all(path: str) -&gt; void!</code></td><td><code>cfire::fs::mkdir_all(path)</code></td><td>Recursively creates a directory and all parent directories.<br/><code>try fs.mkdir_all(&quot;.cfire/cache&quot;)</code></td></tr>
             <tr><td><code>fn remove(path: str) -&gt; void!</code></td><td><code>cfire::fs::remove(path)</code></td><td>Removes a file or directory tree recursively.<br/><code>try fs.remove(&quot;tmp_dir&quot;)</code></td></tr>
+            <tr><td><code>fn remove_all(path: str) -&gt; void!</code></td><td><code>cfire::fs::remove_all(path)</code></td><td>Recursively removes a file or directory tree (alias of <code>fs.remove</code>).<br/><code>try fs.remove_all(&quot;tmp_dir&quot;)</code></td></tr>
             <tr><td><code>fn list_dir(path: str) -&gt; []str!</code></td><td><code>cfire::fs::list_dir(path)</code></td><td>Lists sorted filenames inside a directory.<br/><code>entries := try fs.list_dir(&quot;examples&quot;)</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-hex" class="pager-card prev" onclick="navigateToRefPane('mod-hex'); return false;">
-            <span class="pager-dir">&larr; Previous Module (11/38)</span>
+            <span class="pager-dir">&larr; Previous Module (11/41)</span>
             <span class="pager-title">core:encoding/hex &mdash; Hexadecimal Encoding &amp; Decoding</span>
           </a>
           <a href="#mod-json" class="pager-card next" onclick="navigateToRefPane('mod-json'); return false;">
-            <span class="pager-dir">Next Module (13/38) &rarr;</span>
+            <span class="pager-dir">Next Module (13/41) &rarr;</span>
             <span class="pager-title">core:json &mdash; Compile-Time SIMD JSON Reflection &amp; Dynamic DOM</span>
           </a>
         </nav>
@@ -3486,11 +3495,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-fs" class="pager-card prev" onclick="navigateToRefPane('mod-fs'); return false;">
-            <span class="pager-dir">&larr; Previous Module (12/38)</span>
+            <span class="pager-dir">&larr; Previous Module (12/41)</span>
             <span class="pager-title">core:fs &mdash; Filesystem &amp; Zero-Copy Byte I/O</span>
           </a>
           <a href="#mod-keychain" class="pager-card next" onclick="navigateToRefPane('mod-keychain'); return false;">
-            <span class="pager-dir">Next Module (14/38) &rarr;</span>
+            <span class="pager-dir">Next Module (14/41) &rarr;</span>
             <span class="pager-title">core:keychain &mdash; Native OS Credential Keychain &amp; Apple Biometric Auth</span>
           </a>
         </nav>
@@ -3520,11 +3529,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-json" class="pager-card prev" onclick="navigateToRefPane('mod-json'); return false;">
-            <span class="pager-dir">&larr; Previous Module (13/38)</span>
+            <span class="pager-dir">&larr; Previous Module (13/41)</span>
             <span class="pager-title">core:json &mdash; Compile-Time SIMD JSON Reflection &amp; Dynamic DOM</span>
           </a>
           <a href="#mod-log" class="pager-card next" onclick="navigateToRefPane('mod-log'); return false;">
-            <span class="pager-dir">Next Module (15/38) &rarr;</span>
+            <span class="pager-dir">Next Module (15/41) &rarr;</span>
             <span class="pager-title">core:log &mdash; Structured Leveled Logging</span>
           </a>
         </nav>
@@ -3568,18 +3577,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-keychain" class="pager-card prev" onclick="navigateToRefPane('mod-keychain'); return false;">
-            <span class="pager-dir">&larr; Previous Module (14/38)</span>
+            <span class="pager-dir">&larr; Previous Module (14/41)</span>
             <span class="pager-title">core:keychain &mdash; Native OS Credential Keychain &amp; Apple Biometric Auth</span>
           </a>
           <a href="#mod-math" class="pager-card next" onclick="navigateToRefPane('mod-math'); return false;">
-            <span class="pager-dir">Next Module (16/38) &rarr;</span>
+            <span class="pager-dir">Next Module (16/41) &rarr;</span>
             <span class="pager-title">core:math &mdash; Math Constants &amp; Multi-Input Functions</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-math" data-pane-id="mod-math" data-pane-short="core:math" data-pane-title="core:math — Math Constants &amp; Multi-Input Functions">
         <h2 id="mod-math" style="margin-top:0.25rem;"><code>import "core:math"</code> &mdash; Math Constants &amp; Multi-Input Functions</h2>
-        <p>Mathematical constants (<code>math.PI</code>, <code>math.E</code>, <code>math.TAU</code>, <code>math.SQRT_2</code>, <code>math.LN_2</code>, <code>math.LN_10</code>) and functions with no natural receiver (<code>atan2</code>, <code>hypot</code>, <code>gcd</code>, <code>lcm</code>). Single-value operations are methods on the number itself (<code>x.abs()</code>, <code>f.sqrt()</code>, <code>x.clamp(lo, hi)</code>, <code>a.checked_add(b)</code>); type limits and parsing are associated with the type (<code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s)</code>). See the builtin method reference. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>math.*</code> &bull; 10 exported functions</small></p>
+        <p>Mathematical constants (<code>math.PI</code>, <code>math.E</code>, <code>math.TAU</code>, <code>math.SQRT_2</code>, <code>math.LN_2</code>, <code>math.LN_10</code>) and functions with no natural receiver (<code>atan2</code>, <code>hypot</code>, <code>gcd</code>, <code>lcm</code>). Single-value operations are methods on the number itself (<code>x.abs()</code>, <code>f.sqrt()</code>, <code>x.clamp(lo, hi)</code>, <code>a.checked_add(b)</code>); type limits and parsing are associated with the type (<code>i32.MAX</code>, <code>f64.NAN</code>, <code>i32.parse(s)</code>). See the builtin method reference. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>math.*</code> &bull; 14 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -3603,15 +3612,19 @@ fn main() {
             <tr><td><code>fn hypot(x: f64, y: f64) -&gt; f64</code></td><td><code>cfire::math::hypot(x, y)</code></td><td><code>sqrt(x*x + y*y)</code> without intermediate overflow or underflow.<br/><code>dist := math.hypot(dx, dy)</code></td></tr>
             <tr><td><code>fn gcd(a: i64, b: i64) -&gt; i64</code></td><td><code>cfire::math::gcd(a, b)</code></td><td>Greatest common divisor (non-negative); <code>gcd(0, 0) == 0</code>. Panics for the minimum <code>i64</code>.<br/><strong>Guarantees:</strong> O(log min(|a|, |b|)). Result is always <code>&gt;= 0</code>; panics if <code>a == i64.MIN</code> or <code>b == i64.MIN</code> (<code>|MIN|</code> unrepresentable).<br/><code>g := math.gcd(12, 18)</code></td></tr>
             <tr><td><code>fn lcm(a: i64, b: i64) -&gt; i64</code></td><td><code>cfire::math::lcm(a, b)</code></td><td>Least common multiple (non-negative); panics on overflow.<br/><strong>Guarantees:</strong> O(log min(|a|, |b|)). Result is always <code>&gt;= 0</code> (<code>0</code> if either input is <code>0</code>); panics on <code>i64</code> overflow.<br/><code>l := math.lcm(4, 6)</code></td></tr>
+            <tr><td><code>fn lerp(a: f64, b: f64, t: f64) -&gt; f64</code></td><td><code>cfire::math::lerp(a, b, t)</code></td><td>Linearly interpolates <code>a + (b - a) * t</code> (<code>f32</code> or <code>f64</code>).<br/><code>v := math.lerp(0.0, 10.0, 0.25)</code></td></tr>
+            <tr><td><code>fn inv_lerp(a: f64, b: f64, v: f64) -&gt; f64</code></td><td><code>cfire::math::inv_lerp(a, b, v)</code></td><td>Inverse linear interpolation <code>(v - a) / (b - a)</code> (returns <code>0</code> when <code>a == b</code>).<br/><code>t := math.inv_lerp(0.0, 10.0, 2.5)</code></td></tr>
+            <tr><td><code>fn smoothstep(edge0: f64, edge1: f64, x: f64) -&gt; f64</code></td><td><code>cfire::math::smoothstep(edge0, edge1, x)</code></td><td>Hermite smoothstep interpolation in <code>[0, 1]</code> between <code>edge0</code> and <code>edge1</code>.<br/><code>s := math.smoothstep(0.0, 1.0, 0.5)</code></td></tr>
+            <tr><td><code>fn remap(v: f64, in_lo: f64, in_hi: f64, out_lo: f64, out_hi: f64) -&gt; f64</code></td><td><code>cfire::math::remap(v, in_lo, in_hi, out_lo, out_hi)</code></td><td>Maps <code>v</code> linearly from <code>[in_lo, in_hi]</code> to <code>[out_lo, out_hi]</code>.<br/><code>y := math.remap(0.5, 0.0, 1.0, 10.0, 20.0)</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-log" class="pager-card prev" onclick="navigateToRefPane('mod-log'); return false;">
-            <span class="pager-dir">&larr; Previous Module (15/38)</span>
+            <span class="pager-dir">&larr; Previous Module (15/41)</span>
             <span class="pager-title">core:log &mdash; Structured Leveled Logging</span>
           </a>
           <a href="#mod-net" class="pager-card next" onclick="navigateToRefPane('mod-net'); return false;">
-            <span class="pager-dir">Next Module (17/38) &rarr;</span>
+            <span class="pager-dir">Next Module (17/41) &rarr;</span>
             <span class="pager-title">core:net &mdash; POSIX BSD TCP Sockets &amp; Loopback Networking</span>
           </a>
         </nav>
@@ -3673,11 +3686,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-math" class="pager-card prev" onclick="navigateToRefPane('mod-math'); return false;">
-            <span class="pager-dir">&larr; Previous Module (16/38)</span>
+            <span class="pager-dir">&larr; Previous Module (16/41)</span>
             <span class="pager-title">core:math &mdash; Math Constants &amp; Multi-Input Functions</span>
           </a>
           <a href="#mod-http" class="pager-card next" onclick="navigateToRefPane('mod-http'); return false;">
-            <span class="pager-dir">Next Module (18/38) &rarr;</span>
+            <span class="pager-dir">Next Module (18/41) &rarr;</span>
             <span class="pager-title">core:net/http &mdash; HTTP/1.1 &amp; HTTPS Client, Server &amp; Router</span>
           </a>
         </nav>
@@ -3769,11 +3782,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-net" class="pager-card prev" onclick="navigateToRefPane('mod-net'); return false;">
-            <span class="pager-dir">&larr; Previous Module (17/38)</span>
+            <span class="pager-dir">&larr; Previous Module (17/41)</span>
             <span class="pager-title">core:net &mdash; POSIX BSD TCP Sockets &amp; Loopback Networking</span>
           </a>
           <a href="#mod-ipc" class="pager-card next" onclick="navigateToRefPane('mod-ipc'); return false;">
-            <span class="pager-dir">Next Module (19/38) &rarr;</span>
+            <span class="pager-dir">Next Module (19/41) &rarr;</span>
             <span class="pager-title">core:net/ipc &mdash; Cross-Platform Local IPC &amp; Peer Credentials</span>
           </a>
         </nav>
@@ -3836,11 +3849,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-http" class="pager-card prev" onclick="navigateToRefPane('mod-http'); return false;">
-            <span class="pager-dir">&larr; Previous Module (18/38)</span>
+            <span class="pager-dir">&larr; Previous Module (18/41)</span>
             <span class="pager-title">core:net/http &mdash; HTTP/1.1 &amp; HTTPS Client, Server &amp; Router</span>
           </a>
           <a href="#mod-tls" class="pager-card next" onclick="navigateToRefPane('mod-tls'); return false;">
-            <span class="pager-dir">Next Module (20/38) &rarr;</span>
+            <span class="pager-dir">Next Module (20/41) &rarr;</span>
             <span class="pager-title">core:net/tls &mdash; TLS 1.2 / 1.3 &amp; X.509 Certificate Engine</span>
           </a>
         </nav>
@@ -3888,11 +3901,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-ipc" class="pager-card prev" onclick="navigateToRefPane('mod-ipc'); return false;">
-            <span class="pager-dir">&larr; Previous Module (19/38)</span>
+            <span class="pager-dir">&larr; Previous Module (19/41)</span>
             <span class="pager-title">core:net/ipc &mdash; Cross-Platform Local IPC &amp; Peer Credentials</span>
           </a>
           <a href="#mod-url" class="pager-card next" onclick="navigateToRefPane('mod-url'); return false;">
-            <span class="pager-dir">Next Module (21/38) &rarr;</span>
+            <span class="pager-dir">Next Module (21/41) &rarr;</span>
             <span class="pager-title">core:net/url &mdash; RFC 3986 URL Parsing &amp; URL Encoding</span>
           </a>
         </nav>
@@ -3930,11 +3943,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-tls" class="pager-card prev" onclick="navigateToRefPane('mod-tls'); return false;">
-            <span class="pager-dir">&larr; Previous Module (20/38)</span>
+            <span class="pager-dir">&larr; Previous Module (20/41)</span>
             <span class="pager-title">core:net/tls &mdash; TLS 1.2 / 1.3 &amp; X.509 Certificate Engine</span>
           </a>
           <a href="#mod-websocket" class="pager-card next" onclick="navigateToRefPane('mod-websocket'); return false;">
-            <span class="pager-dir">Next Module (22/38) &rarr;</span>
+            <span class="pager-dir">Next Module (22/41) &rarr;</span>
             <span class="pager-title">core:net/websocket &mdash; RFC 6455 High-Level WebSockets &amp; WSS Client &amp; Server</span>
           </a>
         </nav>
@@ -4005,18 +4018,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-url" class="pager-card prev" onclick="navigateToRefPane('mod-url'); return false;">
-            <span class="pager-dir">&larr; Previous Module (21/38)</span>
+            <span class="pager-dir">&larr; Previous Module (21/41)</span>
             <span class="pager-title">core:net/url &mdash; RFC 3986 URL Parsing &amp; URL Encoding</span>
           </a>
           <a href="#mod-os" class="pager-card next" onclick="navigateToRefPane('mod-os'); return false;">
-            <span class="pager-dir">Next Module (23/38) &rarr;</span>
+            <span class="pager-dir">Next Module (23/41) &rarr;</span>
             <span class="pager-title">core:os &mdash; Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-os" data-pane-id="mod-os" data-pane-short="core:os" data-pane-title="core:os — Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses">
         <h2 id="mod-os" style="margin-top:0.25rem;"><code>import "core:os"</code> &mdash; Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses</h2>
-        <p>Process environment inspection, working directory and persistent OS app directory queries (<code>data_dir</code>, <code>cache_dir</code>, <code>documents_dir</code>), safe external URL launching (<code>open_url</code>), standard stream handles (<code>os.stdin()</code>, <code>os.stdout()</code>, <code>os.stderr()</code>), RAII pipes (<code>os.pipe()</code>), raw terminal control (<code>is_tty</code>, <code>term_size</code>, <code>make(os.RawTerminal)</code>, <code>on_signal</code>), and subprocess execution (<code>command</code>, <code>exec_output</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only; -lshell32 -lole32 on Windows, -lobjc UIKit on iOS)</code> &bull; Namespace: <code>os.*</code> &bull; 25 exported functions</small></p>
+        <p>Process environment inspection, working directory and persistent OS app directory queries (<code>data_dir</code>, <code>cache_dir</code>, <code>documents_dir</code>), safe external URL launching (<code>open_url</code>), standard stream handles (<code>os.stdin()</code>, <code>os.stdout()</code>, <code>os.stderr()</code>), RAII pipes (<code>os.pipe()</code>), raw terminal control (<code>is_tty</code>, <code>term_size</code>, <code>make(os.RawTerminal)</code>, <code>on_signal</code>), and subprocess execution (<code>command</code>, <code>exec_output</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only; -lshell32 -lole32 on Windows, -lobjc UIKit on iOS)</code> &bull; Namespace: <code>os.*</code> &bull; 28 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4053,6 +4066,9 @@ fn main() {
             <tr><td><code>fn data_dir(app: str = &quot;&quot;) -&gt; str!</code></td><td><code>cfire::os::data_dir(app)</code></td><td>Returns (and creates with <code>0700</code> permissions if missing) the OS-standard persistent application data directory (<code>Application Support</code> on Apple, <code>XDG_DATA_HOME</code> on Linux, <code>FOLDERID_RoamingAppData</code> on Windows).<br/><code>dir := try os.data_dir(&quot;myapp&quot;)</code></td></tr>
             <tr><td><code>fn cache_dir(app: str = &quot;&quot;) -&gt; str!</code></td><td><code>cfire::os::cache_dir(app)</code></td><td>Returns (and creates with <code>0700</code> permissions if missing) the OS-standard cache directory (<code>Library/Caches</code> on Apple, <code>XDG_CACHE_HOME</code> on Linux, <code>FOLDERID_LocalAppData\\Cache</code> on Windows).<br/><code>dir := try os.cache_dir(&quot;myapp&quot;)</code></td></tr>
             <tr><td><code>fn documents_dir() -&gt; str!</code></td><td><code>cfire::os::documents_dir()</code></td><td>Returns (and creates with <code>0700</code> permissions if missing) the user's OS-standard Documents directory (<code>~/Documents</code> on Apple, <code>XDG_DOCUMENTS_DIR</code> on Linux, <code>FOLDERID_Documents</code> on Windows).<br/><code>docs := try os.documents_dir()</code></td></tr>
+            <tr><td><code>fn resource_dir() -&gt; str!</code></td><td><code>cfire::os::resource_dir()</code></td><td>Returns the directory containing bundled read-only resources (iOS <code>.app/</code>, macOS <code>Contents/Resources</code>, exe dir on Linux/Windows, <code>/</code> on WASM, fallback <code>os.cwd()</code>).<br/><code>res := try os.resource_dir()</code></td></tr>
+            <tr><td><code>fn app_version() -&gt; str</code></td><td><code>cfire::os::app_version()</code></td><td>Returns the <code>Version</code> declared in <code>build.cf</code> (or <code>&quot;0.0.0&quot;</code> if unset).<br/><code>ver := os.app_version()</code></td></tr>
+            <tr><td><code>fn app_build() -&gt; str</code></td><td><code>cfire::os::app_build()</code></td><td>Returns the <code>BuildNumber</code> declared in <code>build.cf</code> (or <code>&quot;0&quot;</code> if unset).<br/><code>bld := os.app_build()</code></td></tr>
             <tr><td><code>fn open_url(url: str) -&gt; void!</code></td><td><code>cfire::os::open_url(url)</code></td><td>Opens a validated external URL (<code>http://</code>, <code>https://</code>, <code>mailto:</code>, <code>tel:</code>, or custom schemes; rejects <code>file:</code> / <code>javascript:</code> schemes and control characters) via the OS handler without shell interpretation.<br/><code>try os.open_url(&quot;https://cfire.memo.engineer&quot;)</code></td></tr>
             <tr><td><code>fn getpid() -&gt; i64</code></td><td><code>cfire::os::getpid()</code></td><td>Returns the process ID (PID) of the current process.<br/><code>pid := os.getpid()</code></td></tr>
             <tr><td><code>fn stdin() -&gt; File</code></td><td><code>cfire::os::stdin_file()</code></td><td>Returns a non-owning <code>fs.File</code> stream handle wrapping standard input (FD 0).<br/><code>line := os.stdin().read_line() or { return }</code></td></tr>
@@ -4070,18 +4086,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-websocket" class="pager-card prev" onclick="navigateToRefPane('mod-websocket'); return false;">
-            <span class="pager-dir">&larr; Previous Module (22/38)</span>
+            <span class="pager-dir">&larr; Previous Module (22/41)</span>
             <span class="pager-title">core:net/websocket &mdash; RFC 6455 High-Level WebSockets &amp; WSS Client &amp; Server</span>
           </a>
           <a href="#mod-rand" class="pager-card next" onclick="navigateToRefPane('mod-rand'); return false;">
-            <span class="pager-dir">Next Module (24/38) &rarr;</span>
+            <span class="pager-dir">Next Module (24/41) &rarr;</span>
             <span class="pager-title">core:rand &mdash; Thread-Local MT19937_64 &amp; CSPRNG Generator</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-rand" data-pane-id="mod-rand" data-pane-short="core:rand" data-pane-title="core:rand — Thread-Local MT19937_64 &amp; CSPRNG Generator">
         <h2 id="mod-rand" style="margin-top:0.25rem;"><code>import "core:rand"</code> &mdash; Thread-Local MT19937_64 &amp; CSPRNG Generator</h2>
-        <p>Fast, thread-safe pseudo-random and OS-entropy CSPRNG random generation. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>rand.*</code> &bull; 4 exported functions</small></p>
+        <p>Fast, thread-safe pseudo-random and OS-entropy CSPRNG random generation. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>rand.*</code> &bull; 10 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4094,21 +4110,33 @@ fn main() {
     println(&quot;ID: {}, Roll: {}, Entropy bytes: {}&quot;, uid, dice_roll, token_bytes.length())
 }</code></pre>
         <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>rand.Rng</code></td><td>struct</td><td>Deterministic SplitMix64 pseudo-random generator created by <code>rand.seeded(seed)</code>.<br/>Fields: <code>state: u64</code><br/><strong>Guarantees:</strong> Deterministic and reproducible across platforms; pass as <code>mut r: rand.Rng</code>.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
             <tr><td><code>fn u64() -&gt; u64</code></td><td><code>cfire::rand::u64()</code></td><td>Generates a random 64-bit unsigned integer.<br/><strong>Guarantees:</strong> Thread-local PRNG (<code>mt19937_64</code>); fast and lock-free, NOT cryptographically secure (use <code>rand.bytes</code> or <code>sha256.random_bytes</code> for keys/tokens).<br/><code>id := rand.u64()</code></td></tr>
             <tr><td><code>fn range_i64(min_incl: i64, max_incl: i64) -&gt; i64</code></td><td><code>cfire::rand::range_i64(min_incl, max_incl)</code></td><td>Generates a uniform integer in <code>[min_incl, max_incl]</code>.<br/><strong>Guarantees:</strong> Thread-local unbiased uniform distribution (<code>[min_incl, max_incl]</code> inclusive).<br/><code>n := rand.range_i64(1, 10)</code></td></tr>
             <tr><td><code>fn f64_unit() -&gt; f64</code></td><td><code>cfire::rand::f64_unit()</code></td><td>Generates a uniform <code>f64</code> in <code>[0.0, 1.0)</code>.<br/><strong>Guarantees:</strong> Thread-local PRNG; result always satisfies <code>0.0 &lt;= p &amp;&amp; p &lt; 1.0</code>.<br/><code>p := rand.f64_unit()</code></td></tr>
             <tr><td><code>fn bytes(n: usize) -&gt; []byte</code></td><td><code>cfire::rand::bytes(n)</code></td><td>Generates <code>n</code> cryptographically secure random bytes from OS entropy.<br/><strong>Guarantees:</strong> Backed by OS CSPRNG (<code>arc4random_buf</code> / <code>getrandom</code> / <code>BCryptGenRandom</code>); safe for nonces, salts, and session keys.<br/><code>buf := rand.bytes(32)</code></td></tr>
+            <tr><td><code>fn seeded(seed: u64) -&gt; Rng</code></td><td><code>cfire::rand::seeded(seed)</code></td><td>Creates a deterministic SplitMix64 <code>Rng</code> seeded with <code>seed</code>.<br/><code>mut rng := rand.seeded(42)</code></td></tr>
+            <tr><td><code>fn (mut r: Rng) u64() -&gt; u64</code></td><td><code>r.u64()</code></td><td>Advances the SplitMix64 generator and returns the next 64-bit unsigned integer.<br/><code>x := rng.u64()</code></td></tr>
+            <tr><td><code>fn (mut r: Rng) range_i64(min_incl: i64, max_incl: i64) -&gt; i64</code></td><td><code>r.range_i64(min_incl, max_incl)</code></td><td>Returns an unbiased deterministic integer in <code>[min_incl, max_incl]</code>.<br/><code>n := rng.range_i64(0, 9)</code></td></tr>
+            <tr><td><code>fn (mut r: Rng) f64_unit() -&gt; f64</code></td><td><code>r.f64_unit()</code></td><td>Returns a deterministic uniform <code>f64</code> in <code>[0.0, 1.0)</code>.<br/><code>p := rng.f64_unit()</code></td></tr>
+            <tr><td><code>fn (mut r: Rng) f32_unit() -&gt; f32</code></td><td><code>r.f32_unit()</code></td><td>Returns a deterministic uniform <code>f32</code> in <code>[0.0, 1.0)</code>.<br/><code>p := rng.f32_unit()</code></td></tr>
+            <tr><td><code>fn (mut r: Rng) bool_with(p: f64) -&gt; bool</code></td><td><code>r.bool_with(p)</code></td><td>Returns <code>true</code> with probability <code>p</code> using the deterministic <code>Rng</code>.<br/><code>if rng.bool_with(0.5) { ... }</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-os" class="pager-card prev" onclick="navigateToRefPane('mod-os'); return false;">
-            <span class="pager-dir">&larr; Previous Module (23/38)</span>
+            <span class="pager-dir">&larr; Previous Module (23/41)</span>
             <span class="pager-title">core:os &mdash; Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses</span>
           </a>
           <a href="#mod-regex" class="pager-card next" onclick="navigateToRefPane('mod-regex'); return false;">
-            <span class="pager-dir">Next Module (25/38) &rarr;</span>
+            <span class="pager-dir">Next Module (25/41) &rarr;</span>
             <span class="pager-title">core:regex &mdash; ECMAScript Regular Expressions</span>
           </a>
         </nav>
@@ -4157,11 +4185,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-rand" class="pager-card prev" onclick="navigateToRefPane('mod-rand'); return false;">
-            <span class="pager-dir">&larr; Previous Module (24/38)</span>
+            <span class="pager-dir">&larr; Previous Module (24/41)</span>
             <span class="pager-title">core:rand &mdash; Thread-Local MT19937_64 &amp; CSPRNG Generator</span>
           </a>
           <a href="#mod-sync" class="pager-card next" onclick="navigateToRefPane('mod-sync'); return false;">
-            <span class="pager-dir">Next Module (26/38) &rarr;</span>
+            <span class="pager-dir">Next Module (26/41) &rarr;</span>
             <span class="pager-title">core:sync &mdash; Thread-Safe Typed Channels &amp; Mutexes</span>
           </a>
         </nav>
@@ -4235,11 +4263,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-regex" class="pager-card prev" onclick="navigateToRefPane('mod-regex'); return false;">
-            <span class="pager-dir">&larr; Previous Module (25/38)</span>
+            <span class="pager-dir">&larr; Previous Module (25/41)</span>
             <span class="pager-title">core:regex &mdash; ECMAScript Regular Expressions</span>
           </a>
           <a href="#mod-context" class="pager-card next" onclick="navigateToRefPane('mod-context'); return false;">
-            <span class="pager-dir">Next Module (27/38) &rarr;</span>
+            <span class="pager-dir">Next Module (27/41) &rarr;</span>
             <span class="pager-title">core:sync/context &mdash; Cancellation Tokens &amp; Deadline Contexts</span>
           </a>
         </nav>
@@ -4284,18 +4312,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sync" class="pager-card prev" onclick="navigateToRefPane('mod-sync'); return false;">
-            <span class="pager-dir">&larr; Previous Module (26/38)</span>
+            <span class="pager-dir">&larr; Previous Module (26/41)</span>
             <span class="pager-title">core:sync &mdash; Thread-Safe Typed Channels &amp; Mutexes</span>
           </a>
           <a href="#mod-time" class="pager-card next" onclick="navigateToRefPane('mod-time'); return false;">
-            <span class="pager-dir">Next Module (28/38) &rarr;</span>
+            <span class="pager-dir">Next Module (28/41) &rarr;</span>
             <span class="pager-title">core:time &mdash; Time, Calendar Dates, Durations &amp; RFC 3339 Formatting</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-time" data-pane-id="mod-time" data-pane-short="core:time" data-pane-title="core:time — Time, Calendar Dates, Durations &amp; RFC 3339 Formatting">
         <h2 id="mod-time" style="margin-top:0.25rem;"><code>import "core:time"</code> &mdash; Time, Calendar Dates, Durations &amp; RFC 3339 Formatting</h2>
-        <p>High-resolution monotonic timing, duration arithmetic, and RFC 3339 / ISO 8601 formatting backed by <code>std::chrono</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>time.*</code> &bull; 34 exported functions</small></p>
+        <p>High-resolution monotonic timing, duration arithmetic, and RFC 3339 / ISO 8601 formatting backed by <code>std::chrono</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>time.*</code> &bull; 38 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4321,6 +4349,8 @@ fn main() {
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
             <tr><td><code>fn now_ms() -&gt; i64</code></td><td><code>cfire::time::now_ms()</code></td><td>Returns monotonic milliseconds from <code>std::chrono::steady_clock</code>.<br/><strong>Guarantees:</strong> Monotonic (never jumps backwards on NTP/wall-clock changes); suitable for timeouts and elapsed measurements.<br/><code>t0 := time.now_ms()</code></td></tr>
+            <tr><td><code>fn now_us() -&gt; i64</code></td><td><code>cfire::time::now_us()</code></td><td>Returns monotonic microseconds from <code>std::chrono::steady_clock</code>.<br/><code>us0 := time.now_us()</code></td></tr>
+            <tr><td><code>fn from_ymd(year: i32, month: i32, day: i32) -&gt; Time!</code></td><td><code>cfire::time::from_ymd(year, month, day)</code></td><td>Constructs a UTC midnight <code>Time</code> from a validated calendar date <code>(year, month, day)</code>.<br/><code>d := try time.from_ymd(2026, 12, 12)</code></td></tr>
             <tr><td><code>fn unix_seconds() -&gt; i64</code></td><td><code>cfire::time::unix_seconds()</code></td><td>Returns current UTC Unix timestamp in seconds.<br/><code>ts := time.unix_seconds()</code></td></tr>
             <tr><td><code>fn sleep_ms(ms: i64)</code></td><td><code>cfire::time::sleep_ms(ms)</code></td><td>Sleeps the current thread for <code>ms</code> milliseconds.<br/><code>time.sleep_ms(10)</code></td></tr>
             <tr><td><code>fn sleep_ctx(ctx: context.Context, ms: i64) -&gt; bool</code></td><td><code>cfire::time::sleep_ctx(ctx, ms)</code></td><td>Sleeps the current thread for <code>ms</code> or until <code>ctx</code> is cancelled; returns true if completed without cancellation.<br/><code>ok := time.sleep_ctx(ctx, 50)</code></td></tr>
@@ -4345,6 +4375,8 @@ fn main() {
             <tr><td><code>fn (t: Time) year() -&gt; i32</code></td><td><code>t.year()</code></td><td>Returns calendar year in <code>t</code>'s offset (UTC or local).<br/><code>y := t.year()</code></td></tr>
             <tr><td><code>fn (t: Time) month() -&gt; i32</code></td><td><code>t.month()</code></td><td>Returns calendar month (<code>1..=12</code>) in <code>t</code>'s offset.<br/><code>m := t.month()</code></td></tr>
             <tr><td><code>fn (t: Time) day() -&gt; i32</code></td><td><code>t.day()</code></td><td>Returns day of month (<code>1..=31</code>) in <code>t</code>'s offset.<br/><code>d := t.day()</code></td></tr>
+            <tr><td><code>fn (t: Time) weekday() -&gt; i32</code></td><td><code>t.weekday()</code></td><td>Returns day of week (<code>0 = Sunday .. 6 = Saturday</code>) in <code>t</code>'s offset.<br/><code>wd := t.weekday()</code></td></tr>
+            <tr><td><code>fn (t: Time) day_of_year() -&gt; i32</code></td><td><code>t.day_of_year()</code></td><td>Returns 1-based day of year (<code>1..=366</code>) in <code>t</code>'s offset.<br/><code>doy := t.day_of_year()</code></td></tr>
             <tr><td><code>fn (t: Time) hour() -&gt; i32</code></td><td><code>t.hour()</code></td><td>Returns hour (<code>0..=23</code>) in <code>t</code>'s offset.<br/><code>h := t.hour()</code></td></tr>
             <tr><td><code>fn (t: Time) minute() -&gt; i32</code></td><td><code>t.minute()</code></td><td>Returns minute (<code>0..=59</code>) in <code>t</code>'s offset.<br/><code>min := t.minute()</code></td></tr>
             <tr><td><code>fn (t: Time) second() -&gt; i32</code></td><td><code>t.second()</code></td><td>Returns second (<code>0..=59</code>) in <code>t</code>'s offset.<br/><code>sec := t.second()</code></td></tr>
@@ -4358,11 +4390,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-context" class="pager-card prev" onclick="navigateToRefPane('mod-context'); return false;">
-            <span class="pager-dir">&larr; Previous Module (27/38)</span>
+            <span class="pager-dir">&larr; Previous Module (27/41)</span>
             <span class="pager-title">core:sync/context &mdash; Cancellation Tokens &amp; Deadline Contexts</span>
           </a>
           <a href="#mod-unicode" class="pager-card next" onclick="navigateToRefPane('mod-unicode'); return false;">
-            <span class="pager-dir">Next Module (29/38) &rarr;</span>
+            <span class="pager-dir">Next Module (29/41) &rarr;</span>
             <span class="pager-title">core:unicode &mdash; UTF-8 Decoding, Rune Counting &amp; Unicode Manipulation</span>
           </a>
         </nav>
@@ -4402,11 +4434,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-time" class="pager-card prev" onclick="navigateToRefPane('mod-time'); return false;">
-            <span class="pager-dir">&larr; Previous Module (28/38)</span>
+            <span class="pager-dir">&larr; Previous Module (28/41)</span>
             <span class="pager-title">core:time &mdash; Time, Calendar Dates, Durations &amp; RFC 3339 Formatting</span>
           </a>
           <a href="#mod-ai" class="pager-card next" onclick="navigateToRefPane('mod-ai'); return false;">
-            <span class="pager-dir">Next Module (30/38) &rarr;</span>
+            <span class="pager-dir">Next Module (30/41) &rarr;</span>
             <span class="pager-title">ext:ai &mdash; On-Device &amp; Cloud AI, Agent Orchestration, Document Ingestion &amp; MCP</span>
           </a>
         </nav>
@@ -4540,18 +4572,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-unicode" class="pager-card prev" onclick="navigateToRefPane('mod-unicode'); return false;">
-            <span class="pager-dir">&larr; Previous Module (29/38)</span>
+            <span class="pager-dir">&larr; Previous Module (29/41)</span>
             <span class="pager-title">core:unicode &mdash; UTF-8 Decoding, Rune Counting &amp; Unicode Manipulation</span>
           </a>
           <a href="#mod-audio" class="pager-card next" onclick="navigateToRefPane('mod-audio'); return false;">
-            <span class="pager-dir">Next Module (31/38) &rarr;</span>
+            <span class="pager-dir">Next Module (31/41) &rarr;</span>
             <span class="pager-title">ext:audio &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-audio" data-pane-id="mod-audio" data-pane-short="ext:audio" data-pane-title="ext:audio — Audio Engine, Polyphonic Mixer, Synth &amp; WAV">
         <h2 id="mod-audio" style="margin-top:0.25rem;"><code>import "ext:audio"</code> &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV</h2>
-        <p>Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 38 exported functions</small></p>
+        <p>Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, Windows, WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WinMM / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 45 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4580,6 +4612,7 @@ fn main() {
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
           <tbody>
+            <tr><td><code>audio.SessionMode</code></td><td>enum</td><td>Audio session behavior on mobile targets (<code>Ambient</code> mixes &amp; obeys silent switch, <code>Playback</code> mixes &amp; ignores silent switch, <code>Solo</code> pauses other background audio).<br/>Variants: <code>Ambient</code>, <code>Playback</code>, <code>Solo</code></td></tr>
             <tr><td><code>audio.Waveform</code></td><td>enum</td><td>Oscillator shape for <code>audio.gen_tone</code> and <code>audio.gen_chirp</code>.<br/>Variants: <code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code></td></tr>
             <tr><td><code>audio.SfxPreset</code></td><td>enum</td><td>A procedural sound effect for <code>audio.gen_sfx</code>.<br/>Variants: <code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code></td></tr>
             <tr><td><code>audio.Wave</code></td><td>struct</td><td>An in-memory waveform: interleaved <code>f32</code> samples in <code>-1.0</code>..<code>1.0</code>.<br/>Fields: <code>samples: []f32</code>, <code>sample_rate: i32</code>, <code>channels: i32</code></td></tr>
@@ -4593,15 +4626,22 @@ fn main() {
             <tr><td><code>fn init(sample_rate: i32 = 48000, channels: i32 = 2) -&gt; void!</code></td><td><code>cfire::audio::init(sample_rate, channels)</code></td><td>Initializes the hardware audio output queue (or headless software mixer in CI).<br/><code>try audio.init(48000, 2)</code></td></tr>
             <tr><td><code>fn close()</code></td><td><code>cfire::audio::close()</code></td><td>Stops all active sounds and streams and releases audio hardware resources.<br/><code>defer audio.close()</code></td></tr>
             <tr><td><code>fn is_ready() -&gt; bool</code></td><td><code>cfire::audio::is_ready()</code></td><td>Returns <code>true</code> if the audio subsystem is initialized.<br/><code>if audio.is_ready() { ... }</code></td></tr>
+            <tr><td><code>fn has_hardware_output() -&gt; bool</code></td><td><code>cfire::audio::has_hardware_output()</code></td><td>Returns <code>true</code> when audio is backed by a live OS hardware output device rather than the headless software mixer.<br/><code>if audio.has_hardware_output() { ... }</code></td></tr>
+            <tr><td><code>fn set_session_mode(mode: SessionMode)</code></td><td><code>cfire::audio::set_session_mode(mode)</code></td><td>Configures the OS audio session category (<code>Ambient</code>, <code>Playback</code>, <code>Solo</code>) for mixing and silent-switch behavior on mobile platforms.<br/><code>audio.set_session_mode(audio.SessionMode::Ambient)</code></td></tr>
+            <tr><td><code>fn set_idle_suspend_ms(ms: i64)</code></td><td><code>cfire::audio::set_idle_suspend_ms(ms)</code></td><td>Opts into automatic engine pause after <code>ms</code> milliseconds of silence (<code>0</code> disables idle suspend, default).<br/><code>audio.set_idle_suspend_ms(15000)</code></td></tr>
             <tr><td><code>fn set_master_volume(vol: f32)</code></td><td><code>cfire::audio::set_master_volume(vol)</code></td><td>Sets the master output volume multiplier (<code>0.0</code> to <code>1.0</code>).<br/><code>audio.set_master_volume(0.8)</code></td></tr>
             <tr><td><code>fn master_volume() -&gt; f32</code></td><td><code>cfire::audio::master_volume()</code></td><td>Returns the current master output volume multiplier.<br/><code>v := audio.master_volume()</code></td></tr>
             <tr><td><code>fn rms_level() -&gt; f32</code></td><td><code>cfire::audio::rms_level()</code></td><td>Returns the live master RMS amplitude (<code>0.0</code> to <code>1.0</code>) for UI audio meters.<br/><code>rms := audio.rms_level()</code></td></tr>
             <tr><td><code>fn peak_level() -&gt; f32</code></td><td><code>cfire::audio::peak_level()</code></td><td>Returns the live master peak amplitude (<code>0.0</code> to <code>1.0</code>) for UI visualizers.<br/><code>pk := audio.peak_level()</code></td></tr>
+            <tr><td><code>fn create_wave(duration_sec: f32, sample_rate: i32 = 48000, channels: i32 = 2) -&gt; Wave</code></td><td><code>cfire::audio::create_wave(duration_sec, sample_rate, channels)</code></td><td>Creates a zero-initialized in-memory <code>Wave</code> buffer for layering procedural tone and noise bursts.<br/><code>mut w := audio.create_wave(0.25, 48000, 2)</code></td></tr>
             <tr><td><code>fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -&gt; Wave</code></td><td><code>cfire::audio::gen_tone(kind, freq_hz, duration_sec, volume)</code></td><td>Synthesizes a stereo waveform (<code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code>) with smooth ADSR envelope.<br/><code>w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)</code></td></tr>
             <tr><td><code>fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -&gt; Wave</code></td><td><code>cfire::audio::gen_chirp(start_hz, end_hz, duration_sec, kind, volume)</code></td><td>Synthesizes a frequency-swept tone from <code>start_hz</code> to <code>end_hz</code>.<br/><code>sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)</code></td></tr>
             <tr><td><code>fn gen_sfx(preset: SfxPreset) -&gt; Wave</code></td><td><code>cfire::audio::gen_sfx(preset)</code></td><td>Generates a zero-asset procedural sound effect (<code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code>).<br/><code>coin := audio.gen_sfx(audio.SfxPreset::Coin)</code></td></tr>
             <tr><td><code>fn (w: Wave) frame_count() -&gt; i32</code></td><td><code>w.frame_count()</code></td><td>Returns the total number of audio frames in the waveform.<br/><code>frames := w.frame_count()</code></td></tr>
             <tr><td><code>fn (w: Wave) duration_sec() -&gt; f32</code></td><td><code>w.duration_sec()</code></td><td>Returns the duration of the waveform in seconds.<br/><code>secs := w.duration_sec()</code></td></tr>
+            <tr><td><code>fn (mut w: Wave) mix_tone_burst(start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32 = 8.0, kind: Waveform = Waveform::Sine)</code></td><td><code>w.mix_tone_burst(start_sec, duration_sec, start_hz, end_hz, amp, decay_rate, kind)</code></td><td>Mixes an exponentially decaying swept oscillator burst into an existing <code>Wave</code> buffer.<br/><code>w.mix_tone_burst(0.0, 0.12, 880.0, 440.0, 0.4, 12.0, audio.Waveform::Sine)</code></td></tr>
+            <tr><td><code>fn (mut w: Wave) mix_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = 12.0, seed: u32 = 0x51A7F00D)</code></td><td><code>w.mix_noise_burst(start_sec, duration_sec, amp, decay_rate, seed)</code></td><td>Mixes an exponentially decaying deterministic noise transient into an existing <code>Wave</code> buffer.<br/><code>w.mix_noise_burst(0.0, 0.08, 0.35, 18.0)</code></td></tr>
+            <tr><td><code>fn (mut w: Wave) clamp_samples(limit: f32 = 0.98)</code></td><td><code>w.clamp_samples(limit)</code></td><td>Clamps all samples in the <code>Wave</code> buffer to <code>[-limit, limit]</code>.<br/><code>w.clamp_samples(0.95)</code></td></tr>
             <tr><td><code>fn encode_wav(wave: Wave) -&gt; []byte</code></td><td><code>cfire::audio::encode_wav(wave)</code></td><td>Encodes an in-memory <code>Wave</code> into a 16-bit PCM RIFF/WAV byte slice.<br/><code>wav_bytes := audio.encode_wav(w)</code></td></tr>
             <tr><td><code>fn decode_wav(data: []byte) -&gt; Wave!</code></td><td><code>cfire::audio::decode_wav(data)</code></td><td>Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a <code>Wave</code>.<br/><code>w := try audio.decode_wav(wav_bytes)</code></td></tr>
             <tr><td><code>fn save_wav(wave: Wave, path: str) -&gt; void!</code></td><td><code>cfire::audio::save_wav(wave, path)</code></td><td>Writes a <code>Wave</code> to disk as a standard <code>.wav</code> file.<br/><code>try audio.save_wav(w, &quot;tone.wav&quot;)</code></td></tr>
@@ -4632,11 +4672,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-ai" class="pager-card prev" onclick="navigateToRefPane('mod-ai'); return false;">
-            <span class="pager-dir">&larr; Previous Module (30/38)</span>
+            <span class="pager-dir">&larr; Previous Module (30/41)</span>
             <span class="pager-title">ext:ai &mdash; On-Device &amp; Cloud AI, Agent Orchestration, Document Ingestion &amp; MCP</span>
           </a>
           <a href="#mod-zstd" class="pager-card next" onclick="navigateToRefPane('mod-zstd'); return false;">
-            <span class="pager-dir">Next Module (32/38) &rarr;</span>
+            <span class="pager-dir">Next Module (32/41) &rarr;</span>
             <span class="pager-title">ext:compress/zstd &mdash; Native Zstandard Frame Compression</span>
           </a>
         </nav>
@@ -4671,11 +4711,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-audio" class="pager-card prev" onclick="navigateToRefPane('mod-audio'); return false;">
-            <span class="pager-dir">&larr; Previous Module (31/38)</span>
+            <span class="pager-dir">&larr; Previous Module (31/41)</span>
             <span class="pager-title">ext:audio &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV</span>
           </a>
           <a href="#mod-sodium" class="pager-card next" onclick="navigateToRefPane('mod-sodium'); return false;">
-            <span class="pager-dir">Next Module (33/38) &rarr;</span>
+            <span class="pager-dir">Next Module (33/41) &rarr;</span>
             <span class="pager-title">ext:crypto/sodium &mdash; Memory-Hard Argon2id KDF, BLAKE2b, Subkey Derivation &amp; XChaCha20-Poly1305 AEAD</span>
           </a>
         </nav>
@@ -4713,18 +4753,18 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-zstd" class="pager-card prev" onclick="navigateToRefPane('mod-zstd'); return false;">
-            <span class="pager-dir">&larr; Previous Module (32/38)</span>
+            <span class="pager-dir">&larr; Previous Module (32/41)</span>
             <span class="pager-title">ext:compress/zstd &mdash; Native Zstandard Frame Compression</span>
           </a>
           <a href="#mod-sqlite" class="pager-card next" onclick="navigateToRefPane('mod-sqlite'); return false;">
-            <span class="pager-dir">Next Module (34/38) &rarr;</span>
+            <span class="pager-dir">Next Module (34/41) &rarr;</span>
             <span class="pager-title">ext:db/sqlite &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping</span>
           </a>
         </nav>
       </article>
       <article class="ref-pane" id="ref-pane-mod-sqlite" data-pane-id="mod-sqlite" data-pane-short="ext:db/sqlite" data-pane-title="ext:db/sqlite — Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping">
         <h2 id="mod-sqlite" style="margin-top:0.25rem;"><code>import "ext:db/sqlite"</code> &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping</h2>
-        <p>RAII SQLite3 &amp; SQLCipher wrapper enabling <code>PRAGMA journal_mode=WAL</code>, <code>open_encrypted</code> full-database encryption, parameterized queries, <code>[]f32</code> embedding BLOB binding, built-in SQL vector similarity functions (<code>vec_cosine_similarity</code>, <code>vec_l2_distance</code>, <code>vec_dot</code>), dynamic extension loading (<code>sqlite-vec</code>), atomic transactions, and compile-time <code>sql:&quot;...&quot;</code> struct row mapping. <br/><small style="color:var(--muted)">Auto-linked flags: <code>-lsqlite3 / -lsqlcipher</code> &bull; Namespace: <code>sqlite.*</code> &bull; 10 exported functions</small></p>
+        <p>RAII SQLite3 &amp; SQLCipher wrapper enabling <code>PRAGMA journal_mode=WAL</code>, <code>open_encrypted</code> full-database encryption, parameterized queries, <code>[]f32</code> embedding BLOB binding, built-in SQL vector similarity functions (<code>vec_cosine_similarity</code>, <code>vec_l2_distance</code>, <code>vec_dot</code>), dynamic extension loading (<code>sqlite-vec</code>), atomic transactions, and compile-time <code>sql:&quot;...&quot;</code> struct row mapping. <br/><small style="color:var(--muted)">Auto-linked flags: <code>-lsqlite3 / -lsqlcipher</code> &bull; Namespace: <code>sqlite.*</code> &bull; 15 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4770,6 +4810,11 @@ fn main() {
             <tr><td><code>fn (mut db: Conn) rekey(new_key: str) -&gt; void!</code></td><td><code>db.rekey(new_key)</code></td><td>Rotates the database encryption key (<code>sqlite3_rekey</code> / <code>PRAGMA rekey</code>).<br/><code>try db.rekey(next_key)</code></td></tr>
             <tr><td><code>fn (mut db: Conn) exec(sql: str, ...args) -&gt; void!</code></td><td><code>db.exec(sql, args...)</code></td><td>Executes a parameterized SQL statement (<code>?1</code>, <code>?2</code>, ...), including <code>[]f32</code> vector and <code>[]byte</code> BLOB parameters.<br/><code>try db.exec(&quot;INSERT INTO docs VALUES (?1, ?2)&quot;, id, vec)</code></td></tr>
             <tr><td><code>fn (mut db: Conn) query[T](sql: str, ...args) -&gt; []T!</code></td><td><code>db.query&lt;T&gt;(sql, args...)</code></td><td>Executes a <code>SELECT</code> query and maps rows directly into struct <code>T</code> via <code>sql:&quot;...&quot;</code> tags (supporting <code>str</code>, <code>i64</code>, <code>f64</code>, <code>[]f32</code>, <code>[]byte</code>).<br/><code>rows := try db.query[Doc](&quot;SELECT id, text FROM docs ORDER BY vec_cosine_similarity(vec, ?1) DESC&quot;, qvec)</code></td></tr>
+            <tr><td><code>fn (mut db: Conn) query_scalar_i64(sql: str, ...args) -&gt; i64?!</code></td><td><code>db.query_scalar_i64(sql, args...)</code></td><td>Executes a parameterized query returning at most one integer column value (<code>none</code> if 0 rows or SQL <code>NULL</code>).<br/><code>n := (try db.query_scalar_i64(&quot;SELECT count(*) FROM items WHERE active = ?1&quot;, 1)) or 0</code></td></tr>
+            <tr><td><code>fn (mut db: Conn) query_scalar_f64(sql: str, ...args) -&gt; f64?!</code></td><td><code>db.query_scalar_f64(sql, args...)</code></td><td>Executes a parameterized query returning at most one float column value (<code>none</code> if 0 rows or SQL <code>NULL</code>).<br/><code>avg := try db.query_scalar_f64(&quot;SELECT avg(score) FROM runs&quot;)</code></td></tr>
+            <tr><td><code>fn (mut db: Conn) query_scalar_str(sql: str, ...args) -&gt; str?!</code></td><td><code>db.query_scalar_str(sql, args...)</code></td><td>Executes a parameterized query returning at most one string column value (<code>none</code> if 0 rows or SQL <code>NULL</code>).<br/><code>val := try db.query_scalar_str(&quot;SELECT val FROM kv WHERE key = ?1&quot;, k)</code></td></tr>
+            <tr><td><code>fn (mut db: Conn) user_version() -&gt; i64!</code></td><td><code>db.user_version()</code></td><td>Reads SQLite <code>PRAGMA user_version</code> for database schema migration tracking.<br/><code>ver := try db.user_version()</code></td></tr>
+            <tr><td><code>fn (mut db: Conn) set_user_version(version: i64) -&gt; void!</code></td><td><code>db.set_user_version(version)</code></td><td>Updates SQLite <code>PRAGMA user_version</code> after applying a schema migration.<br/><code>try db.set_user_version(1)</code></td></tr>
             <tr><td><code>fn (mut db: Conn) load_extension(path: str, entry_point: str = &quot;&quot;) -&gt; void!</code></td><td><code>db.load_extension(path, entry_point)</code></td><td>Dynamically loads a native SQLite extension shared library (e.g. <code>sqlite-vec</code> <code>vec0</code> or <code>sqlite-vss</code>).<br/><strong>Guarantees:</strong> Temporarily enables extension loading for this <code>load_extension</code> call and checks SQLite error status.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>path: str</code> — Shared library path to load into this connection.</li><li><code>entry_point: str</code> <em>(default: <code>&quot;&quot;</code>)</em> — Optional custom C init symbol (<code>&quot;&quot;</code> lets SQLite derive the default entry point).</li></ul><br/><code>try db.load_extension(&quot;./vec0&quot;)</code></td></tr>
             <tr><td><code>fn (mut db: Conn) tx(block: fn(mut tx: Conn) -&gt; void!) -&gt; void!</code></td><td><code>db.tx([&amp;](Conn&amp; tx) { ... })</code></td><td>Runs a closure inside an atomic <code>BEGIN IMMEDIATE ... COMMIT</code> transaction with automatic rollback on error.<br/><strong>Guarantees:</strong> Commits if <code>block</code> succeeds and rolls back automatically (<code>ROLLBACK</code>) if <code>block</code> returns an <code>Error</code>.<br/><code>try db.tx |mut tx| { ... }</code></td></tr>
             <tr><td><code>fn (db: Conn) has_cipher_support() -&gt; bool</code></td><td><code>db.has_cipher_support()</code></td><td>Returns <code>true</code> when linked against SQLCipher encryption support.<br/><code>if db.has_cipher_support() { ... }</code></td></tr>
@@ -4778,11 +4823,206 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sodium" class="pager-card prev" onclick="navigateToRefPane('mod-sodium'); return false;">
-            <span class="pager-dir">&larr; Previous Module (33/38)</span>
+            <span class="pager-dir">&larr; Previous Module (33/41)</span>
             <span class="pager-title">ext:crypto/sodium &mdash; Memory-Hard Argon2id KDF, BLAKE2b, Subkey Derivation &amp; XChaCha20-Poly1305 AEAD</span>
           </a>
+          <a href="#mod-raster" class="pager-card next" onclick="navigateToRefPane('mod-raster'); return false;">
+            <span class="pager-dir">Next Module (35/41) &rarr;</span>
+            <span class="pager-title">ext:gfx/raster &mdash; CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs</span>
+          </a>
+        </nav>
+      </article>
+      <article class="ref-pane" id="ref-pane-mod-raster" data-pane-id="mod-raster" data-pane-short="ext:gfx/raster" data-pane-title="ext:gfx/raster — CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs">
+        <h2 id="mod-raster" style="margin-top:0.25rem;"><code>import "ext:gfx/raster"</code> &mdash; CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs</h2>
+        <p>Portable RGBA8 offscreen raster images with cached <code>stb_image</code>/<code>stb_image_write</code> PNG/JPEG codecs, <code>stb_truetype</code> UTF-8 typography with semantic <code>FontRole</code> OS defaults + embedded fallback font, 25 crisp vector icons, CPU SDF shape primitives matching the GPU surface renderer, and automated pixel/luma QA helpers. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(vendored stb_image / stb_truetype, zero external DLLs)</code> &bull; Namespace: <code>raster.*</code> &bull; 33 exported functions</small></p>
+        <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
+        <pre><code>package main
+
+import &quot;core:fs&quot;
+import &quot;ext:gfx/raster&quot;
+
+fn main() {
+    tmp := try fs.mkdtemp(&quot;cfire-card-&quot;)
+    defer { _ = fs.remove_all(tmp) or {} }
+
+    mut img := raster.create(320, 180, raster.from_hex(0x0B162B))
+    img.draw_rounded_rect(16.0, 16.0, 288.0, 148.0, 12.0, 2.0, raster.from_hex(0x13223F), raster.from_hex(0x3B82F6))
+    img.draw_icon(56.0, 64.0, 28.0, raster.Icon::Star, 2.2, raster.from_hex(0xFFB000))
+    img.draw_text(160.0, 96.0, 20.0, raster.Align::Center, 0, raster.rgb(1.0, 1.0, 1.0), &quot;DAILY SCORE — 100&quot;)
+
+    try raster.save_png(img, &quot;{tmp}/share_card.png&quot;)
+}</code></pre>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>raster.Color</code></td><td>struct</td><td>Straight-alpha normalized RGBA color (<code>0.0..1.0</code> per channel, EDR/Display-P3 safe).<br/>Fields: <code>r: f32</code>, <code>g: f32</code>, <code>b: f32</code>, <code>a: f32</code></td></tr>
+            <tr><td><code>raster.TextMetrics</code></td><td>struct</td><td>Measured dimensions of a UTF-8 string at a given point size.<br/>Fields: <code>width: f32</code>, <code>height: f32</code>, <code>ascent: f32</code>, <code>descent: f32</code></td></tr>
+            <tr><td><code>raster.Align</code></td><td>enum</td><td>Horizontal text alignment anchor relative to <code>x</code>.<br/>Variants: <code>Left</code>, <code>Center</code>, <code>Right</code></td></tr>
+            <tr><td><code>raster.FontRole</code></td><td>enum</td><td>Semantic font role ID (<code>0=Sans</code>, <code>1=Mono</code>, <code>2=Bold</code>, <code>3=MonoBold</code>) with automatic OS defaults and override support.<br/>Variants: <code>Sans</code>, <code>Mono</code>, <code>Bold</code>, <code>MonoBold</code></td></tr>
+            <tr><td><code>raster.Icon</code></td><td>enum</td><td>Built-in vector UI icons rendered consistently across CPU and GPU backends.<br/>Variants: <code>ArrowRight</code>, <code>ArrowLeft</code>, <code>ArrowDown</code>, <code>ArrowUp</code>, <code>Check</code>, <code>Lock</code>, <code>Undo</code>, <code>Close</code>, <code>Star</code>, <code>Grid</code>, <code>Reset</code>, <code>Hint</code>, <code>Play</code>, <code>Calendar</code>, <code>Sliders</code>, <code>ChevronRight</code>, <code>ChevronLeft</code>, <code>Book</code>, <code>SoundOn</code>, <code>SoundOff</code>, <code>Layers</code>, <code>Split</code>, <code>Pinch</code>, <code>ChevronUp</code>, <code>ChevronDown</code></td></tr>
+            <tr><td><code>raster.Image</code></td><td>struct</td><td>Offscreen RGBA8 pixel image buffer with CPU SDF drawing and PNG/JPEG encoding.<br/>Fields: <code>width: i32</code>, <code>height: i32</code>, <code>pixels: []byte</code></td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>fn create(width: i32, height: i32, fill: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}) -&gt; Image</code></td><td><code>cfire::raster::create(width, height, fill)</code></td><td>Allocates an in-memory <code>width x height</code> RGBA8 image filled with <code>fill</code>.<br/><code>mut img := raster.create(320, 240, raster.from_hex(0x0B162B))</code></td></tr>
+            <tr><td><code>fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -&gt; Color</code></td><td><code>cfire::raster::rgba(r, g, b, a)</code></td><td>Constructs a straight-alpha normalized <code>Color</code> (<code>0.0..1.0</code> per channel).<br/><code>c := raster.rgba(1.0, 0.5, 0.1, 0.9)</code></td></tr>
+            <tr><td><code>fn rgb(r: f32, g: f32, b: f32) -&gt; Color</code></td><td><code>cfire::raster::rgb(r, g, b)</code></td><td>Constructs an opaque straight-alpha <code>Color</code> (<code>a = 1.0</code>).<br/><code>c := raster.rgb(0.2, 0.6, 1.0)</code></td></tr>
+            <tr><td><code>fn from_hex(hex: u32, a: f32 = 1.0) -&gt; Color</code></td><td><code>cfire::raster::from_hex(hex, a)</code></td><td>Converts a 24-bit <code>0xRRGGBB</code> hex literal and optional alpha into a <code>Color</code>.<br/><code>c := raster.from_hex(0xFFB000, 1.0)</code></td></tr>
+            <tr><td><code>fn encode_png(img: Image) -&gt; []byte!</code></td><td><code>cfire::raster::encode_png(img)</code></td><td>Encodes an <code>Image</code> into compressed PNG bytes in memory.<br/><code>png := try raster.encode_png(img)</code></td></tr>
+            <tr><td><code>fn encode_jpeg(img: Image, quality: i32 = 90) -&gt; []byte!</code></td><td><code>cfire::raster::encode_jpeg(img, quality)</code></td><td>Encodes an <code>Image</code> into baseline JPEG bytes at <code>quality</code> (<code>1..100</code>).<br/><code>jpg := try raster.encode_jpeg(img, 88)</code></td></tr>
+            <tr><td><code>fn decode_image(data: []byte) -&gt; Image!</code></td><td><code>cfire::raster::decode_image(data)</code></td><td>Decodes PNG, JPEG, BMP, GIF, or TGA bytes into an RGBA8 <code>Image</code>.<br/><code>decoded := try raster.decode_image(png)</code></td></tr>
+            <tr><td><code>fn save_png(img: Image, path: str) -&gt; void!</code></td><td><code>cfire::raster::save_png(img, path)</code></td><td>Encodes an <code>Image</code> as PNG and writes it to disk.<br/><code>try raster.save_png(img, &quot;card.png&quot;)</code></td></tr>
+            <tr><td><code>fn save_jpeg(img: Image, path: str, quality: i32 = 90) -&gt; void!</code></td><td><code>cfire::raster::save_jpeg(img, path, quality)</code></td><td>Encodes an <code>Image</code> as JPEG and writes it to disk.<br/><code>try raster.save_jpeg(img, &quot;preview.jpg&quot;, 85)</code></td></tr>
+            <tr><td><code>fn load_image(path: str) -&gt; Image!</code></td><td><code>cfire::raster::load_image(path)</code></td><td>Loads and decodes an image file from disk or app bundle into RGBA8.<br/><code>loaded := try raster.load_image(&quot;card.png&quot;)</code></td></tr>
+            <tr><td><code>fn font_id(role: FontRole) -&gt; i32</code></td><td><code>cfire::raster::font_id(role)</code></td><td>Returns the reserved <code>font_id</code> (<code>0..3</code>) corresponding to a semantic <code>FontRole</code>.<br/><code>fid := raster.font_id(raster.FontRole::Mono)</code></td></tr>
+            <tr><td><code>fn load_font(path: str) -&gt; i32!</code></td><td><code>cfire::raster::load_font(path)</code></td><td>Loads a <code>.ttf</code>/<code>.ttc</code>/<code>.otf</code> font file into a new slot (<code>&gt;= 4</code>) and returns its <code>font_id</code> for <code>draw_text</code>/<code>measure_text</code>.<br/><code>fid := try raster.load_font(&quot;assets/font.ttf&quot;)</code></td></tr>
+            <tr><td><code>fn load_font_bytes(data: []byte) -&gt; i32!</code></td><td><code>cfire::raster::load_font_bytes(data)</code></td><td>Loads TrueType/OpenType font bytes into a new slot (<code>&gt;= 4</code>) and returns its <code>font_id</code>.<br/><code>fid := try raster.load_font_bytes(ttf_bytes)</code></td></tr>
+            <tr><td><code>fn set_font(role: FontRole, path: str) -&gt; void!</code></td><td><code>cfire::raster::set_font(role, path)</code></td><td>Overrides a semantic <code>FontRole</code> (<code>Sans</code>, <code>Mono</code>, <code>Bold</code>, <code>MonoBold</code>) with a <code>.ttf</code>/<code>.ttc</code>/<code>.otf</code> file.<br/><code>try raster.set_font(raster.FontRole::Mono, &quot;assets/fonts/JetBrainsMono-Regular.ttf&quot;)</code></td></tr>
+            <tr><td><code>fn set_font_bytes(role: FontRole, data: []byte) -&gt; void!</code></td><td><code>cfire::raster::set_font_bytes(role, data)</code></td><td>Overrides a semantic <code>FontRole</code> with in-memory TrueType/OpenType bytes and resets cached glyphs.<br/><code>try raster.set_font_bytes(raster.FontRole::Bold, bold_ttf)</code></td></tr>
+            <tr><td><code>fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -&gt; TextMetrics</code></td><td><code>cfire::raster::measure_text(text, size_pt, font_id)</code></td><td>Measures UTF-8 string width, line height, ascent, and descent in points.<br/><code>tm := raster.measure_text(&quot;KEYR — 4×4&quot;, 18.0, 0)</code></td></tr>
+            <tr><td><code>fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -&gt; []str</code></td><td><code>cfire::raster::wrap_text(text, max_width, size_pt, font_id)</code></td><td>Word-wraps UTF-8 text into lines fitting within <code>max_width</code> points.<br/><code>lines := raster.wrap_text(&quot;Clean cross-platform cards&quot;, 160.0, 14.0, 0)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) clear(col: Color)</code></td><td><code>img.clear(col)</code></td><td>Fills the entire image with <code>col</code>.<br/><code>img.clear(raster.from_hex(0x0B162B))</code></td></tr>
+            <tr><td><code>fn (mut img: Image) set_pixel(x: i32, y: i32, col: Color)</code></td><td><code>img.set_pixel(x, y, col)</code></td><td>Sets the RGBA8 pixel at <code>(x, y)</code> (out-of-bounds writes are safely ignored).<br/><code>img.set_pixel(10, 10, raster.rgb(1.0, 1.0, 1.0))</code></td></tr>
+            <tr><td><code>fn (img: Image) get_pixel(x: i32, y: i32) -&gt; Color</code></td><td><code>img.get_pixel(x, y)</code></td><td>Reads the normalized straight-alpha <code>Color</code> at <code>(x, y)</code>.<br/><code>px := img.get_pixel(10, 10)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) blit(src: Image, dst_x: i32, dst_y: i32)</code></td><td><code>img.blit(src, dst_x, dst_y)</code></td><td>Alpha-composites <code>src</code> onto <code>img</code> at <code>(dst_x, dst_y)</code>.<br/><code>img.blit(badge, 16, 16)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_rect(x: f32, y: f32, w: f32, h: f32, fill: Color)</code></td><td><code>img.draw_rect(x, y, w, h, fill)</code></td><td>Draws a filled axis-aligned rectangle using straight-alpha compositing.<br/><code>img.draw_rect(12.0, 12.0, 80.0, 32.0, raster.from_hex(0x1E293B))</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, fill: Color, border: Color)</code></td><td><code>img.draw_rounded_rect(x, y, w, h, radius, border_w, fill, border)</code></td><td>Draws an antialiased rounded rectangle with optional border stroke.<br/><code>img.draw_rounded_rect(16.0, 16.0, 120.0, 48.0, 10.0, 1.5, fill, border)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_dashed_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)</code></td><td><code>img.draw_dashed_rect(x, y, w, h, radius, border_w, dash_len, fill, border)</code></td><td>Draws an antialiased rounded rectangle with a dashed border.<br/><code>img.draw_dashed_rect(20.0, 20.0, 100.0, 40.0, 8.0, 1.5, 8.0, fill, border)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)</code></td><td><code>img.draw_circle(cx, cy, radius, border_w, fill, border)</code></td><td>Draws an antialiased filled/stroked circle centered at <code>(cx, cy)</code>.<br/><code>img.draw_circle(80.0, 80.0, 24.0, 2.0, fill, border)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)</code></td><td><code>img.draw_line(x1, y1, x2, y2, thickness, col, dashed)</code></td><td>Draws an antialiased solid or dashed capsule line segment.<br/><code>img.draw_line(10.0, 10.0, 90.0, 50.0, 2.5, accent, false)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)</code></td><td><code>img.draw_tri(x0, y0, x1, y1, x2, y2, col)</code></td><td>Draws an antialiased filled triangle.<br/><code>img.draw_tri(40.0, 10.0, 70.0, 60.0, 10.0, 60.0, accent)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)</code></td><td><code>img.draw_arc(x0, y0, cx, cy, x1, y1, thickness, col, dashed, arrowhead)</code></td><td>Draws a quadratic Bezier curve with optional dashing and terminal arrowhead.<br/><code>img.draw_arc(20.0, 80.0, 60.0, 20.0, 100.0, 80.0, 2.0, accent, true, true)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)</code></td><td><code>img.draw_icon(cx, cy, size_pt, icon, thickness, col)</code></td><td>Renders one of the 25 built-in vector UI icons using CPU SDF geometry.<br/><code>img.draw_icon(48.0, 48.0, 22.0, raster.Icon::Star, 2.0, accent)</code></td></tr>
+            <tr><td><code>fn (mut img: Image) draw_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)</code></td><td><code>img.draw_text(x, y, size_pt, align, font_id, col, text)</code></td><td>Renders antialiased UTF-8 text from the dynamic glyph atlas onto the image.<br/><code>img.draw_text(160.0, 24.0, 18.0, raster.Align::Center, 0, fg, &quot;SCORE · 100&quot;)</code></td></tr>
+            <tr><td><code>fn (img: Image) count_pixels_in_rgb_range(min_r: i32, max_r: i32, min_g: i32, max_g: i32, min_b: i32, max_b: i32) -&gt; i64</code></td><td><code>img.count_pixels_in_rgb_range(min_r, max_r, min_g, max_g, min_b, max_b)</code></td><td>Counts pixels whose RGB channels fall within the inclusive byte bounds (useful for automated visual QA).<br/><code>gold := img.count_pixels_in_rgb_range(200, 255, 140, 220, 0, 60)</code></td></tr>
+            <tr><td><code>fn (img: Image) luma_spread() -&gt; f32</code></td><td><code>img.luma_spread()</code></td><td>Returns <code>max_luma - min_luma</code> (<code>0.0..1.0</code>) across the image to detect blank/flat renders.<br/><code>assert(img.luma_spread() &gt; 0.1)</code></td></tr>
+            <tr><td><code>fn (img: Image) mean_abs_diff(other: Image) -&gt; f32</code></td><td><code>img.mean_abs_diff(other)</code></td><td>Computes average normalized RGBA channel difference against another same-sized image (GPU-vs-CPU parity gate).<br/><code>assert(img.mean_abs_diff(ref_img) &lt; 0.01)</code></td></tr>
+          </tbody>
+        </table></div>
+        <nav class="chapter-pager" aria-label="Module Pagination">
+          <a href="#mod-sqlite" class="pager-card prev" onclick="navigateToRefPane('mod-sqlite'); return false;">
+            <span class="pager-dir">&larr; Previous Module (34/41)</span>
+            <span class="pager-title">ext:db/sqlite &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping</span>
+          </a>
+          <a href="#mod-surface" class="pager-card next" onclick="navigateToRefPane('mod-surface'); return false;">
+            <span class="pager-dir">Next Module (36/41) &rarr;</span>
+            <span class="pager-title">ext:gfx/surface &mdash; Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop</span>
+          </a>
+        </nav>
+      </article>
+      <article class="ref-pane" id="ref-pane-mod-surface" data-pane-id="mod-surface" data-pane-short="ext:gfx/surface" data-pane-title="ext:gfx/surface — Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop">
+        <h2 id="mod-surface" style="margin-top:0.25rem;"><code>import "ext:gfx/surface"</code> &mdash; Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop</h2>
+        <p>Battery-efficient 0/30/120 Hz adaptive GPU 2D SDF canvas backed by Metal on macOS and iOS (with embedded <code>.metallib</code> / <code>MTLBinaryArchive</code> cache, <code>CfireSurfaceSceneDelegate</code>, dirty sub-rect <code>stb_truetype</code> UTF-8 atlas uploads, 2-PSO Fast/Rich batching, isolated custom shader effects, and offscreen GPU-vs-CPU parity rendering via <code>ext:gfx/raster</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(Metal / Win32 WGL GL 3.3 / X11 GLX GL 3.3 / WebGL2 / CPU Parity Fallback)</code> &bull; Namespace: <code>surface.*</code> &bull; 63 exported functions</small></p>
+        <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
+        <pre><code>package main
+
+import &quot;ext:gfx/surface&quot;
+
+fn main() {
+    surface.init_headless(320.0, 200.0, 2.0)
+    defer surface.shutdown_headless()
+
+    surface.begin_frame(surface.from_hex(0x0B162B))
+    surface.push_rect(surface.rect(16.0, 16.0, 288.0, 168.0), 12.0, 1.5, surface.from_hex(0x13223F), surface.from_hex(0x3B82F6))
+    surface.push_text(160.0, 32.0, 18.0, surface.Align::Center, 0, surface.rgb(1.0, 1.0, 1.0), &quot;cfire surface&quot;)
+    img := try surface.render_offscreen(true)
+    assert(img.luma_spread() &gt; 0.1)
+}</code></pre>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>surface.Color</code></td><td>struct</td><td>Straight-alpha normalized RGBA color (<code>0.0..1.0</code> per channel, EDR/Display-P3 safe).<br/>Fields: <code>r: f32</code>, <code>g: f32</code>, <code>b: f32</code>, <code>a: f32</code></td></tr>
+            <tr><td><code>surface.Align</code></td><td>enum</td><td>Horizontal text alignment anchor relative to <code>x</code>.<br/>Variants: <code>Left</code>, <code>Center</code>, <code>Right</code></td></tr>
+            <tr><td><code>surface.FontRole</code></td><td>enum</td><td>Semantic font role ID (<code>0=Sans</code>, <code>1=Mono</code>, <code>2=Bold</code>, <code>3=MonoBold</code>) with automatic OS defaults and override support.<br/>Variants: <code>Sans</code>, <code>Mono</code>, <code>Bold</code>, <code>MonoBold</code></td></tr>
+            <tr><td><code>surface.Icon</code></td><td>enum</td><td>Built-in vector UI icons rendered consistently across CPU and GPU backends.<br/>Variants: <code>ArrowRight</code>, <code>ArrowLeft</code>, <code>ArrowDown</code>, <code>ArrowUp</code>, <code>Check</code>, <code>Lock</code>, <code>Undo</code>, <code>Close</code>, <code>Star</code>, <code>Grid</code>, <code>Reset</code>, <code>Hint</code>, <code>Play</code>, <code>Calendar</code>, <code>Sliders</code>, <code>ChevronRight</code>, <code>ChevronLeft</code>, <code>Book</code>, <code>SoundOn</code>, <code>SoundOff</code>, <code>Layers</code>, <code>Split</code>, <code>Pinch</code>, <code>ChevronUp</code>, <code>ChevronDown</code></td></tr>
+            <tr><td><code>surface.CustomEvalCtx</code></td><td>struct</td><td>Per-pixel evaluation context passed to CPU fallback callbacks registered via <code>surface.set_custom_cpu_fallback</code>.<br/>Fields: <code>local_x: f32</code>, <code>local_y: f32</code>, <code>size_w: f32</code>, <code>size_h: f32</code>, <code>fill: Color</code>, <code>border: Color</code>, <code>p0_x: f32</code>, <code>p0_y: f32</code>, <code>p0_z: f32</code>, <code>p0_w: f32</code>, <code>p1_x: f32</code>, <code>p1_y: f32</code>, <code>time_sec: f32</code>, <code>aa: f32</code></td></tr>
+            <tr><td><code>surface.TextMetrics</code></td><td>struct</td><td>Measured dimensions of a UTF-8 string at a given point size.<br/>Fields: <code>width: f32</code>, <code>height: f32</code>, <code>ascent: f32</code>, <code>descent: f32</code></td></tr>
+            <tr><td><code>surface.Rect</code></td><td>struct</td><td>Axis-aligned rectangle in logical points.<br/>Fields: <code>x: f32</code>, <code>y: f32</code>, <code>w: f32</code>, <code>h: f32</code></td></tr>
+            <tr><td><code>surface.Spring</code></td><td>struct</td><td>Damped spring animator that integrates smoothly with adaptive frame pacing.<br/>Fields: <code>val: f32</code>, <code>vel: f32</code>, <code>stiffness: f32</code>, <code>damping: f32</code></td></tr>
+            <tr><td><code>surface.MomentumScroll</code></td><td>struct</td><td>Vertical inertial scroll controller with drag tracking and bounds clamping.<br/>Fields: <code>offset_y: f32</code>, <code>vel_y: f32</code>, <code>max_scroll: f32</code>, <code>dragging: bool</code></td></tr>
+            <tr><td><code>surface.FrameMode</code></td><td>enum</td><td>Display refresh pacing mode.<br/>Variants: <code>Adaptive</code>, <code>OnDemand</code>, <code>Continuous</code></td></tr>
+            <tr><td><code>surface.TouchKind</code></td><td>enum</td><td>Pointer, touch, scroll, and keyboard input event kind.<br/>Variants: <code>None</code>, <code>Down</code>, <code>Move</code>, <code>Up</code>, <code>Cancel</code>, <code>KeyDown</code>, <code>KeyUp</code>, <code>Scroll</code></td></tr>
+            <tr><td><code>surface.InputEvent</code></td><td>struct</td><td>Queued input event returned by <code>surface.pop_input()</code>.<br/>Fields: <code>kind: TouchKind</code>, <code>x: f32</code>, <code>y: f32</code>, <code>dx: f32</code>, <code>dy: f32</code>, <code>key_code: i32</code>, <code>timestamp_us: i64</code></td></tr>
+            <tr><td><code>surface.Metrics</code></td><td>struct</td><td>Live viewport, DPI scale, safe-area, and power metrics.<br/>Fields: <code>width_pt: f32</code>, <code>height_pt: f32</code>, <code>scale: f32</code>, <code>safe_top: f32</code>, <code>safe_bottom: f32</code>, <code>safe_left: f32</code>, <code>safe_right: f32</code>, <code>dark_mode: bool</code>, <code>low_power_mode: bool</code></td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>fn is_windowed_supported() -&gt; bool</code></td><td><code>cfire::surface::is_windowed_supported()</code></td><td>Returns <code>true</code> if a live native GPU window can be opened in the current environment (<code>false</code> when <code>CFIRE_HEADLESS_TEST=1</code> or headless).<br/><code>if surface.is_windowed_supported() { ... }</code></td></tr>
+            <tr><td><code>fn is_low_power_mode() -&gt; bool</code></td><td><code>cfire::surface::is_low_power_mode()</code></td><td>Returns <code>true</code> when OS Low Power Mode is active so apps can simplify non-essential ambient motion.<br/><code>if surface.is_low_power_mode() { ... }</code></td></tr>
+            <tr><td><code>fn set_frame_mode(mode: FrameMode)</code></td><td><code>cfire::surface::set_frame_mode(mode)</code></td><td>Selects frame pacing policy (<code>Adaptive</code> 0/30/120 Hz default, <code>OnDemand</code>, or <code>Continuous</code>).<br/><code>surface.set_frame_mode(surface.FrameMode::Adaptive)</code></td></tr>
+            <tr><td><code>fn request_redraw()</code></td><td><code>cfire::surface::request_redraw()</code></td><td>Wakes an idle/on-demand surface to render the next frame immediately.<br/><code>surface.request_redraw()</code></td></tr>
+            <tr><td><code>fn request_active_frames(frames: i32 = 2)</code></td><td><code>cfire::surface::request_active_frames(frames)</code></td><td>Requests <code>frames</code> consecutive active full-rate frames during UI transitions before returning to idle 0 Hz.<br/><code>surface.request_active_frames(10)</code></td></tr>
+            <tr><td><code>fn request_ambient_fps(fps: i32 = 30)</code></td><td><code>cfire::surface::request_ambient_fps(fps)</code></td><td>Sets background/ambient animation cadence (<code>0..120</code>, clamped by Low Power and Thermal state).<br/><code>surface.request_ambient_fps(30)</code></td></tr>
+            <tr><td><code>fn metrics() -&gt; Metrics</code></td><td><code>cfire::surface::metrics()</code></td><td>Returns current logical viewport size, DPI scale, safe-area insets, dark mode, and low-power state.<br/><code>m := surface.metrics()</code></td></tr>
+            <tr><td><code>fn pop_input() -&gt; InputEvent</code></td><td><code>cfire::surface::pop_input()</code></td><td>Pops the next queued pointer, touch, scroll, or key event (<code>TouchKind::None</code> when empty).<br/><code>ev := surface.pop_input()</code></td></tr>
+            <tr><td><code>fn inject_touch(kind: TouchKind, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0, key_code: i32 = 0)</code></td><td><code>cfire::surface::inject_touch(kind, x, y, dx, dy, key_code)</code></td><td>Injects a synthetic input event into the surface queue for deterministic automated playtesting.<br/><code>surface.inject_touch(surface.TouchKind::Down, 120.0, 240.0)</code></td></tr>
+            <tr><td><code>fn rect(x: f32, y: f32, w: f32, h: f32) -&gt; Rect</code></td><td><code>cfire::surface::rect(x, y, w, h)</code></td><td>Constructs a <code>Rect</code> from origin <code>(x, y)</code> and size <code>(w, h)</code>.<br/><code>btn := surface.rect(16.0, 24.0, 120.0, 44.0)</code></td></tr>
+            <tr><td><code>fn hit_test(rc: Rect, px: f32, py: f32) -&gt; bool</code></td><td><code>cfire::surface::hit_test(rc, px, py)</code></td><td>Returns <code>true</code> if point <code>(px, py)</code> lies inside <code>rc</code>.<br/><code>if surface.hit_test(btn, ev.x, ev.y) { ... }</code></td></tr>
+            <tr><td><code>fn inset(rc: Rect, dx: f32, dy: f32) -&gt; Rect</code></td><td><code>cfire::surface::inset(rc, dx, dy)</code></td><td>Returns <code>rc</code> shrunk inward symmetrically by <code>(dx, dy)</code>.<br/><code>inner := surface.inset(card, 12.0, 12.0)</code></td></tr>
+            <tr><td><code>fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -&gt; Color</code></td><td><code>cfire::surface::rgba(r, g, b, a)</code></td><td>Constructs a straight-alpha normalized <code>Color</code> (<code>0.0..1.0</code> per channel).<br/><code>c := surface.rgba(1.0, 0.5, 0.0, 0.8)</code></td></tr>
+            <tr><td><code>fn rgb(r: f32, g: f32, b: f32) -&gt; Color</code></td><td><code>cfire::surface::rgb(r, g, b)</code></td><td>Constructs an opaque straight-alpha <code>Color</code>.<br/><code>c := surface.rgb(0.2, 0.6, 1.0)</code></td></tr>
+            <tr><td><code>fn from_hex(hex: u32, a: f32 = 1.0) -&gt; Color</code></td><td><code>cfire::surface::from_hex(hex, a)</code></td><td>Converts a 24-bit <code>0xRRGGBB</code> hex literal and optional alpha into a <code>Color</code>.<br/><code>c := surface.from_hex(0x0B162B, 1.0)</code></td></tr>
+            <tr><td><code>fn make_spring(initial: f32, stiffness: f32 = 240.0, damping: f32 = 22.0) -&gt; Spring</code></td><td><code>cfire::surface::make_spring(initial, stiffness, damping)</code></td><td>Creates a damped spring animator that automatically wakes adaptive frame pacing while moving.<br/><code>mut sp := surface.make_spring(0.0, 240.0, 22.0)</code></td></tr>
+            <tr><td><code>fn (mut s: Spring) step(dt: f32, target: f32) -&gt; f32</code></td><td><code>s.step(dt, target)</code></td><td>Advances the damped spring toward <code>target</code> by <code>dt</code> seconds and wakes adaptive pacing while unsettled.<br/><code>y := sp.step(dt, 100.0)</code></td></tr>
+            <tr><td><code>fn (s: Spring) is_settled(target: f32, eps: f32 = 0.01) -&gt; bool</code></td><td><code>s.is_settled(target, eps)</code></td><td>Returns <code>true</code> once position and velocity have settled within <code>eps</code> of <code>target</code>.<br/><code>done := sp.is_settled(100.0, 0.01)</code></td></tr>
+            <tr><td><code>fn make_scroll(max_scroll: f32) -&gt; MomentumScroll</code></td><td><code>cfire::surface::make_scroll(max_scroll)</code></td><td>Creates a vertical inertial scroll state bounded to <code>[0, max_scroll]</code>.<br/><code>mut sc := surface.make_scroll(400.0)</code></td></tr>
+            <tr><td><code>fn (mut m: MomentumScroll) begin_drag()</code></td><td><code>m.begin_drag()</code></td><td>Starts a touch/mouse drag gesture on the scroll container.<br/><code>sc.begin_drag()</code></td></tr>
+            <tr><td><code>fn (mut m: MomentumScroll) drag(dy: f32, dt: f32)</code></td><td><code>m.drag(dy, dt)</code></td><td>Applies pointer delta <code>dy</code> over <code>dt</code> seconds and estimates release velocity.<br/><code>sc.drag(ev.dy, 0.016)</code></td></tr>
+            <tr><td><code>fn (mut m: MomentumScroll) end_drag()</code></td><td><code>m.end_drag()</code></td><td>Releases the drag gesture and transitions into inertial glide.<br/><code>sc.end_drag()</code></td></tr>
+            <tr><td><code>fn (mut m: MomentumScroll) step(dt: f32) -&gt; f32</code></td><td><code>m.step(dt)</code></td><td>Integrates inertial deceleration and wakes adaptive pacing while moving.<br/><code>off := sc.step(dt)</code></td></tr>
+            <tr><td><code>fn (m: MomentumScroll) is_moving() -&gt; bool</code></td><td><code>m.is_moving()</code></td><td>Returns <code>true</code> while dragging or coasting with non-zero velocity.<br/><code>if sc.is_moving() { ... }</code></td></tr>
+            <tr><td><code>fn begin_frame(clear_color: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 1.0})</code></td><td><code>cfire::surface::begin_frame(clear_color)</code></td><td>Clears the frame command list and clip stack, and sets the clear color.<br/><code>surface.begin_frame(surface.from_hex(0x0B162B))</code></td></tr>
+            <tr><td><code>fn push_clip(rc: Rect)</code></td><td><code>cfire::surface::push_clip(rc)</code></td><td>Pushes a clip rectangle intersected with the active clip onto the stack.<br/><code>surface.push_clip(viewport)</code></td></tr>
+            <tr><td><code>fn pop_clip()</code></td><td><code>cfire::surface::pop_clip()</code></td><td>Pops the top clip rectangle from the clip stack.<br/><code>surface.pop_clip()</code></td></tr>
+            <tr><td><code>fn push_rect(rc: Rect, radius: f32, border_w: f32, fill: Color, border: Color)</code></td><td><code>cfire::surface::push_rect(rc, radius, border_w, fill, border)</code></td><td>Queues an antialiased rounded rectangle with optional border stroke.<br/><code>surface.push_rect(card, 12.0, 1.5, fill, border)</code></td></tr>
+            <tr><td><code>fn push_rounded_rect(rc: Rect, r_tl: f32, r_tr: f32, r_br: f32, r_bl: f32, border_w: f32, fill: Color, border: Color)</code></td><td><code>cfire::surface::push_rounded_rect(rc, r_tl, r_tr, r_br, r_bl, border_w, fill, border)</code></td><td>Queues a rectangle with independent per-corner radii.<br/><code>surface.push_rounded_rect(tab, 8.0, 8.0, 0.0, 0.0, 1.0, fill, border)</code></td></tr>
+            <tr><td><code>fn push_dashed_rect(rc: Rect, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)</code></td><td><code>cfire::surface::push_dashed_rect(rc, radius, border_w, dash_len, fill, border)</code></td><td>Queues a rounded rectangle with a dashed perimeter border.<br/><code>surface.push_dashed_rect(slot, 6.0, 1.5, 8.0, bg, accent)</code></td></tr>
+            <tr><td><code>fn push_glow_rect(rc: Rect, radius: f32, spread: f32, col: Color)</code></td><td><code>cfire::surface::push_glow_rect(rc, radius, spread, col)</code></td><td>Queues a soft optical bloom glow surrounding <code>rc</code>.<br/><code>surface.push_glow_rect(btn, 10.0, 6.0, accent)</code></td></tr>
+            <tr><td><code>fn push_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)</code></td><td><code>cfire::surface::push_circle(cx, cy, radius, border_w, fill, border)</code></td><td>Queues an antialiased filled/stroked circle centered at <code>(cx, cy)</code>.<br/><code>surface.push_circle(120.0, 120.0, 24.0, 2.0, fill, border)</code></td></tr>
+            <tr><td><code>fn push_dashed_circle(cx: f32, cy: f32, radius: f32, border_w: f32, dash_count: f32, rot_rad: f32, fill: Color, border: Color)</code></td><td><code>cfire::surface::push_dashed_circle(cx, cy, radius, border_w, dash_count, rot_rad, fill, border)</code></td><td>Queues a dashed ring with configurable dash count and rotation angle.<br/><code>surface.push_dashed_circle(120.0, 120.0, 26.0, 2.0, 8.0, 0.0, clear, accent)</code></td></tr>
+            <tr><td><code>fn push_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)</code></td><td><code>cfire::surface::push_line(x1, y1, x2, y2, thickness, col, dashed)</code></td><td>Queues an antialiased solid or dashed capsule segment.<br/><code>surface.push_line(10.0, 20.0, 110.0, 20.0, 2.0, accent, false)</code></td></tr>
+            <tr><td><code>fn push_glow_line(x1: f32, y1: f32, x2: f32, y2: f32, core_w: f32, bloom_r: f32, cadence: i32, casing: bool, col: Color)</code></td><td><code>cfire::surface::push_glow_line(x1, y1, x2, y2, core_w, bloom_r, cadence, casing, col)</code></td><td>Queues a glowing beam with 5 line cadences and optional crossing bridge casing.<br/><code>surface.push_glow_line(20.0, 80.0, 220.0, 80.0, 2.5, 8.0, 0, true, accent)</code></td></tr>
+            <tr><td><code>fn push_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)</code></td><td><code>cfire::surface::push_tri(x0, y0, x1, y1, x2, y2, col)</code></td><td>Queues an antialiased filled triangle.<br/><code>surface.push_tri(20.0, 20.0, 60.0, 20.0, 40.0, 60.0, accent)</code></td></tr>
+            <tr><td><code>fn push_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)</code></td><td><code>cfire::surface::push_arc(x0, y0, cx, cy, x1, y1, thickness, col, dashed, arrowhead)</code></td><td>Queues a quadratic Bezier arc with optional dashing and terminal arrowhead.<br/><code>surface.push_arc(10.0, 80.0, 60.0, 20.0, 110.0, 80.0, 2.0, accent, true, true)</code></td></tr>
+            <tr><td><code>fn push_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)</code></td><td><code>cfire::surface::push_icon(cx, cy, size_pt, icon, thickness, col)</code></td><td>Queues one of the 25 built-in vector UI icons.<br/><code>surface.push_icon(48.0, 48.0, 22.0, surface.Icon::Star, 2.0, accent)</code></td></tr>
+            <tr><td><code>fn push_grid(rc: Rect, step_pt: f32, thickness: f32, col: Color)</code></td><td><code>cfire::surface::push_grid(rc, step_pt, thickness, col)</code></td><td>Queues uniform blueprint grid lines spaced by <code>step_pt</code> inside <code>rc</code>.<br/><code>surface.push_grid(board_rc, 32.0, 1.0, grid_col)</code></td></tr>
+            <tr><td><code>fn push_hatch_rect(rc: Rect, radius: f32, border_w: f32, spacing_pt: f32, fill: Color, hatch: Color, border: Color)</code></td><td><code>cfire::surface::push_hatch_rect(rc, radius, border_w, spacing_pt, fill, hatch, border)</code></td><td>Queues a filled rectangle overlaid with clipped 45-degree diagonal hatching and border.<br/><code>surface.push_hatch_rect(wall, 4.0, 1.5, 8.0, fill, hatch, border)</code></td></tr>
+            <tr><td><code>fn push_scanlines(rc: Rect, spacing_pt: f32, col: Color)</code></td><td><code>cfire::surface::push_scanlines(rc, spacing_pt, col)</code></td><td>Queues subtle horizontal CRT/instrument scanline strips over <code>rc</code>.<br/><code>surface.push_scanlines(screen_rc, 4.0, scan_col)</code></td></tr>
+            <tr><td><code>fn push_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)</code></td><td><code>cfire::surface::push_text(x, y, size_pt, align, font_id, col, text)</code></td><td>Queues antialiased UTF-8 text from the dynamic dirty-tracked glyph atlas.<br/><code>surface.push_text(215.0, 24.0, 20.0, surface.Align::Center, 0, fg, &quot;KEYR — 4×4&quot;)</code></td></tr>
+            <tr><td><code>fn font_id(role: FontRole) -&gt; i32</code></td><td><code>cfire::surface::font_id(role)</code></td><td>Returns the reserved <code>font_id</code> (<code>0..3</code>) corresponding to a semantic <code>FontRole</code>.<br/><code>fid := surface.font_id(surface.FontRole::Bold)</code></td></tr>
+            <tr><td><code>fn load_font(path: str) -&gt; i32!</code></td><td><code>cfire::surface::load_font(path)</code></td><td>Loads a <code>.ttf</code>/<code>.ttc</code>/<code>.otf</code> font file into a new slot (<code>&gt;= 4</code>) and returns its <code>font_id</code>.<br/><code>fid := try surface.load_font(&quot;assets/mono.ttf&quot;)</code></td></tr>
+            <tr><td><code>fn load_font_bytes(data: []byte) -&gt; i32!</code></td><td><code>cfire::surface::load_font_bytes(data)</code></td><td>Loads TrueType/OpenType font bytes into a new slot (<code>&gt;= 4</code>) and returns its <code>font_id</code>.<br/><code>fid := try surface.load_font_bytes(ttf_bytes)</code></td></tr>
+            <tr><td><code>fn set_font(role: FontRole, path: str) -&gt; void!</code></td><td><code>cfire::surface::set_font(role, path)</code></td><td>Overrides a semantic <code>FontRole</code> (<code>Sans</code>, <code>Mono</code>, <code>Bold</code>, <code>MonoBold</code>) with a <code>.ttf</code>/<code>.ttc</code>/<code>.otf</code> file.<br/><code>try surface.set_font(surface.FontRole::Bold, &quot;assets/fonts/Inter-Bold.ttf&quot;)</code></td></tr>
+            <tr><td><code>fn set_font_bytes(role: FontRole, data: []byte) -&gt; void!</code></td><td><code>cfire::surface::set_font_bytes(role, data)</code></td><td>Overrides a semantic <code>FontRole</code> with in-memory TrueType/OpenType bytes and invalidates cached atlas glyphs.<br/><code>try surface.set_font_bytes(surface.FontRole::MonoBold, mono_bold_ttf)</code></td></tr>
+            <tr><td><code>fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -&gt; TextMetrics</code></td><td><code>cfire::surface::measure_text(text, size_pt, font_id)</code></td><td>Measures UTF-8 string width, height, ascent, and descent in logical points.<br/><code>tm := surface.measure_text(&quot;SCORE&quot;, 16.0, 0)</code></td></tr>
+            <tr><td><code>fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -&gt; []str</code></td><td><code>cfire::surface::wrap_text(text, max_width, size_pt, font_id)</code></td><td>Word-wraps UTF-8 text into lines fitting within <code>max_width</code> points.<br/><code>lines := surface.wrap_text(&quot;Adaptive 120 Hz Metal&quot;, 140.0, 14.0, 0)</code></td></tr>
+            <tr><td><code>fn upload_texture(img: raster.Image) -&gt; i32!</code></td><td><code>cfire::surface::upload_texture(img)</code></td><td>Uploads an <code>ext:gfx/raster</code> <code>Image</code> to a texture slot (<code>&gt; 0</code>) for GPU/CPU sampling.<br/><code>slot := try surface.upload_texture(sprite_img)</code></td></tr>
+            <tr><td><code>fn free_texture(slot: i32)</code></td><td><code>cfire::surface::free_texture(slot)</code></td><td>Releases a previously uploaded texture slot.<br/><code>surface.free_texture(slot)</code></td></tr>
+            <tr><td><code>fn push_texture(slot: i32, dst: Rect, tint: Color = Color{r: 1.0, g: 1.0, b: 1.0, a: 1.0}, corner_radius: f32 = 0.0)</code></td><td><code>cfire::surface::push_texture(slot, dst, tint, corner_radius)</code></td><td>Draws an uploaded texture slot into <code>dst</code> with optional tint and rounded corners.<br/><code>surface.push_texture(slot, surface.rect(20.0, 20.0, 64.0, 64.0))</code></td></tr>
+            <tr><td><code>fn register_custom_effect(name: str, metal_fn_src: str, glsl_fn_src: str = &quot;&quot;) -&gt; i32!</code></td><td><code>cfire::surface::register_custom_effect(name, metal_fn_src, glsl_fn_src)</code></td><td>Compiles an isolated custom fragment shader effect (<code>cfire_custom_effect</code>) cached via <code>MTLBinaryArchive</code> and returns its <code>effect_id</code>.<br/><code>eff := try surface.register_custom_effect(&quot;tint&quot;, msl_code)</code></td></tr>
+            <tr><td><code>fn set_custom_cpu_fallback(effect_id: i32, cb: fn(CustomEvalCtx) -&gt; Color)</code></td><td><code>cfire::surface::set_custom_cpu_fallback(effect_id, cb)</code></td><td>Registers a CPU fallback evaluator used by <code>render_offscreen(false)</code> or targets without GPU offscreen shader execution.<br/><code>surface.set_custom_cpu_fallback(eff, eval_grad_cpu)</code></td></tr>
+            <tr><td><code>fn has_gpu_offscreen() -&gt; bool</code></td><td><code>cfire::surface::has_gpu_offscreen()</code></td><td>Returns <code>true</code> when GPU-accelerated offscreen custom shader execution is supported in the current environment.<br/><code>if surface.has_gpu_offscreen() { ... }</code></td></tr>
+            <tr><td><code>fn push_custom(effect_id: i32, rc: Rect, col: Color, border_col: Color, p0_x: f32 = 0.0, p0_y: f32 = 0.0, p0_z: f32 = 0.0, p0_w: f32 = 0.0, p1_x: f32 = 0.0, p1_y: f32 = 0.0)</code></td><td><code>cfire::surface::push_custom(effect_id, rc, col, border_col, p0_x, p0_y, p0_z, p0_w, p1_x, p1_y)</code></td><td>Invokes a registered custom shader effect inside <code>rc</code> without polluting core UI shaders.<br/><code>surface.push_custom(eff, card, fill, border, 1.0, 0.0, 0.0, 0.0)</code></td></tr>
+            <tr><td><code>fn init_headless(width_pt: f32 = 430.0, height_pt: f32 = 932.0, scale: f32 = 2.0)</code></td><td><code>cfire::surface::init_headless(width_pt, height_pt, scale)</code></td><td>Initializes an offscreen/headless surface session with synthetic viewport metrics for CI QA.<br/><code>surface.init_headless(320.0, 240.0, 2.0)</code></td></tr>
+            <tr><td><code>fn set_headless_metrics(width_pt: f32, height_pt: f32, scale: f32 = 2.0)</code></td><td><code>cfire::surface::set_headless_metrics(width_pt, height_pt, scale)</code></td><td>Updates logical viewport dimensions and DPI scale during headless QA.<br/><code>surface.set_headless_metrics(390.0, 844.0, 3.0)</code></td></tr>
+            <tr><td><code>fn advance_headless_time(dt_sec: f32)</code></td><td><code>cfire::surface::advance_headless_time(dt_sec)</code></td><td>Advances shader <code>time_sec</code> deterministically during headless QA tests.<br/><code>surface.advance_headless_time(0.016)</code></td></tr>
+            <tr><td><code>fn headless_cmd_count() -&gt; i32</code></td><td><code>cfire::surface::headless_cmd_count()</code></td><td>Returns the number of queued draw commands in the current frame after clip-culling.<br/><code>n := surface.headless_cmd_count()</code></td></tr>
+            <tr><td><code>fn render_offscreen(prefer_gpu: bool = true) -&gt; raster.Image!</code></td><td><code>cfire::surface::render_offscreen(prefer_gpu)</code></td><td>Renders the current frame offscreen (Metal GPU when <code>prefer_gpu</code> is true, or CPU reference renderer when false) into a <code>raster.Image</code>.<br/><code>img := try surface.render_offscreen(true)</code></td></tr>
+            <tr><td><code>fn shutdown_headless()</code></td><td><code>cfire::surface::shutdown_headless()</code></td><td>Clears queued commands and resets headless surface state.<br/><code>surface.shutdown_headless()</code></td></tr>
+            <tr><td><code>fn run(title: str, width: i32, height: i32, on_frame: fn(f32) -&gt; void, on_lifecycle: fn(bool) -&gt; void) -&gt; void!</code></td><td><code>cfire::surface::run(title, width, height, on_frame, on_lifecycle)</code></td><td>Opens the native GPU window/scene loop and invokes <code>on_frame(dt)</code> and <code>on_lifecycle(active)</code> callbacks.<br/><code>try surface.run(&quot;MyApp&quot;, 430, 932, render_frame, on_lifecycle)</code></td></tr>
+          </tbody>
+        </table></div>
+        <nav class="chapter-pager" aria-label="Module Pagination">
+          <a href="#mod-raster" class="pager-card prev" onclick="navigateToRefPane('mod-raster'); return false;">
+            <span class="pager-dir">&larr; Previous Module (35/41)</span>
+            <span class="pager-title">ext:gfx/raster &mdash; CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs</span>
+          </a>
           <a href="#mod-haptics" class="pager-card next" onclick="navigateToRefPane('mod-haptics'); return false;">
-            <span class="pager-dir">Next Module (35/38) &rarr;</span>
+            <span class="pager-dir">Next Module (37/41) &rarr;</span>
             <span class="pager-title">ext:haptics &mdash; Cross-Platform Tactile Haptics &amp; Detent Engine</span>
           </a>
         </nav>
@@ -4819,12 +5059,12 @@ fn main() {
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
-          <a href="#mod-sqlite" class="pager-card prev" onclick="navigateToRefPane('mod-sqlite'); return false;">
-            <span class="pager-dir">&larr; Previous Module (34/38)</span>
-            <span class="pager-title">ext:db/sqlite &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping</span>
+          <a href="#mod-surface" class="pager-card prev" onclick="navigateToRefPane('mod-surface'); return false;">
+            <span class="pager-dir">&larr; Previous Module (36/41)</span>
+            <span class="pager-title">ext:gfx/surface &mdash; Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop</span>
           </a>
           <a href="#mod-ssh" class="pager-card next" onclick="navigateToRefPane('mod-ssh'); return false;">
-            <span class="pager-dir">Next Module (36/38) &rarr;</span>
+            <span class="pager-dir">Next Module (38/41) &rarr;</span>
             <span class="pager-title">ext:net/ssh &mdash; First-Class SSH Client, PTY, SFTP &amp; Port Forwarding</span>
           </a>
         </nav>
@@ -4900,11 +5140,51 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-haptics" class="pager-card prev" onclick="navigateToRefPane('mod-haptics'); return false;">
-            <span class="pager-dir">&larr; Previous Module (35/38)</span>
+            <span class="pager-dir">&larr; Previous Module (37/41)</span>
             <span class="pager-title">ext:haptics &mdash; Cross-Platform Tactile Haptics &amp; Detent Engine</span>
           </a>
+          <a href="#mod-platform" class="pager-card next" onclick="navigateToRefPane('mod-platform'); return false;">
+            <span class="pager-dir">Next Module (39/41) &rarr;</span>
+            <span class="pager-title">ext:platform &mdash; OS Share Sheets &amp; File Reveal Integration</span>
+          </a>
+        </nav>
+      </article>
+      <article class="ref-pane" id="ref-pane-mod-platform" data-pane-id="mod-platform" data-pane-short="ext:platform" data-pane-title="ext:platform — OS Share Sheets &amp; File Reveal Integration">
+        <h2 id="mod-platform" style="margin-top:0.25rem;"><code>import "ext:platform"</code> &mdash; OS Share Sheets &amp; File Reveal Integration</h2>
+        <p>Thin, graceful cross-platform bridge for native OS share sheets (<code>UIActivityViewController</code> on iOS, <code>NSSharingServicePicker</code> on macOS, Web Share/Download on WebAssembly) and file explorer reveal (<code>Finder</code>, <code>Explorer</code>, <code>xdg-open</code>), returning clean typed errors on headless or unsupported targets. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(UIKit / AppKit / Win32 / XDG / WebShare)</code> &bull; Namespace: <code>platform.*</code> &bull; 4 exported functions</small></p>
+        <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
+        <pre><code>package main
+
+import &quot;core:fs&quot;
+import &quot;ext:platform&quot;
+
+fn main() {
+    tmp := try fs.mkdtemp(&quot;cfire-plat-&quot;)
+    defer { fs.remove_all(tmp) or {} }
+    f := &quot;{tmp}/share.txt&quot;
+    try fs.write_text(f, &quot;hello from cfire&quot;)
+    if platform.is_share_supported() {
+        platform.share_file(f, &quot;Greeting&quot;) or |e| {
+            println(&quot;share unavailable: {}&quot;, e.message())
+        }
+    }
+}</code></pre>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>fn is_share_supported() -&gt; bool</code></td><td><code>cfire::platform::is_share_supported()</code></td><td>Returns <code>true</code> if native share sheet UI is supported in the current environment (<code>false</code> when headless or on Linux/Windows desktop).<br/><code>if platform.is_share_supported() { ... }</code></td></tr>
+            <tr><td><code>fn share_file(path: str, title: str = &quot;&quot;) -&gt; void!</code></td><td><code>cfire::platform::share_file(path, title)</code></td><td>Opens the OS share sheet (or triggers browser file download on WebAssembly) for the file at <code>path</code>.<br/><code>try platform.share_file(card_png, &quot;Daily Result&quot;)</code></td></tr>
+            <tr><td><code>fn share_text(text: str, title: str = &quot;&quot;) -&gt; void!</code></td><td><code>cfire::platform::share_text(text, title)</code></td><td>Opens the OS share sheet (or Web Share / clipboard on WebAssembly) for plain text.<br/><code>try platform.share_text(summary, &quot;Score&quot;)</code></td></tr>
+            <tr><td><code>fn reveal_file(path: str) -&gt; void!</code></td><td><code>cfire::platform::reveal_file(path)</code></td><td>Reveals a file in Finder (macOS), Windows Explorer (<code>explorer /select</code>), or the desktop file manager (<code>xdg-open</code>).<br/><code>try platform.reveal_file(export_path)</code></td></tr>
+          </tbody>
+        </table></div>
+        <nav class="chapter-pager" aria-label="Module Pagination">
+          <a href="#mod-ssh" class="pager-card prev" onclick="navigateToRefPane('mod-ssh'); return false;">
+            <span class="pager-dir">&larr; Previous Module (38/41)</span>
+            <span class="pager-title">ext:net/ssh &mdash; First-Class SSH Client, PTY, SFTP &amp; Port Forwarding</span>
+          </a>
           <a href="#mod-tako" class="pager-card next" onclick="navigateToRefPane('mod-tako'); return false;">
-            <span class="pager-dir">Next Module (37/38) &rarr;</span>
+            <span class="pager-dir">Next Module (40/41) &rarr;</span>
             <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</span>
           </a>
         </nav>
@@ -5090,12 +5370,12 @@ fn main() -&gt; void! {
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
-          <a href="#mod-ssh" class="pager-card prev" onclick="navigateToRefPane('mod-ssh'); return false;">
-            <span class="pager-dir">&larr; Previous Module (36/38)</span>
-            <span class="pager-title">ext:net/ssh &mdash; First-Class SSH Client, PTY, SFTP &amp; Port Forwarding</span>
+          <a href="#mod-platform" class="pager-card prev" onclick="navigateToRefPane('mod-platform'); return false;">
+            <span class="pager-dir">&larr; Previous Module (39/41)</span>
+            <span class="pager-title">ext:platform &mdash; OS Share Sheets &amp; File Reveal Integration</span>
           </a>
           <a href="#mod-webui" class="pager-card next" onclick="navigateToRefPane('mod-webui'); return false;">
-            <span class="pager-dir">Next Module (38/38) &rarr;</span>
+            <span class="pager-dir">Next Module (41/41) &rarr;</span>
             <span class="pager-title">ext:webui &mdash; Hybrid Native WebView &amp; Two-Way Typed RPC Application Framework</span>
           </a>
         </nav>
@@ -5236,7 +5516,7 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-tako" class="pager-card prev" onclick="navigateToRefPane('mod-tako'); return false;">
-            <span class="pager-dir">&larr; Previous Module (37/38)</span>
+            <span class="pager-dir">&larr; Previous Module (40/41)</span>
             <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge)</span>
           </a>
           <a href="#diagnostics" class="pager-card next" onclick="navigateToRefPane('diagnostics'); return false;">
@@ -5806,7 +6086,7 @@ mut ss := make(collections.SortedSet[Point], by: |p| (p.x, p.y)) // OK</code></p
           </a>
           <a href="#overview" class="pager-card next" onclick="navigateToRefPane('overview'); return false;">
             <span class="pager-dir">Back to Overview &rarr;</span>
-            <span class="pager-title">All 38 Standard Library Modules</span>
+            <span class="pager-title">All 41 Standard Library Modules</span>
           </a>
         </nav>
       </article>

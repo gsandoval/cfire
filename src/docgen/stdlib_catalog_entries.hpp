@@ -97,6 +97,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
     } else if (m.import_path == "core:rand") {
         m.header_path = "core/math.hpp";
         m.core_key = "math";
+        m.types = {"Rng"};
     } else if (m.import_path == "core:regex") {
         m.header_path = "core/regex.hpp";
         m.core_key = "regex";
@@ -125,10 +126,13 @@ inline void apply_module_metadata(StdModuleDoc& m) {
     } else if (m.import_path == "ext:audio") {
         m.header_path = "core/audio.hpp";
         m.core_key = "audio";
-        m.types = {"Waveform", "SfxPreset", "Wave", "Sound", "Stream"};
+        m.types = {"SessionMode", "Waveform", "SfxPreset", "Wave", "Sound", "Stream"};
     } else if (m.import_path == "ext:haptics") {
         m.header_path = "core/haptics.hpp";
         m.core_key = "haptics";
+    } else if (m.import_path == "ext:platform") {
+        m.header_path = "core/platform.hpp";
+        m.core_key = "platform";
     } else if (m.import_path == "ext:compress/zstd") {
         m.header_path = "core/compress.hpp";
         m.core_key = "compress";
@@ -145,6 +149,15 @@ inline void apply_module_metadata(StdModuleDoc& m) {
         m.types = {"Conn"};
         m.defines = {"#define CFIRE_USE_SQLITE 1"};
         m.link_tags = {"-lsqlite3"};
+    } else if (m.import_path == "ext:gfx/raster") {
+        m.header_path = "core/gfx/raster.hpp";
+        m.core_key = "raster";
+        m.types = {"Color", "TextMetrics", "Align", "FontRole", "Icon", "Image"};
+    } else if (m.import_path == "ext:gfx/surface") {
+        m.header_path = "core/gfx/surface.hpp";
+        m.core_key = "surface";
+        m.extra_core_keys = {"raster"};
+        m.types = {"Color", "Align", "FontRole", "Icon", "CustomEvalCtx", "TextMetrics", "Rect", "Spring", "MomentumScroll", "FrameMode", "TouchKind", "InputEvent", "Metrics"};
     } else if (m.import_path == "ext:net/ssh") {
         m.header_path = "core/ssh.hpp";
         m.core_key = "ssh";
@@ -183,7 +196,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "Declarative build manifest module (`build.cf`) for configuring packages (`build.Package`), native/GUI/WebAssembly/iOS executables (`build.Executable`, `build.App`), static/shared libraries (`build.Library`), pre-build codegen steps (`build.Step`, `build.Command`), C/C++ source targets (`build.CC`), external CMake/Make/Ninja/Git/Archive dependencies (`build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, `build.Archive`), native pkg-config/library/include/define/framework settings (`build.PkgConfig`, `build.Link`, `build.Libraries`, `build.Include`, `build.Includes`, `build.Define`, `build.Defines`, `build.Frameworks`), and compile-time host/target queries (`build.os()`, `build.arch()`).",
             {
                 {"Package", "fn Package(cfg: any, extra: any = {}) -> PackageTarget", "(buildsys manifest)", "Declares package metadata and manifest-level native defaults (`Name`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `Defines`, `Entry`, `OutDir`).", "build.Package({ Name: \"myapp\", PkgConfig: [\"libzstd\"] })"},
-                {"Executable", "fn Executable(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Declares an executable build target with `Entry`, `Subsystem` (`\"cli\"` or `\"gui\"`), `OutDir`, `Targets` (`[\"native\", \"wasm\", \"ios-sim\"]`), `WebProfile`, `BundleId`, `AppName`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.", "app := build.Executable(\"Flint\", { Entry: \"src/main.cf\", Subsystem: \"gui\", BundleId: \"dev.flint.app\", Icon: \"assets/icon.png\" })"},
+                {"Executable", "fn Executable(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Declares an executable build target with `Entry`, `Subsystem` (`\"cli\"` or `\"gui\"`), `OutDir`, `Targets` (`[\"native\", \"wasm\", \"ios-sim\"]`), `WebProfile`, `BundleId`, `AppName`, `Version`, `BuildNumber`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Resources`, `SceneDelegate`, `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.", "app := build.Executable(\"Flint\", { Entry: \"src/main.cf\", Subsystem: \"gui\", BundleId: \"dev.flint.app\", Icon: \"assets/icon.png\" })"},
                 {"App", "fn App(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Alias for `build.Executable` declaring an application executable target.", "app := build.App(\"Flint\", { Entry: \"src/main.cf\", Subsystem: \"gui\" })"},
                 {"Library", "fn Library(name_or_cfg: any, cfg: any = {}) -> Target", "(buildsys manifest)", "Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`.", "lib := build.Library(\"corelib\", { Sources: [\"native/bridge.cpp\"], Includes: [\"native\"] })"},
                 {"Test", "fn Test(name_or_cfg: any, cfg: any = {}) -> TestTarget", "(buildsys manifest)", "Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags.", "day5 := build.Test(\"day5\", { Entry: \"day5.cf\", Timeout: 10, MemLimit: 512, Params: { path: [\"day5_sample.txt\", \"day5_input.txt\"] }, Inputs: [\"day5_*.txt\"] })"},
@@ -547,6 +560,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                     "Opens and reads the entire file without newline or UTF-8 translation; returns `Error` (`ERR_NOT_FOUND`, `ERR_PERMISSION`) if unreadable."},
                 {"write_bytes", "fn write_bytes(path: str, data: []byte) -> void!", "cfire::fs::write_bytes(path, data)", "Writes a byte slice to disk (truncating any existing file).", "try fs.write_bytes(\"out.bin\", raw)", {},
                     "Loops across partial OS writes and `EINTR` until all bytes are written or an OS error occurs."},
+                {"write_atomic", "fn write_atomic(path: str, data: []byte) -> void!", "cfire::fs::write_atomic(path, data)", "Atomically writes a byte slice via a sibling temp file, durable `sync()`, and `rename()`.", "try fs.write_atomic(\"state.bin\", raw)"},
+                {"write_text_atomic", "fn write_text_atomic(path: str, text: str) -> void!", "cfire::fs::write_text_atomic(path, text)", "Atomically writes a UTF-8 string via a sibling temp file, durable `sync()`, and `rename()`.", "try fs.write_text_atomic(\"state.json\", body)"},
                 {"append_bytes", "fn append_bytes(path: str, data: []byte) -> void!", "cfire::fs::append_bytes(path, data)", "Appends a byte slice to a file on disk (creating the file if it does not exist).", "try fs.append_bytes(\"out.bin\", raw)", {},
                     "Creates file if missing and appends atomically per write call, handling partial writes and `EINTR`."},
                 {"read_text", "fn read_text(path: str) -> str!", "cfire::fs::read_text(path)", "Reads an entire UTF-8 text file into a `str`.", "txt := try fs.read_text(\"config.json\")", {},
@@ -599,6 +614,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"is_file", "fn is_file(path: str) -> bool", "cfire::fs::is_file(path)", "Returns `true` if `path` exists and is a regular file.", "if fs.is_file(\"build.cf\") { ... }"},
                 {"mkdir_all", "fn mkdir_all(path: str) -> void!", "cfire::fs::mkdir_all(path)", "Recursively creates a directory and all parent directories.", "try fs.mkdir_all(\".cfire/cache\")"},
                 {"remove", "fn remove(path: str) -> void!", "cfire::fs::remove(path)", "Removes a file or directory tree recursively.", "try fs.remove(\"tmp_dir\")"},
+                {"remove_all", "fn remove_all(path: str) -> void!", "cfire::fs::remove_all(path)", "Recursively removes a file or directory tree (alias of `fs.remove`).", "try fs.remove_all(\"tmp_dir\")"},
                 {"list_dir", "fn list_dir(path: str) -> []str!", "cfire::fs::list_dir(path)", "Lists sorted filenames inside a directory.", "entries := try fs.list_dir(\"examples\")"}
             }
         },
@@ -656,7 +672,11 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"gcd", "fn gcd(a: i64, b: i64) -> i64", "cfire::math::gcd(a, b)", "Greatest common divisor (non-negative); `gcd(0, 0) == 0`. Panics for the minimum `i64`.", "g := math.gcd(12, 18)", {},
                     "O(log min(|a|, |b|)). Result is always `>= 0`; panics if `a == i64.MIN` or `b == i64.MIN` (`|MIN|` unrepresentable)."},
                 {"lcm", "fn lcm(a: i64, b: i64) -> i64", "cfire::math::lcm(a, b)", "Least common multiple (non-negative); panics on overflow.", "l := math.lcm(4, 6)", {},
-                    "O(log min(|a|, |b|)). Result is always `>= 0` (`0` if either input is `0`); panics on `i64` overflow."}
+                    "O(log min(|a|, |b|)). Result is always `>= 0` (`0` if either input is `0`); panics on `i64` overflow."},
+                {"lerp", "fn lerp(a: f64, b: f64, t: f64) -> f64", "cfire::math::lerp(a, b, t)", "Linearly interpolates `a + (b - a) * t` (`f32` or `f64`).", "v := math.lerp(0.0, 10.0, 0.25)"},
+                {"inv_lerp", "fn inv_lerp(a: f64, b: f64, v: f64) -> f64", "cfire::math::inv_lerp(a, b, v)", "Inverse linear interpolation `(v - a) / (b - a)` (returns `0` when `a == b`).", "t := math.inv_lerp(0.0, 10.0, 2.5)"},
+                {"smoothstep", "fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64", "cfire::math::smoothstep(edge0, edge1, x)", "Hermite smoothstep interpolation in `[0, 1]` between `edge0` and `edge1`.", "s := math.smoothstep(0.0, 1.0, 0.5)"},
+                {"remap", "fn remap(v: f64, in_lo: f64, in_hi: f64, out_lo: f64, out_hi: f64) -> f64", "cfire::math::remap(v, in_lo, in_hi, out_lo, out_hi)", "Maps `v` linearly from `[in_lo, in_hi]` to `[out_lo, out_hi]`.", "y := math.remap(0.5, 0.0, 1.0, 10.0, 20.0)"}
             }
         },
         {
@@ -859,6 +879,9 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"data_dir", "fn data_dir(app: str = \"\") -> str!", "cfire::os::data_dir(app)", "Returns (and creates with `0700` permissions if missing) the OS-standard persistent application data directory (`Application Support` on Apple, `XDG_DATA_HOME` on Linux, `FOLDERID_RoamingAppData` on Windows).", "dir := try os.data_dir(\"myapp\")"},
                 {"cache_dir", "fn cache_dir(app: str = \"\") -> str!", "cfire::os::cache_dir(app)", "Returns (and creates with `0700` permissions if missing) the OS-standard cache directory (`Library/Caches` on Apple, `XDG_CACHE_HOME` on Linux, `FOLDERID_LocalAppData\\\\Cache` on Windows).", "dir := try os.cache_dir(\"myapp\")"},
                 {"documents_dir", "fn documents_dir() -> str!", "cfire::os::documents_dir()", "Returns (and creates with `0700` permissions if missing) the user's OS-standard Documents directory (`~/Documents` on Apple, `XDG_DOCUMENTS_DIR` on Linux, `FOLDERID_Documents` on Windows).", "docs := try os.documents_dir()"},
+                {"resource_dir", "fn resource_dir() -> str!", "cfire::os::resource_dir()", "Returns the directory containing bundled read-only resources (iOS `.app/`, macOS `Contents/Resources`, exe dir on Linux/Windows, `/` on WASM, fallback `os.cwd()`).", "res := try os.resource_dir()"},
+                {"app_version", "fn app_version() -> str", "cfire::os::app_version()", "Returns the `Version` declared in `build.cf` (or `\"0.0.0\"` if unset).", "ver := os.app_version()"},
+                {"app_build", "fn app_build() -> str", "cfire::os::app_build()", "Returns the `BuildNumber` declared in `build.cf` (or `\"0\"` if unset).", "bld := os.app_build()"},
                 {"open_url", "fn open_url(url: str) -> void!", "cfire::os::open_url(url)", "Opens a validated external URL (`http://`, `https://`, `mailto:`, `tel:`, or custom schemes; rejects `file:` / `javascript:` schemes and control characters) via the OS handler without shell interpretation.", "try os.open_url(\"https://cfire.memo.engineer\")"},
                 {"getpid", "fn getpid() -> i64", "cfire::os::getpid()", "Returns the process ID (PID) of the current process.", "pid := os.getpid()"},
                 {"stdin", "fn stdin() -> File", "cfire::os::stdin_file()", "Returns a non-owning `fs.File` stream handle wrapping standard input (FD 0).", "line := os.stdin().read_line() or { return }"},
@@ -892,7 +915,13 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"f64_unit", "fn f64_unit() -> f64", "cfire::rand::f64_unit()", "Generates a uniform `f64` in `[0.0, 1.0)`.", "p := rand.f64_unit()", {},
                     "Thread-local PRNG; result always satisfies `0.0 <= p && p < 1.0`."},
                 {"bytes", "fn bytes(n: usize) -> []byte", "cfire::rand::bytes(n)", "Generates `n` cryptographically secure random bytes from OS entropy.", "buf := rand.bytes(32)", {},
-                    "Backed by OS CSPRNG (`arc4random_buf` / `getrandom` / `BCryptGenRandom`); safe for nonces, salts, and session keys."}
+                    "Backed by OS CSPRNG (`arc4random_buf` / `getrandom` / `BCryptGenRandom`); safe for nonces, salts, and session keys."},
+                {"seeded", "fn seeded(seed: u64) -> Rng", "cfire::rand::seeded(seed)", "Creates a deterministic SplitMix64 `Rng` seeded with `seed`.", "mut rng := rand.seeded(42)"},
+                {"Rng.u64", "fn (mut r: Rng) u64() -> u64", "r.u64()", "Advances the SplitMix64 generator and returns the next 64-bit unsigned integer.", "x := rng.u64()"},
+                {"Rng.range_i64", "fn (mut r: Rng) range_i64(min_incl: i64, max_incl: i64) -> i64", "r.range_i64(min_incl, max_incl)", "Returns an unbiased deterministic integer in `[min_incl, max_incl]`.", "n := rng.range_i64(0, 9)"},
+                {"Rng.f64_unit", "fn (mut r: Rng) f64_unit() -> f64", "r.f64_unit()", "Returns a deterministic uniform `f64` in `[0.0, 1.0)`.", "p := rng.f64_unit()"},
+                {"Rng.f32_unit", "fn (mut r: Rng) f32_unit() -> f32", "r.f32_unit()", "Returns a deterministic uniform `f32` in `[0.0, 1.0)`.", "p := rng.f32_unit()"},
+                {"Rng.bool_with", "fn (mut r: Rng) bool_with(p: f64) -> bool", "r.bool_with(p)", "Returns `true` with probability `p` using the deterministic `Rng`.", "if rng.bool_with(0.5) { ... }"}
             }
         },
         {
@@ -968,6 +997,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {
                 {"now_ms", "fn now_ms() -> i64", "cfire::time::now_ms()", "Returns monotonic milliseconds from `std::chrono::steady_clock`.", "t0 := time.now_ms()", {},
                     "Monotonic (never jumps backwards on NTP/wall-clock changes); suitable for timeouts and elapsed measurements."},
+                {"now_us", "fn now_us() -> i64", "cfire::time::now_us()", "Returns monotonic microseconds from `std::chrono::steady_clock`.", "us0 := time.now_us()"},
+                {"from_ymd", "fn from_ymd(year: i32, month: i32, day: i32) -> Time!", "cfire::time::from_ymd(year, month, day)", "Constructs a UTC midnight `Time` from a validated calendar date `(year, month, day)`.", "d := try time.from_ymd(2026, 12, 12)"},
                 {"unix_seconds", "fn unix_seconds() -> i64", "cfire::time::unix_seconds()", "Returns current UTC Unix timestamp in seconds.", "ts := time.unix_seconds()"},
                 {"sleep_ms", "fn sleep_ms(ms: i64)", "cfire::time::sleep_ms(ms)", "Sleeps the current thread for `ms` milliseconds.", "time.sleep_ms(10)"},
                 {"sleep_ctx", "fn sleep_ctx(ctx: context.Context, ms: i64) -> bool", "cfire::time::sleep_ctx(ctx, ms)", "Sleeps the current thread for `ms` or until `ctx` is cancelled; returns true if completed without cancellation.", "ok := time.sleep_ctx(ctx, 50)"},
@@ -992,6 +1023,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Time.year", "fn (t: Time) year() -> i32", "t.year()", "Returns calendar year in `t`'s offset (UTC or local).", "y := t.year()"},
                 {"Time.month", "fn (t: Time) month() -> i32", "t.month()", "Returns calendar month (`1..=12`) in `t`'s offset.", "m := t.month()"},
                 {"Time.day", "fn (t: Time) day() -> i32", "t.day()", "Returns day of month (`1..=31`) in `t`'s offset.", "d := t.day()"},
+                {"Time.weekday", "fn (t: Time) weekday() -> i32", "t.weekday()", "Returns day of week (`0 = Sunday .. 6 = Saturday`) in `t`'s offset.", "wd := t.weekday()"},
+                {"Time.day_of_year", "fn (t: Time) day_of_year() -> i32", "t.day_of_year()", "Returns 1-based day of year (`1..=366`) in `t`'s offset.", "doy := t.day_of_year()"},
                 {"Time.hour", "fn (t: Time) hour() -> i32", "t.hour()", "Returns hour (`0..=23`) in `t`'s offset.", "h := t.hour()"},
                 {"Time.minute", "fn (t: Time) minute() -> i32", "t.minute()", "Returns minute (`0..=59`) in `t`'s offset.", "min := t.minute()"},
                 {"Time.second", "fn (t: Time) second() -> i32", "t.second()", "Returns second (`0..=59`) in `t`'s offset.", "sec := t.second()"},
@@ -1087,21 +1120,28 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             }
         },
         {
-            "ext:audio", "audio", "Audio Engine, Polyphonic Mixer, Synth & WAV", "(AudioToolbox / WebAudio / ALSA)",
-            "Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic `Sound` playback with pitch/pan/looping, and real-time float32 `Stream` DSP across macOS, iOS, WebAssembly, and Linux.",
+            "ext:audio", "audio", "Audio Engine, Polyphonic Mixer, Synth & WAV", "(AudioToolbox / WinMM / WebAudio / ALSA)",
+            "Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic `Sound` playback with pitch/pan/looping, and real-time float32 `Stream` DSP across macOS, iOS, Windows, WebAssembly, and Linux.",
             {
                 {"init", "fn init(sample_rate: i32 = 48000, channels: i32 = 2) -> void!", "cfire::audio::init(sample_rate, channels)", "Initializes the hardware audio output queue (or headless software mixer in CI).", "try audio.init(48000, 2)"},
                 {"close", "fn close()", "cfire::audio::close()", "Stops all active sounds and streams and releases audio hardware resources.", "defer audio.close()"},
                 {"is_ready", "fn is_ready() -> bool", "cfire::audio::is_ready()", "Returns `true` if the audio subsystem is initialized.", "if audio.is_ready() { ... }"},
+                {"has_hardware_output", "fn has_hardware_output() -> bool", "cfire::audio::has_hardware_output()", "Returns `true` when audio is backed by a live OS hardware output device rather than the headless software mixer.", "if audio.has_hardware_output() { ... }"},
+                {"set_session_mode", "fn set_session_mode(mode: SessionMode)", "cfire::audio::set_session_mode(mode)", "Configures the OS audio session category (`Ambient`, `Playback`, `Solo`) for mixing and silent-switch behavior on mobile platforms.", "audio.set_session_mode(audio.SessionMode::Ambient)"},
+                {"set_idle_suspend_ms", "fn set_idle_suspend_ms(ms: i64)", "cfire::audio::set_idle_suspend_ms(ms)", "Opts into automatic engine pause after `ms` milliseconds of silence (`0` disables idle suspend, default).", "audio.set_idle_suspend_ms(15000)"},
                 {"set_master_volume", "fn set_master_volume(vol: f32)", "cfire::audio::set_master_volume(vol)", "Sets the master output volume multiplier (`0.0` to `1.0`).", "audio.set_master_volume(0.8)"},
                 {"master_volume", "fn master_volume() -> f32", "cfire::audio::master_volume()", "Returns the current master output volume multiplier.", "v := audio.master_volume()"},
                 {"rms_level", "fn rms_level() -> f32", "cfire::audio::rms_level()", "Returns the live master RMS amplitude (`0.0` to `1.0`) for UI audio meters.", "rms := audio.rms_level()"},
                 {"peak_level", "fn peak_level() -> f32", "cfire::audio::peak_level()", "Returns the live master peak amplitude (`0.0` to `1.0`) for UI visualizers.", "pk := audio.peak_level()"},
+                {"create_wave", "fn create_wave(duration_sec: f32, sample_rate: i32 = 48000, channels: i32 = 2) -> Wave", "cfire::audio::create_wave(duration_sec, sample_rate, channels)", "Creates a zero-initialized in-memory `Wave` buffer for layering procedural tone and noise bursts.", "mut w := audio.create_wave(0.25, 48000, 2)"},
                 {"gen_tone", "fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = 0.5) -> Wave", "cfire::audio::gen_tone(kind, freq_hz, duration_sec, volume)", "Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with smooth ADSR envelope.", "w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)"},
                 {"gen_chirp", "fn gen_chirp(start_hz: f32, end_hz: f32, duration_sec: f32, kind: Waveform = Waveform::Sine, volume: f32 = 0.5) -> Wave", "cfire::audio::gen_chirp(start_hz, end_hz, duration_sec, kind, volume)", "Synthesizes a frequency-swept tone from `start_hz` to `end_hz`.", "sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)"},
                 {"gen_sfx", "fn gen_sfx(preset: SfxPreset) -> Wave", "cfire::audio::gen_sfx(preset)", "Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`).", "coin := audio.gen_sfx(audio.SfxPreset::Coin)"},
                 {"Wave.frame_count", "fn (w: Wave) frame_count() -> i32", "w.frame_count()", "Returns the total number of audio frames in the waveform.", "frames := w.frame_count()"},
                 {"Wave.duration_sec", "fn (w: Wave) duration_sec() -> f32", "w.duration_sec()", "Returns the duration of the waveform in seconds.", "secs := w.duration_sec()"},
+                {"Wave.mix_tone_burst", "fn (mut w: Wave) mix_tone_burst(start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32 = 8.0, kind: Waveform = Waveform::Sine)", "w.mix_tone_burst(start_sec, duration_sec, start_hz, end_hz, amp, decay_rate, kind)", "Mixes an exponentially decaying swept oscillator burst into an existing `Wave` buffer.", "w.mix_tone_burst(0.0, 0.12, 880.0, 440.0, 0.4, 12.0, audio.Waveform::Sine)"},
+                {"Wave.mix_noise_burst", "fn (mut w: Wave) mix_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = 12.0, seed: u32 = 0x51A7F00D)", "w.mix_noise_burst(start_sec, duration_sec, amp, decay_rate, seed)", "Mixes an exponentially decaying deterministic noise transient into an existing `Wave` buffer.", "w.mix_noise_burst(0.0, 0.08, 0.35, 18.0)"},
+                {"Wave.clamp_samples", "fn (mut w: Wave) clamp_samples(limit: f32 = 0.98)", "w.clamp_samples(limit)", "Clamps all samples in the `Wave` buffer to `[-limit, limit]`.", "w.clamp_samples(0.95)"},
                 {"encode_wav", "fn encode_wav(wave: Wave) -> []byte", "cfire::audio::encode_wav(wave)", "Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice.", "wav_bytes := audio.encode_wav(w)"},
                 {"decode_wav", "fn decode_wav(data: []byte) -> Wave!", "cfire::audio::decode_wav(data)", "Decodes a RIFF/WAV byte slice (8/16/24-bit PCM or 32-bit float) into a `Wave`.", "w := try audio.decode_wav(wav_bytes)"},
                 {"save_wav", "fn save_wav(wave: Wave, path: str) -> void!", "cfire::audio::save_wav(wave, path)", "Writes a `Wave` to disk as a standard `.wav` file.", "try audio.save_wav(w, \"tone.wav\")"},
@@ -1167,6 +1207,11 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Conn.rekey", "fn (mut db: Conn) rekey(new_key: str) -> void!", "db.rekey(new_key)", "Rotates the database encryption key (`sqlite3_rekey` / `PRAGMA rekey`).", "try db.rekey(next_key)"},
                 {"Conn.exec", "fn (mut db: Conn) exec(sql: str, ...args) -> void!", "db.exec(sql, args...)", "Executes a parameterized SQL statement (`?1`, `?2`, ...), including `[]f32` vector and `[]byte` BLOB parameters.", "try db.exec(\"INSERT INTO docs VALUES (?1, ?2)\", id, vec)"},
                 {"Conn.query", "fn (mut db: Conn) query[T](sql: str, ...args) -> []T!", "db.query<T>(sql, args...)", "Executes a `SELECT` query and maps rows directly into struct `T` via `sql:\"...\"` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`).", "rows := try db.query[Doc](\"SELECT id, text FROM docs ORDER BY vec_cosine_similarity(vec, ?1) DESC\", qvec)"},
+                {"Conn.query_scalar_i64", "fn (mut db: Conn) query_scalar_i64(sql: str, ...args) -> i64?!", "db.query_scalar_i64(sql, args...)", "Executes a parameterized query returning at most one integer column value (`none` if 0 rows or SQL `NULL`).", "n := (try db.query_scalar_i64(\"SELECT count(*) FROM items WHERE active = ?1\", 1)) or 0"},
+                {"Conn.query_scalar_f64", "fn (mut db: Conn) query_scalar_f64(sql: str, ...args) -> f64?!", "db.query_scalar_f64(sql, args...)", "Executes a parameterized query returning at most one float column value (`none` if 0 rows or SQL `NULL`).", "avg := try db.query_scalar_f64(\"SELECT avg(score) FROM runs\")"},
+                {"Conn.query_scalar_str", "fn (mut db: Conn) query_scalar_str(sql: str, ...args) -> str?!", "db.query_scalar_str(sql, args...)", "Executes a parameterized query returning at most one string column value (`none` if 0 rows or SQL `NULL`).", "val := try db.query_scalar_str(\"SELECT val FROM kv WHERE key = ?1\", k)"},
+                {"Conn.user_version", "fn (mut db: Conn) user_version() -> i64!", "db.user_version()", "Reads SQLite `PRAGMA user_version` for database schema migration tracking.", "ver := try db.user_version()"},
+                {"Conn.set_user_version", "fn (mut db: Conn) set_user_version(version: i64) -> void!", "db.set_user_version(version)", "Updates SQLite `PRAGMA user_version` after applying a schema migration.", "try db.set_user_version(1)"},
                 {"Conn.load_extension", "fn (mut db: Conn) load_extension(path: str, entry_point: str = \"\") -> void!", "db.load_extension(path, entry_point)", "Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`).", "try db.load_extension(\"./vec0\")", {},
                     "Temporarily enables extension loading for this `load_extension` call and checks SQLite error status.",
                     {
@@ -1177,6 +1222,114 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                     "Commits if `block` succeeds and rolls back automatically (`ROLLBACK`) if `block` returns an `Error`."},
                 {"Conn.has_cipher_support", "fn (db: Conn) has_cipher_support() -> bool", "db.has_cipher_support()", "Returns `true` when linked against SQLCipher encryption support.", "if db.has_cipher_support() { ... }"},
                 {"Conn.close", "fn (mut db: Conn) close()", "db.close()", "Closes the database handle early (also closed automatically on scope exit).", "db.close()"}
+            }
+        },
+        {
+            "ext:gfx/raster", "raster", "CPU 2D SDF Drawing, Typography & PNG/JPEG Image Codecs", "(vendored stb_image / stb_truetype, zero external DLLs)",
+            "Portable RGBA8 offscreen raster images with cached `stb_image`/`stb_image_write` PNG/JPEG codecs, `stb_truetype` UTF-8 typography with semantic `FontRole` OS defaults + embedded fallback font, 25 crisp vector icons, CPU SDF shape primitives matching the GPU surface renderer, and automated pixel/luma QA helpers.",
+            {
+                {"create", "fn create(width: i32, height: i32, fill: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}) -> Image", "cfire::raster::create(width, height, fill)", "Allocates an in-memory `width x height` RGBA8 image filled with `fill`.", "mut img := raster.create(320, 240, raster.from_hex(0x0B162B))"},
+                {"rgba", "fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color", "cfire::raster::rgba(r, g, b, a)", "Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).", "c := raster.rgba(1.0, 0.5, 0.1, 0.9)"},
+                {"rgb", "fn rgb(r: f32, g: f32, b: f32) -> Color", "cfire::raster::rgb(r, g, b)", "Constructs an opaque straight-alpha `Color` (`a = 1.0`).", "c := raster.rgb(0.2, 0.6, 1.0)"},
+                {"from_hex", "fn from_hex(hex: u32, a: f32 = 1.0) -> Color", "cfire::raster::from_hex(hex, a)", "Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.", "c := raster.from_hex(0xFFB000, 1.0)"},
+                {"encode_png", "fn encode_png(img: Image) -> []byte!", "cfire::raster::encode_png(img)", "Encodes an `Image` into compressed PNG bytes in memory.", "png := try raster.encode_png(img)"},
+                {"encode_jpeg", "fn encode_jpeg(img: Image, quality: i32 = 90) -> []byte!", "cfire::raster::encode_jpeg(img, quality)", "Encodes an `Image` into baseline JPEG bytes at `quality` (`1..100`).", "jpg := try raster.encode_jpeg(img, 88)"},
+                {"decode_image", "fn decode_image(data: []byte) -> Image!", "cfire::raster::decode_image(data)", "Decodes PNG, JPEG, BMP, GIF, or TGA bytes into an RGBA8 `Image`.", "decoded := try raster.decode_image(png)"},
+                {"save_png", "fn save_png(img: Image, path: str) -> void!", "cfire::raster::save_png(img, path)", "Encodes an `Image` as PNG and writes it to disk.", "try raster.save_png(img, \"card.png\")"},
+                {"save_jpeg", "fn save_jpeg(img: Image, path: str, quality: i32 = 90) -> void!", "cfire::raster::save_jpeg(img, path, quality)", "Encodes an `Image` as JPEG and writes it to disk.", "try raster.save_jpeg(img, \"preview.jpg\", 85)"},
+                {"load_image", "fn load_image(path: str) -> Image!", "cfire::raster::load_image(path)", "Loads and decodes an image file from disk or app bundle into RGBA8.", "loaded := try raster.load_image(\"card.png\")"},
+                {"font_id", "fn font_id(role: FontRole) -> i32", "cfire::raster::font_id(role)", "Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.", "fid := raster.font_id(raster.FontRole::Mono)"},
+                {"load_font", "fn load_font(path: str) -> i32!", "cfire::raster::load_font(path)", "Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id` for `draw_text`/`measure_text`.", "fid := try raster.load_font(\"assets/font.ttf\")"},
+                {"load_font_bytes", "fn load_font_bytes(data: []byte) -> i32!", "cfire::raster::load_font_bytes(data)", "Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.", "fid := try raster.load_font_bytes(ttf_bytes)"},
+                {"set_font", "fn set_font(role: FontRole, path: str) -> void!", "cfire::raster::set_font(role, path)", "Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.", "try raster.set_font(raster.FontRole::Mono, \"assets/fonts/JetBrainsMono-Regular.ttf\")"},
+                {"set_font_bytes", "fn set_font_bytes(role: FontRole, data: []byte) -> void!", "cfire::raster::set_font_bytes(role, data)", "Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and resets cached glyphs.", "try raster.set_font_bytes(raster.FontRole::Bold, bold_ttf)"},
+                {"measure_text", "fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics", "cfire::raster::measure_text(text, size_pt, font_id)", "Measures UTF-8 string width, line height, ascent, and descent in points.", "tm := raster.measure_text(\"KEYR — 4×4\", 18.0, 0)"},
+                {"wrap_text", "fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str", "cfire::raster::wrap_text(text, max_width, size_pt, font_id)", "Word-wraps UTF-8 text into lines fitting within `max_width` points.", "lines := raster.wrap_text(\"Clean cross-platform cards\", 160.0, 14.0, 0)"},
+                {"Image.clear", "fn (mut img: Image) clear(col: Color)", "img.clear(col)", "Fills the entire image with `col`.", "img.clear(raster.from_hex(0x0B162B))"},
+                {"Image.set_pixel", "fn (mut img: Image) set_pixel(x: i32, y: i32, col: Color)", "img.set_pixel(x, y, col)", "Sets the RGBA8 pixel at `(x, y)` (out-of-bounds writes are safely ignored).", "img.set_pixel(10, 10, raster.rgb(1.0, 1.0, 1.0))"},
+                {"Image.get_pixel", "fn (img: Image) get_pixel(x: i32, y: i32) -> Color", "img.get_pixel(x, y)", "Reads the normalized straight-alpha `Color` at `(x, y)`.", "px := img.get_pixel(10, 10)"},
+                {"Image.blit", "fn (mut img: Image) blit(src: Image, dst_x: i32, dst_y: i32)", "img.blit(src, dst_x, dst_y)", "Alpha-composites `src` onto `img` at `(dst_x, dst_y)`.", "img.blit(badge, 16, 16)"},
+                {"Image.draw_rect", "fn (mut img: Image) draw_rect(x: f32, y: f32, w: f32, h: f32, fill: Color)", "img.draw_rect(x, y, w, h, fill)", "Draws a filled axis-aligned rectangle using straight-alpha compositing.", "img.draw_rect(12.0, 12.0, 80.0, 32.0, raster.from_hex(0x1E293B))"},
+                {"Image.draw_rounded_rect", "fn (mut img: Image) draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, fill: Color, border: Color)", "img.draw_rounded_rect(x, y, w, h, radius, border_w, fill, border)", "Draws an antialiased rounded rectangle with optional border stroke.", "img.draw_rounded_rect(16.0, 16.0, 120.0, 48.0, 10.0, 1.5, fill, border)"},
+                {"Image.draw_dashed_rect", "fn (mut img: Image) draw_dashed_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)", "img.draw_dashed_rect(x, y, w, h, radius, border_w, dash_len, fill, border)", "Draws an antialiased rounded rectangle with a dashed border.", "img.draw_dashed_rect(20.0, 20.0, 100.0, 40.0, 8.0, 1.5, 8.0, fill, border)"},
+                {"Image.draw_circle", "fn (mut img: Image) draw_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)", "img.draw_circle(cx, cy, radius, border_w, fill, border)", "Draws an antialiased filled/stroked circle centered at `(cx, cy)`.", "img.draw_circle(80.0, 80.0, 24.0, 2.0, fill, border)"},
+                {"Image.draw_line", "fn (mut img: Image) draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)", "img.draw_line(x1, y1, x2, y2, thickness, col, dashed)", "Draws an antialiased solid or dashed capsule line segment.", "img.draw_line(10.0, 10.0, 90.0, 50.0, 2.5, accent, false)"},
+                {"Image.draw_tri", "fn (mut img: Image) draw_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)", "img.draw_tri(x0, y0, x1, y1, x2, y2, col)", "Draws an antialiased filled triangle.", "img.draw_tri(40.0, 10.0, 70.0, 60.0, 10.0, 60.0, accent)"},
+                {"Image.draw_arc", "fn (mut img: Image) draw_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)", "img.draw_arc(x0, y0, cx, cy, x1, y1, thickness, col, dashed, arrowhead)", "Draws a quadratic Bezier curve with optional dashing and terminal arrowhead.", "img.draw_arc(20.0, 80.0, 60.0, 20.0, 100.0, 80.0, 2.0, accent, true, true)"},
+                {"Image.draw_icon", "fn (mut img: Image) draw_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)", "img.draw_icon(cx, cy, size_pt, icon, thickness, col)", "Renders one of the 25 built-in vector UI icons using CPU SDF geometry.", "img.draw_icon(48.0, 48.0, 22.0, raster.Icon::Star, 2.0, accent)"},
+                {"Image.draw_text", "fn (mut img: Image) draw_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)", "img.draw_text(x, y, size_pt, align, font_id, col, text)", "Renders antialiased UTF-8 text from the dynamic glyph atlas onto the image.", "img.draw_text(160.0, 24.0, 18.0, raster.Align::Center, 0, fg, \"SCORE · 100\")"},
+                {"Image.count_pixels_in_rgb_range", "fn (img: Image) count_pixels_in_rgb_range(min_r: i32, max_r: i32, min_g: i32, max_g: i32, min_b: i32, max_b: i32) -> i64", "img.count_pixels_in_rgb_range(min_r, max_r, min_g, max_g, min_b, max_b)", "Counts pixels whose RGB channels fall within the inclusive byte bounds (useful for automated visual QA).", "gold := img.count_pixels_in_rgb_range(200, 255, 140, 220, 0, 60)"},
+                {"Image.luma_spread", "fn (img: Image) luma_spread() -> f32", "img.luma_spread()", "Returns `max_luma - min_luma` (`0.0..1.0`) across the image to detect blank/flat renders.", "assert(img.luma_spread() > 0.1)"},
+                {"Image.mean_abs_diff", "fn (img: Image) mean_abs_diff(other: Image) -> f32", "img.mean_abs_diff(other)", "Computes average normalized RGBA channel difference against another same-sized image (GPU-vs-CPU parity gate).", "assert(img.mean_abs_diff(ref_img) < 0.01)"}
+            }
+        },
+        {
+            "ext:gfx/surface", "surface", "Immediate-Mode Native GPU 2D SDF Surface & Adaptive Display Loop", "(Metal / Win32 WGL GL 3.3 / X11 GLX GL 3.3 / WebGL2 / CPU Parity Fallback)",
+            "Battery-efficient 0/30/120 Hz adaptive GPU 2D SDF canvas backed by Metal on macOS and iOS (with embedded `.metallib` / `MTLBinaryArchive` cache, `CfireSurfaceSceneDelegate`, dirty sub-rect `stb_truetype` UTF-8 atlas uploads, 2-PSO Fast/Rich batching, isolated custom shader effects, and offscreen GPU-vs-CPU parity rendering via `ext:gfx/raster`).",
+            {
+                {"is_windowed_supported", "fn is_windowed_supported() -> bool", "cfire::surface::is_windowed_supported()", "Returns `true` if a live native GPU window can be opened in the current environment (`false` when `CFIRE_HEADLESS_TEST=1` or headless).", "if surface.is_windowed_supported() { ... }"},
+                {"is_low_power_mode", "fn is_low_power_mode() -> bool", "cfire::surface::is_low_power_mode()", "Returns `true` when OS Low Power Mode is active so apps can simplify non-essential ambient motion.", "if surface.is_low_power_mode() { ... }"},
+                {"set_frame_mode", "fn set_frame_mode(mode: FrameMode)", "cfire::surface::set_frame_mode(mode)", "Selects frame pacing policy (`Adaptive` 0/30/120 Hz default, `OnDemand`, or `Continuous`).", "surface.set_frame_mode(surface.FrameMode::Adaptive)"},
+                {"request_redraw", "fn request_redraw()", "cfire::surface::request_redraw()", "Wakes an idle/on-demand surface to render the next frame immediately.", "surface.request_redraw()"},
+                {"request_active_frames", "fn request_active_frames(frames: i32 = 2)", "cfire::surface::request_active_frames(frames)", "Requests `frames` consecutive active full-rate frames during UI transitions before returning to idle 0 Hz.", "surface.request_active_frames(10)"},
+                {"request_ambient_fps", "fn request_ambient_fps(fps: i32 = 30)", "cfire::surface::request_ambient_fps(fps)", "Sets background/ambient animation cadence (`0..120`, clamped by Low Power and Thermal state).", "surface.request_ambient_fps(30)"},
+                {"metrics", "fn metrics() -> Metrics", "cfire::surface::metrics()", "Returns current logical viewport size, DPI scale, safe-area insets, dark mode, and low-power state.", "m := surface.metrics()"},
+                {"pop_input", "fn pop_input() -> InputEvent", "cfire::surface::pop_input()", "Pops the next queued pointer, touch, scroll, or key event (`TouchKind::None` when empty).", "ev := surface.pop_input()"},
+                {"inject_touch", "fn inject_touch(kind: TouchKind, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0, key_code: i32 = 0)", "cfire::surface::inject_touch(kind, x, y, dx, dy, key_code)", "Injects a synthetic input event into the surface queue for deterministic automated playtesting.", "surface.inject_touch(surface.TouchKind::Down, 120.0, 240.0)"},
+                {"rect", "fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect", "cfire::surface::rect(x, y, w, h)", "Constructs a `Rect` from origin `(x, y)` and size `(w, h)`.", "btn := surface.rect(16.0, 24.0, 120.0, 44.0)"},
+                {"hit_test", "fn hit_test(rc: Rect, px: f32, py: f32) -> bool", "cfire::surface::hit_test(rc, px, py)", "Returns `true` if point `(px, py)` lies inside `rc`.", "if surface.hit_test(btn, ev.x, ev.y) { ... }"},
+                {"inset", "fn inset(rc: Rect, dx: f32, dy: f32) -> Rect", "cfire::surface::inset(rc, dx, dy)", "Returns `rc` shrunk inward symmetrically by `(dx, dy)`.", "inner := surface.inset(card, 12.0, 12.0)"},
+                {"rgba", "fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color", "cfire::surface::rgba(r, g, b, a)", "Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).", "c := surface.rgba(1.0, 0.5, 0.0, 0.8)"},
+                {"rgb", "fn rgb(r: f32, g: f32, b: f32) -> Color", "cfire::surface::rgb(r, g, b)", "Constructs an opaque straight-alpha `Color`.", "c := surface.rgb(0.2, 0.6, 1.0)"},
+                {"from_hex", "fn from_hex(hex: u32, a: f32 = 1.0) -> Color", "cfire::surface::from_hex(hex, a)", "Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.", "c := surface.from_hex(0x0B162B, 1.0)"},
+                {"make_spring", "fn make_spring(initial: f32, stiffness: f32 = 240.0, damping: f32 = 22.0) -> Spring", "cfire::surface::make_spring(initial, stiffness, damping)", "Creates a damped spring animator that automatically wakes adaptive frame pacing while moving.", "mut sp := surface.make_spring(0.0, 240.0, 22.0)"},
+                {"Spring.step", "fn (mut s: Spring) step(dt: f32, target: f32) -> f32", "s.step(dt, target)", "Advances the damped spring toward `target` by `dt` seconds and wakes adaptive pacing while unsettled.", "y := sp.step(dt, 100.0)"},
+                {"Spring.is_settled", "fn (s: Spring) is_settled(target: f32, eps: f32 = 0.01) -> bool", "s.is_settled(target, eps)", "Returns `true` once position and velocity have settled within `eps` of `target`.", "done := sp.is_settled(100.0, 0.01)"},
+                {"make_scroll", "fn make_scroll(max_scroll: f32) -> MomentumScroll", "cfire::surface::make_scroll(max_scroll)", "Creates a vertical inertial scroll state bounded to `[0, max_scroll]`.", "mut sc := surface.make_scroll(400.0)"},
+                {"MomentumScroll.begin_drag", "fn (mut m: MomentumScroll) begin_drag()", "m.begin_drag()", "Starts a touch/mouse drag gesture on the scroll container.", "sc.begin_drag()"},
+                {"MomentumScroll.drag", "fn (mut m: MomentumScroll) drag(dy: f32, dt: f32)", "m.drag(dy, dt)", "Applies pointer delta `dy` over `dt` seconds and estimates release velocity.", "sc.drag(ev.dy, 0.016)"},
+                {"MomentumScroll.end_drag", "fn (mut m: MomentumScroll) end_drag()", "m.end_drag()", "Releases the drag gesture and transitions into inertial glide.", "sc.end_drag()"},
+                {"MomentumScroll.step", "fn (mut m: MomentumScroll) step(dt: f32) -> f32", "m.step(dt)", "Integrates inertial deceleration and wakes adaptive pacing while moving.", "off := sc.step(dt)"},
+                {"MomentumScroll.is_moving", "fn (m: MomentumScroll) is_moving() -> bool", "m.is_moving()", "Returns `true` while dragging or coasting with non-zero velocity.", "if sc.is_moving() { ... }"},
+                {"begin_frame", "fn begin_frame(clear_color: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 1.0})", "cfire::surface::begin_frame(clear_color)", "Clears the frame command list and clip stack, and sets the clear color.", "surface.begin_frame(surface.from_hex(0x0B162B))"},
+                {"push_clip", "fn push_clip(rc: Rect)", "cfire::surface::push_clip(rc)", "Pushes a clip rectangle intersected with the active clip onto the stack.", "surface.push_clip(viewport)"},
+                {"pop_clip", "fn pop_clip()", "cfire::surface::pop_clip()", "Pops the top clip rectangle from the clip stack.", "surface.pop_clip()"},
+                {"push_rect", "fn push_rect(rc: Rect, radius: f32, border_w: f32, fill: Color, border: Color)", "cfire::surface::push_rect(rc, radius, border_w, fill, border)", "Queues an antialiased rounded rectangle with optional border stroke.", "surface.push_rect(card, 12.0, 1.5, fill, border)"},
+                {"push_rounded_rect", "fn push_rounded_rect(rc: Rect, r_tl: f32, r_tr: f32, r_br: f32, r_bl: f32, border_w: f32, fill: Color, border: Color)", "cfire::surface::push_rounded_rect(rc, r_tl, r_tr, r_br, r_bl, border_w, fill, border)", "Queues a rectangle with independent per-corner radii.", "surface.push_rounded_rect(tab, 8.0, 8.0, 0.0, 0.0, 1.0, fill, border)"},
+                {"push_dashed_rect", "fn push_dashed_rect(rc: Rect, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color)", "cfire::surface::push_dashed_rect(rc, radius, border_w, dash_len, fill, border)", "Queues a rounded rectangle with a dashed perimeter border.", "surface.push_dashed_rect(slot, 6.0, 1.5, 8.0, bg, accent)"},
+                {"push_glow_rect", "fn push_glow_rect(rc: Rect, radius: f32, spread: f32, col: Color)", "cfire::surface::push_glow_rect(rc, radius, spread, col)", "Queues a soft optical bloom glow surrounding `rc`.", "surface.push_glow_rect(btn, 10.0, 6.0, accent)"},
+                {"push_circle", "fn push_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color)", "cfire::surface::push_circle(cx, cy, radius, border_w, fill, border)", "Queues an antialiased filled/stroked circle centered at `(cx, cy)`.", "surface.push_circle(120.0, 120.0, 24.0, 2.0, fill, border)"},
+                {"push_dashed_circle", "fn push_dashed_circle(cx: f32, cy: f32, radius: f32, border_w: f32, dash_count: f32, rot_rad: f32, fill: Color, border: Color)", "cfire::surface::push_dashed_circle(cx, cy, radius, border_w, dash_count, rot_rad, fill, border)", "Queues a dashed ring with configurable dash count and rotation angle.", "surface.push_dashed_circle(120.0, 120.0, 26.0, 2.0, 8.0, 0.0, clear, accent)"},
+                {"push_line", "fn push_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false)", "cfire::surface::push_line(x1, y1, x2, y2, thickness, col, dashed)", "Queues an antialiased solid or dashed capsule segment.", "surface.push_line(10.0, 20.0, 110.0, 20.0, 2.0, accent, false)"},
+                {"push_glow_line", "fn push_glow_line(x1: f32, y1: f32, x2: f32, y2: f32, core_w: f32, bloom_r: f32, cadence: i32, casing: bool, col: Color)", "cfire::surface::push_glow_line(x1, y1, x2, y2, core_w, bloom_r, cadence, casing, col)", "Queues a glowing beam with 5 line cadences and optional crossing bridge casing.", "surface.push_glow_line(20.0, 80.0, 220.0, 80.0, 2.5, 8.0, 0, true, accent)"},
+                {"push_tri", "fn push_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color)", "cfire::surface::push_tri(x0, y0, x1, y1, x2, y2, col)", "Queues an antialiased filled triangle.", "surface.push_tri(20.0, 20.0, 60.0, 20.0, 40.0, 60.0, accent)"},
+                {"push_arc", "fn push_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false)", "cfire::surface::push_arc(x0, y0, cx, cy, x1, y1, thickness, col, dashed, arrowhead)", "Queues a quadratic Bezier arc with optional dashing and terminal arrowhead.", "surface.push_arc(10.0, 80.0, 60.0, 20.0, 110.0, 80.0, 2.0, accent, true, true)"},
+                {"push_icon", "fn push_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color)", "cfire::surface::push_icon(cx, cy, size_pt, icon, thickness, col)", "Queues one of the 25 built-in vector UI icons.", "surface.push_icon(48.0, 48.0, 22.0, surface.Icon::Star, 2.0, accent)"},
+                {"push_grid", "fn push_grid(rc: Rect, step_pt: f32, thickness: f32, col: Color)", "cfire::surface::push_grid(rc, step_pt, thickness, col)", "Queues uniform blueprint grid lines spaced by `step_pt` inside `rc`.", "surface.push_grid(board_rc, 32.0, 1.0, grid_col)"},
+                {"push_hatch_rect", "fn push_hatch_rect(rc: Rect, radius: f32, border_w: f32, spacing_pt: f32, fill: Color, hatch: Color, border: Color)", "cfire::surface::push_hatch_rect(rc, radius, border_w, spacing_pt, fill, hatch, border)", "Queues a filled rectangle overlaid with clipped 45-degree diagonal hatching and border.", "surface.push_hatch_rect(wall, 4.0, 1.5, 8.0, fill, hatch, border)"},
+                {"push_scanlines", "fn push_scanlines(rc: Rect, spacing_pt: f32, col: Color)", "cfire::surface::push_scanlines(rc, spacing_pt, col)", "Queues subtle horizontal CRT/instrument scanline strips over `rc`.", "surface.push_scanlines(screen_rc, 4.0, scan_col)"},
+                {"push_text", "fn push_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str)", "cfire::surface::push_text(x, y, size_pt, align, font_id, col, text)", "Queues antialiased UTF-8 text from the dynamic dirty-tracked glyph atlas.", "surface.push_text(215.0, 24.0, 20.0, surface.Align::Center, 0, fg, \"KEYR — 4×4\")"},
+                {"font_id", "fn font_id(role: FontRole) -> i32", "cfire::surface::font_id(role)", "Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.", "fid := surface.font_id(surface.FontRole::Bold)"},
+                {"load_font", "fn load_font(path: str) -> i32!", "cfire::surface::load_font(path)", "Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id`.", "fid := try surface.load_font(\"assets/mono.ttf\")"},
+                {"load_font_bytes", "fn load_font_bytes(data: []byte) -> i32!", "cfire::surface::load_font_bytes(data)", "Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.", "fid := try surface.load_font_bytes(ttf_bytes)"},
+                {"set_font", "fn set_font(role: FontRole, path: str) -> void!", "cfire::surface::set_font(role, path)", "Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.", "try surface.set_font(surface.FontRole::Bold, \"assets/fonts/Inter-Bold.ttf\")"},
+                {"set_font_bytes", "fn set_font_bytes(role: FontRole, data: []byte) -> void!", "cfire::surface::set_font_bytes(role, data)", "Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and invalidates cached atlas glyphs.", "try surface.set_font_bytes(surface.FontRole::MonoBold, mono_bold_ttf)"},
+                {"measure_text", "fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics", "cfire::surface::measure_text(text, size_pt, font_id)", "Measures UTF-8 string width, height, ascent, and descent in logical points.", "tm := surface.measure_text(\"SCORE\", 16.0, 0)"},
+                {"wrap_text", "fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str", "cfire::surface::wrap_text(text, max_width, size_pt, font_id)", "Word-wraps UTF-8 text into lines fitting within `max_width` points.", "lines := surface.wrap_text(\"Adaptive 120 Hz Metal\", 140.0, 14.0, 0)"},
+                {"upload_texture", "fn upload_texture(img: raster.Image) -> i32!", "cfire::surface::upload_texture(img)", "Uploads an `ext:gfx/raster` `Image` to a texture slot (`> 0`) for GPU/CPU sampling.", "slot := try surface.upload_texture(sprite_img)"},
+                {"free_texture", "fn free_texture(slot: i32)", "cfire::surface::free_texture(slot)", "Releases a previously uploaded texture slot.", "surface.free_texture(slot)"},
+                {"push_texture", "fn push_texture(slot: i32, dst: Rect, tint: Color = Color{r: 1.0, g: 1.0, b: 1.0, a: 1.0}, corner_radius: f32 = 0.0)", "cfire::surface::push_texture(slot, dst, tint, corner_radius)", "Draws an uploaded texture slot into `dst` with optional tint and rounded corners.", "surface.push_texture(slot, surface.rect(20.0, 20.0, 64.0, 64.0))"},
+                {"register_custom_effect", "fn register_custom_effect(name: str, metal_fn_src: str, glsl_fn_src: str = \"\") -> i32!", "cfire::surface::register_custom_effect(name, metal_fn_src, glsl_fn_src)", "Compiles an isolated custom fragment shader effect (`cfire_custom_effect`) cached via `MTLBinaryArchive` and returns its `effect_id`.", "eff := try surface.register_custom_effect(\"tint\", msl_code)"},
+                {"set_custom_cpu_fallback", "fn set_custom_cpu_fallback(effect_id: i32, cb: fn(CustomEvalCtx) -> Color)", "cfire::surface::set_custom_cpu_fallback(effect_id, cb)", "Registers a CPU fallback evaluator used by `render_offscreen(false)` or targets without GPU offscreen shader execution.", "surface.set_custom_cpu_fallback(eff, eval_grad_cpu)"},
+                {"has_gpu_offscreen", "fn has_gpu_offscreen() -> bool", "cfire::surface::has_gpu_offscreen()", "Returns `true` when GPU-accelerated offscreen custom shader execution is supported in the current environment.", "if surface.has_gpu_offscreen() { ... }"},
+                {"push_custom", "fn push_custom(effect_id: i32, rc: Rect, col: Color, border_col: Color, p0_x: f32 = 0.0, p0_y: f32 = 0.0, p0_z: f32 = 0.0, p0_w: f32 = 0.0, p1_x: f32 = 0.0, p1_y: f32 = 0.0)", "cfire::surface::push_custom(effect_id, rc, col, border_col, p0_x, p0_y, p0_z, p0_w, p1_x, p1_y)", "Invokes a registered custom shader effect inside `rc` without polluting core UI shaders.", "surface.push_custom(eff, card, fill, border, 1.0, 0.0, 0.0, 0.0)"},
+                {"init_headless", "fn init_headless(width_pt: f32 = 430.0, height_pt: f32 = 932.0, scale: f32 = 2.0)", "cfire::surface::init_headless(width_pt, height_pt, scale)", "Initializes an offscreen/headless surface session with synthetic viewport metrics for CI QA.", "surface.init_headless(320.0, 240.0, 2.0)"},
+                {"set_headless_metrics", "fn set_headless_metrics(width_pt: f32, height_pt: f32, scale: f32 = 2.0)", "cfire::surface::set_headless_metrics(width_pt, height_pt, scale)", "Updates logical viewport dimensions and DPI scale during headless QA.", "surface.set_headless_metrics(390.0, 844.0, 3.0)"},
+                {"advance_headless_time", "fn advance_headless_time(dt_sec: f32)", "cfire::surface::advance_headless_time(dt_sec)", "Advances shader `time_sec` deterministically during headless QA tests.", "surface.advance_headless_time(0.016)"},
+                {"headless_cmd_count", "fn headless_cmd_count() -> i32", "cfire::surface::headless_cmd_count()", "Returns the number of queued draw commands in the current frame after clip-culling.", "n := surface.headless_cmd_count()"},
+                {"render_offscreen", "fn render_offscreen(prefer_gpu: bool = true) -> raster.Image!", "cfire::surface::render_offscreen(prefer_gpu)", "Renders the current frame offscreen (Metal GPU when `prefer_gpu` is true, or CPU reference renderer when false) into a `raster.Image`.", "img := try surface.render_offscreen(true)"},
+                {"shutdown_headless", "fn shutdown_headless()", "cfire::surface::shutdown_headless()", "Clears queued commands and resets headless surface state.", "surface.shutdown_headless()"},
+                {"run", "fn run(title: str, width: i32, height: i32, on_frame: fn(f32) -> void, on_lifecycle: fn(bool) -> void) -> void!", "cfire::surface::run(title, width, height, on_frame, on_lifecycle)", "Opens the native GPU window/scene loop and invokes `on_frame(dt)` and `on_lifecycle(active)` callbacks.", "try surface.run(\"MyApp\", 430, 932, render_frame, on_lifecycle)"}
             }
         },
         {
@@ -1224,6 +1377,16 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"Channel.resize_pty", "fn (mut ch: Channel) resize_pty(cols: i32, rows: i32) -> void!", "ch.resize_pty(cols, rows)", "Dynamically resizes an open interactive PTY (`ssh_channel_change_pty_size`).", "try ch.resize_pty(140, 42)"},
                 {"Channel.is_eof", "fn (ch: Channel) is_eof() -> bool", "ch.is_eof()", "Returns `true` if the remote channel has reached EOF.", "if ch.is_eof() { break }"},
                 {"Channel.close", "fn (mut ch: Channel) close()", "ch.close()", "Sends EOF and closes the SSH channel.", "defer ch.close()"}
+            }
+        },
+        {
+            "ext:platform", "platform", "OS Share Sheets & File Reveal Integration", "(UIKit / AppKit / Win32 / XDG / WebShare)",
+            "Thin, graceful cross-platform bridge for native OS share sheets (`UIActivityViewController` on iOS, `NSSharingServicePicker` on macOS, Web Share/Download on WebAssembly) and file explorer reveal (`Finder`, `Explorer`, `xdg-open`), returning clean typed errors on headless or unsupported targets.",
+            {
+                {"is_share_supported", "fn is_share_supported() -> bool", "cfire::platform::is_share_supported()", "Returns `true` if native share sheet UI is supported in the current environment (`false` when headless or on Linux/Windows desktop).", "if platform.is_share_supported() { ... }"},
+                {"share_file", "fn share_file(path: str, title: str = \"\") -> void!", "cfire::platform::share_file(path, title)", "Opens the OS share sheet (or triggers browser file download on WebAssembly) for the file at `path`.", "try platform.share_file(card_png, \"Daily Result\")"},
+                {"share_text", "fn share_text(text: str, title: str = \"\") -> void!", "cfire::platform::share_text(text, title)", "Opens the OS share sheet (or Web Share / clipboard on WebAssembly) for plain text.", "try platform.share_text(summary, \"Score\")"},
+                {"reveal_file", "fn reveal_file(path: str) -> void!", "cfire::platform::reveal_file(path)", "Reveals a file in Finder (macOS), Windows Explorer (`explorer /select`), or the desktop file manager (`xdg-open`).", "try platform.reveal_file(export_path)"}
             }
         },
         {

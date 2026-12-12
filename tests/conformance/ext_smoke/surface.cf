@@ -1,0 +1,161 @@
+// expect: stdout
+// | ext:gfx/surface ok
+package main
+
+import "core:os"
+import "ext:gfx/raster"
+import "ext:gfx/surface"
+
+fn on_test_frame(dt: f32) {
+    _ = dt
+    surface.begin_frame(surface.from_hex(0x0B162B))
+}
+
+fn on_test_lifecycle(active: bool) {
+    _ = active
+}
+
+fn eval_grad_cpu(ctx: surface.CustomEvalCtx) -> surface.Color {
+    mut u := f32(0.0)
+    if ctx.size_w > 1.0 {
+        u = ctx.local_x / ctx.size_w
+    }
+    if u < 0.0 { u = 0.0 }
+    if u > 1.0 { u = 1.0 }
+    r := ctx.fill.r + (ctx.border.r - ctx.fill.r) * u
+    g := ctx.fill.g + (ctx.border.g - ctx.fill.g) * u
+    b := ctx.fill.b + (ctx.border.b - ctx.fill.b) * u
+    return surface.rgba(r, g, b, ctx.fill.a)
+}
+
+fn main() {
+    surface.init_headless(240.0, 180.0, 2.0)
+    defer surface.shutdown_headless()
+
+    surface.set_headless_metrics(240.0, 180.0, 2.0)
+    surface.advance_headless_time(0.016)
+    surface.set_frame_mode(surface.FrameMode::Adaptive)
+    surface.request_redraw()
+    surface.request_active_frames(4)
+    surface.request_ambient_fps(30)
+    _ = surface.is_low_power_mode()
+
+    m := surface.metrics()
+    assert(m.width_pt > 200.0)
+
+    // Input queue & physics helpers
+    surface.inject_touch(surface.TouchKind::Down, 40.0, 50.0, 0.0, 0.0, 0)
+    ev := surface.pop_input()
+    assert(ev.kind == surface.TouchKind::Down)
+    assert_eq(surface.pop_input().kind, surface.TouchKind::None)
+
+    mut sp := surface.make_spring(0.0, 240.0, 22.0)
+    assert(sp.step(0.016, 100.0) > 0.0)
+    assert(!sp.is_settled(100.0, 0.01))
+
+    mut sc := surface.make_scroll(200.0)
+    sc.begin_drag()
+    sc.drag(-24.0, 0.016)
+    sc.end_drag()
+    assert(sc.is_moving())
+    assert(sc.step(0.016) > 0.0)
+
+    // Geometry & color helpers
+    card := surface.rect(8.0, 8.0, 224.0, 164.0)
+    inner := surface.inset(card, 4.0, 4.0)
+    assert(surface.hit_test(card, 20.0, 20.0))
+    bg := surface.from_hex(0x0B162B, 1.0)
+    accent := surface.rgba(1.0, 0.69, 0.0, 1.0)
+    blue := surface.rgb(0.25, 0.55, 0.98)
+
+    // Upload a tiny texture
+    mut tex_img := raster.create(16, 16, raster.from_hex(0x22C55E))
+    tex_img.draw_circle(8.0, 8.0, 5.0, 1.0, raster.rgb(1.0, 1.0, 1.0), raster.rgb(0.0, 0.0, 0.0))
+    tex_slot := try surface.upload_texture(tex_img)
+
+    // 1. Parity Scene across all 7 built-in primitives + clips + icons + UTF-8 atlas
+    surface.begin_frame(bg)
+    surface.push_rect(inner, 10.0, 1.5, surface.from_hex(0x13223F), blue)
+    surface.push_rounded_rect(surface.rect(18.0, 18.0, 60.0, 28.0), 8.0, 2.0, 8.0, 2.0, 1.0, surface.from_hex(0x1E293B), accent)
+    surface.push_dashed_rect(surface.rect(86.0, 18.0, 60.0, 28.0), 6.0, 1.5, 8.0, surface.from_hex(0x101C30), accent)
+    surface.push_glow_rect(surface.rect(156.0, 22.0, 56.0, 20.0), 6.0, 5.0, surface.rgba(1.0, 0.69, 0.0, 0.45))
+
+    surface.push_clip(surface.rect(16.0, 52.0, 208.0, 112.0))
+    surface.push_grid(surface.rect(16.0, 52.0, 208.0, 112.0), 32.0, 0.8, surface.rgba(0.25, 0.55, 0.98, 0.25))
+    surface.push_hatch_rect(surface.rect(20.0, 58.0, 44.0, 32.0), 4.0, 1.2, 8.0, surface.from_hex(0x182236), surface.rgba(0.5, 0.6, 0.75, 0.5), blue)
+    surface.push_scanlines(surface.rect(20.0, 58.0, 44.0, 32.0), 4.0, surface.rgba(0.0, 0.0, 0.0, 0.15))
+
+    surface.push_circle(92.0, 74.0, 15.0, 2.0, accent, surface.rgb(1.0, 1.0, 1.0))
+    surface.push_dashed_circle(130.0, 74.0, 15.0, 2.0, 8.0, 0.3, surface.rgba(0.0, 0.0, 0.0, 0.0), blue)
+    surface.push_tri(158.0, 60.0, 184.0, 88.0, 152.0, 88.0, accent)
+    surface.push_texture(tex_slot, surface.rect(192.0, 62.0, 22.0, 22.0), surface.rgb(1.0, 1.0, 1.0), 4.0)
+
+    surface.push_line(20.0, 104.0, 100.0, 104.0, 2.5, accent, true)
+    surface.push_glow_line(20.0, 118.0, 120.0, 118.0, 2.2, 6.0, 0, true, blue)
+    surface.push_arc(130.0, 124.0, 165.0, 96.0, 204.0, 124.0, 2.0, accent, true, true)
+    surface.push_icon(204.0, 144.0, 20.0, surface.Icon::Star, 2.0, accent)
+    surface.push_icon(188.0, 144.0, 12.0, surface.Icon::ChevronUp, 1.8, blue)
+    surface.push_icon(172.0, 144.0, 12.0, surface.Icon::ChevronDown, 1.8, blue)
+
+    sans_id := surface.font_id(surface.FontRole::Sans)
+    mono_id := surface.font_id(surface.FontRole::Mono)
+    bold_id := surface.font_id(surface.FontRole::Bold)
+    mono_bold_id := surface.font_id(surface.FontRole::MonoBold)
+    assert_eq(sans_id, 0)
+    assert_eq(mono_id, 1)
+    assert_eq(bold_id, 2)
+    assert_eq(mono_bold_id, 3)
+
+    tm := surface.measure_text("KEYR — 4×4 · é", 13.0, bold_id)
+    assert(tm.width > 0.0 && tm.height > 0.0)
+    lines := surface.wrap_text("Parity Check OK", 80.0, 12.0, mono_id)
+    assert(lines.length() >= 1)
+    surface.push_text(104.0, 134.0, 13.0, surface.Align::Center, bold_id, surface.rgb(1.0, 1.0, 1.0), "KEYR — 4×4 · é")
+    surface.push_text(22.0, 148.0, 10.0, surface.Align::Left, mono_bold_id, accent, "100%")
+    surface.pop_clip()
+
+    assert(surface.headless_cmd_count() > 10)
+
+    gpu_img := try surface.render_offscreen(true)
+    cpu_img := try surface.render_offscreen(false)
+    assert_eq(gpu_img.width, cpu_img.width)
+    assert_eq(gpu_img.height, cpu_img.height)
+    assert(gpu_img.luma_spread() > 0.1)
+    assert(cpu_img.luma_spread() > 0.1)
+
+    mae := gpu_img.mean_abs_diff(cpu_img)
+    // GPU-vs-CPU parity threshold: < 2 / 255 normalized MAE
+    assert(mae < f32(2.0 / 255.0))
+
+    // 2. Isolated custom shader effect registration & GPU execution
+    custom_msl := "float4 cfire_custom_effect(float2 local_pt, float2 size_pt, float4 color, float4 border_col, float4 p0, float4 p1, float time_sec, float aa) {\n    float2 uv = local_pt / max(size_pt, float2(1.0));\n    float3 col = mix(color.rgb, border_col.rgb, clamp(uv.x, 0.0, 1.0));\n    return float4(col, color.a);\n}\n"
+    custom_glsl := "vec4 cfire_custom_effect(vec2 local_pt, vec2 size_pt, vec4 color, vec4 border_col, vec4 p0, vec4 p1, float time_sec, float aa) {\n    vec2 uv = local_pt / max(size_pt, vec2(1.0));\n    vec3 col = mix(color.rgb, border_col.rgb, clamp(uv.x, 0.0, 1.0));\n    return vec4(col, color.a);\n}\n"
+    eff_id := try surface.register_custom_effect("grad", custom_msl, custom_glsl)
+    surface.set_custom_cpu_fallback(eff_id, eval_grad_cpu)
+    _ = surface.has_gpu_offscreen()
+    surface.begin_frame(bg)
+    surface.push_custom(eff_id, surface.rect(10.0, 10.0, 100.0, 60.0), accent, blue, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    custom_img := try surface.render_offscreen(true)
+    custom_cpu := try surface.render_offscreen(false)
+    assert(custom_img.luma_spread() > 0.05)
+    assert(custom_cpu.luma_spread() > 0.05)
+    assert(custom_img.mean_abs_diff(custom_cpu) < 0.02)
+    left_px := custom_cpu.get_pixel(24, 60)
+    right_px := custom_cpu.get_pixel(210, 60)
+    assert(left_px.r > right_px.r + 0.3 && right_px.b > left_px.b + 0.3)
+
+    surface.free_texture(tex_slot)
+
+    os.setenv("CFIRE_HEADLESS_TEST", "1")
+    assert(!surface.is_windowed_supported())
+    if os.args().length() > 999999 {
+        _ = surface.load_font("/nonexistent.ttf") or { return }
+        empty_bytes: []byte = []
+        _ = surface.load_font_bytes(empty_bytes) or { return }
+        _ = surface.set_font(surface.FontRole::Mono, "/nonexistent.ttf") or { return }
+        _ = surface.set_font_bytes(surface.FontRole::Bold, empty_bytes) or { return }
+        _ = surface.run("Test", 320, 240, on_test_frame, on_test_lifecycle) or { return }
+    }
+
+    println("ext:gfx/surface ok")
+}

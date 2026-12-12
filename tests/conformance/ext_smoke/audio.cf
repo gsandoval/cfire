@@ -8,10 +8,14 @@ import "core:os"
 
 fn main() {
     os.setenv("CFIRE_HEADLESS_TEST", "1")
+    audio.set_session_mode(audio.SessionMode::Ambient)
+    audio.set_idle_suspend_ms(250)
+    audio.set_idle_suspend_ms(0)
     try audio.init(48000, 2)
     defer audio.close()
 
     assert(audio.is_ready())
+    _ = audio.has_hardware_output()
     audio.set_master_volume(0.8)
     assert(audio.master_volume() > 0.75)
     assert(audio.master_volume() < 0.85)
@@ -58,6 +62,12 @@ fn main() {
     stream.pause()
     stream.stop()
     stream.close()
+
+    mut custom_w := audio.create_wave(0.05, 48000, 2)
+    custom_w.mix_tone_burst(0.0, 0.03, 660.0, 440.0, 0.5, 8.0, audio.Waveform::Sine)
+    custom_w.mix_noise_burst(0.01, 0.02, 0.4, 10.0, u32(7))
+    custom_w.clamp_samples(0.95)
+    assert(custom_w.frame_count() > 0)
 
     assert(audio.rms_level() >= 0.0)
     assert(audio.peak_level() >= 0.0)

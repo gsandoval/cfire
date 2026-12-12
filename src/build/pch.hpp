@@ -457,7 +457,7 @@ struct PchDirLockGuard {
     explicit PchDirLockGuard(const std::filesystem::path& pch_path)
         : lock_dir(std::filesystem::path(pch_path.string() + ".lock")) {
         std::error_code ec;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
         while (std::chrono::steady_clock::now() < deadline) {
             if (std::filesystem::create_directory(lock_dir, ec) && !ec) {
                 owned = true;
@@ -513,6 +513,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         std::filesystem::path hpp_path;
         uint64_t size = 0;
         int64_t mtime_ns = 0;
+        std::filesystem::file_time_type mtime{};
     };
     std::vector<PchEntry> items;
     uint64_t total_size = 0;
@@ -543,7 +544,8 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
             de.path(),
             pch_dir / (stem + ".hpp"),
             sz,
-            ns
+            ns,
+            ec ? now_ft : ft
         });
         total_size += sz;
     }
@@ -557,6 +559,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     for (const auto& item : items) {
         if (total_size <= max_bytes) break;
         if (!preserve_stem.empty() && item.stem == preserve_stem) continue;
+        if (now_ft - item.mtime < std::chrono::seconds(60)) continue;
         auto lock_dir = std::filesystem::path(item.pch_path.string() + ".lock");
         if (std::filesystem::exists(lock_dir, ec)) continue;
         std::filesystem::remove(item.pch_path, ec);
@@ -733,6 +736,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         maybe_prune_once_for_dir(stem);
         return pch_path.string();
     }
+    if (!lock.owned) return "";
 
     if (!atomic_write_text_file(umb_hpp, umbrella_content)) {
         return "";

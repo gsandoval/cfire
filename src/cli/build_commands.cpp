@@ -459,6 +459,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             if (!out_bin.ends_with(".exe")) out_bin += ".exe";
         }
         if (args.target_triple.starts_with("wasm")) {
+            if (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0) {
+                std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+                return 2;
+            }
             if (!out_bin.ends_with(".html") && !out_bin.ends_with(".js")) {
                 out_bin += ".html";
             }
@@ -816,6 +820,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                                 }
                             }
                             cfire::build::WatchdogSpec wspec;
+        if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
+            std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+            return 2;
+        }
                             wspec.executable = tmp_bin;
                             wspec.args = exec_args;
                             wspec.timeout_sec = cfg.timeout_sec;
@@ -925,9 +933,14 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 std::string bid = !args.bundle_id_override.empty() ? args.bundle_id_override
                     : (!plan->bundle_id.empty() ? plan->bundle_id
                     : (!bcf_res->exe.bundle_id.empty() ? bcf_res->exe.bundle_id : ("com.cfire." + bcf_res->exe.name)));
+                if (args.ios_device && (args.expect_alive_sec > 0.0 || !args.screenshot_path.empty() || args.print_data_dir)) {
+                    std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are only supported with iOS Simulator (`cfire run --ios`), not `--ios-device`");
+                    return 2;
+                }
+                cfire::build::IosSimLaunchOptions qa_opts{args.expect_alive_sec, args.screenshot_path, args.print_data_dir};
                 auto launch_res = args.ios_device
                     ? cfire::build::launch_ios_device(plan->ios_app_bundle, bid, plan->sign_identity, args.ios_device_override, args.run_args)
-                    : cfire::build::launch_ios_simulator(plan->ios_app_bundle, bid, args.ios_device_override, args.run_args);
+                    : cfire::build::launch_ios_simulator(plan->ios_app_bundle, bid, args.ios_device_override, args.run_args, qa_opts);
                 if (!launch_res) {
                     std::println(stderr, "{}", launch_res.error());
                     return 1;
@@ -936,6 +949,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
 
             if (is_wasm_run) {
+                if (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0) {
+                    std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+                    return 2;
+                }
                 std::println("==> Building {} (WebAssembly target from build.cf)...", bcf_res->exe.name);
                 std::error_code ec;
                 std::filesystem::create_directories(bcf_res->wasm_html.parent_path(), ec);
@@ -969,6 +986,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
 
             // Native run — always delegate to build_native() so BinaryCache hits cleanly and source/bundle/profile edits never run stale binaries
+            if (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0) {
+                std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+                return 2;
+            }
             [[maybe_unused]] bool is_gui = (bcf_res->exe.subsystem == "gui");
             {
                 std::println("==> Building {} (Native target from build.cf)...", bcf_res->exe.name);
@@ -1012,6 +1033,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
 #endif
             cfire::build::WatchdogSpec wspec;
+        if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
+            std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+            return 2;
+        }
             wspec.executable = bcf_res->native_bin;
             wspec.args = args.run_args;
             wspec.timeout_sec = args.timeout_sec.value_or(0);
@@ -1026,6 +1051,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         }
 
         if (args.target_triple.starts_with("wasm")) {
+            if (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0) {
+                std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+                return 2;
+            }
             cfire::detail::SecureTempDir wasm_dir("cfire-wasm");
             auto tmp_html = wasm_dir.file("index.html");
             auto js_file = tmp_html;
@@ -1117,9 +1146,14 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
             std::string bid = !args.bundle_id_override.empty() ? args.bundle_id_override
                 : (!plan->bundle_id.empty() ? plan->bundle_id : ("com.cfire." + app_stem));
+            if (args.ios_device && (args.expect_alive_sec > 0.0 || !args.screenshot_path.empty() || args.print_data_dir)) {
+                std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are only supported with iOS Simulator (`cfire run --ios`), not `--ios-device`");
+                return 2;
+            }
+            cfire::build::IosSimLaunchOptions qa_opts{args.expect_alive_sec, args.screenshot_path, args.print_data_dir};
             auto launch_res = args.ios_device
                 ? cfire::build::launch_ios_device(plan->ios_app_bundle, bid, plan->sign_identity, args.ios_device_override, args.run_args)
-                : cfire::build::launch_ios_simulator(plan->ios_app_bundle, bid, args.ios_device_override, args.run_args);
+                : cfire::build::launch_ios_simulator(plan->ios_app_bundle, bid, args.ios_device_override, args.run_args, qa_opts);
             std::filesystem::remove_all(tmp_ios_dir, ec);
             if (!launch_res) {
                 std::println(stderr, "{}", launch_res.error());
@@ -1242,6 +1276,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                         }
                     }
                     cfire::build::WatchdogSpec wspec;
+        if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
+            std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+            return 2;
+        }
                     wspec.executable = tmp_bin;
                     wspec.args = exec_args;
                     wspec.timeout_sec = single_cfg.timeout_sec;
@@ -1274,6 +1312,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             return rc;
         }
         cfire::build::WatchdogSpec wspec;
+        if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
+            std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+            return 2;
+        }
         wspec.executable = tmp_bin;
         wspec.args = exec_args;
         wspec.timeout_sec = args.timeout_sec.value_or(0);

@@ -189,6 +189,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     feed("icon_path", plan.icon_path);
     feed("emit_ipa", plan.emit_ipa ? "1" : "0");
     feed("has_res", plan.has_explicit_resources ? "1" : "0");
+    feed("scene_del", plan.scene_delegate);
+    feed("uses_webui", plan.uses_webui ? "1" : "0");
+    feed("uses_surf", plan.uses_surface ? "1" : "0");
     feed("mac_app", plan.macos_app_bundle);
     feed("ios_app", plan.ios_app_bundle);
     feed("manifest_dir", plan.manifest_dir);
@@ -450,6 +453,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (plan.provisioning_profile.empty()) plan.provisioning_profile = matched_exe->provisioning_profile;
         if (plan.entitlements.empty()) plan.entitlements = matched_exe->entitlements;
         if (plan.privacy_manifest.empty()) plan.privacy_manifest = matched_exe->privacy_manifest;
+        if (plan.scene_delegate.empty()) plan.scene_delegate = matched_exe->scene_delegate;
         if (plan.swift_bridging_header.empty() && !matched_exe->swift_bridging_header.empty()) {
             plan.swift_bridging_header = matched_exe->swift_bridging_header;
         }
@@ -812,6 +816,8 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                                 append_unique_cflag("-DCFIRE_IOS_AUDIO_SWIFT=1");
                             }
                         }
+                    } else if (is_win_target) {
+                        plan.ldflags.push_back("-lwinmm");
                     } else {
 #if defined(__APPLE__)
                         plan.ldflags.insert(plan.ldflags.end(), {
@@ -851,8 +857,106 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                     }
                 }
             }
+            if (imp.path == "ext:gfx/raster") {
+                std::error_code sec;
+                auto v_stb_dir = runtime_dir / "vendor" / "stb";
+                if (std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.cpp", sec) &&
+                    std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.h", sec)) {
+                    plan.use_vendored_stb = true;
+                    append_unique_cflag("-I" + v_stb_dir.string());
+                }
+            }
+            if (imp.path == "ext:gfx/surface") {
+                plan.is_gui = true;
+                plan.uses_surface = true;
+                {
+                    std::error_code sec;
+                    auto v_stb_dir = runtime_dir / "vendor" / "stb";
+                    if (std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.cpp", sec) &&
+                        std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.h", sec)) {
+                        plan.use_vendored_stb = true;
+                        append_unique_cflag("-I" + v_stb_dir.string());
+                    }
+                }
+                if (!is_wasm && !is_win_target && is_apple_runtime_tgt) {
+                    if (plan.is_ios) {
+                        plan.ldflags.insert(plan.ldflags.end(), {
+                            "-framework", "Metal",
+                            "-framework", "MetalKit",
+                            "-framework", "QuartzCore",
+                            "-framework", "UIKit",
+                            "-framework", "Foundation",
+                            "-lobjc"
+                        });
+                    } else {
+                        plan.ldflags.insert(plan.ldflags.end(), {
+                            "-framework", "Metal",
+                            "-framework", "MetalKit",
+                            "-framework", "QuartzCore",
+                            "-framework", "AppKit",
+                            "-framework", "Foundation",
+                            "-lobjc"
+                        });
+                    }
+                    if (inspect_clang_ast) {
+                        auto metal_src = runtime_dir / "apple" / "cfire_surface_ui.metal";
+                        auto surf_swift = runtime_dir / "apple" / "cfire_apple_surface.swift";
+                        std::error_code mec;
+                        if (std::filesystem::is_regular_file(metal_src, mec)) {
+                            auto m_res = ensure_apple_runtime_metallib_obj(metal_src, "cfire_surface_metallib", plan);
+                            if (!m_res) return std::unexpected(m_res.error());
+                        }
+                        if (std::filesystem::is_regular_file(surf_swift, mec)) {
+                            auto s_res = ensure_apple_runtime_swift_obj(surf_swift, "CfireAppleSurface", plan);
+                            if (!s_res) return std::unexpected(s_res.error());
+                            append_unique_cflag("-DCFIRE_APPLE_SURFACE_SWIFT=1");
+                        }
+                    }
+                } else if (is_wasm) {
+                    plan.ldflags.insert(plan.ldflags.end(), {
+                        "-sUSE_WEBGL2=1", "-sFULL_ES3=1"
+                    });
+                } else if (is_win_target) {
+                    plan.ldflags.insert(plan.ldflags.end(), {
+                        "-lopengl32", "-lgdi32", "-luser32"
+                    });
+                } else {
+                    plan.ldflags.push_back("-ldl");
+                }
+            }
+            if (imp.path == "ext:platform") {
+                if (!is_wasm) {
+                    if (is_win_target) {
+                        plan.ldflags.push_back("-lshell32");
+                    } else if (is_apple_runtime_tgt) {
+                        if (plan.is_ios) {
+                            plan.ldflags.insert(plan.ldflags.end(), {
+                                "-framework", "UIKit",
+                                "-framework", "Foundation",
+                                "-lobjc"
+                            });
+                        } else {
+                            plan.ldflags.insert(plan.ldflags.end(), {
+                                "-framework", "AppKit",
+                                "-framework", "Foundation",
+                                "-lobjc"
+                            });
+                        }
+                        if (inspect_clang_ast) {
+                            auto plat_swift = runtime_dir / "apple" / "cfire_apple_platform.swift";
+                            std::error_code pec;
+                            if (std::filesystem::is_regular_file(plat_swift, pec)) {
+                                auto obj_res = ensure_apple_runtime_swift_obj(plat_swift, "CfireApplePlatform", plan);
+                                if (!obj_res) return std::unexpected(obj_res.error());
+                                append_unique_cflag("-DCFIRE_APPLE_PLATFORM_SWIFT=1");
+                            }
+                        }
+                    }
+                }
+            }
             if (imp.path == "ext:webui") {
                 plan.is_gui = true;
+                plan.uses_webui = true;
                 if (!is_wasm) {
                     if (plan.is_ios) {
                         plan.uses_objc = true;
@@ -1279,6 +1383,26 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     std::string cpp_code = frontend::emit_cpp(ir_prog);
     if (sharded_out != nullptr && !g_no_shard) {
         *sharded_out = frontend::emit_sharded_cpp(ir_prog);
+    }
+    if (!plan.version.empty() || !plan.build_number.empty()) {
+        auto esc_cpp = [](std::string_view sv) {
+            std::string out;
+            out.reserve(sv.size() + 4);
+            for (char c : sv) {
+                if (c == '\\' || c == '"') out.push_back('\\');
+                else if (c == '\n') { out += "\\n"; continue; }
+                else if (c == '\r') { out += "\\r"; continue; }
+                out.push_back(c);
+            }
+            return out;
+        };
+        std::string meta_init = std::format(
+            "\nnamespace {{ struct _CfireAppMetaInit {{ _CfireAppMetaInit() {{ cfire::detail::set_app_metadata(\"{}\", \"{}\"); }} }} _cfire_app_meta_init; }}\n",
+            esc_cpp(plan.version), esc_cpp(plan.build_number));
+        cpp_code += meta_init;
+        if (sharded_out != nullptr && !sharded_out->units.empty()) {
+            sharded_out->units.back().cpp += meta_init;
+        }
     }
 
     return std::make_pair(std::move(cpp_code), std::move(plan));
@@ -2125,6 +2249,22 @@ inline void prune_unpinned_shard_objects(
             plan.cflags.push_back("-sUSE_GLFW=3");
             plan.cflags.push_back("-sASYNCIFY=1");
         }
+        if (plan.has_explicit_resources && !plan.resources.empty()) {
+            std::error_code rec;
+            std::filesystem::path base_dir = !plan.manifest_dir.empty()
+                ? std::filesystem::path(plan.manifest_dir)
+                : cf_file.parent_path();
+            for (const auto& item : plan.resources) {
+                if (item.empty()) continue;
+                std::filesystem::path src = bundle_detail::resolve_relative_project_path(item, base_dir);
+                if (!std::filesystem::exists(src, rec)) {
+                    return std::unexpected(std::format("declared build.cf resource path not found: '{}'", src.string()));
+                }
+                auto target_name = src.filename();
+                if (target_name.empty() || target_name == "." || target_name == "..") target_name = "resource";
+                plan.ldflags.push_back(std::format("--preload-file \"{}@/{}\"", src.generic_string(), target_name.generic_string()));
+            }
+        }
     } else if (plan.is_ios) {
         if (!test_mode) {
             std::string bin_stem = (out_bin.extension() == ".app" || out_bin.extension() == ".ipa")
@@ -2238,6 +2378,11 @@ inline void prune_unpinned_shard_objects(
         auto sj_ar = ensure_vendored_simdjson_archive(runtime_dir, plan);
         if (!sj_ar) return std::unexpected(sj_ar.error());
         plan.ldflags.push_back(sj_ar->string());
+    }
+    if (plan.use_vendored_stb) {
+        auto stb_ar = ensure_vendored_stb_archive(runtime_dir, plan);
+        if (!stb_ar) return std::unexpected(stb_ar.error());
+        plan.ldflags.push_back(stb_ar->string());
     }
 
     for (auto& l : plan.ldflags) {
@@ -2468,7 +2613,7 @@ inline void prune_unpinned_shard_objects(
             plan.use_vendored_sqlite3 ? 1 : 0,
             plan.use_vendored_simdjson ? 1 : 0,
             compute_packaging_cache_fingerprint(plan)
-        );
+        ) + std::format("|stb={}", plan.use_vendored_stb ? 1 : 0);
         if (will_shard && dev_debug) {
             for (const auto& uo : unit_obj_paths) {
                 extra_fp += "|sobj=" + uo.string();
@@ -2542,6 +2687,12 @@ inline void prune_unpinned_shard_objects(
 #endif
                 if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan); !pk) {
                     return std::unexpected(pk.error());
+                }
+                if (!is_wasm && !test_mode && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
+                    plan.has_explicit_resources && !plan.resources.empty() && compile_out_bin.has_parent_path()) {
+                    if (auto r_res = copy_bundle_resources(plan, cf_file, compile_out_bin.parent_path()); !r_res) {
+                        return std::unexpected(r_res.error());
+                    }
                 }
                 return plan;
             }
@@ -2972,6 +3123,12 @@ inline void prune_unpinned_shard_objects(
     if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan); !pk) {
         return std::unexpected(pk.error());
     }
+    if (!is_wasm && !test_mode && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
+        plan.has_explicit_resources && !plan.resources.empty() && compile_out_bin.has_parent_path()) {
+        if (auto r_res = copy_bundle_resources(plan, cf_file, compile_out_bin.parent_path()); !r_res) {
+            return std::unexpected(r_res.error());
+        }
+    }
     if (!plan.compiled_metallib.empty() && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty()) {
         std::error_code mec;
         if (std::filesystem::is_regular_file(plan.compiled_metallib, mec) && compile_out_bin.has_parent_path()) {
@@ -3030,6 +3187,10 @@ inline void prune_unpinned_shard_objects(
         cmake << "target_include_directories(cfire_simdjson PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}/vendor/simdjson\")\n";
         cmake << "target_compile_definitions(cfire_simdjson PUBLIC SIMDJSON_DEVELOPMENT_CHECKS=0)\n\n";
     }
+    if (plan.use_vendored_stb) {
+        cmake << "add_library(cfire_stb STATIC \"${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb/stb_cfire.cpp\")\n";
+        cmake << "target_include_directories(cfire_stb PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb\")\n\n";
+    }
     cmake << std::format("add_executable(app {})\n", main_src);
     cmake << "if (CMAKE_CXX_COMPILER_ID MATCHES \"Clang|AppleClang\")\n";
     cmake << "    target_compile_options(app PRIVATE -std=c++2b";
@@ -3066,6 +3227,9 @@ inline void prune_unpinned_shard_objects(
     }
     if (plan.use_vendored_simdjson) {
         cmake << "target_link_libraries(app PRIVATE cfire_simdjson)\n";
+    }
+    if (plan.use_vendored_stb) {
+        cmake << "target_link_libraries(app PRIVATE cfire_stb)\n";
     }
     for (const auto& dep : plan.external_deps) {
         cmake << std::format("target_link_libraries(app PRIVATE {})\n", dep.name);

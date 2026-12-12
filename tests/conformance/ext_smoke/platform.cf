@@ -1,0 +1,40 @@
+// expect: stdout
+// | ext:platform ok
+package main
+
+import "core:fs"
+import "core:os"
+import "ext:platform"
+
+fn main() {
+    os.setenv("CFIRE_HEADLESS_TEST", "1")
+    assert(!platform.is_share_supported())
+
+    tmp := try fs.mkdtemp("cfire-plat-smoke-")
+    defer { _ = fs.remove_all(tmp) or {} }
+    f := "{tmp}/note.txt"
+    try fs.write_text(f, "smoke")
+
+    mut share_err := false
+    match platform.share_file(f, "Note") {
+        Ok(_) => assert(false)
+        Err(_) => share_err = true
+    }
+    assert(share_err)
+
+    mut text_err := false
+    match platform.share_text("hello", "Note") {
+        Ok(_) => assert(false)
+        Err(_) => text_err = true
+    }
+    assert(text_err)
+
+    mut rev_err := false
+    match platform.reveal_file(f) {
+        Ok(_) => assert(false)
+        Err(_) => rev_err = true
+    }
+    assert(rev_err)
+
+    println("ext:platform ok")
+}

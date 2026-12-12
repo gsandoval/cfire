@@ -2638,6 +2638,8 @@ template <typename T>
     if constexpr (std::is_same_v<std::remove_cvref_t<T>, Char>) {
         char buf[4];
         return std::string(buf, utf8::encode(val.value, buf));
+    } else if constexpr (std::is_same_v<std::decay_t<T>, const char*> || std::is_same_v<std::decay_t<T>, char*>) {
+        return val ? std::string(val) : std::string{};
     } else if constexpr (std::is_convertible_v<T, std::string_view>) {
         return std::string(val);
     } else if constexpr (std::is_convertible_v<T, std::span<const std::uint8_t>>) {
@@ -2645,6 +2647,10 @@ template <typename T>
     } else {
         return std::format("{}", val);
     }
+}
+
+[[nodiscard]] inline auto cstr_to_string(const char* p) -> std::string {
+    return p ? std::string(p) : std::string{};
 }
 
 // --- Safe, EINTR-Resilient POSIX File Descriptor Primitives & Console Input ---
@@ -3055,6 +3061,21 @@ inline Win32ConsoleAndStdioInit g_win32_console_and_stdio_init{};
 inline auto process_args_storage() -> std::vector<std::string>& {
     static std::vector<std::string> s_args;
     return s_args;
+}
+
+inline auto app_version_storage() -> std::string& {
+    static std::string s_ver = "0.0.0";
+    return s_ver;
+}
+
+inline auto app_build_storage() -> std::string& {
+    static std::string s_bld = "0";
+    return s_bld;
+}
+
+inline void set_app_metadata(std::string_view version, std::string_view build) {
+    if (!version.empty()) app_version_storage() = std::string(version);
+    if (!build.empty()) app_build_storage() = std::string(build);
 }
 
 inline void set_process_args(int argc, char** argv) {

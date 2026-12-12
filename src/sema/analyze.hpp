@@ -99,8 +99,18 @@ namespace cfire::frontend {
             }
         }
     }
+    for (const auto& fn : cf.ast.functions) if (!fn.package_name.empty()) cf.local_package_names.insert(fn.package_name);
+    for (const auto& st : cf.ast.structs) if (!st.package_name.empty()) cf.local_package_names.insert(st.package_name);
+    for (const auto& en : cf.ast.enums) if (!en.package_name.empty()) cf.local_package_names.insert(en.package_name);
+    for (const auto& gv : cf.ast.global_vars) if (!gv.package_name.empty()) cf.local_package_names.insert(gv.package_name);
+    for (const auto& ifc : cf.ast.interfaces) if (!ifc.package_name.empty()) cf.local_package_names.insert(ifc.package_name);
+    if (!cf.ast.package_name.empty() && cf.ast.package_name != "main") cf.local_package_names.insert(cf.ast.package_name);
+
     for (const auto& un : unaliased_core_modules) {
         cf.shadowed_default_qualifiers.erase(un);
+    }
+    for (const auto& lp : cf.local_package_names) {
+        cf.shadowed_default_qualifiers.erase(lp);
     }
     if (!cf.cpp_qualifiers.empty()) {
         cf.has_cpp_interop = true;
@@ -484,7 +494,7 @@ namespace cfire::frontend {
                 std::string ns;
                 if (!cf.shadowed_default_qualifiers.contains(qual) && !cf.cpp_qualifiers.contains(qual) && !cf.vendor_aliases.contains(qual)) {
                     if (auto it = cf.core_aliases.find(qual); it != cf.core_aliases.end()) ns = it->second;
-                    else if (StdlibCatalogIndex::instance().has_namespace(qual)) ns = qual;
+                    else if (!cf.local_package_names.contains(qual) && StdlibCatalogIndex::instance().has_namespace(qual)) ns = qual;
                 }
                 if (!ns.empty()) {
                     const bool manifest = std::filesystem::path(src_path).filename() == "build.cf" || cf.ast.package_name == "build";

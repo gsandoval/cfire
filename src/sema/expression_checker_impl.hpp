@@ -776,7 +776,9 @@
         if (sep != std::string::npos) {
             std::string prefix = name.substr(0, sep);
             if (is_known_identifier_sema(prefix)) return true;
-            if (prefix == "Waveform" || prefix == "SfxPreset" || prefix == "OpenMode" ||
+            if (prefix == "Waveform" || prefix == "SfxPreset" || prefix == "SessionMode" ||
+                prefix == "Align" || prefix == "Icon" || prefix == "FrameMode" || prefix == "TouchKind" ||
+                prefix == "OpenMode" ||
                 prefix == "SeekWhence" || prefix == "Level" || prefix == "Format" || prefix == "Provider") {
                 return true;
             }
@@ -1461,9 +1463,11 @@
                 }
                 const auto& idx = StdlibCatalogIndex::instance();
                 const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
-                if (obj_id && !is_ident_in_scope_sema(obj_id->name) && idx.has_namespace(obj_id->name)) {
-                    if (const auto* sfn = idx.find_ns_fn(obj_id->name, mem->field); sfn && sfn->unwrapped_return_type == "void" && !sfn->is_fallible && !sfn->is_optional) {
-                        return false;
+                if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                    if (std::string ns = resolve_stdlib_ns_sema(obj_id->name); !ns.empty() && idx.has_namespace(ns)) {
+                        if (const auto* sfn = idx.find_ns_fn(ns, mem->field); sfn && sfn->unwrapped_return_type == "void" && !sfn->is_fallible && !sfn->is_optional) {
+                            return false;
+                        }
                     }
                 }
             }
@@ -1731,8 +1735,10 @@
                 if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
                     const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
                     const auto& idx = StdlibCatalogIndex::instance();
-                    if (obj_id && !is_ident_in_scope_sema(obj_id->name) && idx.has_namespace(obj_id->name)) {
-                        if (const auto* sfn = idx.find_ns_fn(obj_id->name, mem->field)) return sfn->is_fallible && sfn->unwrapped_return_type.ends_with('?');
+                    if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                        if (std::string ns = resolve_stdlib_ns_sema(obj_id->name); !ns.empty() && idx.has_namespace(ns)) {
+                            if (const auto* sfn = idx.find_ns_fn(ns, mem->field)) return sfn->is_fallible && sfn->unwrapped_return_type.ends_with('?');
+                        }
                     }
                 }
             }
@@ -1759,8 +1765,8 @@
                     if (obj_id->name == "cpp") {
                         return true;
                     }
-                    if (idx.has_namespace(obj_id->name)) {
-                        if (const auto* sfn = idx.find_ns_fn(obj_id->name, mem->field)) {
+                    if (std::string ns = resolve_stdlib_ns_sema(obj_id->name); !ns.empty() && idx.has_namespace(ns)) {
+                        if (const auto* sfn = idx.find_ns_fn(ns, mem->field)) {
                             return sfn->is_optional;
                         }
                         return false;
@@ -3337,7 +3343,10 @@
             } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
                 if (cf_.enums.contains(sub_mem->field) ||
                     sub_mem->field == "Level" || sub_mem->field == "OpenMode" || sub_mem->field == "Waveform" ||
-                    sub_mem->field == "SfxPreset" || sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
+                    sub_mem->field == "SfxPreset" || sub_mem->field == "SessionMode" ||
+                    sub_mem->field == "Align" || sub_mem->field == "Icon" ||
+                    sub_mem->field == "FrameMode" || sub_mem->field == "TouchKind" ||
+                    sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
                     sub_mem->field == "Format") {
                     std::string pkg = std::holds_alternative<IdentExpr>(sub_mem->object->node) ? std::get<IdentExpr>(sub_mem->object->node).name : "";
                     return emit_error(diag_at(line, col, "cfire/DEPRECATED-SEPARATOR", std::format("'.' is not a valid separator for enum variant '{}'; use '::' (e.g. '{}.{}::{}')", mem.field, pkg, sub_mem->field, mem.field), {{"kind", "enum-variant"}}));

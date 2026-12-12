@@ -1268,6 +1268,7 @@ App := build.Executable("sw_icon_test", {
 import cpp "bridge.h"
 import "ext:haptics"
 import "ext:ai"
+import "ext:platform"
 
 fn main() {
     p := cpp.SwPairPod{a: 15, b: 12}
@@ -1280,6 +1281,7 @@ fn main() {
     haptics.impact(1)
     haptics.transient(0.6, 0.5)
     haptics.on_lifecycle(false)
+    _ = platform.is_share_supported()
 
     ap := ai.apple()
     if !ai.apple_available() {
@@ -1318,13 +1320,16 @@ import cpp "bridge.h"
 import "ext:audio"
 import "ext:haptics"
 import "ext:ai"
+import "ext:platform"
 
 test "ios_sim_smoke" {
     p := cpp.SwPairPod{a: 20, b: 2}
     assert_eq(cpp.sw_sum_pair(p), 42)
+    audio.set_session_mode(audio.SessionMode::Ambient)
     haptics.init()
     _ = haptics.is_supported()
     _ = ai.apple_available()
+    _ = platform.is_share_supported()
     _ = audio.gen_sfx(audio.SfxPreset::Tap)
     println("ios_sim_link_ok")
 }
@@ -1335,9 +1340,151 @@ test "ios_sim_smoke" {
             require(iplan.has_value(),
                 std::format("iOS Simulator Swift+AVAudioEngine+Haptics+AI test compile failed: {}",
                     iplan ? "" : iplan.error()));
+
+            // Also verify ext:gfx/surface + ext:gfx/raster iOS Simulator compile, Metal embed & CfireSurfaceSceneDelegate Info.plist
+            auto surf_main = tmp.file("surf_app/ios_surf.cf", R"CF(package main
+import "ext:gfx/raster"
+import "ext:gfx/surface"
+
+fn on_f(dt: f32) {
+    _ = dt
+    surface.begin_frame(surface.from_hex(0x0B162B))
+}
+
+fn on_lc(active: bool) {
+    _ = active
+}
+
+fn main() {
+    try surface.run("SurfTest", 430, 932, on_f, on_lc)
+}
+)CF");
+            auto surf_bin = tmp.path / "surf_app_ios_sim";
+            auto splan = cfire::build::build_native(
+                surf_main, rt_dir, surf_bin, false, false, "ios-sim");
+            require(splan.has_value(),
+                std::format("iOS Simulator ext:gfx/surface + Metal compile failed: {}",
+                    splan ? "" : splan.error()));
+            if (splan) {
+                require(splan->uses_surface, "BuildPlan marks uses_surface when importing ext:gfx/surface");
+                auto plist_p = std::filesystem::path(splan->ios_app_bundle) / "Info.plist";
+                int pl_rc = 0;
+                std::string pl_xml = cfire::bridge::run_command_capture(
+                    std::format("plutil -convert xml1 -o - {} 2>&1", cfire::bridge::shell_quote(plist_p.string())), pl_rc);
+                require(pl_rc == 0 && pl_xml.contains("<string>CfireSurfaceSceneDelegate</string>"),
+                    "iOS Simulator surface app Info.plist specifies CfireSurfaceSceneDelegate");
+            }
         }
     }
 #endif
+}
+
+inline void check_phase1_foundations(const std::filesystem::path& rt_dir) {
+    cfire::build::BuildPlan pplan{};
+    pplan.app_name = "Demo";
+    pplan.bundle_id = "com.example.demo";
+    pplan.version = "1.0.0";
+    pplan.build_number = "1";
+    pplan.is_ios = true;
+    pplan.is_ios_sim = true;
+    pplan.ios_device_family = {1};
+    pplan.ios_orientations = {"UIInterfaceOrientationPortrait"};
+
+    cfire::build::AppleDtMetadata dt{};
+    dt.platform_name = "iphonesimulator";
+    dt.platform_version = "18.0";
+    dt.sdk_name = "iphonesimulator18.0";
+
+    // 1. SceneDelegate decoupling in Info.plist
+    {
+        auto surf_plan = pplan;
+        surf_plan.uses_surface = true;
+        const std::string surf_plist = cfire::build::generate_ios_info_plist(
+            surf_plan, "demo", dt, "", false);
+        require(surf_plist.contains("<string>CfireSurfaceSceneDelegate</string>"),
+            "iOS Info.plist emits CfireSurfaceSceneDelegate when uses_surface is true");
+
+        auto custom_plan = pplan;
+        custom_plan.scene_delegate = "CustomAppSceneDelegate";
+        const std::string custom_plist = cfire::build::generate_ios_info_plist(
+            custom_plan, "demo", dt, "", false);
+        require(custom_plist.contains("<string>CustomAppSceneDelegate</string>"),
+            "iOS Info.plist respects explicit SceneDelegate override");
+
+        auto none_plan = pplan;
+        none_plan.scene_delegate = "none";
+        const std::string none_plist = cfire::build::generate_ios_info_plist(
+            none_plan, "demo", dt, "", false);
+        require(!none_plist.contains("<key>UIApplicationSceneManifest</key>"),
+            "iOS Info.plist omits UIApplicationSceneManifest when SceneDelegate is 'none'");
+    }
+
+    // 2. Version/BuildNumber metadata, non-bundle Resources staging & null-safe const char* FFI
+    ScopedBuildGlobalsGuard p1_guard;
+    ScopedTempDir p1_tmp("cfire_phase1_foundations");
+    auto p1_cache = p1_tmp.subpath("cache");
+    ScopedEnvGuard p1_cache_guard("CFIRE_CACHE_DIR", p1_cache.string());
+    (void)p1_tmp.file("p1_app/res_data/hello.txt", "phase1_res_ok");
+    (void)p1_tmp.file("p1_app/cstr_helper.h", R"H(
+#pragma once
+inline const char* p1_cstr_valid() { return "hello_cstr"; }
+inline const char* p1_cstr_null() { return nullptr; }
+)H");
+    (void)p1_tmp.file("p1_app/build.cf", R"CF(package main
+import "core:build"
+
+app := build.Executable{
+    Name: "p1_app",
+    Entry: "main.cf",
+    Version: "3.2.1",
+    BuildNumber: "98",
+    SceneDelegate: "CustomScene",
+    Resources: ["res_data"]
+}
+)CF");
+    auto p1_cf = p1_tmp.file("p1_app/main.cf", R"CF(package main
+import "core:fs"
+import "core:os"
+import cpp "cstr_helper.h"
+
+fn main() {
+    ver := os.app_version()
+    bld := os.app_build()
+    rd := try os.resource_dir()
+    txt := try fs.read_text("{rd}/res_data/hello.txt")
+    s1 := str(cpp.p1_cstr_valid())
+    s2 := str(cpp.p1_cstr_null())
+    println("v={};b={};res={};c1={};c2={}", ver, bld, txt, s1, s2.length())
+}
+)CF");
+    auto p1_bin = p1_tmp.path / "p1_out" / "p1_app";
+    auto p1_plan = cfire::build::build_native(p1_cf, rt_dir, p1_bin);
+    require(p1_plan.has_value(),
+        std::format("Phase 1 build_native failed: {}", p1_plan ? "" : p1_plan.error()));
+    if (p1_plan) {
+        require(p1_plan->scene_delegate == "CustomScene", "BuildPlan captures SceneDelegate from build.cf");
+        int rc = 0;
+        std::string run_out = cfire::bridge::run_command_capture(
+            cfire::bridge::shell_quote(p1_bin.string()) + " 2>&1", rc);
+        require(rc == 0 && run_out.contains("v=3.2.1;b=98;res=phase1_res_ok;c1=hello_cstr;c2=0"),
+            std::format("Phase 1 metadata/resources/cstr check failed (rc={}):\n{}", rc, run_out));
+    }
+
+    // 3. CLI --screenshot / --expect-alive / --print-data-dir non-iOS diagnostic
+    std::error_code ec;
+#if defined(_WIN32)
+    const bool has_cli = std::filesystem::exists("cfire.exe", ec);
+#else
+    const bool has_cli = std::filesystem::exists("cfire", ec);
+#endif
+    if (has_cli) {
+        auto shot_out = p1_tmp.path / "shot.png";
+        auto r_shot = run_cfire(std::format("run \"{}\" --screenshot \"{}\" 2>&1",
+            p1_cf.string(), shot_out.string()));
+        require(r_shot.exit_code == 2 && r_shot.output.contains("cfire run --ios"),
+            std::format("--screenshot on native target exits 2 citing `cfire run --ios` (rc={}, out='{}')",
+                r_shot.exit_code, r_shot.output));
+    }
 }
 
 } // namespace test_build_manifest_ios_detail
@@ -1353,5 +1500,6 @@ void test_build_manifest_ios(const std::filesystem::path& rt_dir) {
     test_build_manifest_ios_detail::check_windows_versioninfo_packaging(rt_dir);
     test_build_manifest_ios_detail::check_wave_f8_manifest_conditionals_and_step(rt_dir);
     test_build_manifest_ios_detail::check_swift_sources_haptics_icon_pch_and_ios_ai(rt_dir);
+    test_build_manifest_ios_detail::check_phase1_foundations(rt_dir);
     std::println("--- PASS: test_build_manifest_ios");
 }

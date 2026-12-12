@@ -1258,6 +1258,7 @@ struct CheckedFile {
     std::unordered_map<std::string, std::string> core_aliases{}; // alias -> canonical_ns ("s" -> "str")
     std::unordered_map<std::string, std::string> vendor_aliases{}; // alias -> vendor name
     std::unordered_map<std::string, std::string> shadowed_default_qualifiers{}; // default ns -> active alias ("str" -> "s")
+    std::unordered_set<std::string> local_package_names{};
     std::unordered_set<std::string> interfaces{};
     std::unordered_map<std::string, InterfaceDecl> interface_defs{};
     std::unordered_set<std::string> move_only_structs{};

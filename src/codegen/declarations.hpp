@@ -1889,6 +1889,28 @@ namespace cfire::frontend {
             if (name == "audio::Stream" || name == "audio.Stream") return "cfire::audio::Stream";
             if (name == "audio::Waveform" || name == "audio.Waveform") return "cfire::audio::Waveform";
             if (name == "audio::SfxPreset" || name == "audio.SfxPreset") return "cfire::audio::SfxPreset";
+            if (name == "audio::SessionMode" || name == "audio.SessionMode") return "cfire::audio::SessionMode";
+            if (name == "raster::Color" || name == "raster.Color") return "cfire::raster::Color";
+            if (name == "raster::Image" || name == "raster.Image") return "cfire::raster::Image";
+            if (name == "raster::TextMetrics" || name == "raster.TextMetrics") return "cfire::raster::TextMetrics";
+            if (name == "raster::Align" || name == "raster.Align") return "cfire::raster::Align";
+            if (name == "raster::Icon" || name == "raster.Icon") return "cfire::raster::Icon";
+            if (name == "raster::FontRole" || name == "raster.FontRole") return "cfire::raster::FontRole";
+            if (name == "surface::Color" || name == "surface.Color") return "cfire::surface::Color";
+            if (name == "surface::Align" || name == "surface.Align") return "cfire::surface::Align";
+            if (name == "surface::Icon" || name == "surface.Icon") return "cfire::surface::Icon";
+            if (name == "surface::FontRole" || name == "surface.FontRole") return "cfire::surface::FontRole";
+            if (name == "surface::CustomEvalCtx" || name == "surface.CustomEvalCtx") return "cfire::surface::CustomEvalCtx";
+            if (name == "surface::TextMetrics" || name == "surface.TextMetrics") return "cfire::surface::TextMetrics";
+            if (name == "surface::Image" || name == "surface.Image") return "cfire::surface::Image";
+            if (name == "surface::Rect" || name == "surface.Rect") return "cfire::surface::Rect";
+            if (name == "surface::Spring" || name == "surface.Spring") return "cfire::surface::Spring";
+            if (name == "surface::MomentumScroll" || name == "surface.MomentumScroll") return "cfire::surface::MomentumScroll";
+            if (name == "surface::FrameMode" || name == "surface.FrameMode") return "cfire::surface::FrameMode";
+            if (name == "surface::TouchKind" || name == "surface.TouchKind") return "cfire::surface::TouchKind";
+            if (name == "surface::InputEvent" || name == "surface.InputEvent") return "cfire::surface::InputEvent";
+            if (name == "surface::Metrics" || name == "surface.Metrics") return "cfire::surface::Metrics";
+            if (name == "rand::Rng" || name == "rand.Rng") return "cfire::rand::Rng";
             if (name == "http::SseEvent" || name == "http.SseEvent" || name == "SseEvent") return "cfire::http::SseEvent";
             if (name == "ai::Provider" || name == "ai.Provider") return "cfire::ai::Provider";
             if (name == "ai::Client" || name == "ai.Client") return "cfire::ai::Client";
@@ -1917,18 +1939,24 @@ namespace cfire::frontend {
         if (sep_pos != std::string::npos) {
             bool is_dcolon = (clean[sep_pos] == ':' && sep_pos + 1 < clean.size() && clean[sep_pos + 1] == ':');
             std::string mod = clean.substr(0, sep_pos);
+            std::string orig_mod = mod;
             std::string rest = clean.substr(sep_pos + (is_dcolon ? 2 : 1));
-            if (auto it = core_aliases_.find(mod); it != core_aliases_.end()) {
-                mod = it->second;
-            }
-            if (auto it = cf_.core_aliases.find(mod); it != cf_.core_aliases.end()) {
-                mod = it->second;
+            if (!cf_.local_package_names.contains(orig_mod) || core_aliases_.contains(orig_mod)) {
+                if (auto it = core_aliases_.find(mod); it != core_aliases_.end()) {
+                    mod = it->second;
+                } else if (auto it2 = cf_.core_aliases.find(mod); it2 != cf_.core_aliases.end()) {
+                    mod = it2->second;
+                }
             }
             std::string mangled = std::format("cfire_pkg_{}__{}", mod, rest);
-            if (is_local_type(mangled)) {
+            if (mod == orig_mod && is_local_type(mangled)) {
                 clean = std::move(mangled);
+            } else if (mod == orig_mod && cf_.local_package_names.contains(orig_mod) && is_local_type(rest)) {
+                clean = rest;
             } else if (used_core_.contains(mod)) {
                 clean = std::format("cfire::{}::{}", mod, rest);
+            } else if (is_local_type(mangled)) {
+                clean = std::move(mangled);
             } else if (is_local_type(rest) || is_vendor_alias(mod) || is_cpp_qualifier(mod)) {
                 clean = rest;
             } else if (cfire::frontend::StdlibCatalogIndex::instance().has_namespace(mod)) {

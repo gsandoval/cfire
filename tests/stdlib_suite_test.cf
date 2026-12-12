@@ -17,12 +17,6 @@ type ConfigRecord struct {
     tags:        []str `json:"tags"`
 }
 
-type MetricSample struct {
-    name:  str `json:"name"`
-    count: i64 `json:"count"`
-    ratio: f64 `json:"ratio"`
-}
-
 /// Computes the inclusive arithmetic sum `1 + 2 + ... + n` using an inclusive range loop.
 /// ```cf
 /// assert_eq(sum_inclusive(5), 15)

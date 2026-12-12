@@ -1439,4 +1439,68 @@ inline void clear_last_opened_url() {
 #endif
 }
 
+[[nodiscard]] inline auto resource_dir() -> std::expected<std::string, cfire::Error> {
+#if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
+    return std::string("/");
+#else
+    std::error_code ec;
+    std::filesystem::path exe_path;
+#if defined(_WIN32)
+    std::vector<wchar_t> wbuf(512, L'\0');
+    while (true) {
+        DWORD copied = ::GetModuleFileNameW(nullptr, wbuf.data(), static_cast<DWORD>(wbuf.size()));
+        if (copied == 0) break;
+        if (copied < wbuf.size() - 1) {
+            exe_path = std::filesystem::path(std::wstring(wbuf.data(), copied));
+            break;
+        }
+        if (wbuf.size() >= 32768) break;
+        wbuf.resize(wbuf.size() * 2, L'\0');
+    }
+#elif defined(__APPLE__)
+    char ebuf[2048];
+    std::uint32_t esz = sizeof(ebuf);
+    if (::_NSGetExecutablePath(ebuf, &esz) == 0) {
+        auto can = std::filesystem::weakly_canonical(std::filesystem::path(ebuf), ec);
+        exe_path = (!ec && !can.empty()) ? can : std::filesystem::path(ebuf);
+    } else if (esz > sizeof(ebuf)) {
+        std::string dyn(esz, '\0');
+        if (::_NSGetExecutablePath(dyn.data(), &esz) == 0) {
+            auto can = std::filesystem::weakly_canonical(std::filesystem::path(dyn.c_str()), ec);
+            exe_path = (!ec && !can.empty()) ? can : std::filesystem::path(dyn.c_str());
+        }
+    }
+#elif defined(__linux__)
+    auto link_p = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && !link_p.empty()) {
+        exe_path = link_p;
+    }
+#endif
+    if (!exe_path.empty() && exe_path.has_parent_path()) {
+        auto exe_dir = exe_path.parent_path();
+#if defined(__APPLE__) && !CFIRE_TARGET_IOS
+        auto mac_res = exe_dir.parent_path() / "Resources";
+        if (std::filesystem::is_directory(mac_res, ec)) {
+            auto canon = std::filesystem::weakly_canonical(mac_res, ec);
+            return (!ec && !canon.empty()) ? canon.string() : mac_res.string();
+        }
+#endif
+        return exe_dir.string();
+    }
+    auto cur = std::filesystem::current_path(ec);
+    if (ec) {
+        return cfire::make_error(std::format("os.resource_dir failed: {}", ec.message()));
+    }
+    return cur.string();
+#endif
+}
+
+[[nodiscard]] inline auto app_version() -> std::string {
+    return cfire::detail::app_version_storage();
+}
+
+[[nodiscard]] inline auto app_build() -> std::string {
+    return cfire::detail::app_build_storage();
+}
+
 } // namespace cfire::os
