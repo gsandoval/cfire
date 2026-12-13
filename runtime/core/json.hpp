@@ -417,9 +417,10 @@ inline void stringify_value_to(const Value& val, std::string& out, int indent, i
 } // namespace cfire::json
 
 template <>
-struct std::formatter<cfire::json::Value> : std::formatter<std::string> {
-    auto format(const cfire::json::Value& v, std::format_context& ctx) const {
-        return std::formatter<std::string>::format(cfire::json::stringify_dynamic(v), ctx);
+struct std::formatter<cfire::json::Value, char> : std::formatter<std::string, char> {
+    template <typename FormatContext>
+    auto format(const cfire::json::Value& v, FormatContext& ctx) const {
+        return std::formatter<std::string, char>::format(cfire::json::stringify_dynamic(v), ctx);
     }
 };
 

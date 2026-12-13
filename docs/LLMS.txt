@@ -42,13 +42,13 @@
 - Types:
   - Primitives: `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `byte`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `void`
   - Characters & Bytes: `'a'` / `'é'` / `'🦀'` / `'\u{1F980}'` are 32-bit Unicode scalars (`char`); `b'a'` / `b'\n'` / `b'\x41'` are ASCII byte literals (`byte` = `u8`); `char.from_u32(n) -> char?`, `char(b) -> char`, `byte(ch) -> byte`, `u32(ch) -> u32`, `str(ch) -> str`
-  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
+  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; formatting constructor `str.join(items, sep = "") -> str` for any `Formattable` sequence; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
   - Slices & Arrays: `[]T`, `[N]T`
   - Sets & Maps (`core:collections`): `collections.Set[T]`, `collections.Map[K, V]`, `collections.SortedSet[T]`, `collections.SortedMap[K, V]`, `collections.Deque[T]`, `collections.PriorityQueue[T]`, `collections.MinQueue[T]`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
   - Foreign Interop Raw Pointers (restricted to `import cpp` FFI boundaries; rejected in pure `.cf` via `cfire/RAW-POINTER`): `*T`, `*mut T`
-  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
-  - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }`
+  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `fn (x: User) to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
+  - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }` (auto-derives `==`, hashing when all payloads hash, and formatting honoring custom `fn (s: Shape) to_string() -> str`)
   - Interface: `type Writer interface { fn mut write(b: []byte) -> usize!; fn flush() }` (`fn mut` / `fn (mut self)` for mutable receivers and `mut`/`move` parameter intents)
 - Control Flow & RAII Defer:
   - `if cond { ... } else { ... }`
@@ -209,36 +209,34 @@ Functions & Methods:
 - `fn (s: str) pop() -> T?`: Removes and returns the last element (last `char` for `str`), or `none` when empty. Guarantees: O(1) on `[]T` (pops last code point on `str`). Requires `mut` receiver, invalidates borrowed views, returns `none` when empty.
 - `fn (s: str) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics).
 - `fn (s: str) push(val: T)`: Appends `v` (encodes and appends `char` for `str`). Guarantees: Amortized O(1). Requires `mut` receiver and invalidates all outstanding borrowed views (reallocation safety).
-- `fn (s: str) with_ext(ext: str) -> str`: Path with its extension replaced. Guarantees: O(n) allocation; replaces the final filename extension segment without touching parent directories.
 - `fn (xs: []T) length() -> i64`: Number of elements (Unicode code points for `str`). Guarantees: O(n) UTF-8 scalar scan on `str` (use `.bytes().length()` for O(1) byte length); O(1) element count on slices, arrays, and maps.
 - `fn (xs: []T) is_empty() -> bool`: `true` when `length() == 0`. Guarantees: O(1) constant-time emptiness check with no allocation.
 - `fn (xs: []T) pop() -> T?`: Removes and returns the last element (last `char` for `str`), or `none` when empty. Guarantees: O(1) on `[]T` (pops last code point on `str`). Requires `mut` receiver, invalidates borrowed views, returns `none` when empty.
-- `fn (xs: []T) contains(val: T) -> bool`: `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences.
-- `fn (xs: []T) index_of(val: T) -> i64?`: Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`).
+- `fn (xs: []T) contains(val: T) -> bool where T: Equatable`: `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences.
+- `fn (xs: []T) index_of(val: T) -> i64? where T: Equatable`: Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`).
 - `fn (xs: []T) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics).
 - `fn (xs: []T) first() -> T?`: Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics.
 - `fn (xs: []T) last() -> T?`: Copy of the last element, or `none` when empty. Guarantees: O(1) on slices and fixed arrays; returns `none` when empty, never panics.
 - `fn (xs: []T) reverse()`: Reverses the elements in place. Guarantees: O(n) time, O(1) space. Requires `mut` receiver and invalidates existing borrowed views.
 - `fn (xs: []T) reversed() -> []T`: Returns a new slice with the elements in reverse order. Guarantees: O(n) time and allocation; leaves original sequence untouched.
-- `fn (xs: []T) sort()`: Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views.
-- `fn (xs: []T) sorted() -> []T`: Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable.
+- `fn (xs: []T) sort() where T: Ordered`: Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views.
+- `fn (xs: []T) sorted() -> []T where T: Ordered`: Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable.
 - `fn (xs: []T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator. Guarantees: O(n log n) via `std::stable_sort`: `cmp(a, b)` MUST define a strict weak ordering (`cmp(x, x) == false`, transitive, asymmetric). Preserves relative order of equal keys.
 - `fn (xs: []T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator. Guarantees: O(n log n) stable sort on a fresh copy; `cmp(a, b)` MUST be a strict weak ordering (`cmp(x, x) == false`).
 - `fn (xs: []T) sort_by_key(key: fn(T) -> K)`: Sorts in place ascending by `key(item)`. Guarantees: O(n log n) stable sort (`std::stable_sort`); note `key(item)` is evaluated on each comparison. Requires `mut` receiver.
 - `fn (xs: []T) sorted_by_key(key: fn(T) -> K) -> []T`: Returns a new slice sorted ascending by `key(item)`. Guarantees: O(n log n) stable sort on a fresh copy; preserves tie order of items with equal `key(x)`.
-- `fn (xs: []T) is_sorted() -> bool`: `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element.
-- `fn (xs: []T) binary_search(val: T) -> i64?`: Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index).
+- `fn (xs: []T) is_sorted() -> bool where T: Ordered`: `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element.
+- `fn (xs: []T) binary_search(val: T) -> i64? where T: Ordered`: Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index).
 - `fn (xs: []T) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked).
 - `fn (xs: []T) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked).
 - `fn (xs: []T) collect() -> []T`: Materializes a sequence or lazy view into an owned slice `[]T`. Guarantees: O(n) single pass; pre-reserves known source capacity and returns a freshly owned `[]T`.
 - `fn (xs: []T) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence).
 - `fn (xs: []T) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence).
 - `fn (xs: []T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice.
-- `fn (xs: []T) sum() -> T`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
-- `fn (xs: []T) min() -> T?`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
-- `fn (xs: []T) max() -> T?`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
+- `fn (xs: []T) sum() -> T where T: Numeric`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
+- `fn (xs: []T) min() -> T? where T: Ordered`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
+- `fn (xs: []T) max() -> T? where T: Ordered`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
 - `fn (xs: []T) count() -> i64`: Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating.
-- `fn (xs: []T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements. Guarantees: O(total bytes) exact pre-reserved allocation; returns `""` when empty and does not add a trailing `sep`.
 - `fn (xs: []T) push(val: T)`: Appends `v` (encodes and appends `char` for `str`). Guarantees: Amortized O(1). Requires `mut` receiver and invalidates all outstanding borrowed views (reallocation safety).
 - `fn (xs: []T) insert(idx: i64, val: T)`: Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`. Guarantees: O(n) element shift. `i == length()` appends at the end; panics if `i < 0 || i > length()`. Invalidates borrowed views.
 - `fn (xs: []T) remove(idx: i64) -> T`: Removes and returns the element at `i`, shifting later elements; panics when out of range. Guarantees: O(n) element shift, preserves relative order. Panics if `i < 0 || i >= length()`. Invalidates borrowed views.
@@ -249,32 +247,31 @@ Functions & Methods:
 - `fn (xs: []T) bytes() -> []byte`: Byte view of the slice's storage. Guarantees: O(1) zero-copy raw byte view (`[]byte`) backed by the slice's contiguous buffer; intended for I/O and C interop.
 - `fn (arr: [N]T) length() -> i64`: Number of elements (Unicode code points for `str`). Guarantees: O(n) UTF-8 scalar scan on `str` (use `.bytes().length()` for O(1) byte length); O(1) element count on slices, arrays, and maps.
 - `fn (arr: [N]T) is_empty() -> bool`: `true` when `length() == 0`. Guarantees: O(1) constant-time emptiness check with no allocation.
-- `fn (arr: [N]T) contains(val: T) -> bool`: `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences.
-- `fn (arr: [N]T) index_of(val: T) -> i64?`: Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`).
+- `fn (arr: [N]T) contains(val: T) -> bool where T: Equatable`: `true` if an element equals `v`. Guarantees: O(n) linear scan using `==`; returns `false` on empty sequences.
+- `fn (arr: [N]T) index_of(val: T) -> i64? where T: Equatable`: Position of the first element equal to `v`, or `none`. Guarantees: O(n) linear scan from index `0`; returns `none` when absent (never `-1`).
 - `fn (arr: [N]T) get(idx: i64) -> T?`: Element at `i` (code point for `str`), or `none` when `i < 0` or out of range. Guarantees: O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics).
 - `fn (arr: [N]T) first() -> T?`: Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics.
 - `fn (arr: [N]T) last() -> T?`: Copy of the last element, or `none` when empty. Guarantees: O(1) on slices and fixed arrays; returns `none` when empty, never panics.
 - `fn (arr: [N]T) reverse()`: Reverses the elements in place. Guarantees: O(n) time, O(1) space. Requires `mut` receiver and invalidates existing borrowed views.
 - `fn (arr: [N]T) reversed() -> []T`: Returns a new slice with the elements in reverse order. Guarantees: O(n) time and allocation; leaves original sequence untouched.
-- `fn (arr: [N]T) sort()`: Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views.
-- `fn (arr: [N]T) sorted() -> []T`: Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable.
+- `fn (arr: [N]T) sort() where T: Ordered`: Sorts in place, ascending. Guarantees: O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views.
+- `fn (arr: [N]T) sorted() -> []T where T: Ordered`: Returns a new slice sorted ascending. Guarantees: O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable.
 - `fn (arr: [N]T) sort_by(cmp: fn(T, T) -> bool)`: Sorts in place with a strict `less(a, b)` comparator. Guarantees: O(n log n) via `std::stable_sort`: `cmp(a, b)` MUST define a strict weak ordering (`cmp(x, x) == false`, transitive, asymmetric). Preserves relative order of equal keys.
 - `fn (arr: [N]T) sorted_by(cmp: fn(T, T) -> bool) -> []T`: Returns a new slice sorted with a strict `less(a, b)` comparator. Guarantees: O(n log n) stable sort on a fresh copy; `cmp(a, b)` MUST be a strict weak ordering (`cmp(x, x) == false`).
 - `fn (arr: [N]T) sort_by_key(key: fn(T) -> K)`: Sorts in place ascending by `key(item)`. Guarantees: O(n log n) stable sort (`std::stable_sort`); note `key(item)` is evaluated on each comparison. Requires `mut` receiver.
 - `fn (arr: [N]T) sorted_by_key(key: fn(T) -> K) -> []T`: Returns a new slice sorted ascending by `key(item)`. Guarantees: O(n log n) stable sort on a fresh copy; preserves tie order of items with equal `key(x)`.
-- `fn (arr: [N]T) is_sorted() -> bool`: `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element.
-- `fn (arr: [N]T) binary_search(val: T) -> i64?`: Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index).
+- `fn (arr: [N]T) is_sorted() -> bool where T: Ordered`: `true` if the elements are in ascending order. Guarantees: O(n) single pass; always `true` for 0 or 1 element.
+- `fn (arr: [N]T) binary_search(val: T) -> i64? where T: Ordered`: Position of `v` in an ascending sequence, or `none`. Guarantees: O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index).
 - `fn (arr: [N]T) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked).
 - `fn (arr: [N]T) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked).
 - `fn (arr: [N]T) collect() -> []T`: Materializes a sequence or lazy view into an owned slice `[]T`. Guarantees: O(n) single pass; pre-reserves known source capacity and returns a freshly owned `[]T`.
 - `fn (arr: [N]T) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence).
 - `fn (arr: [N]T) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence).
 - `fn (arr: [N]T) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice.
-- `fn (arr: [N]T) sum() -> T`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
-- `fn (arr: [N]T) min() -> T?`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
-- `fn (arr: [N]T) max() -> T?`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
+- `fn (arr: [N]T) sum() -> T where T: Numeric`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
+- `fn (arr: [N]T) min() -> T? where T: Ordered`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
+- `fn (arr: [N]T) max() -> T? where T: Ordered`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
 - `fn (arr: [N]T) count() -> i64`: Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating.
-- `fn (arr: [N]T) join(sep: str) -> str`: Concatenates a `[]str` with `sep` between elements. Guarantees: O(total bytes) exact pre-reserved allocation; returns `""` when empty and does not add a trailing `sep`.
 - `fn (view: SeqView[T]) first() -> T?`: Copy of the first element, or `none` when empty. Guarantees: O(1) on sequences and lazy views (stops after first item); returns `none` when empty, never panics.
 - `fn (view: SeqView[T]) filter(pred: fn(T) -> bool) -> SeqView[T]`: Lazy zero-alloc view of elements where `pred(x)` is `true`. Guarantees: O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked).
 - `fn (view: SeqView[T]) map(fn: fn(T) -> U) -> SeqView[T]`: Lazy zero-alloc view transforming each element via `f(x)`. Guarantees: O(1) construction, zero allocation. Evaluates `f(x)` lazily per element when consumed and borrows the receiver (loan-tracked).
@@ -282,9 +279,9 @@ Functions & Methods:
 - `fn (view: SeqView[T]) any(pred: fn(T) -> bool) -> bool`: `true` if any element satisfies `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `true` element (returns `false` on empty sequence).
 - `fn (view: SeqView[T]) all(pred: fn(T) -> bool) -> bool`: `true` if all elements satisfy `pred(x)` (short-circuits). Guarantees: O(n) worst case; short-circuits on the first `false` element (vacuously `true` on empty sequence).
 - `fn (view: SeqView[T]) fold(init: Acc, step: fn(Acc, T) -> Acc) -> Acc`: Reduces the sequence left-to-right starting from `init`. Guarantees: O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice.
-- `fn (view: SeqView[T]) sum() -> T`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
-- `fn (view: SeqView[T]) min() -> T?`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
-- `fn (view: SeqView[T]) max() -> T?`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
+- `fn (view: SeqView[T]) sum() -> T where T: Numeric`: Sum of all numeric elements (returns `0` when empty). Guarantees: O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.
+- `fn (view: SeqView[T]) min() -> T? where T: Ordered`: Smallest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.
+- `fn (view: SeqView[T]) max() -> T? where T: Ordered`: Largest element in ascending order, or `none` when empty. Guarantees: O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.
 - `fn (view: SeqView[T]) count() -> i64`: Number of elements yielded by the sequence or lazy view. Guarantees: O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating.
 - `fn (opt: T?) or_error(msg: str, code: i32 = default) -> T!`: Promote `none` into an error value lazily, unwrapping `some`. Guarantees: O(1). Lazily evaluates `msg` ONLY when `none` (wrapping into `cfire::Error` with optional code, default `1`); passes `some` through unchanged.
 - `fn (res: T!) ignore_error() -> T?`: Discard the error of a non-void fallible value, yielding `T?`. Guarantees: O(1). Discards error payload and turns `err` into `none` (`T -> T?`). Never available on `void!`.
@@ -298,13 +295,17 @@ Functions & Methods:
 - `const <float>.INF: Self`: Positive infinity.
 - `const <float>.NEG_INF: Self`: Negative infinity.
 - `const <float>.NAN: Self`: Not a number.
-- `fn T.parse(s: str) -> T!`: Parses a complete literal of any numeric type or `bool` (surrounding whitespace ignored; `bool` accepts `true`/`false`/`1`/`0`), returning an `Error` on empty, invalid, or out-of-range input.
+- `fn str.join(items: Seq[T], sep: str = "") -> str where T: Formattable`: Formats every element of a slice, fixed array, or lazy `SeqView[T]` into one `str` separated by `sep` (default `""`). Guarantees: O(total bytes). Accepts any `Formattable` element (`str`, primitives, enums, tuples, slices, and structs or payload enums with fields/custom `fn (x: T) to_string() -> str`). No trailing `sep` is added.
+- `fn str.from_utf8(bytes: []byte) -> str!`: Validates a UTF-8 byte sequence and decodes it into an owned `str`. Guarantees: O(n) single-pass UTF-8 validation; returns an error if `bytes` contains invalid UTF-8.
+- `fn str.from_utf8_lossy(bytes: []byte) -> str`: Decodes `bytes` into an owned `str`, replacing invalid UTF-8 sequences with U+FFFD. Guarantees: O(n) allocation; never fails and preserves all valid UTF-8 runs verbatim.
+- `fn char.from_u32(code: u32) -> char?`: Converts a Unicode scalar value (`0..=0x10FFFF`, excluding UTF-16 surrogates) to `char`, or `none`. Guarantees: O(1). Rejects surrogates (`0xD800..=0xDFFF`) and values above `0x10FFFF` with `none`.
+- `fn T.parse(s: str) -> T!`: Parses a textual value into numeric `T` or `bool` (exact whole-string match, no leading/trailing whitespace). Guarantees: O(n) exact base-10 / boolean (`"true"`/`"false"`) parse; returns an error on empty, malformed, or out-of-range inputs.
+- `fn own[T].from_raw(ptr: *T) -> own[T]`: Takes ownership of a raw C pointer (`*T`) allocated outside Cfire (unsafe). Guarantees: O(1). Requires an `unsafe` block and valid C-heap ownership; freed automatically when the `own[T]` goes out of scope.
 - `make(T) / make(T, args...)`: A value of `T`: default field values, or the type's constructor `fn (T) make(...) -> T` (one per type).
 - `make(own[T], args...) / make(shared[T], args...)`: A heap-owned `T` (`unique_ptr` / `shared_ptr`), built from one `T` value or the constructor's arguments.
 - `make([]T, len) / make([]T, len, cap)`: `len` zero-filled elements, optionally with `cap` reserved; a negative size or `cap < len` panics.
 - `make(collections.Map[K, V][, unique_by: ..., eq: ..., hash: ...])`: Constructs a hash map (`core:collections`) with optional custom uniqueness hooks (iteration order is unspecified; use `collections.SortedMap[K, V]` for ordered keys).
 - `fn (o: own[T]) release() -> *mut T`: Gives up ownership for C interop: returns the raw pointer and moves `o`, so any later use is `cfire/USE-AFTER-MOVE`. Not available on `shared[T]`.
-- `fn own[T].from_raw(p: *mut T) -> own[T]`: Takes ownership of a pointer produced by `release`. Adopting any other pointer is undefined behavior.
 
 ### `import "core:build"` (alias: `build`)
 Declarative build manifest module (`build.cf`) for configuring packages (`build.Package`), native/GUI/WebAssembly/iOS executables (`build.Executable`, `build.App`), static/shared libraries (`build.Library`), pre-build codegen steps (`build.Step`, `build.Command`), C/C++ source targets (`build.CC`), external CMake/Make/Ninja/Git/Archive dependencies (`build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, `build.Archive`), native pkg-config/library/include/define/framework settings (`build.PkgConfig`, `build.Link`, `build.Libraries`, `build.Include`, `build.Includes`, `build.Define`, `build.Defines`, `build.Frameworks`), and compile-time host/target queries (`build.os()`, `build.arch()`).
@@ -588,6 +589,7 @@ Functions & Methods:
 - `fn dirname(path: str) -> str` (call: `fs.dirname`): Returns directory portion of a filesystem path.
 - `fn basename(path: str) -> str` (call: `fs.basename`): Returns file name portion of a filesystem path.
 - `fn extension(path: str) -> str` (call: `fs.extension`): Returns file extension including leading dot.
+- `fn with_ext(path: str, ext: str) -> str` (call: `fs.with_ext`): Returns path with its filename extension replaced.
 - `fn exists(path: str) -> bool` (call: `fs.exists`): Returns `true` if the path exists on disk.
 - `fn is_dir(path: str) -> bool` (call: `fs.is_dir`): Returns `true` if `path` exists and is a directory.
 - `fn is_file(path: str) -> bool` (call: `fs.is_file`): Returns `true` if `path` exists and is a regular file.
@@ -1653,7 +1655,7 @@ Functions & Methods:
 - `cfire/TRY-IN-DEFER` (Detailed rule): `try` Inside `defer` Block
 - `cfire/TRY-IN-NON-FALLIBLE-FN` (Detailed rule): `try` Inside Non-Fallible Function
 - `cfire/TRY-ON-OPTIONAL` (Detailed rule): Using `try` on Optional `T?` Instead of `or`
-- `cfire/TYPE-CAPABILITY` (Types): A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`).
+- `cfire/TYPE-CAPABILITY` (Types): A type lacks an equality, ordering, hashing, or formatting capability required by an operator, sequence method (`sort`, `contains`, `sum`, `min`, `max`), `str.join`, or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`).
 - `cfire/TYPE-ERROR` (Tooling): The C++ backend rejected generated code; Sema should have caught it (please report).
 - `cfire/TYPE-MISMATCH` (Types): A value of one type is used where another is required.
 - `cfire/UNDECLARED-IDENT` (Names): A name that is not declared, or a module used under the wrong alias.

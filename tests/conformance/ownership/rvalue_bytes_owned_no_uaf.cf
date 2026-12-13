@@ -14,5 +14,5 @@ fn main() {
         parts.push("{u8(body[i])}")
         i += 1
     }
-    println(parts.join(" "))
+    println(str.join(parts, " "))
 }

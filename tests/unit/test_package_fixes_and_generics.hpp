@@ -385,9 +385,9 @@ pub fn find_item(book: Book, id: str) -> Item? {
 pub fn summarize(book: Book) -> str {
     mut parts: []str = []
     for it in book.pending {
-        parts.push(it.id + ":" + it.tags.join(","))
+        parts.push(it.id + ":" + str.join(it.tags, ","))
     }
-    return parts.join("|")
+    return str.join(parts, "|")
 }
 )");
         auto main_cf = ws.file("main.cf", R"(package main
@@ -403,10 +403,10 @@ fn main() {
     }
     mut seen_tags: []str = []
     for it in b.pending {
-        seen_tags.push(it.tags.join("+"))
+        seen_tags.push(str.join(it.tags, "+"))
     }
     if found := lib.find_item(b, "1") {
-        println("found={}|summary={}|main={}", found.tags.join(","), lib.summarize(b), seen_tags.join(";"))
+        println("found={}|summary={}|main={}", str.join(found.tags, ","), lib.summarize(b), str.join(seen_tags, ";"))
     }
 }
 )");

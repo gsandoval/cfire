@@ -1561,16 +1561,18 @@ private:
             }
             if (const auto* oid = mem->object ? std::get_if<frontend::IdentExpr>(&mem->object->node) : nullptr;
                 oid && !is_local(oid->name)) {
-                if ((oid->name == "str" && (mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
+                if ((oid->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
                     (oid->name == "char" && mem->field == "from_u32")) {
                     if (oid->name == "str" && mem->field == "from_utf8") ensure_type(cf_.type_table.make_fallible(frontend::TypeId::Str()));
-                    else if (oid->name == "str" && mem->field == "from_utf8_lossy") ensure_type(frontend::TypeId::Str());
+                    else if (oid->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) ensure_type(frontend::TypeId::Str());
                     else ensure_type(cf_.type_table.make_optional(frontend::TypeId::Char()));
                     IrFnCall fc;
                     fc.callee_name = oid->name + "." + mem->field;
                     fc.is_stdlib_fn = true;
                     fc.stdlib_ns = oid->name;
-                    fc.cpp_symbol = std::format("cfire::{}_{}", oid->name, mem->field);
+                    fc.cpp_symbol = (oid->name == "str" && mem->field == "join")
+                        ? std::string("cfire::bm::join")
+                        : std::format("cfire::{}_{}", oid->name, mem->field);
                     for (const auto& a : call.args) {
                         fc.args.push_back({a.label, a.intent, lower_expr(a.value, a.intent == "mut" || a.intent == "out"), false});
                     }

@@ -2,6 +2,7 @@
 // src/lsp/hover.hpp — LSP `textDocument/hover` & `textDocument/signatureHelp` Providers
 
 #include "server.hpp"
+#include "../sema/type_capabilities.hpp"
 
 namespace cfire::lsp {
 
@@ -148,28 +149,40 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
     // 0C. Check built-in functions & keywords
     if (sym.qualifier.empty()) {
         if (sym.name == "println") {
-            return "### Built-in Function `println(format, ...args)`\n```cf\nprintln(format: str, ...args: Any) -> void\n```\n"
+            return "### Built-in Function `println(format, ...args)`\n```cf\nprintln(format: str, ...args: Formattable) -> void\n```\n"
                    "Formats and writes text to `stdout` with a trailing newline (`std::println`).\n\n"
+                   "**Formatting:** `{}` accepts any `Formattable` value (primitives, `str`, `char`, tuples, slices, enums, and structs). "
+                   "To customize how a struct or enum prints, define `fn (x: T) to_string() -> str`.\n\n"
                    "**Guarantees:** Type-checked format string and argument count at compile time; thread-safe per call (buffered `stdout`).\n\n"
                    "**Example:**\n```cf\nprintln(\"Hello {}, count: {}\", name, 42)\n```";
         }
         if (sym.name == "print") {
-            return "### Built-in Function `print(format, ...args)`\n```cf\nprint(format: str, ...args: Any) -> void\n```\n"
+            return "### Built-in Function `print(format, ...args)`\n```cf\nprint(format: str, ...args: Formattable) -> void\n```\n"
                    "Formats and writes text to `stdout` without a trailing newline (`std::print`).\n\n"
+                   "**Formatting:** `{}` accepts any `Formattable` value; structs and enums can define `fn (x: T) to_string() -> str` for custom output.\n\n"
                    "**Guarantees:** Type-checked format string and argument count at compile time; does not flush `stdout` implicitly.\n\n"
                    "**Example:**\n```cf\nprint(\"Processing... \")\n```";
         }
         if (sym.name == "eprintln") {
-            return "### Built-in Function `eprintln(format, ...args)`\n```cf\neprintln(format: str, ...args: Any) -> void\n```\n"
+            return "### Built-in Function `eprintln(format, ...args)`\n```cf\neprintln(format: str, ...args: Formattable) -> void\n```\n"
                    "Formats and writes text to `stderr` with a trailing newline (`std::println(stderr, ...)`).\n\n"
+                   "**Formatting:** `{}` accepts any `Formattable` value; structs and enums can define `fn (x: T) to_string() -> str` for custom output.\n\n"
                    "**Guarantees:** Type-checked format string and argument count at compile time; unbuffered `stderr` write.\n\n"
                    "**Example:**\n```cf\neprintln(\"Error: failed to open {}\", path)\n```";
         }
         if (sym.name == "eprint") {
-            return "### Built-in Function `eprint(format, ...args)`\n```cf\neprint(format: str, ...args: Any) -> void\n```\n"
+            return "### Built-in Function `eprint(format, ...args)`\n```cf\neprint(format: str, ...args: Formattable) -> void\n```\n"
                    "Formats and writes text to `stderr` without a trailing newline (`std::print(stderr, ...)`).\n\n"
+                   "**Formatting:** `{}` accepts any `Formattable` value; structs and enums can define `fn (x: T) to_string() -> str` for custom output.\n\n"
                    "**Guarantees:** Type-checked format string and argument count at compile time; unbuffered `stderr` write.\n\n"
                    "**Example:**\n```cf\neprint(\"Warning: \")\n```";
+        }
+        if (sym.name == "format") {
+            return "### Built-in Function `format(fmt, ...args)`\n```cf\nformat(fmt: str, ...args: Formattable) -> str\n```\n"
+                   "Formats `{}` placeholders into an owned UTF-8 `str` (`std::format`).\n\n"
+                   "**Formatting:** Accepts any `Formattable` value; define `fn (x: T) to_string() -> str` on a struct or enum to override its default representation.\n\n"
+                   "**Guarantees:** Type-checked format string and argument count at compile time; zero intermediate buffers.\n\n"
+                   "**Example:**\n```cf\ns := format(\"point=({}, {})\", x, y)\n```";
         }
         if (sym.name == "panic") {
             return "### Built-in Function `panic(msg)`\n```cf\npanic(msg: str) -> void\n```\n"
@@ -243,10 +256,10 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                    "**Example:**\n```cf\nmatch shape {\n    Shape::Circle(r) => { return 3.14159 * r * r }\n    Shape::Rect(w, h) => { return w * h }\n}\n```";
         }
         if (sym.name == "str") {
-            return "### Built-in String Type & Conversion `str` / `str(x)`\n```cf\nstr\nfn str(val: []byte | char | Scalar) -> str\n```\n"
+            return "### Built-in String Type & Conversion `str` / `str(x)`\n```cf\nstr\nfn str(val: []byte | char | Scalar) -> str\nfn str.join(items: Seq[T], sep: str = \"\") -> str where T: Formattable\nfn str.from_utf8(bytes: []byte) -> str!\nfn str.from_utf8_lossy(bytes: []byte) -> str\n```\n"
                    "Owned UTF-8 encoded string (lowers to `std::string`; read-only parameters borrow as `std::string_view` without copying).\n\n"
-                   "**Guarantees:** `s.length()` returns the UTF-8 code-point count in O(n) time, while `s.bytes()` returns an O(1) zero-copy `[]byte` view. `str(ch)` / `str(bytes)` encodes Unicode scalar values or copies raw bytes into an owned `str`.\n\n"
-                   "**Example:**\n```cf\nraw := str(bytes_slice)\nword := str('🦀')\n```";
+                   "**Guarantees:** `s.length()` returns the UTF-8 code-point count in O(n) time, while `s.bytes()` returns an O(1) zero-copy `[]byte` view. `str.join(items, sep)` formats any `Formattable` slice, fixed array, or `SeqView[T]` (honoring custom `fn (x: T) to_string() -> str`).\n\n"
+                   "**Example:**\n```cf\njoined := str.join([1, 2, 3], \", \")\nword := str('🦀')\n```";
         }
         if (sym.name == "byte") {
             return "### Built-in Byte Type & Conversion `byte` / `byte(x)`\n```cf\nbyte  // canonical alias for u8 (0..=255)\nfn byte(val: Scalar | char) -> byte\n```\n"
@@ -490,17 +503,13 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                        "**Guarantees:** O(1). Returns `none` for UTF-16 surrogates (`0xD800..=0xDFFF`) or values `> 0x10FFFF`; never panics.\n\n"
                        "**Example:**\n```cf\nch := char.from_u32(code) or ' '\n```";
             }
-            if (sym.qualifier == "str" && sym.name == "from_utf8") {
-                return "### Associated Function `str.from_utf8` (builtin)\n```cf\nfn str.from_utf8(bytes: []byte) -> str!\n```\n"
-                       "Validates `bytes` as UTF-8 and constructs an owned `str`.\n\n"
-                       "**Guarantees:** O(n) strict UTF-8 validation; returns an `Error` if any byte sequence is invalid UTF-8 and allocates a new owned `str` on success.\n\n"
-                       "**Example:**\n```cf\ntext := try str.from_utf8(raw_bytes)\n```";
-            }
-            if (sym.qualifier == "str" && sym.name == "from_utf8_lossy") {
-                return "### Associated Function `str.from_utf8_lossy` (builtin)\n```cf\nfn str.from_utf8_lossy(bytes: []byte) -> str\n```\n"
-                       "Decodes `bytes` into an owned `str`, replacing invalid UTF-8 sequences with `U+FFFD` (``).\n\n"
-                       "**Guarantees:** O(n) total conversion (never fails or panics); always yields valid UTF-8.\n\n"
-                       "**Example:**\n```cf\ntext := str.from_utf8_lossy(raw_bytes)\n```";
+            if (sym.qualifier == "str") {
+                if (const auto* af = cfire::frontend::find_builtin_assoc_fn("str", sym.name)) {
+                    return std::format(
+                        "### Associated Function `str.{}` (builtin)\n```cf\n{}\n```\n"
+                        "{}\n\n**Guarantees:** {}\n\n**Example:**\n```cf\n{}\n```",
+                        af->name, cfire::frontend::builtin_assoc_signature(*af), af->summary, af->guarantees, af->example);
+                }
             }
             if (sym.qualifier.starts_with("own[") && sym.qualifier.ends_with("]") && sym.name == "from_raw") {
                 return std::format(
@@ -730,8 +739,13 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                 std::string mut_note;
                 if (bm->mutates) mut_note += " Requires `mut` receiver and invalidates active borrowed views.";
                 if (bm->borrows) mut_note += " Returns a zero-copy borrowed view (loan-tracked until owner mutates/moves).";
+                std::string sig = cfire::frontend::builtin_method_signature(*bm);
+                if (std::string_view req = cfire::frontend::elem_constraint_label(bm->elem_req); !req.empty()) {
+                    sig += " ";
+                    sig += req;
+                }
                 std::string out = std::format("### `{}.{}` (builtin method)\n```cf\n{}\n```\n{}{}",
-                    recv_type, bm->name, cfire::frontend::builtin_method_signature(*bm), bm->summary, mut_note);
+                    recv_type, bm->name, sig, bm->summary, mut_note);
                 append_guarantees(out, bm->guarantees);
                 out += std::format("\n\n**Example:**\n```cf\n{}\n```", bm->example);
                 return out;
@@ -818,19 +832,52 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                 }
             }
         }
-        // Check enum variants (`Shape.Circle`)
+        // Check enum variants (`Shape.Circle`) and unit-enum conversions (`Shape.from_string`, `from_i32`, `from_i64`)
         for (std::size_t ei = 0; ei < doc.local_enum_count && ei < ast.enums.size(); ++ei) {
             const auto& en = ast.enums[ei];
-            if (en.name == recv_type) {
+            if (en.name == recv_type || en.name == sym.qualifier) {
                 for (const auto& v : en.variants) {
                     if (v.name == sym.name) {
                         return std::format("### Enum Variant `{}.{}`\n```cf\n{}\n```\nLowers to `{}::{}` inside `std::variant` (line {}).",
                             en.name, v.name, cfire::fmt::format_enum_signature(en), en.name, v.name, v.line);
                     }
                 }
+                const bool has_unit = std::any_of(en.variants.begin(), en.variants.end(),
+                    [](const auto& v) { return v.payload_types.empty(); });
+                if (has_unit) {
+                    if (sym.name == "from_string") {
+                        return std::format("### Associated Function `{}.from_string`\n```cf\nfn {}.from_string(s: str) -> {}?\n```\n"
+                            "Parses a unit variant name of `{}` (exact match) into `{}` or `none`.",
+                            en.name, en.name, en.name, en.name, en.name);
+                    }
+                    if (sym.name == "from_i32") {
+                        return std::format("### Associated Function `{}.from_i32`\n```cf\nfn {}.from_i32(v: i32) -> {}?\n```\n"
+                            "Converts a 0-based `i32` discriminant to its unit variant in `{}`, or `none` if out of range / payload-carrying.",
+                            en.name, en.name, en.name, en.name);
+                    }
+                    if (sym.name == "from_i64") {
+                        return std::format("### Associated Function `{}.from_i64`\n```cf\nfn {}.from_i64(v: i64) -> {}?\n```\n"
+                            "Converts a 0-based `i64` discriminant to its unit variant in `{}`, or `none` if out of range / payload-carrying.",
+                            en.name, en.name, en.name, en.name);
+                    }
+                }
             }
         }
     }
+
+    auto format_caps_summary = [&](const cfire::frontend::TypeCapabilities& caps) -> std::string {
+        std::vector<std::string> ok;
+        if (caps.equatable) ok.push_back("Equatable");
+        if (caps.ordered) ok.push_back("Ordered");
+        if (caps.hashable) ok.push_back("Hashable");
+        if (caps.formattable) ok.push_back(caps.has_custom_to_string ? "Formattable (custom `to_string() -> str`)" : "Formattable");
+        std::string s = "\n\n**Derived Capabilities:** ";
+        for (std::size_t i = 0; i < ok.size(); ++i) {
+            if (i > 0) s += ", ";
+            s += ok[i];
+        }
+        return ok.empty() ? std::string() : s;
+    };
 
     // 4. Check if hovering over a local variable, closure parameter, or function parameter!
     if (sym.qualifier.empty()) {
@@ -848,8 +895,20 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
             std::string unwrapped = detail::strip_wrappers(b.cf_type);
             for (const auto& st : ast.structs) {
                 if (st.name == unwrapped) {
-                    extra = "\n\n**Struct Fields & Properties:**\n```cf\n" + cfire::fmt::format_struct_signature(st) + "\n```";
+                    std::unordered_set<uint32_t> cap_vis;
+                    auto caps = cfire::frontend::compute_struct_capabilities(*doc.checked, st, nullptr, cap_vis);
+                    extra = format_caps_summary(caps) + "\n\n**Struct Fields & Properties:**\n```cf\n" + cfire::fmt::format_struct_signature(st) + "\n```";
                     break;
+                }
+            }
+            if (extra.empty()) {
+                for (const auto& en : ast.enums) {
+                    if (en.name == unwrapped) {
+                        std::unordered_set<uint32_t> cap_vis;
+                        auto caps = cfire::frontend::compute_enum_capabilities(*doc.checked, en, nullptr, cap_vis);
+                        extra = format_caps_summary(caps) + "\n\n**Enum Variants:**\n```cf\n" + cfire::fmt::format_enum_signature(en) + "\n```";
+                        break;
+                    }
                 }
             }
             return std::format("### {} `{}`\n```cf\n{}{}: {}\n```\n**Lowered C++23 Type:** `{}`\n\nDeclared at line {}{}",
@@ -894,8 +953,11 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                     f.raw_tag.empty() ? "-" : f.raw_tag);
             }
             std::string doc_sec = doc_str.empty() ? "" : ("\n\n**Documentation:**\n" + doc_str);
-            return std::format("### Struct `{}`\n```cf\n{}\n```\nLowers 1-to-1 to C++23 aggregate `struct {}` (line {}).{}{}{}",
-                st.name, cfire::fmt::format_struct_signature(st), st.name, st.line, layout_hdr, doc_sec, fields_table);
+            std::unordered_set<uint32_t> cap_vis;
+            auto caps = cfire::frontend::compute_struct_capabilities(*doc.checked, st, nullptr, cap_vis);
+            std::string caps_sec = format_caps_summary(caps);
+            return std::format("### Struct `{}`\n```cf\n{}\n```\nLowers 1-to-1 to C++23 aggregate `struct {}` (line {}).{}{}{}{}",
+                st.name, cfire::fmt::format_struct_signature(st), st.name, st.line, layout_hdr, caps_sec, doc_sec, fields_table);
         }
     }
     // Check unqualified functions/structs/enums from sibling/local packages sharing the package
@@ -948,8 +1010,11 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
         if (en.name == sym.name) {
             std::string doc_str = detail::extract_leading_doc_comments(lines, en.line);
             std::string doc_sec = doc_str.empty() ? "" : ("\n\n**Documentation:**\n" + doc_str);
-            return std::format("### Algebraic Enum `{}`\n```cf\n{}\n```\nLowers to `std::variant` with exhaustive `match` verification (line {}).{}",
-                en.name, cfire::fmt::format_enum_signature(en), en.line, doc_sec);
+            std::unordered_set<uint32_t> cap_vis;
+            auto caps = cfire::frontend::compute_enum_capabilities(*doc.checked, en, nullptr, cap_vis);
+            std::string caps_sec = format_caps_summary(caps);
+            return std::format("### Algebraic Enum `{}`\n```cf\n{}\n```\nLowers to `std::variant` with exhaustive `match` verification (line {}).{}{}",
+                en.name, cfire::fmt::format_enum_signature(en), en.line, caps_sec, doc_sec);
         }
         for (const auto& v : en.variants) {
             if (v.name == sym.name) {

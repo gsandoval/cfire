@@ -2,6 +2,7 @@
 // src/lsp/completion.hpp — LSP `textDocument/completion`, Context Gating, UTF-16 `textEdit` & Auto-Import Edit Synthesis
 
 #include "server.hpp"
+#include "../sema/type_capabilities.hpp"
 
 namespace cfire::lsp {
 
@@ -515,9 +516,22 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
         return make_call_snippet(base_name, has_params, needs_targs);
     };
 
-    auto [ast_res, ws] = get_or_parse_ast(uri, text, line, u8_char);
-    const cfire::frontend::FileAST* ast_ptr = ast_res ? &(*ast_res) : nullptr;
-    auto env = ast_res ? detail::build_scope_bindings(*ast_res, ws, lines, line)
+    auto doc_opt = get_or_check_doc(uri, text, line, u8_char);
+    const cfire::frontend::CheckedFile* cf_ptr = (doc_opt && doc_opt->checked) ? &(*doc_opt->checked) : nullptr;
+    const cfire::frontend::FileAST* ast_ptr = cf_ptr ? &cf_ptr->ast : nullptr;
+    std::optional<cfire::frontend::FileAST> fallback_ast;
+    detail::WorkspaceContext ws;
+    if (doc_opt) {
+        ws = doc_opt->ws;
+    } else {
+        auto [p_ast, p_ws] = get_or_parse_ast(uri, text, line, u8_char);
+        fallback_ast = std::move(p_ast);
+        ws = std::move(p_ws);
+        ast_ptr = fallback_ast ? &(*fallback_ast) : nullptr;
+    }
+    const auto* ast_res = ast_ptr;
+    const cfire::frontend::TypeTable* sema_types = cf_ptr ? &cf_ptr->type_table : nullptr;
+    auto env = ast_ptr ? detail::build_scope_bindings(*ast_ptr, ws, lines, line, sema_types)
                        : std::unordered_map<std::string, detail::LocalBindingInfo>{};
 
     auto is_module_imported = [&](std::string_view import_path, std::string_view alias) -> bool {
@@ -551,12 +565,32 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                             vname, 1, std::format("0_{}", vname));
             }
         };
+        auto emit_unit_enum_assoc_fns = [&](const cfire::frontend::EnumDecl& en) {
+            if (!fix_dot_to_colons) return;
+            const bool has_unit = std::any_of(en.variants.begin(), en.variants.end(),
+                [](const auto& v) { return v.payload_types.empty(); });
+            if (!has_unit) return;
+            struct AssocSpec { const char* name; std::string sig; const char* doc; };
+            const std::array<AssocSpec, 3> specs = {{
+                {"from_string", std::format("fn from_string(s: str) -> {}?", en.name),
+                    "Parses a variant name matching one of this enum's unit variants, or returns `none`."},
+                {"from_i32", std::format("fn from_i32(v: i32) -> {}?", en.name),
+                    "Looks up a unit variant by its 0-based `i32` discriminant, or returns `none`."},
+                {"from_i64", std::format("fn from_i64(v: i64) -> {}?", en.name),
+                    "Looks up a unit variant by its 0-based `i64` discriminant, or returns `none`."},
+            }};
+            for (const auto& sp : specs) {
+                auto [ins, fmt] = make_sig_snippet(sp.name, sp.sig);
+                append_item(sp.name, 3 /* Function */, sp.sig, sp.doc, ins, fmt, std::format("1_{}", sp.name));
+            }
+        };
         if (ast_res) {
             for (const auto& en : ast_res->enums) {
                 if (en.name == qual) {
                     for (const auto& v : en.variants) {
                         emit_var(v.name, en.name + "::" + v.name, "Algebraic enum variant");
                     }
+                    emit_unit_enum_assoc_fns(en);
                     return any;
                 }
             }
@@ -567,6 +601,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     for (const auto& v : en.variants) {
                         emit_var(v.name, en.name + "::" + v.name, "Algebraic enum variant");
                     }
+                    emit_unit_enum_assoc_fns(en);
                     return any;
                 }
             }
@@ -966,27 +1001,38 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
             }
         }
 
-        // 8b. Primitive associated items (`i32.MAX`, `i32.parse`, `own[T].from_raw`)
+        // 8b. Builtin & primitive associated items (`str.join`, `char.from_u32`, `i32.MAX`, `i32.parse`, `own[T].from_raw`)
         if (!qual_is_local) {
-            if (sym.qualifier.starts_with("own[") && sym.qualifier.ends_with("]")) {
+            const std::uint16_t pbits = cfire::frontend::builtin_recv_bits_for_type_name(sym.qualifier);
+            const bool is_own = sym.qualifier.starts_with("own[") && sym.qualifier.ends_with("]");
+            const bool is_num_or_bool = (pbits & (cfire::frontend::BmInt | cfire::frontend::BmFloat | cfire::frontend::BmBool)) != 0;
+            for (const auto& af : cfire::frontend::kBuiltinAssocFns) {
+                const bool match =
+                    (af.owner == "str" && sym.qualifier == "str") ||
+                    (af.owner == "char" && sym.qualifier == "char") ||
+                    (af.owner == "own[T]" && is_own) ||
+                    (af.owner == "T" && is_num_or_bool);
+                if (!match) continue;
                 known_non_fallback_target = true;
-                auto [ins, fmt] = make_sig_snippet("from_raw", "fn from_raw(p: *mut T) -> own[T]");
-                append_item("from_raw", 3, std::format("fn {}.from_raw(p: *mut T) -> {}", sym.qualifier, sym.qualifier),
-                    "Adopts ownership of a raw pointer returned by `release()`.", ins, fmt, "0_from_raw");
-            } else if (std::uint16_t pbits = cfire::frontend::builtin_recv_bits_for_type_name(sym.qualifier);
-                       (pbits & (cfire::frontend::BmInt | cfire::frontend::BmFloat | cfire::frontend::BmBool)) != 0) {
-                known_non_fallback_target = true;
+                std::string sig = cfire::frontend::builtin_assoc_signature(af);
+                if (af.owner == "own[T]" || af.owner == "T") {
+                    for (std::size_t pos = 0; (pos = sig.find(af.owner, pos)) != std::string::npos;) {
+                        sig.replace(pos, af.owner.size(), sym.qualifier);
+                        pos += sym.qualifier.size();
+                    }
+                }
+                auto [ins, fmt] = make_sig_snippet(af.name, sig);
+                std::string doc_s = std::string(af.summary);
+                if (!af.guarantees.empty()) doc_s += "\n\nGuarantees: " + std::string(af.guarantees);
+                append_item(af.name, 3 /* Function */, sig, doc_s, ins, fmt, std::format("0_{}", af.name));
+            }
+            if (is_num_or_bool) {
                 for (const auto& c : cfire::frontend::kBuiltinAssocConsts) {
                     if ((c.recv & pbits) == 0) continue;
                     std::string ty = (c.name == "BITS") ? "u32" : sym.qualifier;
                     append_item(c.name, 21 /* Constant */, std::format("const {}.{}: {}", sym.qualifier, c.name, ty),
                         c.summary, c.name, 1, std::format("0_{}", c.name));
                 }
-                std::string psig = std::format("fn parse(s: str) -> {}!", sym.qualifier);
-                auto [ins, fmt] = make_sig_snippet("parse", psig);
-                append_item("parse", 3, std::format("fn {}.parse(s: str) -> {}!", sym.qualifier, sym.qualifier),
-                    "Parses a complete string literal into this type, returning an `Error` if invalid or out of range.",
-                    ins, fmt, "0_parse");
             }
         }
 
@@ -1073,7 +1119,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                 raw_type = it->second.cf_type;
                 is_mut_binding = it->second.is_mut;
             } else {
-                raw_type = detail::resolve_qualifier_type(sym.qualifier, *ast_res, ws, env, /*preserve_wrappers=*/true);
+                raw_type = detail::resolve_qualifier_type(sym.qualifier, *ast_res, ws, env, /*preserve_wrappers=*/true, sema_types);
                 if (auto dot = sym.qualifier.find('.'); dot != std::string::npos) {
                     if (auto root_it = env.find(sym.qualifier.substr(0, dot)); root_it != env.end()) {
                         is_mut_binding = root_it->second.is_mut;
@@ -1159,14 +1205,64 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
             }
             if (std::uint16_t bits = cfire::frontend::builtin_recv_bits_for_type_name(rtype); bits != 0) {
                 known_non_fallback_target = true;
+                bool has_concrete_elem = false;
+                cfire::frontend::TypeId elem_tid{};
+                cfire::frontend::TypeCapabilities elem_caps{};
+                if (cf_ptr != nullptr && (bits & (cfire::frontend::BmSlice | cfire::frontend::BmArray | cfire::frontend::BmSeqView)) != 0) {
+                    std::string_view elem_str;
+                    if (rtype.starts_with("[]")) {
+                        elem_str = std::string_view(rtype).substr(2);
+                    } else if (rtype.starts_with("SeqView[") && rtype.ends_with(']')) {
+                        elem_str = std::string_view(rtype).substr(8, rtype.size() - 9);
+                    } else if (rtype.starts_with('[')) {
+                        if (auto rb = rtype.find(']'); rb != std::string::npos) {
+                            elem_str = std::string_view(rtype).substr(rb + 1);
+                        }
+                    }
+                    if (!elem_str.empty()) {
+                        elem_tid = cf_ptr->type_table.from_name(elem_str);
+                        if (elem_tid.is_valid() && !elem_tid.is_unknown() &&
+                            !cf_ptr->type_table.contains_type_param(elem_tid) &&
+                            !cf_ptr->type_table.contains_foreign(elem_tid)) {
+                            has_concrete_elem = true;
+                            elem_caps = cfire::frontend::compute_type_capabilities(*cf_ptr, elem_tid);
+                        }
+                    }
+                }
                 std::unordered_set<std::string_view> seen;
                 for (const auto& bm : cfire::frontend::kBuiltinMethods) {
                     if ((bm.recv & bits) == 0 || !seen.insert(bm.name).second) continue;
+                    std::string_view req_label = cfire::frontend::elem_constraint_label(bm.elem_req);
+                    if (has_concrete_elem && bm.elem_req != cfire::frontend::ElemConstraint::None) {
+                        bool ok = true;
+                        switch (bm.elem_req) {
+                            case cfire::frontend::ElemConstraint::Numeric:
+                                ok = cf_ptr->type_table.is_numeric_or_constrained(elem_tid);
+                                break;
+                            case cfire::frontend::ElemConstraint::Ordered:
+                                ok = elem_caps.ordered;
+                                break;
+                            case cfire::frontend::ElemConstraint::Equatable:
+                                ok = elem_caps.equatable;
+                                break;
+                            case cfire::frontend::ElemConstraint::Formattable:
+                                ok = elem_caps.formattable;
+                                break;
+                            case cfire::frontend::ElemConstraint::None:
+                                break;
+                        }
+                        if (!ok) continue;
+                    }
                     std::string sig = cfire::frontend::builtin_method_signature(bm);
+                    if (!has_concrete_elem && !req_label.empty()) {
+                        sig += " ";
+                        sig += req_label;
+                    }
                     auto [ins, fmt] = make_sig_snippet(bm.name, sig);
                     auto [sp, note] = rank_and_note(bm.mutates);
                     std::string det = note.empty() ? sig : std::format("{} ({})", sig, note);
                     std::string b_doc = std::string(bm.summary);
+                    if (!req_label.empty()) b_doc += "\n\nConstraint: `" + std::string(req_label) + "`";
                     if (!bm.guarantees.empty()) b_doc += "\n\nGuarantees: " + std::string(bm.guarantees);
                     append_item(bm.name, 2, det, b_doc, ins, fmt, sp + std::string(bm.name), bm.name, note);
                 }

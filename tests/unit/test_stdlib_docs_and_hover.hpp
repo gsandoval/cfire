@@ -117,4 +117,47 @@ void test_stdlib_type_docs_and_hover(const std::filesystem::path& rt_dir) {
 
     // 4. Sema knows stdlib struct fields (no cfire/UNKNOWN-TYPE for `b := req.body`).
     require_sema_ok("package main\nimport \"core:net/http\"\nfn f(req: http.Request) -> str {\n    b := req.body\n    return b\n}\nfn main() {\n}\n");
+
+    // 5. Builtin doc catalog includes str.join (`where T: Formattable`) and `fs.with_ext`, and hover documents `to_string() -> str` + capabilities.
+    {
+        const auto bdoc = cfire::doc::builtin_types_doc();
+        auto has_fn = [&](std::string_view name, std::string_view sig_frag) {
+            for (const auto& f : bdoc.functions) {
+                if (f.name == name && f.cf_sig.contains(sig_frag)) return true;
+            }
+            return false;
+        };
+        require(has_fn("str.join", "where T: Formattable"), "builtin catalog must document str.join with Formattable constraint");
+        require(has_fn("[]T.sort", "where T: Ordered"), "builtin catalog must annotate []T.sort with where T: Ordered");
+        require(has_fn("[]T.contains", "where T: Equatable"), "builtin catalog must annotate []T.contains with where T: Equatable");
+        require(has_fn("[]T.sum", "where T: Numeric"), "builtin catalog must annotate []T.sum with where T: Numeric");
+
+        ScopedTempDir hdir2("cfire_hover_fmt");
+        const std::string src2 =
+            "package main\nimport \"core:fs\"\n"
+            "type Tag struct { name: str }\n"
+            "fn (t: Tag) to_string() -> str { return t.name }\n"
+            "type Ev enum { Empty, Data(i64) }\n"
+            "fn main() {\n"
+            "    s := str.join([Tag{name: \"x\"}], \",\")\n"
+            "    out := fs.with_ext(\"a.cf\", \".o\")\n"
+            "    println(\"{} {}\", s, format(\"{}\", out))\n"
+            "}\n";
+        using cfire_test_stdlib_hover::hover_at;
+        auto h_join = hover_at(hdir2.path, src2, 6, 14);
+        require(h_join.contains("str.join") && h_join.contains("Formattable") && h_join.contains("to_string() -> str"),
+            "hover on str.join must explain Formattable & to_string(), got: " + h_join);
+        auto h_println = hover_at(hdir2.path, src2, 8, 6);
+        require(h_println.contains("Formattable") && h_println.contains("to_string() -> str"),
+            "hover on println must explain Formattable & to_string(), got: " + h_println);
+        auto h_format = hover_at(hdir2.path, src2, 8, 28);
+        require(h_format.contains("Formattable") && h_format.contains("to_string() -> str"),
+            "hover on format must explain Formattable & to_string(), got: " + h_format);
+        auto h_struct = hover_at(hdir2.path, src2, 2, 6);
+        require(h_struct.contains("Derived Capabilities") && h_struct.contains("custom `to_string() -> str`"),
+            "struct hover must surface Derived Capabilities & custom to_string(), got: " + h_struct);
+        auto h_enum = hover_at(hdir2.path, src2, 4, 6);
+        require(h_enum.contains("Derived Capabilities") && h_enum.contains("Formattable"),
+            "enum hover must surface Derived Capabilities, got: " + h_enum);
+    }
 }

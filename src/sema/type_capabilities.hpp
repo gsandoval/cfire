@@ -68,11 +68,12 @@ namespace detail {
     return cf.type_table.from_typeref(canonical_typeref_for_caps(cf, tr, owner_pkg), env);
 }
 
-[[nodiscard]] inline auto find_struct_to_string_method(
+[[nodiscard]] inline auto find_type_to_string_method(
     const CheckedFile& cf,
-    const StructDecl& st
+    std::string_view type_name,
+    std::string_view pkg
 ) -> const FnDecl* {
-    std::string bare = std::string(json_support::strip_pkg_mangle(st.name));
+    std::string bare = std::string(json_support::strip_pkg_mangle(type_name));
     for (const auto& fn : cf.ast.functions) {
         if (fn.name != "to_string" || !fn.receiver) continue;
         if (fn.receiver->intent == "mut") continue;
@@ -84,11 +85,18 @@ namespace detail {
         }
         std::string recv_bare = std::string(json_support::strip_pkg_mangle(fn.receiver->type.name));
         if (auto dot = recv_bare.rfind('.'); dot != std::string::npos) recv_bare = recv_bare.substr(dot + 1);
-        if (recv_bare == bare && (fn.package_name == st.package_name || fn.package_name.empty() || st.package_name.empty())) {
+        if (recv_bare == bare && (fn.package_name == pkg || fn.package_name.empty() || pkg.empty())) {
             return &fn;
         }
     }
     return nullptr;
+}
+
+[[nodiscard]] inline auto find_struct_to_string_method(
+    const CheckedFile& cf,
+    const StructDecl& st
+) -> const FnDecl* {
+    return find_type_to_string_method(cf, st.name, st.package_name);
 }
 
 [[nodiscard]] inline auto canonical_stdlib_type_name(const CheckedFile& cf, std::string_view raw) -> std::string {
@@ -195,6 +203,12 @@ namespace detail {
         if (!fc.default_constructible && !fld.default_val) {
             caps.default_constructible = false;
         }
+        if (!caps.has_custom_to_string && !fc.formattable && caps.formattable) {
+            caps.formattable = false;
+            caps.non_formattable_reason = fc.non_formattable_reason.empty()
+                ? std::format("struct '{}' cannot be formatted directly because field '{}' ({}) is not formattable; add 'fn (x: {}) to_string() -> str'", disp, fld.name, ft_str, disp)
+                : std::format("struct '{}' cannot be formatted directly because field '{}' ({}): {}; add 'fn (x: {}) to_string() -> str'", disp, fld.name, ft_str, fc.non_formattable_reason, disp);
+        }
     }
     return caps;
 }
@@ -207,6 +221,8 @@ namespace detail {
 ) -> TypeCapabilities {
     TypeCapabilities caps;
     std::string disp = std::string(json_support::strip_pkg_mangle(en.name));
+    caps.to_string_fn = detail::find_type_to_string_method(cf, en.name, en.package_name);
+    caps.has_custom_to_string = (caps.to_string_fn != nullptr);
     caps.equatable = true;
     caps.ordered = true;
     caps.hashable = true;
@@ -250,6 +266,12 @@ namespace detail {
             }
             if (vi == 0 && !pc.default_constructible) {
                 caps.default_constructible = false;
+            }
+            if (!caps.has_custom_to_string && !pc.formattable && caps.formattable) {
+                caps.formattable = false;
+                caps.non_formattable_reason = pc.non_formattable_reason.empty()
+                    ? std::format("enum '{}' variant '{}' payload ({}) is not formattable; add 'fn (e: {}) to_string() -> str'", disp, v.name, ft_str, disp)
+                    : std::format("enum '{}' variant '{}' payload ({}): {}; add 'fn (e: {}) to_string() -> str'", disp, v.name, ft_str, pc.non_formattable_reason, disp);
             }
         }
     }

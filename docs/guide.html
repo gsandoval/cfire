@@ -3029,7 +3029,7 @@ fn main() {
   <p><strong>Why <code>ports.get(key) or default</code> Beats C++ <code>std::map::operator[]</code></strong>: In C++, reading <code>ports[&quot;smtp&quot;]</code> silently mutates the map by inserting a default-constructed entry. In <code>cfire</code>, reading <code>ports[&quot;smtp&quot;]</code> panics cleanly on missing keys even on a <code>mut</code> map (while <code>ports[&quot;smtp&quot;] = 25</code> or <code>ports[&quot;hits&quot;] += 1</code> still inserts or updates on demand), and <code>ports.get(&quot;smtp&quot;)</code> returns an optional <code>i32?</code> that pairs naturally with <code>or 25</code>. Call <code>ports.entries()</code> for a <code>[]MapEntry[K, V]</code> slice of <code>{ key, value }</code> pairs.</p>
 </div>
 <p>Additionally, all slice and array indexing (<code>scores[i]</code>) is checked at compile time for negative or constant out-of-bounds indices (<code>cfire/INDEX-OUT-OF-BOUNDS</code>) and verified at runtime via <code>cfire::index_at</code>. Any integer type can index (<code>grid[r][c]</code> with <code>r: i64</code> needs no cast); a negative index panics like an out-of-range one. <code>.length()</code> and <code>.index_of()</code> return signed <code>i64</code> (<code>Q101</code>) so bounds and offset arithmetic work naturally without <code>i64(...)</code> casts or unsigned-subtraction traps, and mixed signed/unsigned arithmetic or tautological unsigned <code>&lt; 0</code> comparisons are rejected statically. Comparisons between signed and unsigned integers compare values, so <code>r &lt; usize(grid.length())</code> compares without silent promotion.</p>
-<p>Tuples and structs can be map keys and <code>Set</code>/<code>MinQueue</code>/<code>SortedSet</code> elements: tuples compare, order, and hash element by element (<code>collections.Map[(i64, i64), bool]</code>). Pure value structs automatically derive <code>==</code>, hashing (so they work directly with <code>==</code>, <code>collections.Set[T]</code>, and <code>collections.Map[K, V]</code>), and string formatting (honoring a custom <code>to_string() -&gt; str</code> method when defined), while ordering structs inside <code>SortedSet</code>, <code>SortedMap</code>, <code>PriorityQueue</code>, or <code>MinQueue</code> requires an explicit <code>by:</code> key extractor or <code>less:</code> comparator.</p>
+<p>Tuples, structs, and enums can be map keys and <code>Set</code>/<code>MinQueue</code>/<code>SortedSet</code> elements: tuples compare, order, and hash element by element (<code>collections.Map[(i64, i64), bool]</code>). Pure value structs and enums automatically derive <code>==</code>, hashing (so they work directly with <code>==</code>, <code>collections.Set[T]</code>, and <code>collections.Map[K, V]</code> when all payloads are hashable), and string formatting (<code>println</code>, <code>format</code>, <code>str.join</code>)—honoring a custom <code>fn (x: T) to_string() -&gt; str</code> method when defined—while ordering structs inside <code>SortedSet</code>, <code>SortedMap</code>, <code>PriorityQueue</code>, or <code>MinQueue</code> requires an explicit <code>by:</code> key extractor or <code>less:</code> comparator.</p>
     <div class="chapter-pager topic-pager">
       <a href="#ch4-bindings-scalar-types-numeric-conversions" class="pager-card pager-prev" onclick="navigateToSubhead('4', 'ch4-bindings-scalar-types-numeric-conversions'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 4.1)</span>
@@ -3113,7 +3113,7 @@ fn main() {
     for entry in stock.entries() {
         total += if entry.key.starts_with(&quot;a&quot;) { entry.value * 2 } else { entry.value }
     }
-    println(&quot;{} total={}&quot;, labels.join(&quot; &quot;), total)
+    println(&quot;{} total={}&quot;, str.join(labels, &quot; &quot;), total)
 }
 </code></pre>
 <div class="terminal-tray">
@@ -4046,7 +4046,7 @@ fn main() {
       <tr><th>Module</th><th>Function / Method</th><th>Signature</th><th>What It Does</th></tr>
     </thead>
     <tbody>
-      <tr><td>builtin</td><td><code>s.split(sep)</code> / <code>s.split_n(sep, n)</code> / <code>s.lines()</code> / <code>parts.join(sep)</code></td><td><code>fn(sep: str) -&gt; []str</code> / <code>fn(sep: str) -&gt; str</code></td><td>Splits <code>s</code> on <code>sep</code> (or on newlines) or joins a <code>[]str</code> with <code>sep</code>.</td></tr>
+      <tr><td>builtin</td><td><code>s.split(sep)</code> / <code>s.split_n(sep, n)</code> / <code>s.lines()</code> / <code>str.join(items, sep = &quot;&quot;)</code></td><td><code>fn(sep: str) -&gt; []str</code> / <code>fn(Seq[T], str) -&gt; str where T: Formattable</code></td><td>Splits <code>s</code> on <code>sep</code> (or newlines), or formats any <code>Formattable</code> slice/array/<code>SeqView[T]</code> into one <code>str</code> (honoring <code>to_string() -&gt; str</code>).</td></tr>
       <tr><td>builtin</td><td><code>s.trim()</code> / <code>trim_start()</code> / <code>trim_end()</code></td><td><code>fn() -&gt; str</code></td><td>View without leading and/or trailing ASCII whitespace (<code>' '</code>, <code>'\t'</code>, <code>'\n'</code>, <code>'\r'</code>); loan-tracked like <code>s[a..b]</code>.</td></tr>
       <tr><td>builtin</td><td><code>s.strip_prefix(p)</code> / <code>strip_suffix(p)</code></td><td><code>fn(p: str) -&gt; str?</code></td><td>View after the prefix / before the suffix, or <code>none</code> when it is absent.</td></tr>
       <tr><td>builtin</td><td><code>s.replace(from, to)</code> / <code>replace_all(from, to)</code> / <code>replace_range(a, b, repl)</code></td><td><code>-&gt; str</code> / <code>fn(a: i64, b: i64, repl: str)</code></td><td>Copy with first / all matches replaced, or in-place code-point range replacement on <code>mut</code> <code>str</code>.</td></tr>
@@ -4076,7 +4076,7 @@ import &quot;core:unicode&quot;
 fn main() -&gt; void! {
     raw := &quot;  node_01, node_02, node_03  &quot;
     parts := raw.trim().split(&quot;, &quot;)
-    joined := parts.join(&quot;|&quot;)
+    joined := str.join(parts, &quot;|&quot;)
 
     banner := &quot;cfire 🔥&quot;
     chars := banner.chars()
@@ -5238,7 +5238,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/TRY-IN-DEFER</code></td><td>Detailed rule</td><td><code>try</code> Inside <code>defer</code> Block</td></tr>
       <tr><td><code>cfire/TRY-IN-NON-FALLIBLE-FN</code></td><td>Detailed rule</td><td><code>try</code> Inside Non-Fallible Function</td></tr>
       <tr><td><code>cfire/TRY-ON-OPTIONAL</code></td><td>Detailed rule</td><td>Using <code>try</code> on Optional <code>T?</code> Instead of <code>or</code></td></tr>
-      <tr><td><code>cfire/TYPE-CAPABILITY</code></td><td>Types</td><td>A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (<code>SortedSet</code>, <code>SortedMap</code>, <code>PriorityQueue</code>, <code>MinQueue</code>, <code>Set</code>, <code>Map</code>).</td></tr>
+      <tr><td><code>cfire/TYPE-CAPABILITY</code></td><td>Types</td><td>A type lacks an equality, ordering, hashing, or formatting capability required by an operator, sequence method (<code>sort</code>, <code>contains</code>, <code>sum</code>, <code>min</code>, <code>max</code>), <code>str.join</code>, or collection constructor (<code>SortedSet</code>, <code>SortedMap</code>, <code>PriorityQueue</code>, <code>MinQueue</code>, <code>Set</code>, <code>Map</code>).</td></tr>
       <tr><td><code>cfire/TYPE-ERROR</code></td><td>Tooling</td><td>The C++ backend rejected generated code; Sema should have caught it (please report).</td></tr>
       <tr><td><code>cfire/TYPE-MISMATCH</code></td><td>Types</td><td>A value of one type is used where another is required.</td></tr>
       <tr><td><code>cfire/UNDECLARED-IDENT</code></td><td>Names</td><td>A name that is not declared, or a module used under the wrong alias.</td></tr>

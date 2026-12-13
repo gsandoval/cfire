@@ -45,6 +45,10 @@ namespace cfire::doc {
                 if ((bm.recv & k.bit) == 0) continue;
                 std::string sig = cfire::frontend::builtin_method_signature(bm);
                 sig.insert(3, std::format("({}: {}) ", k.cpp, k.recv));
+                if (std::string_view req = cfire::frontend::elem_constraint_label(bm.elem_req); !req.empty()) {
+                    sig += " ";
+                    sig += req;
+                }
                 std::string lowered = bm.lowered ? std::format("cfire::bm::{}({}, ...)", bm.name, k.cpp)
                     : (bm.name == "or_error" ? std::string("cfire::bm::or_error(opt, ...)")
                     : (bm.name == "ignore_error" ? std::string("cfire::bm::ignore_error(res)")
@@ -60,9 +64,24 @@ namespace cfire::doc {
             m.functions.push_back({std::format("{}.{}", t, c.name), std::format("const {}.{}: {}", is_float ? "<float>" : "<int>", c.name, c.name == "BITS" ? "u32" : "Self"),
                                    lowered, std::string(c.summary), std::format("v := {}.{}", is_float ? "f64" : "i32", c.name)});
         }
-        m.functions.push_back({"T.parse", "fn T.parse(s: str) -> T!", "cfire::bm::parse<T>(s, \"T\")",
-                               "Parses a complete literal of any numeric type or `bool` (surrounding whitespace ignored; `bool` accepts `true`/`false`/`1`/`0`), returning an `Error` on empty, invalid, or out-of-range input.",
-                               "port := try u16.parse(arg)"});
+        for (const auto& af : cfire::frontend::kBuiltinAssocFns) {
+            std::string entry_name = (af.owner == "own[T]")
+                ? std::string("own.from_raw")
+                : std::format("{}.{}", af.owner, af.name);
+            std::string sig = cfire::frontend::builtin_assoc_signature(af);
+            // Insert qualifier (`str.join(...)`, `T.parse(...)`, `own[T].from_raw(...)`).
+            if (sig.starts_with("fn ")) {
+                sig.insert(3, std::string(af.owner) + ".");
+            }
+            std::string lowered = (af.owner == "str" && af.name == "join") ? std::string("cfire::bm::join(items, sep)")
+                : (af.owner == "str" && af.name == "from_utf8") ? std::string("cfire::str_from_utf8(bytes)")
+                : (af.owner == "str" && af.name == "from_utf8_lossy") ? std::string("cfire::str_from_utf8_lossy(bytes)")
+                : (af.owner == "char" && af.name == "from_u32") ? std::string("cfire::char_from_u32(code)")
+                : (af.owner == "T" && af.name == "parse") ? std::string("cfire::bm::parse<T>(s, \"T\")")
+                : std::string("std::unique_ptr<T>(ptr)");
+            m.functions.push_back({std::move(entry_name), std::move(sig), std::move(lowered),
+                                   std::string(af.summary), std::string(af.example), {}, std::string(af.guarantees)});
+        }
         m.functions.push_back({"make(T)", "make(T) / make(T, args...)", "T{} / cfire_ctor_T(args...)",
                                "A value of `T`: default field values, or the type's constructor `fn (T) make(...) -> T` (one per type).",
                                "p := make(Point, 3, 4)"});
@@ -78,9 +97,6 @@ namespace cfire::doc {
         m.functions.push_back({"own.release", "fn (o: own[T]) release() -> *mut T", "o.release()",
                                "Gives up ownership for C interop: returns the raw pointer and moves `o`, so any later use is `cfire/USE-AFTER-MOVE`. Not available on `shared[T]`.",
                                "c_api_take(buf.release())"});
-        m.functions.push_back({"own.from_raw", "fn own[T].from_raw(p: *mut T) -> own[T]", "std::unique_ptr<T>(p)",
-                               "Takes ownership of a pointer produced by `release`. Adopting any other pointer is undefined behavior.",
-                               "buf := own[Buffer].from_raw(c_api_give())"});
         return m;
     }();
     return doc;

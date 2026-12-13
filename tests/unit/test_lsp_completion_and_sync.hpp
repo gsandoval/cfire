@@ -1377,4 +1377,69 @@ void test_lsp_completion_and_sync(const std::filesystem::path& rt_dir) {
     test_zero_invalid_tokens_and_context_gating();
     test_builtin_signature_help();
     test_typed_ast_hover_and_inlay_hints();
+
+    // Constraint-aware sequence completions + associated `str.`/`char.`/`MyEnum.` completions.
+    {
+        std::ostringstream out;
+        cfire::lsp::Server srv;
+        std::string uri = "file:///tmp/lsp_constraints.cf";
+        std::string src =
+            "package main\n"
+            "type Pt struct { x: i64, y: i64 }\n"
+            "type Dir enum { North, South, Custom(i64) }\n"
+            "fn main() {\n"
+            "    nums := [1, 2, 3]\n"
+            "    words := [\"a\", \"b\"]\n"
+            "    pts := [Pt{x: 1, y: 2}]\n"
+            "    nums.\n"
+            "    words.\n"
+            "    pts.\n"
+            "    _ = str.\n"
+            "    _ = char.\n"
+            "    _ = Dir.\n"
+            "}\n";
+        srv.handle_message(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":"file:///tmp","capabilities":{}}})",
+            out);
+        srv.handle_message(make_did_open_rpc(uri, src), out);
+
+        auto nums_items = split_json_array_objects(srv.compute_completions_list(uri, 7, 9).items_json);
+        require(!find_item_by_label(nums_items, "sum").empty() &&
+                !find_item_by_label(nums_items, "sort").empty() &&
+                find_item_by_label(nums_items, "join").empty(),
+            "[]i64 completion must offer sum/sort and never offer retired join()");
+
+        auto words_items = split_json_array_objects(srv.compute_completions_list(uri, 8, 10).items_json);
+        require(find_item_by_label(words_items, "sum").empty() &&
+                !find_item_by_label(words_items, "sort").empty() &&
+                find_item_by_label(words_items, "join").empty(),
+            "[]str completion must hide .sum() while keeping .sort()");
+
+        auto pts_items = split_json_array_objects(srv.compute_completions_list(uri, 9, 8).items_json);
+        require(find_item_by_label(pts_items, "sort").empty() &&
+                find_item_by_label(pts_items, "sorted").empty() &&
+                find_item_by_label(pts_items, "min").empty() &&
+                find_item_by_label(pts_items, "max").empty() &&
+                !find_item_by_label(pts_items, "contains").empty(),
+            "[]Pt completion must hide Ordered methods (.sort/.min/.max) while keeping Equatable .contains()");
+
+        auto str_items = split_json_array_objects(srv.compute_completions_list(uri, 10, 12).items_json);
+        require(!find_item_by_label(str_items, "join").empty() &&
+                !find_item_by_label(str_items, "from_utf8").empty() &&
+                !find_item_by_label(str_items, "from_utf8_lossy").empty(),
+            "str. completion must offer join, from_utf8, and from_utf8_lossy");
+
+        auto char_items = split_json_array_objects(srv.compute_completions_list(uri, 11, 13).items_json);
+        require(!find_item_by_label(char_items, "from_u32").empty(),
+            "char. completion must offer from_u32");
+
+        auto dir_items = split_json_array_objects(srv.compute_completions_list(uri, 12, 12).items_json);
+        require(!find_item_by_label(dir_items, "North").empty() &&
+                !find_item_by_label(dir_items, "from_string").empty() &&
+                !find_item_by_label(dir_items, "from_i32").empty() &&
+                !find_item_by_label(dir_items, "from_i64").empty(),
+            "Dir. completion must offer unit variants plus from_string/from_i32/from_i64");
+
+        srv.stop_worker();
+    }
 }

@@ -3,16 +3,26 @@
 // | tag<alpha:7>
 // | Box{val: Pt{x: 1, y: 2}}
 // | Rich{label: ok, opt_val: some(42), opt_none: none, pair: (1, a), arr: [10, 20], sl: [5, 6]}
-// | North | Leaf(99, Pt{x: 1, y: 2})
+// | North | enum:Leaf(99)
 // | (Pt{x: 1, y: 2}, "z")
 // | [Pt{x: 1, y: 2}, Pt{x: 3, y: 4}]
 // | k: Pt{x: 3, y: 4}
 // | dq=[Pt{x: 1, y: 2}]
 // | ss={Pt{x: 1, y: 2}, Pt{x: 3, y: 4}}
 // | pq_empty=true
+// | grid=[["a", "b"], ["c", "d"]] | arr=["x", "y"] | cp=("a", 7)
+// | interp=[["a", "b"], ["c", "d"]]
+// | borrowed=hi | []char=["a", "b"] | [][]char=[["a", "b"], ["c", "d"]] | tup=("hi", ["a", "b"]) | rjoin=a b
+// | jv=[1,2] | jvs=["[1,2]", "\"x\""] | jt=("[1,2]", 9)
+// | dirs=["North", "South"] | d2=[["North"], ["South"]] | dt=("North", 1) | nodes=[enum:Empty, enum:Leaf(99)]
+// | cjoin=a b|ab|x-y|α-β|[1, 2, 3]|true|2|false
+// | sjoin=1-2-3|123|20:40|tag<a:1>, tag<b:2>|enum:Empty, enum:Leaf(9)|ab|dir/main.o
+// | p2=[[Pt{x: 1, y: 2}], [Pt{x: 3, y: 4}]] | m={k: Pt{x: 3, y: 4}} | s={Pt{x: 3, y: 4}} | sm={a: Pt{x: 1, y: 2}} | e=boom
 package main
 
 import "core:collections" as c
+import "core:fs"
+import "core:json"
 
 type Pt struct {
     x: i64
@@ -51,6 +61,21 @@ type Node enum {
     Leaf(i64, Pt),
 }
 
+fn (n: Node) to_string() -> str {
+    match n {
+        Node::Empty => return "enum:Empty",
+        Node::Leaf(k, _pt) => return "enum:Leaf({k})",
+    }
+}
+
+fn fail_boom() -> i64! {
+    return error("boom")
+}
+
+fn check_borrowed(s: str, row: []char, grid: [][]char) {
+    println("borrowed={} | []char={} | [][]char={} | tup={} | rjoin={}", s, row, grid, (s, row), str.join(row, " "))
+}
+
 fn main() {
     p := Pt{x: 3, y: 4}
     println("{}", p)
@@ -82,4 +107,43 @@ fn main() {
 
     pq := make(c.PriorityQueue[Pt], by: |v| v.x + v.y)
     println("pq_empty={}", pq.is_empty())
+
+    grid := [['a', 'b'], ['c', 'd']]
+    arr: [2]char = ['x', 'y']
+    println("grid={} | arr={} | cp={}", grid, arr, ('a', 7))
+    println("interp={grid}")
+    check_borrowed("hi", grid[0], grid)
+
+    jv := try json.parse_dynamic("[1, 2]")
+    jv2 := try json.parse_dynamic("\"x\"")
+    jvs := [jv, jv2]
+    println("jv={} | jvs={} | jt={}", jv, jvs, (jv, 9))
+
+    dirs := [Dir::North, Dir::South]
+    d2 := [[Dir::North], [Dir::South]]
+    nodes := [Node::Empty, Node::Leaf(99, Pt{x: 1, y: 2})]
+    println("dirs={} | d2={} | dt={} | nodes={}", dirs, d2, (Dir::North, 1), nodes)
+    println("cjoin={}|{}|{}|{}|{}|{}|{}|{}", str.join(grid[0], " "), str.join(grid[0], ""), str.join(arr, "-"), str.join(['α', 'β'], "-"), [3, 1, 2].sorted(), [1, 2].contains(2), [1, 2].length(), [1, 2].is_empty())
+    tags := [CustomTag{name: "a", code: 1}, CustomTag{name: "b", code: 2}]
+    enum_items := [Node::Empty, Node::Leaf(9, p)]
+    nums := [1, 2, 3, 4]
+    seq_view := nums.filter(|v| v % 2 == 0).map(|v| v * 10)
+    println("sjoin={}|{}|{}|{}|{}|{}|{}",
+        str.join([1, 2, 3], "-"),
+        str.join([1, 2, 3]),
+        str.join(seq_view, ":"),
+        str.join(tags, ", "),
+        str.join(enum_items, ", "),
+        str.join(grid[0]),
+        fs.with_ext("dir/main.cf", ".o"))
+
+    p2 := [[Pt{x: 1, y: 2}], [p]]
+    mut ps := make(c.Set[Pt])
+    ps.insert(p)
+    mut sm := make(c.SortedMap[str, Pt])
+    sm["a"] = Pt{x: 1, y: 2}
+    _ = fail_boom() or e {
+        println("p2={} | m={} | s={} | sm={} | e={}", p2, m, ps, sm, e)
+        return
+    }
 }

@@ -551,7 +551,7 @@ top_two=2 weight0=1 http=8080 smtp=25 has_tls=true
 
 Additionally, all slice and array indexing (`scores[i]`) is checked at compile time for negative or constant out-of-bounds indices (`cfire/INDEX-OUT-OF-BOUNDS`) and verified at runtime via `cfire::index_at`. Any integer type can index (`grid[r][c]` with `r: i64` needs no cast); a negative index panics like an out-of-range one. `.length()` and `.index_of()` return signed `i64` (`Q101`) so bounds and offset arithmetic work naturally without `i64(...)` casts or unsigned-subtraction traps, and mixed signed/unsigned arithmetic or tautological unsigned `< 0` comparisons are rejected statically. Comparisons between signed and unsigned integers compare values, so `r < usize(grid.length())` compares without silent promotion.
 
-Tuples and structs can be map keys and `Set`/`MinQueue`/`SortedSet` elements: tuples compare, order, and hash element by element (`collections.Map[(i64, i64), bool]`). Pure value structs automatically derive `==`, hashing (so they work directly with `==`, `collections.Set[T]`, and `collections.Map[K, V]`), and string formatting (honoring a custom `to_string() -> str` method when defined), while ordering structs inside `SortedSet`, `SortedMap`, `PriorityQueue`, or `MinQueue` requires an explicit `by:` key extractor or `less:` comparator.
+Tuples, structs, and enums can be map keys and `Set`/`MinQueue`/`SortedSet` elements: tuples compare, order, and hash element by element (`collections.Map[(i64, i64), bool]`). Pure value structs and enums automatically derive `==`, hashing (so they work directly with `==`, `collections.Set[T]`, and `collections.Map[K, V]` when all payloads are hashable), and string formatting (`println`, `format`, `str.join`)—honoring a custom `fn (x: T) to_string() -> str` method when defined—while ordering structs inside `SortedSet`, `SortedMap`, `PriorityQueue`, or `MinQueue` requires an explicit `by:` key extractor or `less:` comparator.
 
 ### Unified `for` Loops, Ranges & Conditionals
 Rather than juggling `for (;;)`, `while`, `do-while`, and `std::ranges::views::iota`, `cfire` uses a single `for` keyword across ranges, collections, and conditional loops:
@@ -626,7 +626,7 @@ fn main() {
     for entry in stock.entries() {
         total += if entry.key.starts_with("a") { entry.value * 2 } else { entry.value }
     }
-    println("{} total={}", labels.join(" "), total)
+    println("{} total={}", str.join(labels, " "), total)
 }
 ```
 ```text
@@ -1285,7 +1285,7 @@ In `cfire`, `str` is an owned UTF-8 buffer (`std::string`). Indexing and slicing
 
 | Module | Function / Method | Signature | What It Does |
 | :--- | :--- | :--- | :--- |
-| builtin | `s.split(sep)` / `s.split_n(sep, n)` / `s.lines()` / `parts.join(sep)` | `fn(sep: str) -> []str` / `fn(sep: str) -> str` | Splits `s` on `sep` (or on newlines) or joins a `[]str` with `sep`. |
+| builtin | `s.split(sep)` / `s.split_n(sep, n)` / `s.lines()` / `str.join(items, sep = "")` | `fn(sep: str) -> []str` / `fn(Seq[T], str) -> str where T: Formattable` | Splits `s` on `sep` (or newlines), or formats any `Formattable` slice/array/`SeqView[T]` into one `str` (honoring `to_string() -> str`). |
 | builtin | `s.trim()` / `trim_start()` / `trim_end()` | `fn() -> str` | View without leading and/or trailing ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`); loan-tracked like `s[a..b]`. |
 | builtin | `s.strip_prefix(p)` / `strip_suffix(p)` | `fn(p: str) -> str?` | View after the prefix / before the suffix, or `none` when it is absent. |
 | builtin | `s.replace(from, to)` / `replace_all(from, to)` / `replace_range(a, b, repl)` | `-> str` / `fn(a: i64, b: i64, repl: str)` | Copy with first / all matches replaced, or in-place code-point range replacement on `mut` `str`. |
@@ -1313,7 +1313,7 @@ import "core:unicode"
 fn main() -> void! {
     raw := "  node_01, node_02, node_03  "
     parts := raw.trim().split(", ")
-    joined := parts.join("|")
+    joined := str.join(parts, "|")
 
     banner := "cfire 🔥"
     chars := banner.chars()
@@ -2153,7 +2153,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/TRY-IN-DEFER` | Detailed rule | `try` Inside `defer` Block |
 | `cfire/TRY-IN-NON-FALLIBLE-FN` | Detailed rule | `try` Inside Non-Fallible Function |
 | `cfire/TRY-ON-OPTIONAL` | Detailed rule | Using `try` on Optional `T?` Instead of `or` |
-| `cfire/TYPE-CAPABILITY` | Types | A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`). |
+| `cfire/TYPE-CAPABILITY` | Types | A type lacks an equality, ordering, hashing, or formatting capability required by an operator, sequence method (`sort`, `contains`, `sum`, `min`, `max`), `str.join`, or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`). |
 | `cfire/TYPE-ERROR` | Tooling | The C++ backend rejected generated code; Sema should have caught it (please report). |
 | `cfire/TYPE-MISMATCH` | Types | A value of one type is used where another is required. |
 | `cfire/UNDECLARED-IDENT` | Names | A name that is not declared, or a module used under the wrong alias. |

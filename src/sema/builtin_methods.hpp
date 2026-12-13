@@ -31,6 +31,25 @@ inline constexpr std::uint16_t BmSeq = BmSlice | BmArray;
 inline constexpr std::uint16_t BmSeqPipe = BmSeq | BmSeqView;
 inline constexpr std::uint16_t BmSized = BmStr | BmSlice | BmArray | BmMap;
 
+enum class ElemConstraint : std::uint8_t {
+    None = 0,
+    Numeric,
+    Ordered,
+    Equatable,
+    Formattable,
+};
+
+[[nodiscard]] constexpr auto elem_constraint_label(ElemConstraint c) -> std::string_view {
+    switch (c) {
+        case ElemConstraint::None: return "";
+        case ElemConstraint::Numeric: return "where T: Numeric";
+        case ElemConstraint::Ordered: return "where T: Ordered";
+        case ElemConstraint::Equatable: return "where T: Equatable";
+        case ElemConstraint::Formattable: return "where T: Formattable";
+    }
+    return "";
+}
+
 struct BuiltinMethod {
     std::string_view name;
     std::uint16_t recv;
@@ -45,6 +64,7 @@ struct BuiltinMethod {
     std::string_view summary;
     std::string_view example;
     std::string_view guarantees = "";
+    ElemConstraint elem_req = ElemConstraint::None;
 };
 
 // clang-format off
@@ -251,9 +271,9 @@ inline constexpr std::array kBuiltinMethods = {
 
     // --- Slices and fixed arrays ---
     BuiltinMethod{"contains", BmSeq, "T", "bool", false, false, true, "`true` if an element equals `v`.", "if xs.contains(3) { ... }",
-        "O(n) linear scan using `==`; returns `false` on empty sequences."},
+        "O(n) linear scan using `==`; returns `false` on empty sequences.", ElemConstraint::Equatable},
     BuiltinMethod{"index_of", BmSeq, "T", "i64?", false, false, true, "Position of the first element equal to `v`, or `none`.", "i := xs.index_of(v) or { return }",
-        "O(n) linear scan from index `0`; returns `none` when absent (never `-1`)."},
+        "O(n) linear scan from index `0`; returns `none` when absent (never `-1`).", ElemConstraint::Equatable},
     BuiltinMethod{"get", BmStr | BmSeq, "i64", "T?", false, false, true, "Element at `i` (code point for `str`), or `none` when `i < 0` or out of range.", "x := xs.get(0) or 0",
         "O(1) bounds-checked access on slices/arrays; O(n) UTF-8 scalar walk on `str`. Returns `none` for negative or out-of-range indices (never panics)."},
     BuiltinMethod{"first", BmSeqPipe, "", "T?", false, false, true, "Copy of the first element, or `none` when empty.", "head := xs.first() or 0",
@@ -265,9 +285,9 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"reversed", BmSeq, "", "[]T", false, false, true, "Returns a new slice with the elements in reverse order.", "rev := xs.reversed()",
         "O(n) time and allocation; leaves original sequence untouched."},
     BuiltinMethod{"sort", BmSeq, "", "void", true, false, true, "Sorts in place, ascending.", "xs.sort()",
-        "O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views."},
+        "O(n log n) comparison sort (`std::sort`, not guaranteed stable; use `sort_by` if tie order matters). Requires `mut` receiver; invalidates views.", ElemConstraint::Ordered},
     BuiltinMethod{"sorted", BmSeq, "", "[]T", false, false, true, "Returns a new slice sorted ascending.", "asc := xs.sorted()",
-        "O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable."},
+        "O(n log n) time, allocates new `[]T` (`std::sort`). Leaves receiver immutable.", ElemConstraint::Ordered},
     BuiltinMethod{"sort_by", BmSeq, "fn", "void", true, false, true, "Sorts in place with a strict `less(a, b)` comparator.", "xs.sort_by(|a, b| a.score > b.score)",
         "O(n log n) via `std::stable_sort`: `cmp(a, b)` MUST define a strict weak ordering (`cmp(x, x) == false`, transitive, asymmetric). Preserves relative order of equal keys."},
     BuiltinMethod{"sorted_by", BmSeq, "fn", "[]T", false, false, true, "Returns a new slice sorted with a strict `less(a, b)` comparator.", "top := xs.sorted_by(|a, b| a.score > b.score)",
@@ -277,9 +297,9 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"sorted_by_key", BmSeq, "fn_key", "[]T", false, false, true, "Returns a new slice sorted ascending by `key(item)`.", "top := xs.sorted_by_key(|x| x.score)",
         "O(n log n) stable sort on a fresh copy; preserves tie order of items with equal `key(x)`."},
     BuiltinMethod{"is_sorted", BmSeq, "", "bool", false, false, true, "`true` if the elements are in ascending order.", "assert(xs.is_sorted())",
-        "O(n) single pass; always `true` for 0 or 1 element."},
+        "O(n) single pass; always `true` for 0 or 1 element.", ElemConstraint::Ordered},
     BuiltinMethod{"binary_search", BmSeq, "T", "i64?", false, false, true, "Position of `v` in an ascending sequence, or `none`.", "i := xs.binary_search(42) or { return }",
-        "O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index)."},
+        "O(log n) `std::lower_bound`. Requires receiver sorted ascending by `<`; unsorted inputs produce unspecified results (duplicates return first matching index).", ElemConstraint::Ordered},
     BuiltinMethod{"filter", BmSeqPipe, "fn_pred", "SeqView[T]", false, true, true, "Lazy zero-alloc view of elements where `pred(x)` is `true`.", "evens := xs.filter(|x| x % 2 == 0)",
         "O(1) construction, zero allocation. Evaluates `pred(x)` lazily during `.collect()`/`.fold()`/`.count()` and borrows the receiver (loan-tracked)."},
     BuiltinMethod{"map", BmSeqPipe, "fn_map", "SeqView[T]", false, true, true, "Lazy zero-alloc view transforming each element via `f(x)`.", "doubled := xs.map(|x| x * 2)",
@@ -293,15 +313,13 @@ inline constexpr std::array kBuiltinMethods = {
     BuiltinMethod{"fold", BmSeqPipe, "Acc, fn_fold", "Acc", false, false, true, "Reduces the sequence left-to-right starting from `init`.", "total := xs.fold(0, |acc, x| acc + x)",
         "O(n) strict left fold starting at `init`; consumes lazy `SeqView` in a single pass with zero intermediate slice."},
     BuiltinMethod{"sum", BmSeqPipe, "", "T", false, false, true, "Sum of all numeric elements (returns `0` when empty).", "total := xs.sum()",
-        "O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules."},
+        "O(n) summation starting from zero-initialized accumulator; obeys standard integer overflow/float arithmetic rules.", ElemConstraint::Numeric},
     BuiltinMethod{"min", BmSeqPipe, "", "T?", false, false, true, "Smallest element in ascending order, or `none` when empty.", "lo := xs.min() or 0",
-        "O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen."},
+        "O(n) single scan; returns `none` when empty (never panics). On ties returns the first minimum seen.", ElemConstraint::Ordered},
     BuiltinMethod{"max", BmSeqPipe, "", "T?", false, false, true, "Largest element in ascending order, or `none` when empty.", "hi := xs.max() or 0",
-        "O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen."},
+        "O(n) single scan; returns `none` when empty (never panics). On ties returns the first maximum seen.", ElemConstraint::Ordered},
     BuiltinMethod{"count", BmSeqPipe, "", "i64", false, false, true, "Number of elements yielded by the sequence or lazy view.", "n := xs.filter(|x| x > 0).count()",
         "O(1) on un-filtered slices/arrays; O(n) single pass when evaluating filtered `SeqView` without allocating."},
-    BuiltinMethod{"join", BmSlice | BmArray, "&str", "str", false, false, true, "Concatenates a `[]str` with `sep` between elements.", "csv := fields.join(\",\")",
-        "O(total bytes) exact pre-reserved allocation; returns `\"\"` when empty and does not add a trailing `sep`."},
     BuiltinMethod{"push", BmStr | BmSlice, "T", "void", true, false, false, "Appends `v` (encodes and appends `char` for `str`).", "xs.push(4)",
         "Amortized O(1). Requires `mut` receiver and invalidates all outstanding borrowed views (reallocation safety)."},
     BuiltinMethod{"insert", BmSlice, "i64, T", "void", true, false, true, "Inserts `v` at `i`, shifting later elements; panics when `i < 0` or `i > length()`.", "xs.insert(0, head)",
@@ -336,8 +354,6 @@ inline constexpr std::array kBuiltinMethods = {
     // --- Raw access for C interop (dedicated lowering) ---
     BuiltinMethod{"bytes", BmSlice, "", "[]byte", false, false, false, "Byte view of the slice's storage.", "raw := xs.bytes()",
         "O(1) zero-copy raw byte view (`[]byte`) backed by the slice's contiguous buffer; intended for I/O and C interop."},
-    BuiltinMethod{"with_ext", BmStr, "&str", "str", false, false, false, "Path with its extension replaced.", "out := path.with_ext(\".o\")",
-        "O(n) allocation; replaces the final filename extension segment without touching parent directories."},
 
     // --- Wrapper bridges (`T?` <-> `T!`, Q93) ---
     BuiltinMethod{"or_error", BmOptional, "&str, i32=", "T!", false, false, false, "Promote `none` into an error value lazily, unwrapping `some`.", "user := find_user(id).or_error(\"not found\")",
@@ -440,7 +456,6 @@ inline constexpr std::array kApiMigrations = {
     ApiMigration{"math", "pi", ApiMigrationKind::CallToConst, "math.PI"},
     ApiMigration{"str", "trim", ApiMigrationKind::CallToMethod, "trim"},
     ApiMigration{"str", "split", ApiMigrationKind::CallToMethod, "split"},
-    ApiMigration{"str", "join", ApiMigrationKind::CallToMethod, "join"},
     ApiMigration{"str", "to_upper", ApiMigrationKind::CallToMethod, "to_upper"},
     ApiMigration{"str", "to_lower", ApiMigrationKind::CallToMethod, "to_lower"},
     ApiMigration{"str", "replace", ApiMigrationKind::CallToMethod, "replace_all"},
@@ -911,6 +926,75 @@ inline constexpr std::array<std::string_view, 2> kRetiredModules = {"core:str", 
     return out;
 }
 
+// Single-source table of associated constructors/functions on builtin & primitive types (`str.join`, `char.from_u32`, `i32.parse`, `own[T].from_raw`).
+struct BuiltinAssocFn {
+    std::string_view owner;      // "str", "char", "T", "own[T]"
+    std::string_view name;
+    std::string_view params;     // Display parameters ("items: Seq[T], sep: str = \"\"")
+    std::string_view ret;
+    ElemConstraint elem_req;
+    std::string_view summary;
+    std::string_view example;
+    std::string_view guarantees = "";
+};
+
+// clang-format off
+inline constexpr std::array kBuiltinAssocFns = {
+    BuiltinAssocFn{
+        "str", "join", "items: Seq[T], sep: str = \"\"", "str", ElemConstraint::Formattable,
+        "Formats every element of a slice, fixed array, or lazy `SeqView[T]` into one `str` separated by `sep` (default `\"\"`).",
+        "csv := str.join(fields, \",\")",
+        "O(total bytes). Accepts any `Formattable` element (`str`, primitives, enums, tuples, slices, and structs or payload enums with fields/custom `fn (x: T) to_string() -> str`). No trailing `sep` is added."
+    },
+    BuiltinAssocFn{
+        "str", "from_utf8", "bytes: []byte", "str!", ElemConstraint::None,
+        "Validates a UTF-8 byte sequence and decodes it into an owned `str`.",
+        "s := try str.from_utf8(raw)",
+        "O(n) single-pass UTF-8 validation; returns an error if `bytes` contains invalid UTF-8."
+    },
+    BuiltinAssocFn{
+        "str", "from_utf8_lossy", "bytes: []byte", "str", ElemConstraint::None,
+        "Decodes `bytes` into an owned `str`, replacing invalid UTF-8 sequences with U+FFFD.",
+        "s := str.from_utf8_lossy(raw)",
+        "O(n) allocation; never fails and preserves all valid UTF-8 runs verbatim."
+    },
+    BuiltinAssocFn{
+        "char", "from_u32", "code: u32", "char?", ElemConstraint::None,
+        "Converts a Unicode scalar value (`0..=0x10FFFF`, excluding UTF-16 surrogates) to `char`, or `none`.",
+        "ch := char.from_u32(65) or '?'",
+        "O(1). Rejects surrogates (`0xD800..=0xDFFF`) and values above `0x10FFFF` with `none`."
+    },
+    BuiltinAssocFn{
+        "T", "parse", "s: str", "T!", ElemConstraint::None,
+        "Parses a textual value into numeric `T` or `bool` (exact whole-string match, no leading/trailing whitespace).",
+        "n := try i64.parse(tok)",
+        "O(n) exact base-10 / boolean (`\"true\"`/`\"false\"`) parse; returns an error on empty, malformed, or out-of-range inputs."
+    },
+    BuiltinAssocFn{
+        "own[T]", "from_raw", "ptr: *T", "own[T]", ElemConstraint::None,
+        "Takes ownership of a raw C pointer (`*T`) allocated outside Cfire (unsafe).",
+        "p := unsafe { own[u8].from_raw(raw_ptr) }",
+        "O(1). Requires an `unsafe` block and valid C-heap ownership; freed automatically when the `own[T]` goes out of scope."
+    },
+};
+// clang-format on
+
+[[nodiscard]] inline auto builtin_assoc_signature(const BuiltinAssocFn& f) -> std::string {
+    std::string out = "fn " + std::string(f.name) + "(" + std::string(f.params) + ")";
+    if (!f.ret.empty() && f.ret != "void") out += " -> " + std::string(f.ret);
+    if (f.elem_req != ElemConstraint::None) {
+        out += " " + std::string(elem_constraint_label(f.elem_req));
+    }
+    return out;
+}
+
+[[nodiscard]] constexpr auto find_builtin_assoc_fn(std::string_view owner, std::string_view name) -> const BuiltinAssocFn* {
+    for (const auto& f : kBuiltinAssocFns) {
+        if (f.owner == owner && f.name == name) return &f;
+    }
+    return nullptr;
+}
+
 // Retired spellings: a hard error with a fix-it that renames the method.
 struct RetiredBuiltinMethod {
     std::string_view name;
@@ -922,6 +1006,18 @@ inline constexpr std::array kRetiredBuiltinMethods = {
     RetiredBuiltinMethod{"len", BmSized, "length"},
     RetiredBuiltinMethod{"rune_count", BmStr, "length"},
     RetiredBuiltinMethod{"runes", BmStr, "chars"},
+};
+
+// Retired methods that became associated or stdlib functions: `recv.old(args...)` -> `target(recv, args...)`.
+struct RetiredBuiltinToAssoc {
+    std::string_view name;
+    std::uint16_t recv;
+    std::string_view target;
+    std::string_view hint;
+};
+inline constexpr std::array kRetiredBuiltinToAssoc = {
+    RetiredBuiltinToAssoc{"join", BmSeqPipe, "str.join", "sequence formatting belongs on 'str'; use 'str.join(items, sep)'"},
+    RetiredBuiltinToAssoc{"with_ext", BmStr, "fs.with_ext", "path manipulation belongs in 'core:fs'; use 'fs.with_ext(path, ext)'"},
 };
 
 } // namespace cfire::frontend

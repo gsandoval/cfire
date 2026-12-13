@@ -266,4 +266,48 @@ void test_secure_temp_storage(const std::filesystem::path& rt_dir) {
         }
     }
     require(hits == 0, std::format("{} source file(s) create predictable temp paths; use cfire::detail::SecureTempDir", hits));
+
+    // Regression gate: every cfire runtime type & container specialization must satisfy std::formattable<T, char>
+    // (C++23 range formatting requires FormatContext-templated formatters, not hardcoded std::format_context&).
+#if defined(__cpp_lib_format_ranges)
+    static_assert(std::formattable<cfire::Char, char>);
+    static_assert(std::formattable<cfire::str_ref, char>);
+    static_assert(std::formattable<cfire::slice_ref<int>, char>);
+    static_assert(std::formattable<cfire::slice_ref<cfire::Char>, char>);
+    static_assert(std::formattable<cfire::Error, char>);
+    static_assert(std::formattable<cfire::json::Value, char>);
+    static_assert(std::formattable<std::vector<cfire::Char>, char>);
+    static_assert(std::formattable<std::vector<std::vector<cfire::Char>>, char>);
+    static_assert(std::formattable<std::vector<cfire::json::Value>, char>);
+    static_assert(std::formattable<std::tuple<cfire::Char, cfire::str_ref>, char>);
+    static_assert(std::formattable<cfire::MapEntry<std::string, cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::Deque<cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::Set<cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::Map<std::string, cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::SortedSet<cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::SortedMap<std::string, cfire::Char>, char>);
+    static_assert(std::formattable<cfire::collections::PriorityQueue<cfire::Char>, char>);
+#endif
+    int hardcoded_fmt_ctx = 0;
+    const std::regex hardcoded_fmt_ctx_re(R"(auto\s+format\s*\([^)]*std::format_context)");
+    for (std::string_view sub : {"runtime", "src/codegen"}) {
+        auto dir = cfire_test_diag_audit::find_repo_dir(rt_dir, sub);
+        if (!std::filesystem::exists(dir)) continue;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+            if (!entry.is_regular_file()) continue;
+            auto pstr = entry.path().string();
+            if (pstr.find("/vendor/") != std::string::npos || pstr.find("\\vendor\\") != std::string::npos) continue;
+            auto ext = entry.path().extension().string();
+            if (ext != ".hpp" && ext != ".cpp" && ext != ".h") continue;
+            auto text = cfire::fs::read_text(entry.path());
+            if (!text) continue;
+            if (std::regex_search(*text, hardcoded_fmt_ctx_re)) {
+                ++hardcoded_fmt_ctx;
+                std::println(stderr, "  hardcoded std::format_context& in std::formatter::format in {}", pstr);
+            }
+        }
+    }
+    require(hardcoded_fmt_ctx == 0,
+        std::format("{} file(s) hardcode std::format_context& in std::formatter::format; template FormatContext instead",
+            hardcoded_fmt_ctx));
 }

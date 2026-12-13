@@ -12,6 +12,7 @@ void test_retired_api_migration_rewrites([[maybe_unused]] const std::filesystem:
     ScopedTempDir dir("cfire_api_migrate");
     auto file = dir.file("main.cf", R"(package main
 import "core:str"
+import "core:fs"
 import "core:math"
 import "core:sort"
 import "core:sync"
@@ -27,6 +28,8 @@ fn main() {
     t := str.trim(raw)
     parts := str.split(t, ",")
     up := str.to_upper(str.join(parts, "-"))
+    joined := parts.join("-")
+    out_p := raw.with_ext(".o")
     n := str.parse_i32("12") or 0
     m := "7".parse_i64() or 0
     c := math.clamp_i64(i64(n) + m, 0, 10)
@@ -52,6 +55,7 @@ fn main() {
     require(fixed.has_value(), "migrated file readable");
     if (!fixed) return;
     const std::string want = R"(package main
+import "core:fs"
 import "core:math"
 import "core:sync"
 import "core:net"
@@ -65,7 +69,9 @@ fn main() {
     raw := "  a,b,c  "
     t := raw.trim()
     parts := t.split(",")
-    up := parts.join("-").to_upper()
+    up := str.join(parts, "-").to_upper()
+    joined := str.join(parts, "-")
+    out_p := fs.with_ext(raw, ".o")
     n := i32.parse("12") or 0
     m := i64.parse("7") or 0
     c := (i64(n) + m).clamp(0, 10)
@@ -377,6 +383,18 @@ fn run_pipe(xs: []i64) -> i64 {
             require(f2.has_value() && *f2 == *f1, std::format("builtin example for '{}' fmt is idempotent", m2.name));
             auto reparsed = cfire::frontend::parse_source("bm_example_fmt.cf", *f1);
             require(reparsed.has_value(), std::format("formatted builtin example for '{}' re-parses", m2.name));
+        }
+    }
+    for (const auto& af : cfire::frontend::kBuiltinAssocFns) {
+        require(!af.summary.empty() && !af.example.empty(), std::format("assoc row '{}.{}' is documented", af.owner, af.name));
+        std::string stub = "package main\nfn _() {\n    " + std::string(af.example) + "\n}\n";
+        auto parsed = cfire::frontend::parse_source("ba_example.cf", stub);
+        require(parsed.has_value(), std::format("assoc example for '{}.{}' parses: {}", af.owner, af.name, parsed ? "" : parsed.error().text()));
+        auto f1 = cfire::fmt::format_source(stub, "ba_example.cf");
+        require(f1.has_value(), std::format("assoc example for '{}.{}' formats: {}", af.owner, af.name, f1 ? "" : f1.error()));
+        if (f1) {
+            auto f2 = cfire::fmt::format_source(*f1, "ba_example.cf");
+            require(f2.has_value() && *f2 == *f1, std::format("assoc example for '{}.{}' fmt is idempotent", af.owner, af.name));
         }
     }
     std::println("--- PASS: test_builtin_runtime_semantics ");

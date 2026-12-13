@@ -9,7 +9,7 @@
 package main
 
 fn join_parts(parts: []str) -> str {
-    return parts.join(",")
+    return str.join(parts, ",")
 }
 
 fn check_str_slice(xs: []str) {

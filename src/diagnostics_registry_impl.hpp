@@ -751,20 +751,25 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
             return;
         }
         if (kind == "method_to_assoc") {
-            // `s.parse_i32()` -> `i32.parse(s)`.
-            std::string needle = "." + fact_of(d, "method") + "()";
+            // `s.parse_i32()` -> `i32.parse(s)`, `xs.join(sep)` -> `str.join(xs, sep)`, `p.with_ext(ext)` -> `fs.with_ext(p, ext)`.
+            std::string head = "." + fact_of(d, "method") + "(";
             std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
-            std::size_t dot = ln.find(needle, from_col);
-            if (dot == std::string::npos) dot = ln.find(needle);
+            std::size_t dot = ln.find(head, from_col);
+            if (dot == std::string::npos) dot = ln.find(head);
+            std::vector<std::string> args;
+            std::size_t close = dot == std::string::npos ? dot : rewrite_detail::split_call_args(ln, dot + head.size() - 1, args);
             std::size_t start = dot == std::string::npos ? dot : rewrite_detail::receiver_start(ln, dot);
-            if (start != std::string::npos) {
+            if (start != std::string::npos && close != std::string::npos) {
+                std::string recv = ln.substr(start, dot - start);
+                std::string inner = recv;
+                for (const auto& a : args) inner += ", " + a;
                 FixItEdit edit;
-                edit.replacement = std::format("{}({})", fact_of(d, "to"), ln.substr(start, dot - start));
+                edit.replacement = std::format("{}({})", fact_of(d, "to"), inner);
                 edit.title = std::format("Rewrite as '{}' ({})", edit.replacement, d.code);
                 edit.start_line = d.line;
                 edit.start_col = static_cast<int>(start) + 1;
                 edit.end_line = d.line;
-                edit.end_col = static_cast<int>(dot + needle.size()) + 1;
+                edit.end_col = static_cast<int>(close) + 2;
                 d.fixits.push_back(std::move(edit));
             }
             return;

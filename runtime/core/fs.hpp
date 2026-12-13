@@ -877,5 +877,9 @@ private:
     return fp.extension().string();
 }
 
+[[nodiscard]] inline auto with_ext(std::string_view p, std::string_view ext) -> std::string {
+    return cfire::path_with_ext(std::filesystem::path{p}, ext).string();
+}
+
 } // namespace cfire::fs
 

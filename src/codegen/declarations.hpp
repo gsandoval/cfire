@@ -1413,18 +1413,54 @@ namespace cfire::frontend {
             full_name = std::format("{}<{}>", en.name, targs);
         }
         const std::string q_full_name = full_name.contains("::") ? full_name : ("::" + full_name);
+        const TypeCapabilities& caps = ir_en.caps;
+        std::string to_str_sym;
+        if (caps.has_custom_to_string && caps.to_string_fn) {
+            const FnDecl& ts = *caps.to_string_fn;
+            to_str_sym = emitted_fn_symbol(ts);
+            set_generic_params(ts);
+            const auto ts_tparams = effective_type_params(ts);
+            if (!ts_tparams.empty()) {
+                writeln(format_template_clause(ts_tparams));
+            }
+            const std::string ts_inline = (sharded_non_inline_ && ts_tparams.empty()) ? "" : "inline ";
+            writeln(std::format("[[nodiscard]] {}auto {}({}) -> {};",
+                ts_inline,
+                to_str_sym,
+                lower_param_type(ts.receiver->intent, ts.receiver->type),
+                lower_return_type(ts.return_type)));
+            generic_params_.clear();
+        }
         const bool has_payload = std::any_of(en.variants.begin(), en.variants.end(),
             [](const EnumVariant& v) { return !v.payload_types.empty(); });
-        if (!has_payload) {
+        if (caps.has_custom_to_string && !to_str_sym.empty()) {
             if (!en.type_params.empty()) {
                 writeln(std::format("template <{}>", tparams));
-                writeln(std::format("struct std::formatter<{} > : std::formatter<std::string_view> {{", q_full_name));
             } else {
                 writeln("template <>");
-                writeln(std::format("struct std::formatter<{}> : std::formatter<std::string_view> {{", q_full_name));
             }
-            writeln(std::format("    auto format(const {}& e, std::format_context& ctx) const {{", q_full_name));
-            writeln("        return std::formatter<std::string_view>::format(e.to_string(), ctx);");
+            writeln(std::format("struct std::formatter<{}, char> {{", q_full_name));
+            writeln("    constexpr auto parse(std::format_parse_context& ctx) {");
+            writeln("        auto it = ctx.begin();");
+            writeln("        if (it != ctx.end() && *it != '}') throw std::format_error(\"invalid format spec\");");
+            writeln("        return it;");
+            writeln("    }");
+            writeln("    template <typename FormatContext>");
+            writeln(std::format("    auto format(const {}& e, FormatContext& ctx) const {{", q_full_name));
+            writeln(std::format("        return std::format_to(ctx.out(), \"{{}}\", {}(e));", to_str_sym));
+            writeln("    }");
+            writeln("};");
+        } else if (!has_payload) {
+            if (!en.type_params.empty()) {
+                writeln(std::format("template <{}>", tparams));
+                writeln(std::format("struct std::formatter<{}, char> : std::formatter<std::string_view, char> {{", q_full_name));
+            } else {
+                writeln("template <>");
+                writeln(std::format("struct std::formatter<{}, char> : std::formatter<std::string_view, char> {{", q_full_name));
+            }
+            writeln("    template <typename FormatContext>");
+            writeln(std::format("    auto format(const {}& e, FormatContext& ctx) const {{", q_full_name));
+            writeln("        return std::formatter<std::string_view, char>::format(e.to_string(), ctx);");
             writeln("    }");
             writeln("};");
         } else {

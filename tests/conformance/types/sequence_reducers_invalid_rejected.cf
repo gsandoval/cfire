@@ -6,7 +6,7 @@ type Opaque struct {
 
 fn main() {
     strs: []str = ["a", "b"]
-    _ = strs.sum() //~ error cfire/TYPE-MISMATCH
+    _ = strs.sum() //~ error cfire/TYPE-CAPABILITY
 
     mut xs: []i64 = [1, 2, 3]
     _ = xs.filter(|x| x + 1) //~ error cfire/TYPE-MISMATCH
@@ -14,7 +14,7 @@ fn main() {
     _ = xs.fold(0, |acc, x| "bad") //~ error cfire/TYPE-MISMATCH
 
     mut objs: []Opaque = [Opaque{tags: [1]}, Opaque{tags: [2]}]
-    _ = objs.min() //~ error cfire/TYPE-MISMATCH
-    _ = objs.max() //~ error cfire/TYPE-MISMATCH
+    _ = objs.min() //~ error cfire/TYPE-CAPABILITY
+    _ = objs.max() //~ error cfire/TYPE-CAPABILITY
     objs.sort_by_key(|o| o) //~ error cfire/TYPE-MISMATCH
 }

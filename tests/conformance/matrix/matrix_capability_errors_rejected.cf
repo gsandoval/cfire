@@ -37,4 +37,31 @@ fn main() {
     f := |x: i64| x + 1
     println("{}", f) //~ error cfire/NOT-FORMATTABLE
     _ = "{f}" //~ error cfire/NOT-FORMATTABLE
+
+    opt: i64? = none
+    _ = format("{}", opt) //~ error cfire/UNWRAPPED-OPTIONAL
+    eprint(opt) //~ error cfire/UNWRAPPED-OPTIONAL
+
+    assert_eq(o1, o2) //~ error cfire/TYPE-CAPABILITY
+    m1 := make(c.Map[str, i64])
+    m2 := make(c.Map[str, i64])
+    assert_eq(m1, m2) //~ error cfire/TYPE-CAPABILITY
+
+    mut pts := [a, b]
+    pts.sort() //~ error cfire/TYPE-CAPABILITY
+    _ = pts.sorted() //~ error cfire/TYPE-CAPABILITY
+    _ = pts.is_sorted() //~ error cfire/TYPE-CAPABILITY
+    _ = pts.binary_search(a) //~ error cfire/TYPE-CAPABILITY
+    _ = pts.min() //~ error cfire/TYPE-CAPABILITY
+    _ = pts.max() //~ error cfire/TYPE-CAPABILITY
+
+    words := ["a", "b"]
+    _ = words.sum() //~ error cfire/TYPE-CAPABILITY
+    _ = words.join(",") //~ error cfire/RETIRED-API
+    _ = "dir/a.cf".with_ext(".o") //~ error cfire/RETIRED-API
+
+    owns := [WithOwn{id: 1, ptr: make(own[i64], 1)}]
+    _ = owns.contains(o1) //~ error cfire/TYPE-CAPABILITY
+    _ = owns.index_of(o1) //~ error cfire/TYPE-CAPABILITY
+    _ = str.join(owns, ",") //~ error cfire/TYPE-CAPABILITY
 }

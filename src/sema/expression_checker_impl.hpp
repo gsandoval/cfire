@@ -248,17 +248,69 @@
                 return r;
             }
         }
-        if (bm->name == "sum" && (bm->recv & BmSeqPipe) != 0) {
-            TypeId elem_t = resolve_builtin_type("T", self);
-            if (is_concrete_checkable_type(elem_t) && !cf_.type_table.is_numeric_or_constrained(elem_t)) {
-                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
-                    std::format("'.sum()' requires numeric elements, got '{}'", cf_.type_table.to_string(elem_t))));
+        auto unwrap_borrow = [&](TypeId t) -> TypeId {
+            while (t.is_valid()) {
+                const auto& kd = cf_.type_table.get(t);
+                if ((kd.kind == TypeKind::Borrow || kd.kind == TypeKind::MutBorrow) && kd.elem_type.is_valid()) {
+                    t = kd.elem_type;
+                } else {
+                    break;
+                }
             }
-        } else if ((bm->name == "min" || bm->name == "max") && (bm->recv & BmSeqPipe) != 0) {
+            return t;
+        };
+        TypeId base_self = self.is_valid() ? unwrap_borrow(self) : TypeId{};
+        bool is_seq_recv = false;
+        if (base_self.is_valid()) {
+            const auto sk = cf_.type_table.get(base_self).kind;
+            is_seq_recv = (sk == TypeKind::Slice || sk == TypeKind::Array || sk == TypeKind::SeqView);
+        }
+        if (is_seq_recv && bm->elem_req != ElemConstraint::None) {
             TypeId elem_t = resolve_builtin_type("T", self);
-            if (is_concrete_checkable_type(elem_t) && !is_type_ordered_sema(elem_t)) {
-                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
-                    std::format("'.{}()' requires ordered elements supporting '<', got '{}'", bm->name, cf_.type_table.to_string(elem_t))));
+            if (is_concrete_checkable_type(elem_t) && !cf_.type_table.contains_type_param(elem_t) && !cf_.type_table.contains_foreign(elem_t)) {
+                switch (bm->elem_req) {
+                    case ElemConstraint::Numeric:
+                        if (!cf_.type_table.is_numeric_or_constrained(elem_t)) {
+                            return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY",
+                                std::format("'.{}()' requires numeric elements, got '{}'", bm->name, cf_.type_table.to_string(elem_t))));
+                        }
+                        break;
+                    case ElemConstraint::Ordered: {
+                        TypeCapabilities oc = compute_type_capabilities(cf_, elem_t);
+                        if (!oc.ordered || !is_type_ordered_sema(elem_t)) {
+                            std::string reason = oc.non_ordered_reason.empty()
+                                ? std::format("element type '{}' is not ordered", cf_.type_table.to_string(elem_t))
+                                : oc.non_ordered_reason;
+                            return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY",
+                                std::format("'.{}()': {}", bm->name, reason)));
+                        }
+                        break;
+                    }
+                    case ElemConstraint::Equatable: {
+                        TypeCapabilities eqc = compute_type_capabilities(cf_, elem_t);
+                        if (!eqc.equatable) {
+                            std::string reason = eqc.non_equatable_reason.empty()
+                                ? std::format("element type '{}' is not equatable", cf_.type_table.to_string(elem_t))
+                                : eqc.non_equatable_reason;
+                            return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY",
+                                std::format("'.{}()': {}", bm->name, reason)));
+                        }
+                        break;
+                    }
+                    case ElemConstraint::Formattable: {
+                        TypeCapabilities fc = compute_type_capabilities(cf_, elem_t);
+                        if (!fc.formattable) {
+                            std::string reason = fc.non_formattable_reason.empty()
+                                ? std::format("element type '{}' is not formattable", cf_.type_table.to_string(elem_t))
+                                : fc.non_formattable_reason;
+                            return emit_error(diag_at(line, col, "cfire/TYPE-CAPABILITY",
+                                std::format("'.{}()': {}", bm->name, reason)));
+                        }
+                        break;
+                    }
+                    case ElemConstraint::None:
+                        break;
+                }
             }
         }
         return {};
@@ -593,6 +645,13 @@
         for (const auto& r : kRetiredBuiltinMethods) {
             if ((r.recv & bits) && r.name == mem.field) {
                 return emit_error(diag_at(line, col, "cfire/RETIRED-API", std::format("'.{}()' has been renamed; use '.{}()' instead", mem.field, r.replacement), {{"from", "." + std::string(mem.field) + "("}, {"to", "." + std::string(r.replacement) + "("}}));
+            }
+        }
+        for (const auto& r : kRetiredBuiltinToAssoc) {
+            if ((r.recv & bits) && r.name == mem.field) {
+                return emit_error(diag_at(line, col, "cfire/RETIRED-API",
+                    std::format("'.{}()' has been removed; {}", r.name, r.hint),
+                    {{"rewrite", "method_to_assoc"}, {"method", std::string(r.name)}, {"to", std::string(r.target)}}));
             }
         }
         // parsing is associated with the target type (`i32.parse(s)`), not a `str` method.
@@ -1549,7 +1608,7 @@
                         if (out_ret) *out_ret = "str!";
                         return true;
                     }
-                    if (obj_id->name == "str" && mem->field == "from_utf8_lossy") return false;
+                    if (obj_id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) return false;
                     if (obj_id->name == "char" && mem->field == "from_u32") return false;
                 }
                 const auto& idx = StdlibCatalogIndex::instance();
@@ -3245,7 +3304,7 @@
         if (mem.object) {
             if (const auto* id = std::get_if<IdentExpr>(&mem.object->node);
                 id && !is_ident_in_scope_sema(id->name)) {
-                if (id->name == "str" && (mem.field == "from_utf8" || mem.field == "from_utf8_lossy")) return {};
+                if (id->name == "str" && (mem.field == "from_utf8" || mem.field == "from_utf8_lossy" || mem.field == "join")) return {};
                 if (id->name == "char" && mem.field == "from_u32") return {};
             }
         }

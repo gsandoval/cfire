@@ -135,7 +135,7 @@ namespace cfire::frontend {
                     cf.add_error(cfire::diag::diag(cf.ast.path, imp.line, 0, "cfire/INVALID-IMPORT", std::format("module '{}' is part of the zero-setup core standard library and must be imported as '{}'", imp.path, canon), {{"from", imp.path}, {"to", canon}}));
                 }
             } else if (std::find(kRetiredModules.begin(), kRetiredModules.end(), imp.path) != kRetiredModules.end()) {
-                std::string_view what = imp.path == "core:str" ? "'str' methods (s.trim(), s.split(sep), parts.join(sep), i32.parse(s))"
+                std::string_view what = imp.path == "core:str" ? "'str' methods (s.trim(), s.split(sep), str.join(parts, sep), i32.parse(s))"
                                                                : "slice methods (xs.sort(), xs.sort_by(f), xs.binary_search(v))";
                 cf.add_error(cfire::diag::diag(cf.ast.path, imp.line, 0, "cfire/RETIRED-API", std::format("module '{}' has been retired; use {}", imp.path, what), {{"rewrite", "delete_line"}, {"from", imp.path}}));
             } else if (imp.path == "vendor:raylib" || imp.path == "vendor:raygui") {
@@ -1232,7 +1232,16 @@ namespace cfire::frontend {
                             std::format("unused private constructor '{}.make'; prefix type with '_' or remove it", orig_owner));
                     }
                 } else {
-                    if (iface_method_names.contains(fn.name) || in_sibling_tests(pkg, fn.name)) continue;
+                    const bool is_valid_to_string_hook =
+                        fn.name == "to_string" &&
+                        fn.receiver && fn.receiver->intent != "mut" &&
+                        fn.params.empty() &&
+                        fn.return_type.name == "str" && !fn.return_type.is_optional &&
+                        !fn.return_type.is_fallible && !fn.return_type.is_slice &&
+                        !fn.return_type.is_array && !fn.return_type.is_tuple &&
+                        !fn.return_type.is_ptr && !fn.return_type.is_mut_ptr &&
+                        cf.usage.used_types.contains(pkg + "::" + orig_owner);
+                    if (iface_method_names.contains(fn.name) || in_sibling_tests(pkg, fn.name) || is_valid_to_string_hook) continue;
                     if (!cf.usage.used_methods.contains(orig_owner + "::" + fn.name) &&
                         !cf.usage.used_methods.contains(pkg + "." + orig_owner + "::" + fn.name)) {
                         emit_unused_sym(raw_path, fn.line, pkg, "method", orig_owner + "." + fn.name,

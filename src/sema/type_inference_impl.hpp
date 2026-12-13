@@ -2027,7 +2027,7 @@
                 mem && mem->object) {
                 if (const auto* id = std::get_if<IdentExpr>(&mem->object->node); id && !is_ident_in_scope_sema(id->name)) {
                     if (id->name == "str" && mem->field == "from_utf8") return cf_.type_table.make_fallible(TypeId::Str());
-                    if (id->name == "str" && mem->field == "from_utf8_lossy") return TypeId::Str();
+                    if (id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) return TypeId::Str();
                     if (id->name == "char" && mem->field == "from_u32") return cf_.type_table.make_optional(TypeId::Char());
                 }
             }

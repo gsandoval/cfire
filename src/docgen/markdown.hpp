@@ -1683,13 +1683,13 @@ window.addEventListener('hashchange', updateChapterFromHash);
 - Types:
   - Primitives: `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `byte`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64`, `bool`, `char`, `void`
   - Characters & Bytes: `'a'` / `'é'` / `'🦀'` / `'\u{1F980}'` are 32-bit Unicode scalars (`char`); `b'a'` / `b'\n'` / `b'\x41'` are ASCII byte literals (`byte` = `u8`); `char.from_u32(n) -> char?`, `char(b) -> char`, `byte(ch) -> byte`, `u32(ch) -> u32`, `str(ch) -> str`
-  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
+  - Strings & Byte Slices: `str` (UTF-8 code-point indexed: `s.length() -> i64`, `s[i] -> char`, `s[a..b]`, `for ch in s`, `s.push(ch)`, `s.pop() -> char?`, `s[i] = ch`, `s.replace_range(a, b, repl)`, `s.chars() -> []char`; formatting constructor `str.join(items, sep = "") -> str` for any `Formattable` sequence; O(1) raw-byte escape hatch `s.bytes() -> []byte`, `str.from_utf8(bs) -> str!`, `str.from_utf8_lossy(bs) -> str`), `[]byte`, `[]u8`
   - Slices & Arrays: `[]T`, `[N]T`
   - Sets & Maps (`core:collections`): `collections.Set[T]`, `collections.Map[K, V]`, `collections.SortedSet[T]`, `collections.SortedMap[K, V]`, `collections.Deque[T]`, `collections.PriorityQueue[T]`, `collections.MinQueue[T]`
   - Smart Pointers: `own[T]` (move-only unique ownership), `shared[T]` (reference-counted shared ownership)
   - Foreign Interop Raw Pointers (restricted to `import cpp` FFI boundaries; rejected in pure `.cf` via `cfire/RAW-POINTER`): `*T`, `*mut T`
-  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
-  - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }`
+  - Struct: `type User struct { id: i64, name: str `json:"name"` }` (pure value structs auto-derive `==`, hashing for `Set`/`Map` keys, and formatting honoring custom `fn (x: User) to_string() -> str`; ordered collections `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` require explicit `by:`/`less:`)
+  - Enum: `type Shape enum { Circle(f64), Rect(f64, f64), None }` (auto-derives `==`, hashing when all payloads hash, and formatting honoring custom `fn (s: Shape) to_string() -> str`)
   - Interface: `type Writer interface { fn mut write(b: []byte) -> usize!; fn flush() }` (`fn mut` / `fn (mut self)` for mutable receivers and `mut`/`move` parameter intents)
 - Control Flow & RAII Defer:
   - `if cond { ... } else { ... }`

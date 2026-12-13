@@ -70,7 +70,7 @@ fn main() {
     for it in ranked.to_slice() {
         dual_parts.push("{it.id}:{it.rank}")
     }
-    println("dual_set={}", dual_parts.join(","))
+    println("dual_set={}", str.join(dual_parts, ","))
 
     // 5. collections.Set[str] with eq: + hash:
     mut eqs := make(
@@ -110,7 +110,7 @@ fn main() {
     for k, v in dmap {
         dm_parts.push("{k.to_lower()}:{v}")
     }
-    println("dual_map={}", dm_parts.join(","))
+    println("dual_map={}", str.join(dm_parts, ","))
 
     // 8. 0-arg make([]T), Deque, PriorityQueue, MinQueue
     mut empty_sl := make([]i64)

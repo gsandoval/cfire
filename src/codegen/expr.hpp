@@ -106,8 +106,7 @@ namespace cfire::frontend {
         return std::format("{}::{}", resolved, ev.variant_name);
     };
 
-    auto emit_fmt_arg = [&](std::string_view intent, const cfire::ir::IrExprPtr& arg) -> std::string {
-        std::string v = emit_ir_arg(intent, arg);
+    auto materialize_array_lit = [&](const cfire::ir::IrExprPtr& arg, std::string v) -> std::string {
         if (arg) {
             if (const auto* arr_lit = std::get_if<cfire::ir::IrArrayLit>(&arg->node)) {
                 if (!arr_lit->elements.empty()) {
@@ -123,6 +122,10 @@ namespace cfire::frontend {
             }
         }
         return v;
+    };
+
+    auto emit_fmt_arg = [&](std::string_view intent, const cfire::ir::IrExprPtr& arg) -> std::string {
+        return materialize_array_lit(arg, emit_ir_arg(intent, arg));
     };
 
     auto emit_str_lit_view = [&](const cfire::ir::IrExprPtr& obj) -> std::string {
@@ -655,12 +658,12 @@ namespace cfire::frontend {
                 return std::format("({}).data()", emit_str_lit_view(ex.receiver));
             }
             // BuiltinMethod fallback (`cfire::bm::*`)
-            std::string args = emit_in_mut_place(ex.receiver, false);
+            std::string args = materialize_array_lit(ex.receiver, emit_in_mut_place(ex.receiver, false));
             if (ex.receiver && needs_wrapper_deref(ex.receiver->type, ex.op_name)) {
                 args = std::format("(*{})", args);
             }
             for (std::size_t i = 0; i < ex.args.size(); ++i) {
-                args += ", " + emit_ir_arg(get_intent(i), ex.args[i]);
+                args += ", " + materialize_array_lit(ex.args[i], emit_ir_arg(get_intent(i), ex.args[i]));
             }
             if (ex.block_arg) args += ", " + emit_closure(*ex.block_arg, expr_line);
             return std::format("cfire::bm::{}({})", ex.op_name, args);
@@ -736,6 +739,14 @@ namespace cfire::frontend {
                     return std::format("{}({})", callee, out);
                 }
             }
+            if (ex.callee_name == "str.join" && (ex.args.size() == 1 || ex.args.size() == 2)) {
+                std::string items = materialize_array_lit(ex.args[0].value, emit_ir_arg(ex.args[0].intent, ex.args[0].value));
+                if (items == "{}") items = "std::vector<std::string_view>{}";
+                if (ex.args.size() == 1) {
+                    return std::format("cfire::bm::join({})", items);
+                }
+                return std::format("cfire::bm::join({}, {})", items, emit_ir_arg(ex.args[1].intent, ex.args[1].value));
+            }
             if (ex.callee_name == "char.from_u32" && ex.args.size() == 1) {
                 return std::format("cfire::char_from_u32(static_cast<std::uint32_t>({}))",
                     emit_ir_arg(ex.args[0].intent, ex.args[0].value));
@@ -754,6 +765,9 @@ namespace cfire::frontend {
             return std::format("{}({})", callee, args);
         } else if constexpr (std::is_same_v<T, cfire::ir::IrMethodCall>) {
             std::string recv_cpp = emit_in_mut_place(ex.receiver, ex.mut_receiver);
+            if (!ex.mut_receiver) {
+                recv_cpp = materialize_array_lit(ex.receiver, std::move(recv_cpp));
+            }
             auto emit_trailing_args = [&](std::string& out_args) {
                 for (std::size_t i = 0; i < ex.args.size(); ++i) {
                     std::string aval = emit_ir_arg(ex.args[i].intent, ex.args[i].value);
@@ -795,11 +809,11 @@ namespace cfire::frontend {
                             is_str_recv = (un == TypeId::Str());
                         }
                     }
-                    if (is_str_recv || unknown_recv) return std::format("cfire::bm::length({})", emit_str_lit_view(ex.receiver));
-                    return std::format("static_cast<std::int64_t>({}.size())", emit_str_lit_view(ex.receiver));
+                    if (is_str_recv || unknown_recv) return std::format("cfire::bm::length({})", materialize_array_lit(ex.receiver, emit_str_lit_view(ex.receiver)));
+                    return std::format("static_cast<std::int64_t>({}.size())", materialize_array_lit(ex.receiver, emit_str_lit_view(ex.receiver)));
                 }
                 if (ex.method_name == "is_empty" && ex.args.empty()) {
-                    return std::format("{}.empty()", emit_str_lit_view(ex.receiver));
+                    return std::format("{}.empty()", materialize_array_lit(ex.receiver, emit_str_lit_view(ex.receiver)));
                 }
                 if (ex.method_name == "index_of" || ex.method_name == "last_index_of") {
                     std::string args = recv_cpp;
@@ -819,9 +833,6 @@ namespace cfire::frontend {
                 }
                 if (ex.method_name == "pop" && ex.args.empty()) {
                     return std::format("cfire::bm::pop({})", recv_cpp);
-                }
-                if (ex.method_name == "with_ext" && ex.args.size() == 1) {
-                    return std::format("cfire::path_with_ext({}, {})", recv_cpp, emit_ir_arg(ex.args[0].intent, ex.args[0].value));
                 }
                 if (ex.method_name == "bytes" && ex.args.empty()) {
                     return std::format("cfire::to_bytes({})", recv_cpp);

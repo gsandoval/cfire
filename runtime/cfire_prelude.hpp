@@ -204,7 +204,8 @@ inline auto operator+(char lhs, str_ref rhs) -> std::string { std::string r(1, l
 } // namespace cfire
 template <>
 struct std::formatter<cfire::str_ref, char> : std::formatter<std::string_view, char> {
-    auto format(cfire::str_ref s, std::format_context& ctx) const { return std::formatter<std::string_view, char>::format(s, ctx); }
+    template <typename FormatContext>
+    auto format(cfire::str_ref s, FormatContext& ctx) const { return std::formatter<std::string_view, char>::format(s, ctx); }
 };
 template <>
 struct std::hash<cfire::str_ref> : std::hash<std::string_view> {};
@@ -368,7 +369,8 @@ namespace utf8 {
 } // namespace cfire
 template <>
 struct std::formatter<cfire::Char, char> : std::formatter<std::string_view, char> {
-    auto format(cfire::Char c, std::format_context& ctx) const {
+    template <typename FormatContext>
+    auto format(cfire::Char c, FormatContext& ctx) const {
         char buf[4];
         const std::size_t n = cfire::utf8::encode(c.value, buf);
         return std::formatter<std::string_view, char>::format(std::string_view(buf, n), ctx);
@@ -4433,11 +4435,16 @@ struct std::formatter<cfire::Error, CharT> : std::formatter<std::string, CharT> 
 };
 
 namespace cfire::detail {
+#if defined(__cpp_lib_format_ranges)
+template <typename T>
+concept FormatWritable = std::formattable<std::remove_cvref_t<T>, char>;
+#else
 template <typename T>
 concept FormatWritable = std::default_initializable<std::formatter<std::remove_cvref_t<T>, char>> &&
     requires(const std::remove_cvref_t<T>& v, std::format_context& ctx) {
         std::formatter<std::remove_cvref_t<T>, char>{}.format(v, ctx);
     };
+#endif
 
 template <typename T> struct is_std_expected : std::false_type {};
 template <typename T, typename E> struct is_std_expected<std::expected<T, E>> : std::true_type {};
@@ -4663,7 +4670,8 @@ struct std::formatter<std::pair<T1, T2>, char> {
 
 template <typename T>
 struct std::formatter<cfire::slice_ref<T>, char> : std::formatter<std::vector<T>, char> {
-    auto format(const cfire::slice_ref<T>& s, std::format_context& ctx) const { return std::formatter<std::vector<T>, char>::format(s.to_vector(), ctx); }
+    template <typename FormatContext>
+    auto format(const cfire::slice_ref<T>& s, FormatContext& ctx) const { return std::formatter<std::vector<T>, char>::format(s.to_vector(), ctx); }
 };
 
 #if defined(__GLIBCXX__)

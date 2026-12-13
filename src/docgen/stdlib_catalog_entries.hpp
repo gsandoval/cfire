@@ -609,6 +609,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
                 {"dirname", "fn dirname(path: str) -> str", "cfire::fs::dirname(path)", "Returns directory portion of a filesystem path.", "dir := fs.dirname(\"/a/b/c.txt\")"},
                 {"basename", "fn basename(path: str) -> str", "cfire::fs::basename(path)", "Returns file name portion of a filesystem path.", "name := fs.basename(\"/a/b/c.txt\")"},
                 {"extension", "fn extension(path: str) -> str", "cfire::fs::extension(path)", "Returns file extension including leading dot.", "ext := fs.extension(\"main.cf\")"},
+                {"with_ext", "fn with_ext(path: str, ext: str) -> str", "cfire::fs::with_ext(path, ext)", "Returns path with its filename extension replaced.", "out := fs.with_ext(\"main.cf\", \".o\")"},
                 {"exists", "fn exists(path: str) -> bool", "cfire::fs::exists(path)", "Returns `true` if the path exists on disk.", "if fs.exists(\"build.cf\") { ... }"},
                 {"is_dir", "fn is_dir(path: str) -> bool", "cfire::fs::is_dir(path)", "Returns `true` if `path` exists and is a directory.", "if fs.is_dir(\"src\") { ... }"},
                 {"is_file", "fn is_file(path: str) -> bool", "cfire::fs::is_file(path)", "Returns `true` if `path` exists and is a regular file.", "if fs.is_file(\"build.cf\") { ... }"},
@@ -1670,7 +1671,7 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             {"cfire/SLOT-CAPTURE", "Concurrency", "A slot capture `|mut xs[i]|` used outside `scope.spawn`, or a task that uses its slice other than `xs[i]`, or a slice resized while tasks write it."},
             {"cfire/SPAWN-SHARED-MUT", "Concurrency", "A spawned task writes through a pointer other tasks can reach."},
             {"cfire/SYNTAX", "Syntax", "The source does not parse."},
-            {"cfire/TYPE-CAPABILITY", "Types", "A type lacks an equality, ordering, or hashing capability required by an operator or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`)."},
+            {"cfire/TYPE-CAPABILITY", "Types", "A type lacks an equality, ordering, hashing, or formatting capability required by an operator, sequence method (`sort`, `contains`, `sum`, `min`, `max`), `str.join`, or collection constructor (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, `Set`, `Map`)."},
             {"cfire/TYPE-ERROR", "Tooling", "The C++ backend rejected generated code; Sema should have caught it (please report)."},
             {"cfire/TYPE-MISMATCH", "Types", "A value of one type is used where another is required."},
             {"cfire/UNDECLARED-IDENT", "Names", "A name that is not declared, or a module used under the wrong alias."},
@@ -1815,8 +1816,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "cfire/OPTIONAL-OR-ERR",
             "Binding Error Variable `or err` on Optional `T?`",
             "Optional values (`T?`, lowered to `std::optional<T>`) represent absence (`none`), not an error (`cfire::Error`). Use `or fallback` or a parameterless `or { ... }` block on `T?`, and reserve `or err { ... }` for fallible `T!` (`std::expected<T, cfire::Error>`) results.",
-            "opt := \"42\".parse_i64() or err {\n    return 0 // ERROR [cfire/OPTIONAL-OR-ERR]\n}",
-            "opt := \"42\".parse_i64() or {\n    return 0 // OK\n}"
+            "opt := xs.get(0) or err {\n    return 0 // ERROR [cfire/OPTIONAL-OR-ERR]\n}",
+            "opt := xs.get(0) or {\n    return 0 // OK\n}"
         },
         {
             "cfire/USE-AFTER-FREE",
@@ -1913,8 +1914,8 @@ inline void apply_module_metadata(StdModuleDoc& m) {
             "cfire/TRY-ON-OPTIONAL",
             "Using `try` on Optional `T?` Instead of `or`",
             "`try` only propagates fallible `T!` errors. Optional `T?` values represent absence (`none`) without an error payload and must be unwrapped using `or fallback` or `or { ... }`.",
-            "fn main() {\n    n := try \"42\".parse_i64() // ERROR [cfire/TRY-ON-OPTIONAL]\n}",
-            "fn main() {\n    n := \"42\".parse_i64() or 0 // OK\n}"
+            "fn main() {\n    n := try xs.get(0) // ERROR [cfire/TRY-ON-OPTIONAL]\n}",
+            "fn main() {\n    n := xs.get(0) or 0 // OK\n}"
         },
         {
             "cfire/TRY-IN-NON-FALLIBLE-FN",

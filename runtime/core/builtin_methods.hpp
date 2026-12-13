@@ -13,6 +13,7 @@
 #include <cmath>
 #include <concepts>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -1027,16 +1028,32 @@ template <detail::Seq C, typename U>
     if (it == c.end() || !(*it == v)) return std::nullopt;
     return static_cast<std::int64_t>(it - c.begin());
 }
-template <detail::Seq C>
-    requires std::convertible_to<const typename C::value_type&, std::string_view>
-[[nodiscard]] inline auto join(const C& parts, std::string_view sep) -> std::string {
+template <detail::SeqOrView R>
+[[nodiscard]] inline auto join(const R& items, std::string_view sep = "") -> std::string {
+    using Elem = detail::seq_elem_t<R>;
     std::string out;
-    bool first_part = true;
-    for (const auto& p : parts) {
-        if (!first_part) out.append(sep);
-        out.append(std::string_view(p));
-        first_part = false;
+    if constexpr (std::same_as<Elem, cfire::Char>) {
+        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint + (*hint > 1 ? (*hint - 1) * sep.size() : 0));
+    } else if constexpr (std::convertible_to<const Elem&, std::string_view>) {
+        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint * 8);
+    } else {
+        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint * (4 + sep.size()));
     }
+    bool first_part = true;
+    detail::seq_for_each(items, [&](const auto& p) -> bool {
+        if (!first_part && !sep.empty()) out.append(sep);
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(p)>, cfire::Char>) {
+            char buf[4];
+            const std::size_t n = cfire::utf8::encode(p.value, buf);
+            out.append(buf, n);
+        } else if constexpr (std::convertible_to<const decltype(p)&, std::string_view>) {
+            out.append(std::string_view(p));
+        } else {
+            cfire::detail::format_value_to(std::back_inserter(out), p);
+        }
+        first_part = false;
+        return true;
+    });
     return out;
 }
 template <typename T, typename A>

@@ -43,7 +43,7 @@ fn format_indexed_list(items: []str) -> str {
     for idx, item in items {
         parts.push("{idx}:{item}")
     }
-    return parts.join(",")
+    return str.join(parts, ",")
 }
 
 test "ergonomics: range loops, indexed iteration, expression interpolation, and block defer" {

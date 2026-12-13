@@ -289,11 +289,9 @@
                 TypeId at = infer_expr_type_id_sema(a.value);
                 if (at.is_void()) {
                     if (auto r = emit_error(diag_at(a.line, a.col, "cfire/TYPE-MISMATCH", std::format("'{}' cannot format a 'void' expression", id->name))); !r) return r;
-                } else if (id->name != "eprint" && id->name != "format" &&
-                           (cf_.type_table.is_optional(at) || expr_returns_optional_sema(a.value))) {
+                } else if (cf_.type_table.is_optional(at) || expr_returns_optional_sema(a.value)) {
                     if (auto r = emit_error(diag_at(a.line, a.col, "cfire/UNWRAPPED-OPTIONAL", std::format("'{}' cannot format an optional value; unwrap it first ('x or default', 'x or {{ ... }}', or compare with 'none')", id->name))); !r) return r;
-                } else if (id->name != "eprint" && id->name != "format" &&
-                           cf_.type_table.is_fallible(at) && !std::holds_alternative<CallExpr>(a.value->node)) {
+                } else if (cf_.type_table.is_fallible(at) && !std::holds_alternative<CallExpr>(a.value->node)) {
                     if (auto r = emit_error(diag_at(a.line, a.col, "cfire/UNHANDLED-RESULT", std::format("'{}' cannot format an unhandled fallible value '{}'; handle it with 'try' or 'or' first", id->name, cf_.type_table.to_string(at)))); !r) return r;
                 } else if (is_concrete_checkable_type(at) && !cf_.type_table.is_optional(at) &&
                            !cf_.type_table.is_fallible(at) && !cf_.type_table.contains_type_param(at)) {
@@ -326,12 +324,39 @@
         }
         // `println(a, b)`: with more than one argument the first is the format string (clang used to report this).
         if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
-            id && (id->name == "println" || id->name == "print" || id->name == "eprintln") && !is_ident_in_scope_sema(id->name) && call.args.size() > 1) {
+            id && (id->name == "println" || id->name == "print" || id->name == "eprintln" || id->name == "eprint" || id->name == "format") &&
+            !is_ident_in_scope_sema(id->name) && call.args.size() > 1) {
             TypeId ft = infer_expr_type_id_sema(call.args[0].value);
             if (cf_.type_table.is_optional(ft) || expr_returns_optional_sema(call.args[0].value)) {
                 if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/UNWRAPPED-OPTIONAL", std::format("'{}' format string cannot be an optional value; unwrap it first ('x or default', 'x or {{ ... }}')", id->name))); !r) return r;
             } else if (is_concrete_checkable_type(ft) && ft != TypeId::Str()) {
                 if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH", std::format("the first argument of '{}' with several arguments is the format string, got '{}'; write '{}(\"{{}} {{}}\", a, b)'", id->name, cf_.type_table.to_string(ft), id->name))); !r) return r;
+            }
+        }
+        if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
+            id && (id->name == "assert_eq" || id->name == "assert_ne") &&
+            !is_ident_in_scope_sema(id->name) && call.args.size() >= 2) {
+            for (std::size_t i = 0; i < 2; ++i) {
+                const auto& a = call.args[i];
+                if (!a.value) continue;
+                if (const auto* lit = std::get_if<LiteralExpr>(&a.value->node); lit && lit->kind == TokenKind::KwNone) {
+                    continue;
+                }
+                TypeId at = infer_expr_type_id_sema(a.value);
+                if (at.is_void()) {
+                    if (auto r = emit_error(diag_at(a.line, a.col, "cfire/TYPE-MISMATCH", std::format("'{}' cannot compare a 'void' expression", id->name))); !r) return r;
+                } else if (cf_.type_table.is_fallible(at) && !std::holds_alternative<CallExpr>(a.value->node)) {
+                    if (auto r = emit_error(diag_at(a.line, a.col, "cfire/UNHANDLED-RESULT", std::format("'{}' cannot compare an unhandled fallible value '{}'; handle it with 'try' or 'or' first", id->name, cf_.type_table.to_string(at)))); !r) return r;
+                } else if (is_concrete_checkable_type(at) && !cf_.type_table.contains_type_param(at) && !cf_.type_table.contains_foreign(at)) {
+                    TypeCapabilities eqc = compute_type_capabilities(cf_, at);
+                    if (!eqc.equatable) {
+                        std::string reason = eqc.non_equatable_reason.empty()
+                            ? std::format("type '{}' is not equatable", cf_.type_table.to_string(at))
+                            : eqc.non_equatable_reason;
+                        if (auto r = emit_error(diag_at(a.line, a.col, "cfire/TYPE-CAPABILITY",
+                            std::format("'{}': {}", id->name, reason))); !r) return r;
+                    }
+                }
             }
         }
         if (const auto* id = std::get_if<IdentExpr>(&call.callee->node)) {
@@ -407,8 +432,54 @@
                 return {};
             }
             if (obj_id && !is_ident_in_scope_sema(obj_id->name) &&
-                ((obj_id->name == "str" && (mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
+                ((obj_id->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
                  obj_id->name == "char")) {
+                if (obj_id->name == "str" && mem->field == "join") {
+                    if (call.args.empty() || call.args.size() > 2) {
+                        return emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                            std::format("'str.join' expects 1 or 2 arguments (items, sep = \"\"), got {}", call.args.size())));
+                    }
+                    for (std::size_t ai = 0; ai < call.args.size(); ++ai) {
+                        if (auto r = check_expr(call.args[ai].value, ai == 1 ? TypeId::Str() : TypeId{}); !r) return r;
+                    }
+                    TypeId seq_t = infer_expr_type_id_sema(call.args[0].value);
+                    if (is_concrete_checkable_type(seq_t)) {
+                        TypeId base_seq = seq_t;
+                        while (base_seq.is_valid()) {
+                            const auto& bd = cf_.type_table.get(base_seq);
+                            if ((bd.kind == TypeKind::Borrow || bd.kind == TypeKind::MutBorrow) && bd.elem_type.is_valid()) {
+                                base_seq = bd.elem_type;
+                            } else {
+                                break;
+                            }
+                        }
+                        const auto& sd = cf_.type_table.get(base_seq);
+                        if (sd.kind != TypeKind::Slice && sd.kind != TypeKind::Array && sd.kind != TypeKind::SeqView) {
+                            return emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-MISMATCH",
+                                std::format("'str.join' expects a slice, fixed array, or SeqView[T] as its first argument, got '{}'", cf_.type_table.to_string(seq_t))));
+                        }
+                        TypeId elem_t = sd.elem_type;
+                        if (is_concrete_checkable_type(elem_t) &&
+                            !cf_.type_table.contains_type_param(elem_t) &&
+                            !cf_.type_table.contains_foreign(elem_t)) {
+                            TypeCapabilities fc = compute_type_capabilities(cf_, elem_t);
+                            if (!fc.formattable) {
+                                std::string reason = fc.non_formattable_reason.empty()
+                                    ? std::format("element type '{}' is not formattable", cf_.type_table.to_string(elem_t))
+                                    : fc.non_formattable_reason;
+                                return emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/TYPE-CAPABILITY",
+                                    std::format("'str.join': {}", reason)));
+                            }
+                        }
+                    }
+                    if (call.args.size() == 2) {
+                        TypeId sep_t = infer_expr_type_id_sema(call.args[1].value);
+                        if (auto r = check_type_compatible(TypeId::Str(), sep_t, call.args[1].value, "argument 2 of 'str.join'", call.args[1].line, call.args[1].col); !r) {
+                            return r;
+                        }
+                    }
+                    return {};
+                }
                 for (const auto& a : call.args) {
                     if (auto r = check_expr(a.value); !r) return r;
                 }
