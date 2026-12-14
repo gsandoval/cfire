@@ -1,6 +1,6 @@
 #pragma once
 // cfire_prelude.hpp — Zero-overhead C++23 Runtime Prelude for cfire (.cf)
-// CFIRE_RUNTIME_VERSION: 0.14.2
+// CFIRE_RUNTIME_VERSION: 0.15.0
 // CFIRE_RUNTIME_ARCHIVE_SHA: $Format:%h$
 
 #if defined(__clang__) && !defined(__apple_build_version__)
@@ -4516,7 +4516,13 @@ inline auto format_value_to(OutIt out, const T& v) -> OutIt {
         }, v);
         return std::format_to(std::move(out), ")");
     } else if constexpr (FormatWritable<T>) {
-        return std::format_to(std::move(out), "{}", v);
+        if constexpr (std::is_same_v<std::remove_cvref_t<OutIt>, std::format_context::iterator>) {
+            return std::format_to(std::move(out), "{}", v);
+        } else {
+            std::string tmp = std::format("{}", v);
+            for (char ch : tmp) *out++ = ch;
+            return out;
+        }
     } else {
         return std::format_to(std::move(out), "<...>");
     }

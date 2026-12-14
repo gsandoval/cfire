@@ -1048,6 +1048,8 @@ template <detail::SeqOrView R>
             out.append(buf, n);
         } else if constexpr (std::convertible_to<const decltype(p)&, std::string_view>) {
             out.append(std::string_view(p));
+        } else if constexpr (cfire::detail::FormatWritable<decltype(p)>) {
+            out.append(std::format("{}", p));
         } else {
             cfire::detail::format_value_to(std::back_inserter(out), p);
         }
