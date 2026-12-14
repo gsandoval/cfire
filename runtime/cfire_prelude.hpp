@@ -4533,12 +4533,19 @@ inline auto format_range_elem_to(OutIt out, const T& v) -> OutIt {
     using D = std::decay_t<T>;
     if constexpr (std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view> ||
                   std::is_same_v<D, cfire::str_ref> || std::is_same_v<D, const char*> ||
-                  std::is_same_v<D, char*>) {
+                  std::is_same_v<D, char*> ||
+                  std::is_base_of_v<std::formatter<std::string_view, char>, std::formatter<D, char>> ||
+                  std::is_base_of_v<std::formatter<std::string, char>, std::formatter<D, char>>) {
+        std::string tmp;
         std::string_view sv;
-        if constexpr (std::is_pointer_v<D>) {
+        if constexpr (std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view> ||
+                      std::is_same_v<D, cfire::str_ref>) {
+            sv = std::string_view(v);
+        } else if constexpr (std::is_pointer_v<D>) {
             sv = v ? std::string_view(v) : std::string_view{};
         } else {
-            sv = std::string_view(v);
+            tmp = std::format("{}", v);
+            sv = tmp;
         }
         *out++ = '"';
         for (char c : sv) {
@@ -4552,6 +4559,32 @@ inline auto format_range_elem_to(OutIt out, const T& v) -> OutIt {
         if (v == '\'' || v == '\\') *out++ = '\\';
         *out++ = v;
         *out++ = '\'';
+        return out;
+    } else if constexpr (is_std_vector<D>::value || is_std_array<D>::value || cfire::is_span_like<D>::value) {
+        *out++ = '[';
+        bool first = true;
+        for (auto&& elem : v) {
+            if (!first) { *out++ = ','; *out++ = ' '; }
+            first = false;
+            if constexpr (std::is_same_v<typename D::value_type, bool>) {
+                bool b = elem;
+                out = format_range_elem_to(std::move(out), b);
+            } else {
+                out = format_range_elem_to(std::move(out), elem);
+            }
+        }
+        *out++ = ']';
+        return out;
+    } else if constexpr (is_std_tuple<D>::value) {
+        *out++ = '(';
+        std::size_t idx = 0;
+        std::apply([&](const auto&... elems) {
+            (([&] {
+                if (idx++ > 0) { *out++ = ','; *out++ = ' '; }
+                out = format_range_elem_to(std::move(out), elems);
+            }()), ...);
+        }, v);
+        *out++ = ')';
         return out;
     } else {
         return format_value_to(std::move(out), v);

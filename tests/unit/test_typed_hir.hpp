@@ -286,6 +286,22 @@ fn main() {
             std::string i_out;
             cfire::detail::format_range_elem_to(std::back_inserter(i_out), std::int64_t{42});
             require(i_out == "42", "format_range_elem_to formats integers cleanly");
+
+            std::string ch_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(ch_out), cfire::Char{'a'});
+            require(ch_out == "\"a\"", "format_range_elem_to quotes cfire::Char values");
+
+            std::string vec_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(vec_out), std::vector<cfire::Char>{cfire::Char{'a'}, cfire::Char{'b'}});
+            require(vec_out == "[\"a\", \"b\"]", "format_range_elem_to recurses into vector elements");
+
+            std::string nested_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(nested_out), std::vector<std::vector<cfire::Char>>{{cfire::Char{'a'}}});
+            require(nested_out == "[[\"a\"]]", "format_range_elem_to recurses into nested vectors");
+
+            std::string tup_out;
+            cfire::detail::format_range_elem_to(std::back_inserter(tup_out), std::tuple<cfire::Char, std::int64_t>{cfire::Char{'a'}, 7});
+            require(tup_out == "(\"a\", 7)", "format_range_elem_to recurses into tuple elements");
         }
 
         // (h) Persistent-view vs owning-materialization lowering and verify_ir() enforcement
