@@ -4672,13 +4672,13 @@ struct std::formatter<std::pair<T1, T2>, char> {
         return out;
     }
 };
-#endif
 
 template <typename T>
 struct std::formatter<cfire::slice_ref<T>, char> : std::formatter<std::vector<T>, char> {
     template <typename FormatContext>
     auto format(const cfire::slice_ref<T>& s, FormatContext& ctx) const { return std::formatter<std::vector<T>, char>::format(s.to_vector(), ctx); }
 };
+#endif
 
 #if defined(__GLIBCXX__)
 namespace cfire::detail {
