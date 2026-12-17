@@ -478,6 +478,11 @@ namespace cfire::frontend {
             tokens.push_back(Token{TokenKind::ShrEq, ">>=", start_line, start_col});
             continue;
         }
+        if (c == '.' && c2 == '.' && c3 == '.') {
+            advance(); advance(); advance();
+            tokens.push_back(Token{TokenKind::DotDotDot, "...", start_line, start_col});
+            continue;
+        }
         if (c == '.' && c2 == '.' && c3 == '=') {
             advance(); advance(); advance();
             tokens.push_back(Token{TokenKind::DotDotEq, "..=", start_line, start_col});

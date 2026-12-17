@@ -1,0 +1,186 @@
+//! # Unicode & UTF-8 Text Processing (`core:unicode`)
+//!
+//! Pure `.cf` RFC 3629 UTF-8 validation, codepoint decoding/encoding, rune counting,
+//! and Latin, Greek, and Cyrillic case conversion.
+
+package unicode
+
+fn decode_next(b: []byte, mut idx: i64) -> u32 {
+    n := b.length()
+    if idx >= n {
+        return u32(0)
+    }
+    b0 := u32(b[idx])
+    if b0 < u32(0x80) {
+        idx = idx + 1
+        return b0
+    }
+    if (b0 & u32(0xE0)) == u32(0xC0) {
+        if idx + 1 < n {
+            b1 := u32(b[idx + 1])
+            if (b1 & u32(0xC0)) == u32(0x80) {
+                cp := ((b0 & u32(0x1F)) << u32(6)) | (b1 & u32(0x3F))
+                if cp >= u32(0x80) {
+                    idx = idx + 2
+                    return cp
+                }
+            }
+        }
+    } else if (b0 & u32(0xF0)) == u32(0xE0) {
+        if idx + 2 < n {
+            b1 := u32(b[idx + 1])
+            b2 := u32(b[idx + 2])
+            if (b1 & u32(0xC0)) == u32(0x80) && (b2 & u32(0xC0)) == u32(0x80) {
+                cp := ((b0 & u32(0x0F)) << u32(12)) | ((b1 & u32(0x3F)) << u32(6)) | (b2 & u32(0x3F))
+                if cp >= u32(0x800) && (cp < u32(0xD800) || cp > u32(0xDFFF)) {
+                    idx = idx + 3
+                    return cp
+                }
+            }
+        }
+    } else if (b0 & u32(0xF8)) == u32(0xF0) {
+        if idx + 3 < n {
+            b1 := u32(b[idx + 1])
+            b2 := u32(b[idx + 2])
+            b3 := u32(b[idx + 3])
+            if (b1 & u32(0xC0)) == u32(0x80) && (b2 & u32(0xC0)) == u32(0x80) && (b3 & u32(0xC0)) == u32(0x80) {
+                cp := ((b0 & u32(0x07)) << u32(18)) | ((b1 & u32(0x3F)) << u32(12)) | ((b2 & u32(0x3F)) << u32(6)) | (b3 & u32(0x3F))
+                if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+                    idx = idx + 4
+                    return cp
+                }
+            }
+        }
+    }
+    idx = idx + 1
+    return u32(0xFFFD)
+}
+
+fn append_utf8_bytes(mut out: []byte, cp: u32) {
+    if cp <= u32(0x7F) {
+        out.push(byte(cp))
+    } else if cp <= u32(0x7FF) {
+        out.push(byte(u32(0xC0) | ((cp >> u32(6)) & u32(0x1F))))
+        out.push(byte(u32(0x80) | (cp & u32(0x3F))))
+    } else if cp <= u32(0xFFFF) && (cp < u32(0xD800) || cp > u32(0xDFFF)) {
+        out.push(byte(u32(0xE0) | ((cp >> u32(12)) & u32(0x0F))))
+        out.push(byte(u32(0x80) | ((cp >> u32(6)) & u32(0x3F))))
+        out.push(byte(u32(0x80) | (cp & u32(0x3F))))
+    } else if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+        out.push(byte(u32(0xF0) | ((cp >> u32(18)) & u32(0x07))))
+        out.push(byte(u32(0x80) | ((cp >> u32(12)) & u32(0x3F))))
+        out.push(byte(u32(0x80) | ((cp >> u32(6)) & u32(0x3F))))
+        out.push(byte(u32(0x80) | (cp & u32(0x3F))))
+    } else {
+        out.push(byte(0xEF))
+        out.push(byte(0xBF))
+        out.push(byte(0xBD))
+    }
+}
+
+/// Validates whether `s` consists of strictly valid RFC 3629 UTF-8 byte sequences.
+/// ```cf
+/// ok := unicode.is_valid_utf8("cfire 🔥")
+/// ```
+pub fn is_valid_utf8(s: str) -> bool {
+    b := s.bytes()
+    n := b.length()
+    mut i := 0
+    for i < n {
+        prev := i
+        cp := decode_next(b, mut i)
+        if cp == u32(0xFFFD) {
+            if i - prev != 3 || b[prev] != byte(0xEF) || b[prev + 1] != byte(0xBF) || b[prev + 2] != byte(0xBD) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+/// Returns the number of Unicode codepoints in `s` (invalid byte sequences count as `U+FFFD`).
+/// ```cf
+/// n := unicode.rune_count("cfire 🔥")
+/// ```
+pub fn rune_count(s: str) -> usize {
+    b := s.bytes()
+    n := b.length()
+    mut i := 0
+    mut count := 0
+    for i < n {
+        _ = decode_next(b, mut i)
+        count = count + 1
+    }
+    return usize(count)
+}
+
+/// Decodes UTF-8 codepoints in `s` into `[]u32` (prefer built-in `s.chars()` returning `[]char`).
+/// ```cf
+/// cps := unicode.runes("cfire 🔥")
+/// ```
+pub fn runes(s: str) -> []u32 {
+    b := s.bytes()
+    n := b.length()
+    mut out := make([]u32)
+    mut i := 0
+    for i < n {
+        out.push(decode_next(b, mut i))
+    }
+    return out
+}
+
+/// Encodes a 32-bit Unicode codepoint `r` into its UTF-8 string representation.
+/// ```cf
+/// fire := unicode.encode_rune(0x1F525)
+/// ```
+pub fn encode_rune(r: u32) -> str {
+    mut out := make([]byte)
+    append_utf8_bytes(mut out, r)
+    return str.from_utf8_lossy(out)
+}
+
+/// Converts Latin, Greek, and Cyrillic uppercase characters in `s` to lowercase.
+/// ```cf
+/// lower := unicode.to_lower("HELLO, СВЕТ!")
+/// ```
+pub fn to_lower(s: str) -> str {
+    b := s.bytes()
+    n := b.length()
+    mut out := make([]byte)
+    mut i := 0
+    for i < n {
+        mut cp := decode_next(b, mut i)
+        if cp >= u32(0x41) && cp <= u32(0x5A) {
+            cp = cp + u32(0x20)
+        } else if cp >= u32(0x0410) && cp <= u32(0x042F) {
+            cp = cp + u32(0x20)
+        } else if cp >= u32(0x0391) && cp <= u32(0x03A9) && cp != u32(0x03A2) {
+            cp = cp + u32(0x20)
+        }
+        append_utf8_bytes(mut out, cp)
+    }
+    return str.from_utf8_lossy(out)
+}
+
+/// Converts Latin, Greek, and Cyrillic lowercase characters in `s` to uppercase.
+/// ```cf
+/// upper := unicode.to_upper("hello, свет!")
+/// ```
+pub fn to_upper(s: str) -> str {
+    b := s.bytes()
+    n := b.length()
+    mut out := make([]byte)
+    mut i := 0
+    for i < n {
+        mut cp := decode_next(b, mut i)
+        if cp >= u32(0x61) && cp <= u32(0x7A) {
+            cp = cp - u32(0x20)
+        } else if cp >= u32(0x0430) && cp <= u32(0x044F) {
+            cp = cp - u32(0x20)
+        } else if cp >= u32(0x03B1) && cp <= u32(0x03C9) {
+            cp = cp - u32(0x20)
+        }
+        append_utf8_bytes(mut out, cp)
+    }
+    return str.from_utf8_lossy(out)
+}

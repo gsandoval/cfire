@@ -355,7 +355,7 @@ namespace sdf_detail {
 } // namespace sdf_detail
 
 inline void render_commands_cpu(
-    std::vector<std::uint8_t>& pixels_rgba8,
+    std::span<std::uint8_t> pixels_rgba8,
     std::int32_t width_px,
     std::int32_t height_px,
     float scale,
@@ -369,10 +369,7 @@ inline void render_commands_cpu(
 ) {
     if (width_px <= 0 || height_px <= 0) return;
     const std::size_t need = static_cast<std::size_t>(width_px) * static_cast<std::size_t>(height_px) * 4u;
-    if (pixels_rgba8.size() != need) {
-        pixels_rgba8.assign(need, 0u);
-        do_clear = true;
-    }
+    if (pixels_rgba8.size() < need) return;
     if (do_clear) {
         const auto cr = static_cast<std::uint8_t>(std::clamp(clear_color.r, 0.0f, 1.0f) * 255.0f + 0.5f);
         const auto cg = static_cast<std::uint8_t>(std::clamp(clear_color.g, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -428,6 +425,31 @@ inline void render_commands_cpu(
             }
         }
     }
+}
+
+inline void render_commands_cpu(
+    std::vector<std::uint8_t>& pixels_rgba8,
+    std::int32_t width_px,
+    std::int32_t height_px,
+    float scale,
+    Color clear_color,
+    bool do_clear,
+    std::span<const DrawCmd> cmds,
+    const FontAtlas& atlas,
+    const std::unordered_map<std::uint32_t, RgbaTextureView>& textures,
+    const CustomCpuEvalFn* custom_cb = nullptr,
+    float time_sec = 0.0f
+) {
+    if (width_px <= 0 || height_px <= 0) return;
+    const std::size_t need = static_cast<std::size_t>(width_px) * static_cast<std::size_t>(height_px) * 4u;
+    if (pixels_rgba8.size() != need) {
+        pixels_rgba8.assign(need, 0u);
+        do_clear = true;
+    }
+    render_commands_cpu(
+        std::span<std::uint8_t>(pixels_rgba8),
+        width_px, height_px, scale, clear_color, do_clear, cmds, atlas, textures, custom_cb, time_sec
+    );
 }
 
 } // namespace cfire::gfx

@@ -8,6 +8,7 @@
 
 #include "../../tests/process_run.hpp"
 #include "vmtest.hpp"
+#include <print>
 
 #if defined(_WIN32)
 auto main() -> int {

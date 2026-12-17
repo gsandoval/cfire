@@ -2,6 +2,7 @@
 // src/lsp/navigation.hpp — LSP Definition, TypeDefinition, Implementation, References, Rename & Symbol Providers
 
 #include "server.hpp"
+#include "../stdlib_registry.hpp"
 
 namespace cfire::lsp {
 
@@ -97,6 +98,12 @@ CFIRE_LSP_NAV_INLINE auto Server::compute_definition(const std::string& uri, int
                         detail::json_escape(pkg.uri));
                 }
             }
+            if (const auto* std_entry = cfire::StdlibRegistry::instance().find(imp.path);
+                std_entry && !std_entry->cf_files.empty()) {
+                return std::format(
+                    R"({{"uri":"{}","range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":12}}}}}})",
+                    detail::json_escape(detail::path_to_uri(std_entry->cf_files[0])));
+            }
         }
     }
 
@@ -143,6 +150,60 @@ CFIRE_LSP_NAV_INLINE auto Server::compute_definition(const std::string& uri, int
                     break;
                 }
             }
+        }
+    }
+
+    // 1b. Check .cf-implemented stdlib modules under runtime/std/
+    if (target_line < 0 && !sym.qualifier.empty()) {
+        for (const auto& imp : ast_res->imports) {
+            if (imp.is_cpp) continue;
+            const auto* std_entry = cfire::StdlibRegistry::instance().find(imp.path);
+            if (!std_entry) continue;
+            const std::string& active_ns = imp.alias.empty() ? std_entry->ns_alias : imp.alias;
+            if (active_ns != sym.qualifier) continue;
+            for (const auto& cf_path : std_entry->cf_files) {
+                std::string std_text;
+                if (!cfire::stdlib_reg_detail::read_text_file(cf_path, std_text)) continue;
+                auto parsed = cfire::frontend::parse_source_resilient(cf_path.string(), std_text);
+                const auto& sast = parsed.ast;
+                const std::string std_uri = detail::path_to_uri(cf_path);
+                for (const auto& fn : sast.functions) {
+                    if (fn.is_pub && !fn.receiver && fn.name == sym.name) {
+                        target_uri = std_uri;
+                        target_line = fn.line - 1;
+                        break;
+                    }
+                }
+                if (target_line < 0) {
+                    for (const auto& st : sast.structs) {
+                        if (st.is_pub && st.name == sym.name) {
+                            target_uri = std_uri;
+                            target_line = st.line - 1;
+                            break;
+                        }
+                    }
+                }
+                if (target_line < 0) {
+                    for (const auto& en : sast.enums) {
+                        if (en.is_pub && en.name == sym.name) {
+                            target_uri = std_uri;
+                            target_line = en.line - 1;
+                            break;
+                        }
+                    }
+                }
+                if (target_line < 0) {
+                    for (const auto& ta : sast.type_aliases) {
+                        if (ta.is_pub && ta.name == sym.name) {
+                            target_uri = std_uri;
+                            target_line = ta.line - 1;
+                            break;
+                        }
+                    }
+                }
+                if (target_line >= 0) break;
+            }
+            if (target_line >= 0) break;
         }
     }
 

@@ -4,6 +4,34 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#if __has_include(<print>)
+#include <print>
+#else
+#include <cstdio>
+namespace std {
+template <typename... Args>
+inline void print(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
+    std::string out = std::format(fmt, std::forward<Args>(args)...);
+    std::fwrite(out.data(), 1, out.size(), stream);
+}
+template <typename... Args>
+inline void print(std::format_string<Args...> fmt, Args&&... args) {
+    print(stdout, fmt, std::forward<Args>(args)...);
+}
+template <typename... Args>
+inline void println(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
+    std::string out = std::format(fmt, std::forward<Args>(args)...);
+    out.push_back('\n');
+    std::fwrite(out.data(), 1, out.size(), stream);
+}
+inline void println(std::FILE* stream) { std::fputc('\n', stream); }
+template <typename... Args>
+inline void println(std::format_string<Args...> fmt, Args&&... args) {
+    println(stdout, fmt, std::forward<Args>(args)...);
+}
+inline void println() { std::putchar('\n'); }
+} // namespace std
+#endif
 #include <sstream>
 #include <string>
 #include <string_view>

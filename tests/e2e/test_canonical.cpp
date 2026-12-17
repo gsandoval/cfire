@@ -15,7 +15,7 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
             },
             .expected_cpp = {
                 "cfire::str_ref prefix, AuditLog& log, std::string&& msg",
-                "std::format(\"[{}] {}\", prefix, std::move(msg))",
+                "cfire::rt_fmt::Buf{}.lit(\"[\").val(prefix).lit(\"] \").val(std::move(msg)).str()",
                 "cfire::scope_exit",
             },
         },
@@ -28,8 +28,8 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
                 "zstd bytes (verified roundtrip)",
             },
             .expected_cpp = {
-                "// @cfire-link: -lzstd",
-                "#define CFIRE_USE_ZSTD 1",
+                "cfire_std_ext_compress_zstd__compress(",
+                "cfire_std_ext_compress_zstd__decompress(",
                 "cfire::cli::parse<Options>",
             },
         },
@@ -168,9 +168,9 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
                 "Loaded WAV: rate=48000 channels=2 frames=12000",
             },
             .expected_cpp = {
-                "cfire::audio::init(48000, 2)",
-                "cfire::audio::gen_sfx(cfire::audio::SfxPreset::Coin)",
-                "cfire::audio::encode_wav(synth_wave)",
+                "cfire_std_ext_audio__init(48000, 2)",
+                "cfire_std_ext_audio__gen_sfx(cfire_std_ext_audio__SfxPreset::Coin()",
+                "cfire_std_ext_audio__encode_wav(synth_wave)",
             },
         },
         {
@@ -451,10 +451,16 @@ fn main() {
             }
             auto res_obj = cfire::build::compile_windows_icon(png_path, exe_path, "x86_64-w64-mingw32");
             std::string res_arg = res_obj.empty() ? "" : std::format(" \"{}\"", res_obj);
+            std::string ar_links;
+            for (const auto& ar_id : win_emit->second.runtime_archives) {
+                if (auto ar_res = cfire::build::ensure_runtime_archive(ar_id, rt_dir, win_emit->second)) {
+                    ar_links += " " + cfire::bridge::shell_quote(ar_res->string());
+                }
+            }
             std::string cmd = std::format(
-                "x86_64-w64-mingw32-g++ -std=c++23 -O2 -Wall -Wextra -I\"{}\" \"{}\" -o \"{}\"{} "
-                "-lws2_32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lole32 -ldwmapi -lcomdlg32 -lshlwapi -lstdc++exp",
-                rt_dir.string(), cpp_path.string(), exe_path.string(), res_arg);
+                "x86_64-w64-mingw32-g++ -std=c++23 -O2 -Wall -Wextra -I\"{}\" \"{}\" -o \"{}\"{}{} "
+                "-lws2_32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lole32 -luuid -ldwmapi -lcomdlg32 -lshlwapi -lstdc++exp",
+                rt_dir.string(), cpp_path.string(), exe_path.string(), res_arg, ar_links);
             int mrc = 0;
             std::string mout = cfire::bridge::run_command_capture(cmd, mrc);
             require(mrc == 0 && std::filesystem::exists(exe_path),

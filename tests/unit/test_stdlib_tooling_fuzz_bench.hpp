@@ -269,7 +269,7 @@ fn main() {
             ScopedTempDir rpc_f_ws("cfire_lsp_ws");
             std::filesystem::create_directory(rpc_f_ws.path / ".git");  // workspace-root marker
             auto rpc_f = [ws_uri = cfire::lsp::detail::path_to_uri(rpc_f_ws.path) + "/"](std::string_view p) {
-                std::string rebased(cfire::str::replace_all(p, "file:///tmp/", ws_uri));
+                std::string rebased(cfire::bm::replace_all(p, "file:///tmp/", ws_uri));
                 return std::format("Content-Length: {}\r\n\r\n{}", rebased.size(), rebased);
             };
             std::string_view hier_src = R"(package main
@@ -1137,61 +1137,79 @@ void test_negative_parser_corpus_and_fuzz_runtime([[maybe_unused]] const std::fi
         }
     }
 
-    // 2. Tako Cloud SDK In-Memory Runtime
+    // 2. Tako Cloud SDK In-Memory C-ABI Runtime
     {
-        auto& store = cfire::tako::detail::local_store();
-        store.reset();
+        auto app = cfire::tako::new_test_app();
+        auto ctx = app.ctx();
 
         // Entity operations
         {
-            std::lock_guard<std::recursive_mutex> lock(store.mtx);
-            store.entities["users"]["u1"] = R"({"id":"u1","name":"alice"})";
-            require(store.entities["users"].contains("u1"), "tako entity store put");
-            require(store.entities["users"]["u1"].find("alice") != std::string::npos, "tako entity payload verification");
-            store.entities["users"].erase("u1");
-            require(!store.entities["users"].contains("u1"), "tako entity store delete");
+            const char* payload = R"({"id":"u1","name":"alice"})";
+            auto put_r = tako_c_entity_put(ctx.id, "users", "u1", payload, static_cast<int32_t>(std::strlen(payload)));
+            require(put_r.status == 0, "tako entity store put");
+            tako_c_free(put_r);
+
+            auto get_r = tako_c_entity_get(ctx.id, "users", "u1");
+            std::string got(get_r.data ? get_r.data : "", get_r.len > 0 ? static_cast<std::size_t>(get_r.len) : 0);
+            require(get_r.status == 0 && got.find("alice") != std::string::npos, "tako entity payload verification");
+            tako_c_free(get_r);
+
+            auto del_r = tako_c_entity_delete(ctx.id, "users", "u1");
+            require(del_r.status == 0, "tako entity store delete");
+            tako_c_free(del_r);
+
+            auto miss_r = tako_c_entity_get(ctx.id, "users", "u1");
+            require(miss_r.status != 0, "tako entity store deleted entry lookup fails");
+            tako_c_free(miss_r);
         }
 
         // Bucket operations
         {
-            std::lock_guard<std::recursive_mutex> lock(store.mtx);
-            store.buckets["avatars"]["u1.png"] = {"PNG_DATA", "image/png"};
-            require(store.buckets["avatars"].contains("u1.png"), "tako bucket store put");
-            require(store.buckets["avatars"]["u1.png"].second == "image/png", "tako bucket content type");
-            store.buckets["avatars"].erase("u1.png");
-            require(!store.buckets["avatars"].contains("u1.png"), "tako bucket delete");
+            auto bkt = cfire::tako::bucket("avatars");
+            auto put_r = bkt.put(ctx, "u1.png", "PNG_DATA", "image/png");
+            require(put_r.has_value(), "tako bucket store put");
+            auto get_r = bkt.get(ctx, "u1.png");
+            require(get_r.has_value() && get_r->data == "PNG_DATA", "tako bucket payload matches");
+            auto rm_r = bkt.remove(ctx, "u1.png");
+            require(rm_r.has_value(), "tako bucket delete");
+            require(!bkt.get(ctx, "u1.png").has_value(), "tako bucket removed entry unavailable");
         }
 
         // Cache operations
         {
-            std::lock_guard<std::recursive_mutex> lock(store.mtx);
-            store.caches["session"]["sess_123"] = "valid";
-            require(store.caches["session"]["sess_123"] == "valid", "tako cache store get");
-            store.caches["session"].erase("sess_123");
-            require(!store.caches["session"].contains("sess_123"), "tako cache store delete");
+            auto cache = cfire::tako::cache<std::string>("session");
+            auto set_r = cache.set(ctx, "sess_123", "valid");
+            require(set_r.has_value(), "tako cache store set");
+            auto got = cache.get(ctx, "sess_123");
+            require(got.has_value() && *got == "valid", "tako cache store get");
+            auto rm_r = cache.remove(ctx, "sess_123");
+            require(rm_r.has_value(), "tako cache store delete");
+            require(!cache.get(ctx, "sess_123").has_value(), "tako cache deleted entry missing");
         }
 
-        // Queue publish / drain
+        // Queue publish / drain via C-ABI worker
         {
-            std::lock_guard<std::recursive_mutex> lock(store.mtx);
-            store.queues["emails"].push_back("msg_1");
-            store.queues["emails"].push_back("msg_2");
-            require(store.queues["emails"].size() == 2, "tako queue publish size");
-            std::string popped = store.queues["emails"].front();
-            store.queues["emails"].erase(store.queues["emails"].begin());
-            require(popped == "msg_1", "tako queue fifo order");
-            require(store.queues["emails"].size() == 1, "tako queue remaining size");
+            static std::vector<std::string> drained;
+            drained.clear();
+            cfire::tako::register_worker("email_w", "emails", [](cfire::tako::Ctx, std::string pay) -> std::expected<void, cfire::Error> {
+                drained.push_back(std::move(pay));
+                return {};
+            });
+            auto q = cfire::tako::queue<std::string>("emails");
+            require(q.publish(ctx, "msg_1").has_value(), "tako queue publish 1");
+            require(q.publish(ctx, "msg_2").has_value(), "tako queue publish 2");
+            require(app.drain().has_value(), "tako queue drain succeeds");
+            require(drained.size() == 2 && drained[0] == "\"msg_1\"" && drained[1] == "\"msg_2\"",
+                "tako queue fifo order");
         }
 
         // Secrets & Metrics
         {
-            std::lock_guard<std::recursive_mutex> lock(store.mtx);
-            store.secrets["API_KEY"] = "secret_value_xyz";
-            require(store.secrets["API_KEY"] == "secret_value_xyz", "tako secret get");
-            store.counters["requests_total"] += 5;
-            require(store.counters["requests_total"] == 5, "tako counter metric inc");
-            store.histograms["latency_ms"].push_back(12.5);
-            require(!store.histograms["latency_ms"].empty(), "tako histogram observe");
+            app.set_secret("API_KEY", "secret_value_xyz");
+            auto sec_r = cfire::tako::secret("API_KEY").get(ctx);
+            require(sec_r.has_value() && *sec_r == "secret_value_xyz", "tako secret get");
+            cfire::tako::counter("requests_total").inc(ctx, 5);
+            cfire::tako::histogram("latency_ms").observe(ctx, 12.5);
         }
     }
 

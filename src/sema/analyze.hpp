@@ -5,6 +5,7 @@
 #include "json_support.hpp"
 #include "type_capabilities.hpp"
 #include "stdlib_index.hpp"
+#include "../stdlib_registry.hpp"
 #include "fn_checker.hpp"
 #include "builtin_methods.hpp"
 #include <algorithm>
@@ -104,6 +105,7 @@ namespace cfire::frontend {
     for (const auto& en : cf.ast.enums) if (!en.package_name.empty()) cf.local_package_names.insert(en.package_name);
     for (const auto& gv : cf.ast.global_vars) if (!gv.package_name.empty()) cf.local_package_names.insert(gv.package_name);
     for (const auto& ifc : cf.ast.interfaces) if (!ifc.package_name.empty()) cf.local_package_names.insert(ifc.package_name);
+    for (const auto& ta : cf.ast.type_aliases) if (!ta.package_name.empty()) cf.local_package_names.insert(ta.package_name);
     if (!cf.ast.package_name.empty() && cf.ast.package_name != "main") cf.local_package_names.insert(cf.ast.package_name);
 
     for (const auto& un : unaliased_core_modules) {
@@ -229,6 +231,15 @@ namespace cfire::frontend {
         }
     }
 
+    for (const auto& ta : cf.ast.type_aliases) {
+        std::string ta_path = ta.source_path.empty() ? cf.ast.path : ta.source_path;
+        if (auto it = declared_types.find(ta.name); it != declared_types.end()) {
+            cf.add_error(cfire::diag::diag(ta_path, ta.line, 0, "cfire/DUPLICATE-DECLARATION", std::format("duplicate declaration of type '{}'; previously declared at {}:{}", ta.name, it->second.path, it->second.line)));
+        } else {
+            declared_types[ta.name] = DeclLocation{ta_path, ta.line, 1};
+        }
+    }
+
     for (const auto& gv : cf.ast.global_vars) {
         std::string gv_path = gv.source_path.empty() ? cf.ast.path : gv.source_path;
         std::string pkg = gv.package_name.empty() ? cf.ast.package_name : gv.package_name;
@@ -263,6 +274,8 @@ namespace cfire::frontend {
         }
     }
     for (const auto& [pfx, info] : prefix_clusters) {
+        std::string sp = std::filesystem::path(info.source_path).generic_string();
+        if (sp.contains("/runtime/std/") || sp.contains("/vendor/")) continue;
         if (info.const_names.size() >= 3) {
             cf.add_warning(cfire::diag::diag(info.source_path, info.line, 0, "cfire/PREFER-ENUM", std::format("cluster of {} related integer constants with prefix '{}' detected; prefer an enum instead", info.const_names.size(), pfx), {{"prefix", pfx}}));
         }
@@ -342,6 +355,15 @@ namespace cfire::frontend {
         std::string ifc_path = iface.source_path.empty() ? cf.ast.path : iface.source_path;
         index_type_vis(iface.name, iface.package_name, ifc_path, iface.line, "interface", iface.is_pub);
     }
+    for (const auto& ta : cf.ast.type_aliases) {
+        cf.type_aliases[ta.name] = ta;
+        std::string orig_name = CheckedFile::strip_pkg_mangle(ta.name);
+        if (!ta.package_name.empty()) {
+            cf.type_aliases[ta.package_name + "." + orig_name] = ta;
+        }
+        std::string ta_path = ta.source_path.empty() ? cf.ast.path : ta.source_path;
+        index_type_vis(ta.name, ta.package_name, ta_path, ta.line, "type", ta.is_pub);
+    }
     for (const auto& en : cf.ast.enums) {
         cf.enums[en.name] = en;
         for (const auto& v : en.variants) {
@@ -381,7 +403,7 @@ namespace cfire::frontend {
 
     std::unordered_map<std::string, std::size_t> fn_counts_sema;
     for (const auto& fn : cf.ast.functions) {
-        if (!fn.receiver) fn_counts_sema[fn.name]++;
+        if (!fn.receiver && !fn.is_static_method) fn_counts_sema[fn.name]++;
     }
     for (const auto& [name, count] : fn_counts_sema) {
         if (count > 1) cf.colliding_fn_names.insert(name);
@@ -397,13 +419,14 @@ namespace cfire::frontend {
     // A type two packages both declare is renamed `cfire_pkg_<pkg>__<Name>`; its spelling stays `Name`.
     auto declare_type_name = [&](const std::string& n) {
         cf.declared_type_names.insert(n);
-        if (n.starts_with("cfire_pkg_")) {
+        if (n.starts_with("cfire_pkg_") || n.starts_with("cfire_std_")) {
             if (auto sep = n.find("__"); sep != std::string::npos) cf.declared_type_names.insert(n.substr(sep + 2));
         }
     };
     for (const auto& st : cf.ast.structs) declare_type_name(st.name);
     for (const auto& en : cf.ast.enums) declare_type_name(en.name);
     for (const auto& in : cf.ast.interfaces) declare_type_name(in.name);
+    for (const auto& ta : cf.ast.type_aliases) declare_type_name(ta.name);
     std::unordered_set<std::string> scope_type_params;  // type parameters of the declaration being checked
     std::string active_decl_pkg;
     auto check_type_params_bounds = [&](const std::vector<TypeParam>& tps, std::string_view decl_pkg, std::string_view decl_path, int decl_line) {
@@ -427,8 +450,9 @@ namespace cfire::frontend {
                     }
                     continue;
                 }
-                if (bound == "Comparable" || bound == "Ordered" ||
-                    bound == "Numeric" || bound == "Integer") {
+                if (bound == "Comparable" || bound == "Equatable" || bound == "Ordered" ||
+                    bound == "Numeric" || bound == "Integer" || bound == "Float" ||
+                    bound == "Hashable" || bound == "Formattable" || bound == "Default") {
                     continue;
                 }
                 cf.add_error(cfire::diag::diag(decl_path, decl_line, 1, "cfire/UNDECLARED-TYPE",
@@ -437,8 +461,42 @@ namespace cfire::frontend {
             }
         }
     };
+    auto typeref_uses_abi = [&](auto& self, const TypeRef& tr) -> bool {
+        if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||
+            tr.name.starts_with("abi.") || tr.name.starts_with("abi::")) {
+            return true;
+        }
+        if (tr.elem_type && self(self, *tr.elem_type)) return true;
+        if (tr.key_type && self(self, *tr.key_type)) return true;
+        for (const auto& ta : tr.type_args) if (self(self, ta)) return true;
+        for (const auto& tt : tr.tuple_types) if (self(self, tt)) return true;
+        for (const auto& fp : tr.fn_params) if (self(self, fp)) return true;
+        if (tr.fn_ret && self(self, *tr.fn_ret)) return true;
+        return false;
+    };
+    auto is_known_abi_type = [](std::string_view t) noexcept {
+        return t == "abi.StrView" || t == "abi.OwnedStr" || t == "abi.BytesView" ||
+               t == "abi.OwnedBytes" || t == "abi.Error" || t == "abi.Status" ||
+               t == "abi.Handle" || t == "abi.Ptr" || t == "abi.MutPtr" ||
+               t == "abi.OwnedStrPtr" || t == "abi.ByteMutPtr" ||
+               t == "abi.F32Ptr" || t == "abi.F32MutPtr" ||
+               t == "abi.StrViews" || t == "abi.StrViewsPtr";
+    };
     // Validate no dynamic slices or arrays of structural interfaces, plus record import/type usage & visibility
-    auto check_type_ref_separators_ast = [&](auto& self, const TypeRef& tr, std::string_view src_path, int line, int col, bool mark_root_used = true) -> void {
+    auto check_type_ref_separators_ast = [&](auto& self, const TypeRef& tr, std::string_view src_path, int line, int col, bool mark_root_used = true, bool allow_raw_ptr = false) -> void {
+        if (tr.raw_name.starts_with("abi.") || tr.name.starts_with("abi.")) {
+            if (!CheckedFile::is_stdlib_source_path(src_path)) {
+                cf.add_error(cfire::diag::diag(src_path, line, col, "cfire/STDLIB-ABI-LEAK",
+                    std::format("stdlib ABI type '{}' cannot be used outside 'runtime/std/'", tr.raw_name.empty() ? tr.name : tr.raw_name)));
+                return;
+            }
+            const std::string& aname = tr.raw_name.empty() ? tr.name : tr.raw_name;
+            if (!is_known_abi_type(aname)) {
+                cf.add_error(cfire::diag::diag(src_path, line, col, "cfire/UNDECLARED-TYPE",
+                    std::format("unknown stdlib ABI type '{}'", aname), {{"name", aname}}));
+            }
+            return;
+        }
         if (!tr.raw_name.empty()) {
             auto dot = tr.raw_name.find('.');
             auto dcol = tr.raw_name.find("::");
@@ -463,8 +521,8 @@ namespace cfire::frontend {
                 }
             }
         }
-        // no raw pointer types (C++ interop only) and no `&T` / `&mut T` reference types.
-        if (tr.is_ptr || tr.is_mut_ptr) {
+        // no raw pointer types (C++ interop / stdlib extern "C" only) and no `&T` / `&mut T` reference types.
+        if ((tr.is_ptr || tr.is_mut_ptr) && !allow_raw_ptr) {
             cf.add_error(cfire::diag::diag(src_path, line, col, "cfire/RAW-POINTER",
                 "raw pointer types ('*T', '*mut T') exist only in C++ interop: hold the value itself, an index into a slice, or 'own[T]'/'shared[T]'"));
             return;
@@ -493,8 +551,46 @@ namespace cfire::frontend {
                 std::string qual = tr.raw_name.substr(0, dot);
                 std::string ns;
                 if (!cf.shadowed_default_qualifiers.contains(qual) && !cf.cpp_qualifiers.contains(qual) && !cf.vendor_aliases.contains(qual)) {
-                    if (auto it = cf.core_aliases.find(qual); it != cf.core_aliases.end()) ns = it->second;
-                    else if (!cf.local_package_names.contains(qual) && StdlibCatalogIndex::instance().has_namespace(qual)) ns = qual;
+                    auto is_local_alias = [&](std::string_view scope) -> bool {
+                        if (auto it = cf.ast.pkg_import_aliases.find(std::string(scope)); it != cf.ast.pkg_import_aliases.end()) {
+                            if (auto ait = it->second.find(qual); ait != it->second.end()) {
+                                return !ait->second.starts_with("core:") && !ait->second.starts_with("ext:") &&
+                                       !ait->second.starts_with("cfire_std_") &&
+                                       cfire::StdlibRegistry::instance().find_by_pkg_tag(ait->second) == nullptr &&
+                                       cf.local_package_names.contains(ait->second);
+                            }
+                        }
+                        return false;
+                    };
+                    const std::string root_pkg = cf.ast.package_name.empty() ? std::string("main") : cf.ast.package_name;
+                    const bool local_qual = is_local_alias(active_decl_pkg) || is_local_alias(root_pkg) || is_local_alias("");
+                    if (!local_qual) {
+                        if (auto it = cf.core_aliases.find(qual); it != cf.core_aliases.end()) {
+                            ns = it->second;
+                        } else if (const auto* se = cfire::StdlibRegistry::instance().find_by_pkg_tag(qual)) {
+                            ns = se->ns_alias;
+                        } else {
+                            auto find_std_alias = [&](std::string_view scope) -> std::string {
+                                if (auto it2 = cf.ast.pkg_import_aliases.find(std::string(scope)); it2 != cf.ast.pkg_import_aliases.end()) {
+                                    if (auto ait = it2->second.find(qual); ait != it2->second.end()) {
+                                        if (const auto* se2 = cfire::StdlibRegistry::instance().find_by_pkg_tag(ait->second)) {
+                                            return se2->ns_alias;
+                                        }
+                                        if (ait->second.starts_with("core:") || ait->second.starts_with("ext:")) {
+                                            return cfire::modules::canonical_ns_for_import(ait->second).first;
+                                        }
+                                        if (ait->second.starts_with("cfire_std_")) return qual;
+                                    }
+                                }
+                                return "";
+                            };
+                            std::string sn = find_std_alias(active_decl_pkg);
+                            if (sn.empty()) sn = find_std_alias(root_pkg);
+                            if (sn.empty()) sn = find_std_alias("");
+                            if (!sn.empty()) ns = sn;
+                            else if (!cf.local_package_names.contains(qual) && StdlibCatalogIndex::instance().has_namespace(qual)) ns = qual;
+                        }
+                    }
                 }
                 if (!ns.empty()) {
                     const bool manifest = std::filesystem::path(src_path).filename() == "build.cf" || cf.ast.package_name == "build";
@@ -518,22 +614,22 @@ namespace cfire::frontend {
             }
         }
         if (tr.elem_type) {
-            self(self, *tr.elem_type, src_path, line, col);
+            self(self, *tr.elem_type, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
         if (tr.key_type) {
-            self(self, *tr.key_type, src_path, line, col);
+            self(self, *tr.key_type, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
         for (const auto& ga : tr.type_args) {
-            self(self, ga, src_path, line, col);
+            self(self, ga, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
         for (const auto& tup : tr.tuple_types) {
-            self(self, tup, src_path, line, col);
+            self(self, tup, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
         for (const auto& fp : tr.fn_params) {
-            self(self, fp, src_path, line, col);
+            self(self, fp, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
         if (tr.fn_ret) {
-            self(self, *tr.fn_ret, src_path, line, col);
+            self(self, *tr.fn_ret, src_path, line, col, mark_root_used, allow_raw_ptr);
         }
     };
     // struct fields are snake_case; `cfire fix` renames the field and every use across the workspace.
@@ -561,6 +657,11 @@ namespace cfire::frontend {
         for (const auto& tp : st.type_params) scope_type_params.insert(tp.name);
         check_type_params_bounds(st.type_params, st.package_name, st_path, st.line);
         for (const auto& fld : st.fields) {
+            if ((st.is_stdlib || CheckedFile::is_stdlib_source_path(st_path)) && st.is_pub &&
+                !fld.name.starts_with('_') && typeref_uses_abi(typeref_uses_abi, fld.type)) {
+                cf.add_error(cfire::diag::diag(st_path, fld.line, 1, "cfire/STDLIB-ABI-LEAK",
+                    std::format("public struct '{}.{}' in stdlib cannot expose 'abi.*' type in its field '{}'", st.package_name, st.name, fld.name)));
+            }
             std::string seen_key = std::format("{}:{}:{}.{}", std::filesystem::path(st_path).lexically_normal().string(), fld.line, st.name, fld.name);
             if (std::string snake = snake_case_of(fld.name); snake != fld.name && field_case_seen.insert(seen_key).second) {
                 bool keyword_clash = cfire::frontend::find_keyword(snake).has_value();
@@ -654,29 +755,100 @@ namespace cfire::frontend {
         }
     }
 
-    // Transitive fixed-point set of move-only structs containing `own[T]`
+    // Mark stdlib-only RAII destructors (`fn (mut self: T) drop()`) and propagate move-only structs (`own[T]`, `abi.Handle`, `drop()`)
     {
-        auto tr_is_move_only = [&](auto& self, const TypeRef& tr) -> bool {
+        auto strip_std_pkg_prefix = [](std::string_view n) -> std::string_view {
+            if (n.starts_with("cfire_std_") || n.starts_with("cfire_pkg_")) {
+                if (auto pos = n.find("__"); pos != std::string_view::npos) return n.substr(pos + 2);
+            }
+            return n;
+        };
+        auto mark_struct_move_only = [&](StructDecl& st, bool with_drop) {
+            if (with_drop) st.has_drop = true;
+            st.is_move_only = true;
+            cf.move_only_structs.insert(st.name);
+            if (!st.package_name.empty()) {
+                std::string_view orig = strip_std_pkg_prefix(st.name);
+                cf.move_only_structs.insert(st.package_name + "." + std::string(orig));
+                if (st.name == orig) {
+                    cf.move_only_structs.insert("cfire_std_" + st.package_name + "__" + st.name);
+                    cf.move_only_structs.insert("cfire_pkg_" + st.package_name + "__" + st.name);
+                }
+            }
+        };
+        for (const auto& fn : cf.ast.functions) {
+            if (!fn.receiver) continue;
+            if (fn.name != "drop" && fn.name != "_eq" && fn.name != "_cmp") continue;
+            std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
+            const bool in_stdlib = fn.is_stdlib || CheckedFile::is_stdlib_source_path(fn_path);
+            if (!in_stdlib) continue; // Outside runtime/std/, `drop`/`_eq`/`_cmp` are ordinary methods.
+            std::string_view rbase = strip_std_pkg_prefix(fn.receiver->type.name);
+            auto find_target_struct = [&]() -> StructDecl* {
+                for (auto& st : cf.ast.structs) {
+                    if (st.name == fn.receiver->type.name ||
+                        (cf.normalize_pkg(st.package_name) == cf.normalize_pkg(fn.package_name) &&
+                         strip_std_pkg_prefix(st.name) == rbase)) {
+                        return &st;
+                    }
+                }
+                return nullptr;
+            };
+            if (fn.name == "_eq") {
+                if (fn.params.size() == 1 && fn.return_type.name == "bool") {
+                    if (auto* st = find_target_struct()) st->has_custom_eq = true;
+                }
+                continue;
+            }
+            if (fn.name == "_cmp") {
+                if (fn.params.size() == 1 && fn.return_type.name == "i32") {
+                    if (auto* st = find_target_struct()) st->has_custom_cmp = true;
+                }
+                continue;
+            }
+            const bool valid_ret = (fn.return_type.name.empty() || fn.return_type.name == "void") &&
+                                   !fn.return_type.is_fallible && !fn.return_type.is_optional &&
+                                   !fn.return_type.is_ptr && !fn.return_type.is_mut_ptr;
+            if (fn.receiver->intent != "mut" || !fn.params.empty() || !valid_ret) {
+                cf.add_error(cfire::diag::diag(fn_path, fn.line, 1, "cfire/STDLIB-ABI-LEAK",
+                    std::format("stdlib destructor 'fn (mut self: {}) drop()' must take a 'mut' receiver, zero parameters, and return 'void'",
+                        fn.receiver->type.name)));
+                continue;
+            }
+            if (auto* st = find_target_struct()) {
+                mark_struct_move_only(*st, /*with_drop=*/true);
+            }
+        }
+        auto tr_is_move_only = [&](auto& self, const TypeRef& tr, std::string_view owner_pkg) -> bool {
             if (tr.is_ptr || tr.is_mut_ptr || tr.smart_wrap == "shared" || tr.is_borrow || tr.is_mut_borrow || tr.is_fn) {
                 return false;
             }
             if (tr.smart_wrap == "own") return true;
-            if (tr.is_tuple) {
-                return std::any_of(tr.tuple_types.begin(), tr.tuple_types.end(), [&](const TypeRef& tt) { return self(self, tt); });
+            if (tr.name == "abi.Handle" || tr.name == "abi::Handle" ||
+                tr.raw_name == "abi.Handle" || tr.raw_name == "abi::Handle") {
+                return true;
             }
-            if (tr.elem_type && self(self, *tr.elem_type)) return true;
-            if (tr.key_type && self(self, *tr.key_type)) return true;
-            if (!tr.name.empty() && cf.move_only_structs.contains(tr.name)) return true;
-            return std::any_of(tr.type_args.begin(), tr.type_args.end(), [&](const TypeRef& ta) { return self(self, ta); });
+            if (tr.is_tuple) {
+                return std::any_of(tr.tuple_types.begin(), tr.tuple_types.end(), [&](const TypeRef& tt) { return self(self, tt, owner_pkg); });
+            }
+            if (tr.elem_type && self(self, *tr.elem_type, owner_pkg)) return true;
+            if (tr.key_type && self(self, *tr.key_type, owner_pkg)) return true;
+            if (!tr.name.empty()) {
+                if (cf.move_only_structs.contains(tr.name)) return true;
+                if (!owner_pkg.empty() && cf.move_only_structs.contains(std::string(owner_pkg) + "." + tr.name)) return true;
+                if (const StructDecl* dep_st = json_support::find_struct_decl(cf, tr.name, owner_pkg)) {
+                    if (dep_st->has_drop || dep_st->is_move_only || cf.move_only_structs.contains(dep_st->name)) return true;
+                }
+            }
+            return std::any_of(tr.type_args.begin(), tr.type_args.end(), [&](const TypeRef& ta) { return self(self, ta, owner_pkg); });
         };
         bool changed = true;
         while (changed) {
             changed = false;
-            for (const auto& st : cf.ast.structs) {
-                if (cf.move_only_structs.contains(st.name)) continue;
+            for (auto& st : cf.ast.structs) {
+                if (st.is_move_only) continue;
                 for (const auto& fld : st.fields) {
-                    if (tr_is_move_only(tr_is_move_only, fld.type)) {
-                        cf.move_only_structs.insert(st.name);
+                    if (tr_is_move_only(tr_is_move_only, fld.type, st.package_name)) {
+                        mark_struct_move_only(st, /*with_drop=*/false);
                         changed = true;
                         break;
                     }
@@ -687,6 +859,29 @@ namespace cfire::frontend {
 
     for (const auto& fn : cf.ast.functions) {
         std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
+        const bool in_stdlib = fn.is_stdlib || CheckedFile::is_stdlib_source_path(fn_path);
+        if (fn.is_extern_c) {
+            if (!in_stdlib) {
+                cf.add_error(cfire::diag::diag(fn_path, fn.line, 1, "cfire/STDLIB-ABI-LEAK",
+                    std::format("extern \"C\" declaration '{}' is restricted to 'runtime/std/'", fn.name)));
+            }
+            if (fn.is_pub) {
+                cf.add_error(cfire::diag::diag(fn_path, fn.line, 1, "cfire/STDLIB-ABI-LEAK",
+                    std::format("extern \"C\" declaration '{}' cannot be marked 'pub'", fn.name)));
+            }
+        }
+        if (in_stdlib && fn.is_pub) {
+            for (const auto& p : fn.params) {
+                if (typeref_uses_abi(typeref_uses_abi, p.type)) {
+                    cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/STDLIB-ABI-LEAK",
+                        std::format("pub stdlib function '{}' cannot expose 'abi.*' parameter '{}'", fn.name, p.name)));
+                }
+            }
+            if (typeref_uses_abi(typeref_uses_abi, fn.return_type)) {
+                cf.add_error(cfire::diag::diag(fn_path, fn.line, 1, "cfire/STDLIB-ABI-LEAK",
+                    std::format("pub stdlib function '{}' cannot return 'abi.*' type", fn.name)));
+            }
+        }
         if (!is_build_manifest_file && fn.is_pub && !fn.receiver && fn.ctor_type.empty() && cf.normalize_pkg(fn.package_name) == "main") {
             cf.add_warning(cfire::diag::diag(
                 fn_path, fn.line, 1, "cfire/REDUNDANT-PUB",
@@ -694,7 +889,11 @@ namespace cfire::frontend {
         }
         active_decl_pkg = fn.package_name;
         scope_type_params.clear();
+        for (const auto& tp : fn.owner_type_params) scope_type_params.insert(tp.name);
         for (const auto& tp : fn.type_params) scope_type_params.insert(tp.name);
+        if (!fn.owner_type_params.empty()) {
+            check_type_params_bounds(fn.owner_type_params, fn.package_name, fn_path, fn.line);
+        }
         check_type_params_bounds(fn.type_params, fn.package_name, fn_path, fn.line);
         if (fn.receiver) {
             for (const auto& ta : fn.receiver->type.type_args) scope_type_params.insert(ta.name);  // `fn (b: Box[T])`
@@ -702,17 +901,60 @@ namespace cfire::frontend {
                 if (st.name == fn.receiver->type.name) for (const auto& tp : st.type_params) scope_type_params.insert(tp.name);
             }
             check_type_ref_separators_ast(check_type_ref_separators_ast, fn.receiver->type, fn_path, fn.line, 1, false);
+        } else if (!fn.ctor_type.empty()) {
+            for (const auto& st : cf.ast.structs) {
+                if (st.name == fn.ctor_type) for (const auto& tp : st.type_params) scope_type_params.insert(tp.name);
+            }
+            for (const auto& en : cf.ast.enums) {
+                if (en.name == fn.ctor_type) for (const auto& tp : en.type_params) scope_type_params.insert(tp.name);
+            }
         }
-        for (const auto& p : fn.params) {
-            check_type_ref_separators_ast(check_type_ref_separators_ast, p.type, fn_path, p.line, p.col);
+        bool seen_default_param = false;
+        for (std::size_t pi = 0; pi < fn.params.size(); ++pi) {
+            const auto& p = fn.params[pi];
+            if (p.is_variadic) {
+                if (!in_stdlib) {
+                    cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/STDLIB-ABI-LEAK",
+                        std::format("variadic parameter '{}' ('...') is restricted to 'runtime/std/'", p.name)));
+                }
+                if (pi + 1 != fn.params.size()) {
+                    cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/SYNTAX",
+                        std::format("variadic parameter '{}' must be the final parameter of '{}'", p.name, fn.name)));
+                }
+                if (p.default_val) {
+                    cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/SYNTAX",
+                        std::format("variadic parameter '{}' cannot have a default value", p.name)));
+                }
+            } else if (p.default_val) {
+                seen_default_param = true;
+            } else if (seen_default_param) {
+                cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/SYNTAX",
+                    std::format("non-default parameter '{}' cannot follow parameter with a default value", p.name)));
+            }
+            if (!(p.is_variadic && (p.type.name == "Formattable" || p.type.name == "any"))) {
+                check_type_ref_separators_ast(check_type_ref_separators_ast, p.type, fn_path, p.line, p.col, true, in_stdlib && fn.is_extern_c);
+            }
             if (auto iface = find_interface_in_slice(p.type, cf.interfaces)) {
                 cf.add_error(cfire::diag::diag(fn_path, p.line, p.col, "cfire/DYNAMIC-INTERFACE-UNSUPPORTED", std::format("dynamic slice or array of interface '{}' is unsupported; structural interfaces lower to C++ concepts and cannot be stored dynamically", *iface)));
             }
         }
-        check_type_ref_separators_ast(check_type_ref_separators_ast, fn.return_type, fn_path, fn.line, 1);
+        check_type_ref_separators_ast(check_type_ref_separators_ast, fn.return_type, fn_path, fn.line, 1, true, in_stdlib && fn.is_extern_c);
         if (auto iface = find_interface_in_slice(fn.return_type, cf.interfaces)) {
             cf.add_error(cfire::diag::diag(fn_path, fn.line, 0, "cfire/DYNAMIC-INTERFACE-UNSUPPORTED", std::format("dynamic slice or array of interface '{}' is unsupported; structural interfaces lower to C++ concepts and cannot be stored dynamically", *iface)));
         }
+    }
+    for (const auto& ta : cf.ast.type_aliases) {
+        std::string_view ta_path = ta.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(ta.source_path);
+        const bool in_stdlib = ta.is_stdlib || CheckedFile::is_stdlib_source_path(ta_path);
+        if (in_stdlib && ta.is_pub && typeref_uses_abi(typeref_uses_abi, ta.target)) {
+            cf.add_error(cfire::diag::diag(ta_path, ta.line, 1, "cfire/STDLIB-ABI-LEAK",
+                std::format("pub stdlib type alias '{}' cannot expose 'abi.*' type", ta.name)));
+        }
+        active_decl_pkg = ta.package_name;
+        scope_type_params.clear();
+        for (const auto& tp : ta.type_params) scope_type_params.insert(tp.name);
+        check_type_params_bounds(ta.type_params, ta.package_name, ta_path, ta.line);
+        check_type_ref_separators_ast(check_type_ref_separators_ast, ta.target, ta_path, ta.line, 1);
     }
     for (const auto& en : cf.ast.enums) {
         std::string_view en_path = en.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(en.source_path);
@@ -952,7 +1194,7 @@ namespace cfire::frontend {
         cf.struct_defs[st.name] = st;
         if (!st.package_name.empty()) {
             std::string orig_name = st.name;
-            if (orig_name.starts_with("cfire_pkg_")) {
+            if (orig_name.starts_with("cfire_pkg_") || orig_name.starts_with("cfire_std_")) {
                 if (auto sep = orig_name.find("__"); sep != std::string::npos) {
                     orig_name = orig_name.substr(sep + 2);
                 }
@@ -962,18 +1204,28 @@ namespace cfire::frontend {
         }
     }
 
-    // 3. Index Functions & Methods
+    // 3. Index Functions, Methods & Static Associated Methods
     for (const auto& fn : cf.ast.functions) {
         if (fn.receiver) {
             std::string key = fn.receiver->type.name + "::" + fn.name;
             cf.methods[key] = fn;
             cf.method_owner[fn.name] = fn.receiver->type.name;
             cf.method_owners[fn.name].insert(fn.receiver->type.name);
+        } else if (fn.is_static_method && !fn.ctor_type.empty()) {
+            cf.static_methods[fn.ctor_type + "::" + fn.name] = fn;
+            if (!fn.package_name.empty()) {
+                std::string orig_ctor = CheckedFile::strip_pkg_mangle(fn.ctor_type);
+                cf.static_methods[fn.package_name + "." + orig_ctor + "::" + fn.name] = fn;
+                if (!cf.static_methods.contains(orig_ctor + "::" + fn.name)) {
+                    cf.static_methods[orig_ctor + "::" + fn.name] = fn;
+                }
+            }
         } else {
+            const bool is_std_fn = fn.source_path.contains("/runtime/std/") || fn.source_path.contains("\\runtime\\std\\");
             if (!fn.package_name.empty()) {
                 cf.fn_sigs[fn.package_name + "." + fn.name] = fn;
             }
-            if (fn.package_name.empty() || !cf.fn_sigs.contains(fn.name)) {
+            if (fn.package_name.empty() || (!is_std_fn && !cf.fn_sigs.contains(fn.name))) {
                 cf.fn_sigs[fn.name] = fn;
             }
         }
@@ -1014,8 +1266,24 @@ namespace cfire::frontend {
         }
     }
 
+    for (const auto& fn : cf.ast.functions) {
+        std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
+        for (const auto& p : fn.params) {
+            if (!p.default_val) continue;
+            SemaFnChecker def_checker(fn_path, fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
+            TypeId want = def_checker.resolve_typeref_in_pkg(p.type, fn.package_name);
+            (void)def_checker.check_expr(p.default_val, want);
+            TypeId got = def_checker.infer_expr_type_id_sema(p.default_val);
+            if (def_checker.is_concrete_checkable_type(want) && def_checker.is_concrete_checkable_type(got)) {
+                (void)def_checker.check_type_compatible(want, got, p.default_val,
+                    std::format("default value for parameter '{}'", p.name), p.line, p.col);
+            }
+        }
+    }
+
     // 4. Validate Function & Method Bodies
     for (const auto& fn : cf.ast.functions) {
+        if (fn.is_extern_c && fn.body.empty()) continue;
         std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
         SemaFnChecker checker(fn_path, fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
         for (const auto& st : fn.body) {
@@ -1067,7 +1335,7 @@ namespace cfire::frontend {
     auto is_external_or_manifest = [](std::string_view sp) -> bool {
         if (sp.empty()) return false;
         std::string s = std::filesystem::path(sp).generic_string();
-        return s.contains("/vendor/") || s.ends_with("/build.cf") || s == "build.cf";
+        return s.contains("/vendor/") || s.contains("/runtime/std/") || s.ends_with("/build.cf") || s == "build.cf";
     };
 
     {
@@ -1132,6 +1400,9 @@ namespace cfire::frontend {
             const bool used = !is_dup && (qit != cf.usage.used_qualifiers_by_file.end() && qit->second.contains(qual));
             if (!used && emitted_unused_imp.insert(line_key).second) {
                 std::string raw_src = imp.source_path.empty() ? cf.ast.path : imp.source_path;
+                if (CheckedFile::is_stdlib_source_path(raw_src) && !CheckedFile::is_stdlib_source_path(cf.ast.path)) {
+                    continue;
+                }
                 cf.add_warning(cfire::diag::diag(
                     raw_src, imp.line, 1, "cfire/UNUSED-IMPORT",
                     is_dup ? std::format("duplicate unused import '{}'", imp.path)
@@ -1222,14 +1493,17 @@ namespace cfire::frontend {
                 const DeclVisInfo* dv = cf.lookup_type_vis(owner_raw, fn.package_name);
                 if (dv && dv->is_pub) continue; // methods/constructors on pub types inherit pub visibility
                 std::string orig_owner = dv ? dv->name : CheckedFile::strip_pkg_mangle(owner_raw);
-                if (fn.name.empty() || fn.name.starts_with('_')) continue;
+                if (fn.name.empty() || fn.name.starts_with('_') || fn.name == "drop") continue;
                 if (!fn.ctor_type.empty()) {
                     if (orig_owner.starts_with('_') || in_sibling_tests(pkg, orig_owner)) continue;
+                    std::string disp_fn = fn.is_static_method ? (orig_owner + "." + fn.name) : (orig_owner + ".make");
                     if (!cf.usage.used_fns.contains(pkg + "::" + fn.name) &&
                         !cf.usage.used_methods.contains(orig_owner + "::" + fn.name) &&
+                        !cf.usage.used_methods.contains(fn.ctor_type + "::" + fn.name) &&
                         !cf.usage.used_methods.contains(pkg + "." + orig_owner + "::" + fn.name)) {
-                        emit_unused_sym(raw_path, fn.line, pkg, "method", orig_owner + ".make",
-                            std::format("unused private constructor '{}.make'; prefix type with '_' or remove it", orig_owner));
+                        emit_unused_sym(raw_path, fn.line, pkg, "method", disp_fn,
+                            std::format("unused private {} '{}'; prefix type with '_' or remove it",
+                                fn.is_static_method ? "static method" : "constructor", disp_fn));
                     }
                 } else {
                     const bool is_valid_to_string_hook =

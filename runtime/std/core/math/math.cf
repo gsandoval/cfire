@@ -1,0 +1,156 @@
+//! # Math Constants & Multi-Input Functions (`core:math`)
+//!
+//! Mathematical constants (`math.PI`, `math.E`, `math.TAU`, `math.SQRT_2`,
+//! `math.LN_2`, `math.LN_10`), integer `gcd`/`lcm`, multi-input functions
+//! (`atan2`, `hypot`), and generic `[T: Float]` interpolation helpers.
+
+package math
+
+extern "C" fn cfire_math_atan2(y: f64, x: f64) -> f64
+extern "C" fn cfire_math_hypot(x: f64, y: f64) -> f64
+
+/// Ratio of a circle's circumference to its diameter (π).
+/// ```cf
+/// area := math.PI * r * r
+/// ```
+pub PI: f64 = 3.14159265358979323846
+
+/// Euler's number (e).
+/// ```cf
+/// y := math.E.powi(2)
+/// ```
+pub E: f64 = 2.71828182845904523536
+
+/// Full turn in radians (2π).
+/// ```cf
+/// step := math.TAU / f64(n)
+/// ```
+pub TAU: f64 = 6.28318530717958647692
+
+/// Square root of 2.
+/// ```cf
+/// d := side * math.SQRT_2
+/// ```
+pub SQRT_2: f64 = 1.41421356237309504880
+
+/// Natural logarithm of 2.
+/// ```cf
+/// bits := x.ln() / math.LN_2
+/// ```
+pub LN_2: f64 = 0.69314718055994530942
+
+/// Natural logarithm of 10.
+/// ```cf
+/// d := x.ln() / math.LN_10
+/// ```
+pub LN_10: f64 = 2.30258509299404568402
+
+/// Angle of the point `(x, y)` from the positive x-axis, in radians (`-π..=π`).
+/// ```cf
+/// heading := math.atan2(dy, dx)
+/// ```
+pub fn atan2(y: f64, x: f64) -> f64 {
+    return cfire_math_atan2(y, x)
+}
+
+/// Computes `sqrt(x*x + y*y)` without intermediate overflow or underflow.
+/// ```cf
+/// dist := math.hypot(dx, dy)
+/// ```
+pub fn hypot(x: f64, y: f64) -> f64 {
+    return cfire_math_hypot(x, y)
+}
+
+/// Greatest common divisor (non-negative); `gcd(0, 0) == 0`. Panics for `i64.MIN`.
+/// ```cf
+/// g := math.gcd(12, 18)
+/// ```
+pub fn gcd(a: i64, b: i64) -> i64 {
+    if a == i64.MIN || b == i64.MIN {
+        panic("'math.gcd' of the minimum value overflows")
+    }
+    mut x := a
+    if x < 0 {
+        x = -x
+    }
+    mut y := b
+    if y < 0 {
+        y = -y
+    }
+    for y != 0 {
+        rem := x % y
+        x = y
+        y = rem
+    }
+    return x
+}
+
+/// Least common multiple (non-negative); panics on `i64` overflow.
+/// ```cf
+/// l := math.lcm(4, 6)
+/// ```
+pub fn lcm(a: i64, b: i64) -> i64 {
+    g := gcd(a, b)
+    if g == 0 {
+        return 0
+    }
+    mut x := a / g
+    if x < 0 {
+        x = -x
+    }
+    mut y := b
+    if y < 0 {
+        y = -y
+    }
+    return x.checked_mul(y) or {
+        panic("'math.lcm' overflows")
+    }
+}
+
+/// Linearly interpolates `a + (b - a) * t` (`f32` or `f64`).
+/// ```cf
+/// v := math.lerp(0.0, 10.0, 0.25)
+/// ```
+pub fn lerp[T: Float](a: T, b: T, t: T) -> T {
+    return a + (b - a) * t
+}
+
+/// Inverse linear interpolation `(v - a) / (b - a)` (returns `0` when `a == b`).
+/// ```cf
+/// t := math.inv_lerp(0.0, 10.0, 2.5)
+/// ```
+pub fn inv_lerp[T: Float](a: T, b: T, v: T) -> T {
+    if b == a {
+        return 0.0
+    }
+    return (v - a) / (b - a)
+}
+
+/// Hermite smoothstep interpolation in `[0, 1]` between `edge0` and `edge1`.
+/// ```cf
+/// s := math.smoothstep(0.0, 1.0, 0.5)
+/// ```
+pub fn smoothstep[T: Float](edge0: T, edge1: T, x: T) -> T {
+    if edge0 == edge1 {
+        if x >= edge0 {
+            return 1.0
+        }
+        return 0.0
+    }
+    mut t := (x - edge0) / (edge1 - edge0)
+    if t < 0.0 {
+        t = 0.0
+    }
+    if t > 1.0 {
+        t = 1.0
+    }
+    return t * t * (3.0 - 2.0 * t)
+}
+
+/// Maps `v` linearly from `[in_lo, in_hi]` to `[out_lo, out_hi]`.
+/// ```cf
+/// y := math.remap(0.5, 0.0, 1.0, 10.0, 20.0)
+/// ```
+pub fn remap[T: Float](v: T, in_lo: T, in_hi: T, out_lo: T, out_hi: T) -> T {
+    return lerp(out_lo, out_hi, inv_lerp(in_lo, in_hi, v))
+}

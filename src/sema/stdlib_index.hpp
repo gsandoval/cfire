@@ -275,15 +275,17 @@ struct StdlibCatalogIndex {
         auto rp = s.find(')');
         if (rp != std::string_view::npos) {
             std::string_view recv_sv = s.substr(1, rp - 1);
-            info.has_receiver = true;
-            if (recv_sv.starts_with("mut ")) {
-                info.receiver_intent = "mut";
-                recv_sv.remove_prefix(4);
-            }
-            if (auto col = recv_sv.find(':'); col != std::string_view::npos) {
-                std::string rtype = trim_str(recv_sv.substr(col + 1));
-                if (auto br = rtype.find('['); br != std::string::npos) rtype.erase(br);
-                info.receiver_type = std::move(rtype);
+            if (recv_sv.find(':') != std::string_view::npos) {
+                info.has_receiver = true;
+                if (recv_sv.starts_with("mut ")) {
+                    info.receiver_intent = "mut";
+                    recv_sv.remove_prefix(4);
+                }
+                if (auto col = recv_sv.find(':'); col != std::string_view::npos) {
+                    std::string rtype = trim_str(recv_sv.substr(col + 1));
+                    if (auto br = rtype.find('['); br != std::string::npos) rtype.erase(br);
+                    info.receiver_type = std::move(rtype);
+                }
             }
             s.remove_prefix(rp + 1);
         }

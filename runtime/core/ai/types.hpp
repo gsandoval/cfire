@@ -2,42 +2,19 @@
 // runtime/core/ai/types.hpp — Core AI Message, Multimodal Attachment, Tool & Response Types
 
 #include "../../cfire_prelude.hpp"
-#include "../encoding.hpp"
-#include "../fs.hpp"
+#include "../../abi/cfire_ai_abi.h"
+#include "../../abi/cfire_abi_cpp.hpp"
 #include "../json.hpp"
-#include "../net/http.hpp"
-#include "../os.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <expected>
-#include <filesystem>
 #include <functional>
-#include <iostream>
-#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
+#include <utility>
 #include <vector>
-
-#if !defined(_WIN32)
-#include <dlfcn.h>
-#include <unistd.h>
-#endif
-#if defined(__AVX2__) || defined(__SSE2__)
-#include <immintrin.h>
-#elif defined(__ARM_NEON) || defined(__ARM_NEON__)
-#include <arm_neon.h>
-#elif defined(__wasm_simd128__)
-#include <wasm_simd128.h>
-#endif
 
 namespace cfire::ai {
 

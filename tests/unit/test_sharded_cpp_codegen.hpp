@@ -210,7 +210,7 @@ fn main() {
 
         // Verify per-package header & 1:1 linkage rules on preamble.hpp, pkg_*.hpp, and each unit_*.cpp
         require(sharded.preamble_hpp.contains("#pragma once"), "preamble.hpp starts with #pragma once");
-        require(sharded.preamble_hpp.contains("#include \"core/str.hpp\""), "preamble.hpp includes core/str.hpp unconditionally");
+        require(!sharded.preamble_hpp.contains("#include \"core/str.hpp\""), "preamble.hpp no longer includes retired core/str.hpp");
         require(sharded.preamble_hpp.contains("#include \"core/builtin_methods.hpp\""), "preamble.hpp includes core/builtin_methods.hpp unconditionally");
 
         auto find_hdr = [&](std::string_view pkg) -> const cfire::frontend::CppHeader* {
@@ -275,8 +275,12 @@ fn main() {
         }
 
         auto manual_bin = test_sharded_codegen_detail::exe_path(shard_out / "manual_bin");
+        cfire::build::BuildPlan rt_plan;
+        auto rt_core_ar = cfire::build::ensure_runtime_archive("rt_core", rt_dir, rt_plan);
+        require(rt_core_ar.has_value(), rt_core_ar.has_value() ? "" : rt_core_ar.error());
         std::string link_cmd = cxx;
         for (const auto& o : objs) link_cmd += " " + cfire::bridge::shell_quote(o.string());
+        if (rt_core_ar) link_cmd += " " + cfire::bridge::shell_quote(rt_core_ar->string());
         link_cmd += " -pthread -o " + cfire::bridge::shell_quote(manual_bin.string()) + " 2>&1";
         int link_rc = 0;
         std::string link_out = cfire::bridge::run_command_capture(link_cmd, link_rc);

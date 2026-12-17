@@ -88,6 +88,9 @@ private final class CfireSurfaceRuntime: @unchecked Sendable {
     var richPSO: MTLRenderPipelineState?
     var atlasTex: MTLTexture?
     var fallbackTex: MTLTexture?
+    var offscreenTex: MTLTexture?
+    var offscreenW: Int = 0
+    var offscreenH: Int = 0
     var textures: [Int32: MTLTexture] = [:]
     var customSources: [UInt32: String] = [:]
     var customPSOs: [UInt32: MTLRenderPipelineState] = [:]
@@ -585,68 +588,82 @@ private final class CfireSurfaceRuntime: @unchecked Sendable {
     }
 
     func renderOffscreen(widthPx: Int32, heightPx: Int32, scale: Float, outRgba: UnsafeMutablePointer<UInt8>) -> Int32 {
-        guard widthPx > 0, heightPx > 0, ensureMetal(dev: nil, colorFmt: .bgra8Unorm),
-              let dev = device, let queue else { return 0 }
+        return autoreleasepool {
+            guard widthPx > 0, heightPx > 0, ensureMetal(dev: nil, colorFmt: .bgra8Unorm),
+                  let dev = device, let queue else { return 0 }
 
-        var ptr: UnsafeRawPointer? = nil
-        var count: Int32 = 0
-        var cr: Float = 0, cg: Float = 0, cbCol: Float = 0, ca: Float = 1
-        var timeSec: Float = 0
-        onGetFrame?(&ptr, &count, &cr, &cg, &cbCol, &ca, &timeSec)
+            var ptr: UnsafeRawPointer? = nil
+            var count: Int32 = 0
+            var cr: Float = 0, cg: Float = 0, cbCol: Float = 0, ca: Float = 1
+            var timeSec: Float = 0
+            onGetFrame?(&ptr, &count, &cr, &cg, &cbCol, &ca, &timeSec)
 
-        syncAtlas()
+            syncAtlas()
 
-        let td = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: Int(widthPx), height: Int(heightPx), mipmapped: false
-        )
-        td.usage = [.renderTarget, .shaderRead]
-        #if os(macOS)
-        td.storageMode = dev.hasUnifiedMemory ? .shared : .managed
-        #else
-        td.storageMode = .shared
-        #endif
-        guard let tex = dev.makeTexture(descriptor: td),
-              let cmdBuf = queue.makeCommandBuffer() else { return 0 }
-
-        let rpd = MTLRenderPassDescriptor()
-        rpd.colorAttachments[0].texture = tex
-        rpd.colorAttachments[0].loadAction = .clear
-        rpd.colorAttachments[0].storeAction = .store
-        rpd.colorAttachments[0].clearColor = MTLClearColor(red: Double(cr), green: Double(cg), blue: Double(cbCol), alpha: Double(ca))
-
-        let s = max(scale, 0.5)
-        var uni = CfireFrameUniforms(
-            viewport_pt: SIMD2<Float>(Float(widthPx) / s, Float(heightPx) / s),
-            dpi_scale: s,
-            time_sec: timeSec
-        )
-        if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: rpd) {
-            if let base = ptr, count > 0 {
-                encodeDrawCalls(enc: enc, cmdsPtr: base, count: Int(count), uni: &uni, colorFmt: .bgra8Unorm)
+            let pw = Int(widthPx)
+            let ph = Int(heightPx)
+            if offscreenTex == nil || offscreenW != pw || offscreenH != ph {
+                offscreenTex = nil
+                offscreenW = 0
+                offscreenH = 0
+                let td = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .bgra8Unorm, width: pw, height: ph, mipmapped: false
+                )
+                td.usage = [.renderTarget, .shaderRead]
+                #if os(macOS)
+                td.storageMode = dev.hasUnifiedMemory ? .shared : .managed
+                #else
+                td.storageMode = .shared
+                #endif
+                if let newTex = dev.makeTexture(descriptor: td) {
+                    offscreenTex = newTex
+                    offscreenW = pw
+                    offscreenH = ph
+                }
             }
-            enc.endEncoding()
-        }
-        #if os(macOS)
-        if !dev.hasUnifiedMemory, let blit = cmdBuf.makeBlitCommandEncoder() {
-            blit.synchronize(resource: tex)
-            blit.endEncoding()
-        }
-        #endif
-        cmdBuf.commit()
-        cmdBuf.waitUntilCompleted()
+            guard let tex = offscreenTex,
+                  let cmdBuf = queue.makeCommandBuffer() else { return 0 }
 
-        let bpr = Int(widthPx) * 4
-        tex.getBytes(outRgba, bytesPerRow: bpr, from: MTLRegionMake2D(0, 0, Int(widthPx), Int(heightPx)), mipmapLevel: 0)
-        // Swizzle BGRA -> RGBA in place
-        let pxCount = Int(widthPx) * Int(heightPx)
-        for i in 0..<pxCount {
-            let off = i * 4
-            let b = outRgba[off + 0]
-            let r = outRgba[off + 2]
-            outRgba[off + 0] = r
-            outRgba[off + 2] = b
+            let rpd = MTLRenderPassDescriptor()
+            rpd.colorAttachments[0].texture = tex
+            rpd.colorAttachments[0].loadAction = .clear
+            rpd.colorAttachments[0].storeAction = .store
+            rpd.colorAttachments[0].clearColor = MTLClearColor(red: Double(cr), green: Double(cg), blue: Double(cbCol), alpha: Double(ca))
+
+            let s = max(scale, 0.5)
+            var uni = CfireFrameUniforms(
+                viewport_pt: SIMD2<Float>(Float(widthPx) / s, Float(heightPx) / s),
+                dpi_scale: s,
+                time_sec: timeSec
+            )
+            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: rpd) {
+                if let base = ptr, count > 0 {
+                    encodeDrawCalls(enc: enc, cmdsPtr: base, count: Int(count), uni: &uni, colorFmt: .bgra8Unorm)
+                }
+                enc.endEncoding()
+            }
+            #if os(macOS)
+            if !dev.hasUnifiedMemory, let blit = cmdBuf.makeBlitCommandEncoder() {
+                blit.synchronize(resource: tex)
+                blit.endEncoding()
+            }
+            #endif
+            cmdBuf.commit()
+            cmdBuf.waitUntilCompleted()
+
+            let bpr = Int(widthPx) * 4
+            tex.getBytes(outRgba, bytesPerRow: bpr, from: MTLRegionMake2D(0, 0, Int(widthPx), Int(heightPx)), mipmapLevel: 0)
+            // Swizzle BGRA -> RGBA in place
+            let pxCount = Int(widthPx) * Int(heightPx)
+            for i in 0..<pxCount {
+                let off = i * 4
+                let b = outRgba[off + 0]
+                let r = outRgba[off + 2]
+                outRgba[off + 0] = r
+                outRgba[off + 2] = b
+            }
+            return 1
         }
-        return 1
     }
 }
 

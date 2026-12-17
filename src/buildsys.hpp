@@ -11,6 +11,9 @@
 #include "ir/lower.hpp"
 #include "ir/verify.hpp"
 #include "ir/dump.hpp"
+#include "ir/mir_lower.hpp"
+#include "ir/mir_verify.hpp"
+#include "ir/mir_dump.hpp"
 #include "codegen.hpp"
 #include "build/deps.hpp"
 #include "build/lib_cache.hpp"
@@ -20,7 +23,12 @@
 #include "build/windows_resources.hpp"
 #include "build/syntax_check.hpp"
 #include <atomic>
+#include <chrono>
+#include <filesystem>
 #include <mutex>
+#if __has_include(<print>)
+#include <print>
+#endif
 #include <thread>
 #endif
 #if !defined(_WIN32)
@@ -98,7 +106,8 @@ namespace cfire::build {
     const std::vector<std::string>& extra_link_libs = {},
     const std::vector<std::string>& extra_pkg_configs = {},
     const std::vector<std::string>& extra_includes = {},
-    const std::vector<std::string>& extra_defines = {}
+    const std::vector<std::string>& extra_defines = {},
+    std::string_view ir_stage = "hir"
 ) -> std::expected<std::pair<std::string, BuildPlan>, std::string>;
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto build_native(
@@ -753,8 +762,18 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
          || plan.target_triple.empty()
 #endif
         );
-    for (const auto& imp : checked.ast.imports) {
-        if (!imp.is_cpp) {
+    std::vector<frontend::ImportDecl> non_cpp_imports;
+    {
+        std::unordered_set<std::string> seen_non_cpp_paths;
+        auto push_non_cpp = [&](const frontend::ImportDecl& imp) {
+            if (!imp.is_cpp && seen_non_cpp_paths.insert(imp.path).second) {
+                non_cpp_imports.push_back(imp);
+            }
+        };
+        for (const auto& imp : checked.ast.imports) push_non_cpp(imp);
+        for (const auto& imp : checked.ast.file_imports) push_non_cpp(imp);
+    }
+    for (const auto& imp : non_cpp_imports) {
             plan.auto_linked.push_back(imp.path);
             if (auto it = core_to_pc.find(imp.path); it != core_to_pc.end()) {
                 if (it->second == "simdjson") {
@@ -785,13 +804,10 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                         "-lobjc"
                     });
                 }
-                if (inspect_clang_ast && is_apple_runtime_tgt) {
+                if (is_apple_runtime_tgt) {
                     auto ai_swift = runtime_dir / "apple" / "cfire_apple_ai.swift";
                     std::error_code aec;
                     if (std::filesystem::is_regular_file(ai_swift, aec)) {
-                        auto obj_res = ensure_apple_runtime_swift_obj(ai_swift, "CfireAppleAI", plan);
-                        if (!obj_res) return std::unexpected(obj_res.error());
-                        append_unique_cflag("-DCFIRE_APPLE_AI_SWIFT=1");
                         plan.ldflags.push_back("-weak_framework");
                         plan.ldflags.push_back("FoundationModels");
                     }
@@ -807,15 +823,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                             "-framework", "UIKit",
                             "-lobjc"
                         });
-                        if (inspect_clang_ast) {
-                            auto aud_swift = runtime_dir / "apple" / "cfire_ios_audio.swift";
-                            std::error_code aec;
-                            if (std::filesystem::is_regular_file(aud_swift, aec)) {
-                                auto obj_res = ensure_apple_runtime_swift_obj(aud_swift, "CfireIosAudio", plan);
-                                if (!obj_res) return std::unexpected(obj_res.error());
-                                append_unique_cflag("-DCFIRE_IOS_AUDIO_SWIFT=1");
-                            }
-                        }
                     } else if (is_win_target) {
                         plan.ldflags.push_back("-lwinmm");
                     } else {
@@ -845,15 +852,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                             "-framework", "Foundation",
                             "-lobjc"
                         });
-                    }
-                    if (inspect_clang_ast) {
-                        auto hap_swift = runtime_dir / "apple" / "cfire_apple_haptics.swift";
-                        std::error_code hec;
-                        if (std::filesystem::is_regular_file(hap_swift, hec)) {
-                            auto obj_res = ensure_apple_runtime_swift_obj(hap_swift, "CfireAppleHaptics", plan);
-                            if (!obj_res) return std::unexpected(obj_res.error());
-                            append_unique_cflag("-DCFIRE_APPLE_HAPTICS_SWIFT=1");
-                        }
                     }
                 }
             }
@@ -898,20 +896,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                             "-lobjc"
                         });
                     }
-                    if (inspect_clang_ast) {
-                        auto metal_src = runtime_dir / "apple" / "cfire_surface_ui.metal";
-                        auto surf_swift = runtime_dir / "apple" / "cfire_apple_surface.swift";
-                        std::error_code mec;
-                        if (std::filesystem::is_regular_file(metal_src, mec)) {
-                            auto m_res = ensure_apple_runtime_metallib_obj(metal_src, "cfire_surface_metallib", plan);
-                            if (!m_res) return std::unexpected(m_res.error());
-                        }
-                        if (std::filesystem::is_regular_file(surf_swift, mec)) {
-                            auto s_res = ensure_apple_runtime_swift_obj(surf_swift, "CfireAppleSurface", plan);
-                            if (!s_res) return std::unexpected(s_res.error());
-                            append_unique_cflag("-DCFIRE_APPLE_SURFACE_SWIFT=1");
-                        }
-                    }
                 } else if (is_wasm) {
                     plan.ldflags.insert(plan.ldflags.end(), {
                         "-sUSE_WEBGL2=1", "-sFULL_ES3=1"
@@ -942,15 +926,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                                 "-lobjc"
                             });
                         }
-                        if (inspect_clang_ast) {
-                            auto plat_swift = runtime_dir / "apple" / "cfire_apple_platform.swift";
-                            std::error_code pec;
-                            if (std::filesystem::is_regular_file(plat_swift, pec)) {
-                                auto obj_res = ensure_apple_runtime_swift_obj(plat_swift, "CfireApplePlatform", plan);
-                                if (!obj_res) return std::unexpected(obj_res.error());
-                                append_unique_cflag("-DCFIRE_APPLE_PLATFORM_SWIFT=1");
-                            }
-                        }
                     }
                 }
             }
@@ -959,8 +934,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                 plan.uses_webui = true;
                 if (!is_wasm) {
                     if (plan.is_ios) {
-                        plan.uses_objc = true;
-                        plan.cflags.push_back("-fobjc-arc");
                         plan.ldflags.insert(plan.ldflags.end(), {
                             "-framework", "UIKit",
                             "-framework", "WebKit",
@@ -969,7 +942,8 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                             "-framework", "SafariServices",
                             "-framework", "PhotosUI",
                             "-framework", "UniformTypeIdentifiers",
-                            "-framework", "UserNotifications"
+                            "-framework", "UserNotifications",
+                            "-lobjc"
                         });
                     } else if (is_win_target) {
                         plan.ldflags.insert(plan.ldflags.end(), {
@@ -977,19 +951,20 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                         });
                     } else {
 #if defined(__APPLE__)
-                        plan.uses_objc = true;
-                        plan.cflags.push_back("-fobjc-arc");
                         plan.ldflags.insert(plan.ldflags.end(), {
                             "-framework", "Cocoa",
-                            "-framework", "WebKit"
+                            "-framework", "WebKit",
+                            "-lobjc"
                         });
 #elif defined(__linux__)
                         if (ProbeCache::instance().probe_pkg_config("webkit2gtk-4.1").found) {
                             add_pc("webkit2gtk-4.1");
                             add_pc("gtk+-3.0");
+                            append_unique_cflag("-DCFIRE_USE_WEBKITGTK=1");
                         } else if (ProbeCache::instance().probe_pkg_config("webkit2gtk-4.0").found) {
                             add_pc("webkit2gtk-4.0");
                             add_pc("gtk+-3.0");
+                            append_unique_cflag("-DCFIRE_USE_WEBKITGTK=1");
                         }
 #endif
                     }
@@ -1119,7 +1094,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                 }
             }
             continue;
-        }
+    }
+    for (const auto& imp : checked.ast.imports) {
+        if (!imp.is_cpp) continue;
         if (inspect_clang_ast && !plan.cpp_headers.contains(imp.path)) {
             std::vector<std::string> hdr_cflags = plan.cflags;
             if (!dir.empty()) {
@@ -1371,7 +1348,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (!prep) return std::unexpected(prep.error());
     auto& [checked, plan] = *prep;
 
-    // 4. Typed HIR Lowering + Verification + C++23 Code Generation
+    // 4. Typed HIR Lowering + Verification + Lowered MIR (3A/3B) + C++23 Code Generation
     auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
     if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
         std::string msg = "IR verifier failure:";
@@ -1380,9 +1357,169 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         return std::unexpected(std::move(msg));
     }
+    auto mir_prog = cfire::ir::lower_mir_3a(ir_prog);
+    if (auto m3a_errs = cfire::ir::verify_mir_3a(mir_prog); !m3a_errs.empty()) {
+        std::string msg = "MIR Stage 3A verifier failure:";
+        for (const auto& d : m3a_errs) {
+            msg += std::format("\n{}:{}: {}: {}", d.file, d.line, d.code, d.message);
+        }
+        return std::unexpected(std::move(msg));
+    }
+    cfire::ir::lower_mir_3b(mir_prog, ir_prog);
+    if (auto m3b_errs = cfire::ir::verify_mir_3b(mir_prog); !m3b_errs.empty()) {
+        std::string msg = "MIR Stage 3B verifier failure:";
+        for (const auto& d : m3b_errs) {
+            msg += std::format("\n{}:{}: {}: {}", d.file, d.line, d.code, d.message);
+        }
+        return std::unexpected(std::move(msg));
+    }
+    ir_prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir_prog));
     std::string cpp_code = frontend::emit_cpp(ir_prog);
+    plan.uses_async = cpp_code.contains("detail/cfire_async.hpp") || cpp_code.contains("cfire::async::");
     if (sharded_out != nullptr && !g_no_shard) {
         *sharded_out = frontend::emit_sharded_cpp(ir_prog);
+        if (!plan.uses_async) {
+            for (const auto& u : sharded_out->units) {
+                if (u.cpp.contains("detail/cfire_async.hpp") || u.cpp.contains("cfire::async::")) {
+                    plan.uses_async = true;
+                    break;
+                }
+            }
+        }
+    }
+    {
+        std::vector<std::string> req_archives;
+        auto add_req = [&](std::string_view ar_id) {
+            std::string k(ar_id);
+            if (std::find(req_archives.begin(), req_archives.end(), k) == req_archives.end()) {
+                req_archives.push_back(std::move(k));
+            }
+        };
+        for (const auto& ar : plan.runtime_archives) add_req(ar);
+        if (plan.uses_async) add_req("async");
+        const bool has_external_tako =
+            std::any_of(plan.cflags.begin(), plan.cflags.end(), [](const std::string& f) {
+                return f == "-DCFIRE_HAS_LIBTAKO" || f.starts_with("-DCFIRE_HAS_LIBTAKO=");
+            }) ||
+            std::any_of(plan.external_deps.begin(), plan.external_deps.end(), [](const auto& dep) {
+                return dep.name.contains("libtako") || dep.target.contains("libtako") || dep.built_archive.contains("libtako");
+            }) ||
+            std::any_of(plan.ldflags.begin(), plan.ldflags.end(), [](const std::string& f) {
+                return f.contains("libtako");
+            }) ||
+            std::any_of(plan.extra_link_libs.begin(), plan.extra_link_libs.end(), [](const std::string& f) {
+                return f.contains("libtako");
+            });
+        for (const auto& imp : plan.auto_linked) {
+            if (imp == "ext:haptics") add_req("haptics");
+            else if (imp == "ext:compress/zstd" || imp == "core:compress/zstd" || imp == "core:compress") add_req("compress");
+            else if (imp == "core:crypto" || imp.starts_with("core:crypto/")) add_req("crypto");
+            else if (imp == "ext:crypto/sodium") add_req("sodium");
+            else if (imp == "core:fs") add_req("fs");
+            else if (imp == "ext:platform") add_req("platform");
+            else if (imp == "core:time") add_req("time");
+            else if (imp == "core:sync" || imp.starts_with("core:sync/")) add_req("sync");
+            else if (imp == "core:os") add_req("os");
+            else if (imp == "core:keychain") add_req("keychain");
+            else if (imp == "ext:db/sqlite") add_req("sqlite");
+            else if (imp == "ext:net/ssh") add_req("ssh");
+            else if (imp == "ext:audio") add_req("audio");
+            else if (imp == "core:net/url") add_req("net_url");
+            else if (imp == "core:net/tcp") add_req("net_tcp");
+            else if (imp == "core:net/tls") add_req("net_tls");
+            else if (imp == "core:net/ipc") add_req("net_ipc");
+            else if (imp == "core:net/http" || imp == "core:net/websocket") add_req("net_http");
+            else if (imp == "core:net") {
+                add_req("net_http");
+                add_req("net_ipc");
+                add_req("net_tls");
+                add_req("net_tcp");
+                add_req("net_url");
+            }
+            else if (imp == "core:log") {
+                add_req("time");
+                add_req("sync");
+            } else if (imp == "core:encoding" || imp.starts_with("core:encoding/")) {
+                if (imp != "core:encoding/json") add_req("fs");
+            } else if (imp == "ext:gfx/raster") {
+                add_req("gfx_raster");
+            } else if (imp == "ext:gfx/surface") {
+                add_req("gfx_surface");
+                add_req("sync");
+            } else if (imp == "ext:webui") {
+                add_req("webui");
+            } else if (imp == "ext:ai" || imp.starts_with("ext:ai/")) {
+                add_req("ai");
+                add_req("net_ipc");
+                add_req("crypto");
+            } else if (imp == "ext:tako" && !has_external_tako) {
+                add_req("tako_local");
+            }
+        }
+        if (sharded_out) {
+            for (const auto& u : sharded_out->units) {
+                if (u.cpp.contains("detail/cfire_async.hpp")) add_req("async");
+                if (u.cpp.contains("core/haptics.hpp")) add_req("haptics");
+                if (u.cpp.contains("core/compress.hpp")) add_req("compress");
+                if (u.cpp.contains("core/crypto.hpp")) add_req("crypto");
+                if (u.cpp.contains("core/sodium.hpp")) add_req("sodium");
+                if (u.cpp.contains("core/fs.hpp") || u.cpp.contains("core/encoding.hpp") || u.cpp.contains("core/gfx/raster.hpp")) add_req("fs");
+                if (u.cpp.contains("core/platform.hpp")) add_req("platform");
+                if (u.cpp.contains("core/time.hpp") || u.cpp.contains("core/log.hpp")) add_req("time");
+                if (u.cpp.contains("core/sync.hpp")) add_req("sync");
+                if (u.cpp.contains("core/os.hpp")) add_req("os");
+                if (u.cpp.contains("core/keychain.hpp")) add_req("keychain");
+                if (u.cpp.contains("core/sqlite.hpp")) add_req("sqlite");
+                if (u.cpp.contains("core/ssh.hpp")) add_req("ssh");
+                if (u.cpp.contains("core/audio.hpp")) add_req("audio");
+                if (u.cpp.contains("core/net/url.hpp")) add_req("net_url");
+                if (u.cpp.contains("core/net/tcp.hpp") || u.cpp.contains("core/net/poller.hpp")) add_req("net_tcp");
+                if (u.cpp.contains("core/net/tls.hpp")) add_req("net_tls");
+                if (u.cpp.contains("core/net/ipc.hpp")) add_req("net_ipc");
+                if (u.cpp.contains("core/net/http.hpp") || u.cpp.contains("core/net/websocket.hpp")) add_req("net_http");
+                if (u.cpp.contains("core/net.hpp")) {
+                    add_req("net_http");
+                    add_req("net_ipc");
+                    add_req("net_tls");
+                    add_req("net_tcp");
+                    add_req("net_url");
+                }
+                if (u.cpp.contains("core/gfx/raster.hpp")) {
+                    add_req("gfx_raster");
+                }
+                if (u.cpp.contains("core/gfx/surface.hpp")) {
+                    add_req("gfx_surface");
+                    add_req("sync");
+                }
+                if (u.cpp.contains("core/webui.hpp")) {
+                    add_req("webui");
+                }
+                if (u.cpp.contains("core/ai.hpp")) {
+                    add_req("ai");
+                    add_req("net_ipc");
+                    add_req("crypto");
+                }
+                if ((u.cpp.contains("tako.hpp") || u.cpp.contains("core/tako.hpp")) && !has_external_tako) {
+                    add_req("tako_local");
+                }
+            }
+        }
+        plan.runtime_archives = resolve_runtime_archive_order(req_archives, plan);
+        for (const auto& ar_id : plan.runtime_archives) {
+            if (ar_id == "gfx_raster" || ar_id == "gfx_surface") {
+                std::error_code sec;
+                auto v_stb_dir = runtime_dir / "vendor" / "stb";
+                if (!plan.use_vendored_stb &&
+                    std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.cpp", sec) &&
+                    std::filesystem::is_regular_file(v_stb_dir / "stb_cfire.h", sec)) {
+                    plan.use_vendored_stb = true;
+                    std::string inc_flag = "-I" + v_stb_dir.string();
+                    if (std::find(plan.cflags.begin(), plan.cflags.end(), inc_flag) == plan.cflags.end()) {
+                        plan.cflags.push_back(std::move(inc_flag));
+                    }
+                }
+            }
+        }
     }
     if (!plan.version.empty() || !plan.build_number.empty()) {
         auto esc_cpp = [](std::string_view sv) {
@@ -1421,7 +1558,8 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     const std::vector<std::string>& extra_link_libs,
     const std::vector<std::string>& extra_pkg_configs,
     const std::vector<std::string>& extra_includes,
-    const std::vector<std::string>& extra_defines
+    const std::vector<std::string>& extra_defines,
+    std::string_view ir_stage
 ) -> std::expected<std::pair<std::string, BuildPlan>, std::string> {
     auto prep = prepare_checked_build(
         cf_file, runtime_dir, inspect_clang_ast, test_mode,
@@ -1432,16 +1570,36 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     auto& [checked, plan] = *prep;
 
     auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
-    auto ir_diags = cfire::ir::verify_ir(ir_prog);
-    if (!ir_diags.empty()) {
+    auto format_diags = [&](const std::vector<cfire::diag::StructuredDiagnostic>& diags) {
         std::string err_msg;
-        for (const auto& d : ir_diags) {
+        for (const auto& d : diags) {
             if (!err_msg.empty()) err_msg += "\n";
             err_msg += std::format("{}:{}:{}: error: {} ({})",
                 d.file.empty() ? cf_file.string() : d.file,
                 d.line, d.col, d.message, d.code);
         }
-        return std::unexpected(std::move(err_msg));
+        return err_msg;
+    };
+    if (auto ir_diags = cfire::ir::verify_ir(ir_prog); !ir_diags.empty()) {
+        return std::unexpected(format_diags(ir_diags));
+    }
+    if (ir_stage == "3a") {
+        auto mir3a = cfire::ir::lower_mir_3a(ir_prog);
+        if (auto m3a_diags = cfire::ir::verify_mir_3a(mir3a); !m3a_diags.empty()) {
+            return std::unexpected(format_diags(m3a_diags));
+        }
+        return std::make_pair(cfire::ir::dump_mir(mir3a), std::move(plan));
+    }
+    if (ir_stage == "3b" || ir_stage == "mir") {
+        auto mir = cfire::ir::lower_mir_3a(ir_prog);
+        if (auto m3a_diags = cfire::ir::verify_mir_3a(mir); !m3a_diags.empty()) {
+            return std::unexpected(format_diags(m3a_diags));
+        }
+        cfire::ir::lower_mir_3b(mir, ir_prog);
+        if (auto m3b_diags = cfire::ir::verify_mir_3b(mir); !m3b_diags.empty()) {
+            return std::unexpected(format_diags(m3b_diags));
+        }
+        return std::make_pair(cfire::ir::dump_mir(mir), std::move(plan));
     }
     return std::make_pair(cfire::ir::dump_ir(ir_prog), std::move(plan));
 }
@@ -1780,12 +1938,11 @@ namespace detail {
         }
     }
     out += "#include \"cfire_prelude.hpp\"\n";
-    out += "#include \"core/str.hpp\"\n";
     out += "#include \"core/builtin_methods.hpp\"\n";
     std::set<std::string> extra_hdrs;
     for (const auto& mod : unit.core_modules) {
         if (std::string hdr = cfire::modules::core_module_header(mod);
-            !hdr.empty() && hdr != "core/str.hpp" && hdr != "core/builtin_methods.hpp") {
+            !hdr.empty() && hdr != "core/builtin_methods.hpp") {
             extra_hdrs.insert(std::move(hdr));
         }
     }
@@ -2362,6 +2519,74 @@ inline void prune_unpinned_shard_objects(
 
     std::string compiler = is_wasm ? plan.emscripten_compiler : resolve_cxx_compiler(plan.target_triple);
 
+    if (!plan.runtime_archives.empty()) {
+        const bool is_apple_tgt = !is_wasm && !is_windows_target(plan.target_triple) &&
+            (plan.is_ios || is_apple_triple(plan.target_triple)
+#if defined(__APPLE__)
+             || plan.target_triple.empty()
+#endif
+            );
+        std::vector<std::string> rt_link_args;
+        rt_link_args.reserve(plan.runtime_archives.size());
+        for (const auto& ar_id : plan.runtime_archives) {
+            const auto* spec = find_runtime_archive_spec(ar_id);
+            if (!spec) continue;
+            auto rt_ar = ensure_runtime_archive(ar_id, runtime_dir, plan);
+            if (!rt_ar) return std::unexpected(rt_ar.error());
+            if (is_apple_tgt && spec->apple_force_load) {
+                std::string p = rt_ar->string();
+                if (p.find(' ') != std::string::npos) {
+                    rt_link_args.push_back("-Wl,-force_load,\"" + p + "\"");
+                } else {
+                    rt_link_args.push_back("-Wl,-force_load," + p);
+                }
+            } else {
+                rt_link_args.push_back(rt_ar->string());
+            }
+        }
+        // Place runtime archives before -l / -framework / vendored archives so single-pass
+        // GNU/MinGW static linkers resolve all symbols referenced by runtime archives.
+        auto insert_pos = std::find_if(plan.ldflags.begin(), plan.ldflags.end(), [](const std::string& f) {
+            return f.starts_with("-l") || f == "-framework" || f == "-weak_framework";
+        });
+        plan.ldflags.insert(insert_pos, rt_link_args.begin(), rt_link_args.end());
+        if (is_windows_target(plan.target_triple)) {
+            auto ensure_win_syslib = [&](std::string_view lib) {
+                std::string s(lib);
+                if (std::find(plan.ldflags.begin(), plan.ldflags.end(), s) == plan.ldflags.end()) {
+                    plan.ldflags.push_back(std::move(s));
+                }
+            };
+            for (const auto& ar_id : plan.runtime_archives) {
+                if (ar_id == "os") {
+                    ensure_win_syslib("-lshell32");
+                    ensure_win_syslib("-lole32");
+                    ensure_win_syslib("-luuid");
+                } else if (ar_id == "audio") {
+                    ensure_win_syslib("-lwinmm");
+                } else if (ar_id == "net_ipc" || ar_id == "keychain") {
+                    ensure_win_syslib("-ladvapi32");
+                } else if (ar_id == "net_tcp") {
+                    ensure_win_syslib("-lws2_32");
+                } else if (ar_id == "gfx_surface") {
+                    ensure_win_syslib("-lopengl32");
+                    ensure_win_syslib("-lgdi32");
+                    ensure_win_syslib("-luser32");
+                } else if (ar_id == "webui") {
+                    ensure_win_syslib("-luser32");
+                    ensure_win_syslib("-lgdi32");
+                    ensure_win_syslib("-lshell32");
+                    ensure_win_syslib("-lole32");
+                    ensure_win_syslib("-luuid");
+                    ensure_win_syslib("-ldwmapi");
+                    ensure_win_syslib("-ladvapi32");
+                    ensure_win_syslib("-lcomdlg32");
+                    ensure_win_syslib("-lshlwapi");
+                }
+            }
+        }
+    }
+
     if (plan.use_vendored_sqlite3) {
         std::erase_if(plan.ldflags, [](const std::string& f) { return f == "-lsqlite3"; });
         auto sq_ar = ensure_vendored_sqlite3_archive(runtime_dir, plan);
@@ -2475,6 +2700,7 @@ inline void prune_unpinned_shard_objects(
     std::filesystem::path shard_dir;
     std::vector<std::filesystem::path> unit_cpp_paths;
     std::vector<std::filesystem::path> unit_obj_paths;
+    std::vector<bool> unit_is_std_archive;
     std::vector<std::vector<std::string>> unit_cflags_list;
 
     if (will_shard) {
@@ -2498,7 +2724,12 @@ inline void prune_unpinned_shard_objects(
         }
         unit_cpp_paths.reserve(sharded.units.size());
         unit_obj_paths.reserve(sharded.units.size());
+        unit_is_std_archive.reserve(sharded.units.size());
         unit_cflags_list.reserve(sharded.units.size());
+        const std::filesystem::path std_cache_base =
+            cfire::detail::user_cache_dir("std") / "cpp23" / detail::canonical_runtime_target_triple(plan);
+        const std::string std_ar_cmd = resolve_archiver(
+            is_wasm ? std::string_view("wasm32-unknown-emscripten") : std::string_view(plan.target_triple));
         for (const auto& unit : sharded.units) {
             auto u_cpp = shard_dir / unit.filename;
             if (auto wr = write_file_if_changed(u_cpp, unit.cpp); !wr) {
@@ -2514,8 +2745,9 @@ inline void prune_unpinned_shard_objects(
                 const char sep2 = '\0';
                 st.update(reinterpret_cast<const uint8_t*>(&sep2), 1);
             };
-            feed("schema", "shard-obj-v3");
+            feed("schema", unit.is_stdlib ? "std-archive-v1" : "shard-obj-v3");
             feed("compiler", compiler_fp);
+            if (unit.is_stdlib) feed("ar", std_ar_cmd);
             feed("opt", opt_flags);
             feed("target", plan.target_triple);
             for (const auto& cf_flag : u_cflags) {
@@ -2534,9 +2766,20 @@ inline void prune_unpinned_shard_objects(
             feed("unit_id", unit.id);
             feed("unit_cpp", unit.cpp);
             std::string h16 = st.final_hex().substr(0, 16);
-            auto u_obj = obj_dir / std::format("u_{}_{}.o", unit.id, h16);
+            std::filesystem::path u_out;
+            if (unit.is_stdlib) {
+                std::string clean_pkg;
+                for (unsigned char c : unit.pkg_name) {
+                    clean_pkg.push_back((std::isalnum(c) || c == '_') ? static_cast<char>(c) : '_');
+                }
+                if (clean_pkg.empty()) clean_pkg = "std";
+                u_out = std_cache_base / h16 / std::format("libcfire_std_{}.a", clean_pkg);
+            } else {
+                u_out = obj_dir / std::format("u_{}_{}.o", unit.id, h16);
+            }
             unit_cpp_paths.push_back(std::move(u_cpp));
-            unit_obj_paths.push_back(std::move(u_obj));
+            unit_obj_paths.push_back(std::move(u_out));
+            unit_is_std_archive.push_back(unit.is_stdlib);
             unit_cflags_list.push_back(std::move(u_cflags));
         }
         plan.used_sharded = true;
@@ -2626,12 +2869,18 @@ inline void prune_unpinned_shard_objects(
         }
         std::error_code lfec;
         for (const auto& l : plan.ldflags) {
-            if (!l.empty() && l.front() != '-' &&
-                (l.ends_with(".a") || l.ends_with(".o") || l.ends_with(".so") || l.ends_with(".dylib") || l.ends_with(".lib"))) {
-                std::string stripped = l;
-                if (stripped.size() >= 2 && stripped.front() == '"' && stripped.back() == '"') {
-                    stripped = stripped.substr(1, stripped.size() - 2);
-                }
+            std::string stripped = l;
+            bool is_forced = false;
+            if (stripped.starts_with("-Wl,-force_load,")) {
+                stripped = stripped.substr(std::string_view("-Wl,-force_load,").size());
+                is_forced = true;
+            }
+            if (stripped.size() >= 2 && stripped.front() == '"' && stripped.back() == '"') {
+                stripped = stripped.substr(1, stripped.size() - 2);
+            }
+            if ((is_forced || (!stripped.empty() && stripped.front() != '-')) &&
+                (stripped.ends_with(".a") || stripped.ends_with(".o") || stripped.ends_with(".so") ||
+                 stripped.ends_with(".dylib") || stripped.ends_with(".lib"))) {
                 if (std::filesystem::is_regular_file(stripped, lfec)) {
                     bool lok = false;
                     std::string lhex = sha256_file_hex(stripped, &lok);
@@ -2863,6 +3112,18 @@ inline void prune_unpinned_shard_objects(
                     if (j >= indices.size()) break;
                     const std::size_t u = indices[j];
                     const auto& target_obj = unit_obj_paths[u];
+                    const bool is_std_ar = unit_is_std_archive[u];
+                    std::unique_ptr<detail::LibDirLockGuard> std_lock;
+                    if (is_std_ar) {
+                        std::error_code dir_ec;
+                        std::filesystem::create_directories(target_obj.parent_path(), dir_ec);
+                        std_lock = std::make_unique<detail::LibDirLockGuard>(target_obj);
+                        std::error_code ar_ec;
+                        if (std::filesystem::is_regular_file(target_obj, ar_ec) && !ar_ec &&
+                            std::filesystem::file_size(target_obj, ar_ec) > 0 && !ar_ec) {
+                            continue;
+                        }
+                    }
                     const uint64_t tmp_id = obj_tmp_seq.fetch_add(1, std::memory_order_relaxed);
                     const auto tmp_obj = std::filesystem::path(std::format("{}.tmp.{}.{}.o", target_obj.string(), current_pid(), tmp_id));
 
@@ -2887,7 +3148,22 @@ inline void prune_unpinned_shard_objects(
 
                     if (rc == 0) {
                         std::string stage_err;
-                        if (!stage_compiled_obj(tmp_obj, target_obj, stage_err)) {
+                        if (is_std_ar) {
+                            const auto tmp_ar = std::filesystem::path(std::format("{}.tmp.{}.{}.a", target_obj.string(), current_pid(), tmp_id));
+                            std::string ar_cmd = resolve_archiver(
+                                is_wasm ? std::string_view("wasm32-unknown-emscripten") : std::string_view(plan.target_triple));
+                            std::string ar_full = std::format("{} rcs {} {} 2>&1",
+                                ar_cmd, bridge::shell_quote(tmp_ar.string()), bridge::shell_quote(tmp_obj.string()));
+                            int ar_rc = 0;
+                            std::string ar_out = bridge::run_command_capture(ar_full, ar_rc);
+                            std::error_code rm_ec;
+                            std::filesystem::remove(tmp_obj, rm_ec);
+                            if (ar_rc != 0 || !stage_compiled_obj(tmp_ar, target_obj, stage_err)) {
+                                rc = ar_rc != 0 ? ar_rc : 1;
+                                out_txt = ar_rc != 0 ? std::move(ar_out) : std::move(stage_err);
+                                std::filesystem::remove(tmp_ar, rm_ec);
+                            }
+                        } else if (!stage_compiled_obj(tmp_obj, target_obj, stage_err)) {
                             rc = 1;
                             out_txt = std::move(stage_err);
                         }
@@ -2929,14 +3205,37 @@ inline void prune_unpinned_shard_objects(
 
         if (exit_code == 0) {
             std::string rsp_content;
-            for (const auto& u_obj : unit_obj_paths) {
-                std::string p_str = u_obj.generic_string();
+            auto append_rsp = [&](const std::filesystem::path& obj_p) {
+                std::string p_str = obj_p.generic_string();
                 rsp_content.push_back('"');
                 for (char ch : p_str) {
                     if (ch == '\\' || ch == '"') rsp_content.push_back('\\');
                     rsp_content.push_back(ch);
                 }
                 rsp_content += "\"\n";
+            };
+            std::vector<std::filesystem::path> std_archives;
+            for (std::size_t u = 0; u < unit_obj_paths.size(); ++u) {
+                if (!unit_is_std_archive[u]) {
+                    append_rsp(unit_obj_paths[u]);
+                } else {
+                    std_archives.push_back(unit_obj_paths[u]);
+                }
+            }
+            if (!std_archives.empty()) {
+                const bool use_gnu_group =
+                    std_archives.size() >= 2 &&
+                    !plan.is_ios &&
+                    !is_apple_triple(plan.target_triple);
+                if (use_gnu_group) {
+                    rsp_content += "-Wl,--start-group\n";
+                }
+                for (auto it = std_archives.rbegin(); it != std_archives.rend(); ++it) {
+                    append_rsp(*it);
+                }
+                if (use_gnu_group) {
+                    rsp_content += "-Wl,--end-group\n";
+                }
             }
             const auto rsp_path = shard_dir / "link.rsp";
             if (auto wr = write_file_if_changed(rsp_path, rsp_content); !wr) {
@@ -3191,6 +3490,56 @@ inline void prune_unpinned_shard_objects(
         cmake << "add_library(cfire_stb STATIC \"${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb/stb_cfire.cpp\")\n";
         cmake << "target_include_directories(cfire_stb PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb\")\n\n";
     }
+    std::vector<std::string> emitted_rt_targets;
+    for (const auto& ar_id : plan.runtime_archives) {
+        const auto* spec = find_runtime_archive_spec(ar_id);
+        if (!spec || spec->wasm_only) continue;
+        std::string srcs;
+        std::vector<std::string> objc_srcs;
+        for (const auto& u : spec->units) {
+            if (u.wasm_only || u.lang == RuntimeArchiveLang::Swift || u.lang == RuntimeArchiveLang::Metal) continue;
+            if (!u.apple_only && !u.ios_only && !u.macos_only) {
+                if (!srcs.empty()) srcs += " ";
+                srcs += std::format("\"${{CMAKE_CURRENT_SOURCE_DIR}}/{}\"", u.rel_path);
+            } else if (u.apple_only && u.lang == RuntimeArchiveLang::ObjCxx) {
+                objc_srcs.push_back(std::string(u.rel_path));
+            }
+        }
+        if (srcs.empty() && objc_srcs.empty()) continue;
+        std::string tgt = "cfire_rt_" + std::string(spec->id);
+        emitted_rt_targets.push_back(tgt);
+        cmake << std::format("add_library({} STATIC {})\n", tgt, srcs);
+        if (!objc_srcs.empty()) {
+            cmake << "if (APPLE)\n";
+            cmake << "    enable_language(OBJCXX)\n";
+            for (const auto& osrc : objc_srcs) {
+                cmake << std::format("    target_sources({} PRIVATE \"${{CMAKE_CURRENT_SOURCE_DIR}}/{}\")\n", tgt, osrc);
+                cmake << std::format("    set_source_files_properties(\"${{CMAKE_CURRENT_SOURCE_DIR}}/{}\" PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS \"-fobjc-arc\")\n", osrc);
+            }
+            cmake << "endif()\n";
+        }
+        cmake << std::format("target_include_directories({} PUBLIC \"${{CMAKE_CURRENT_SOURCE_DIR}}\"", tgt);
+        for (std::string_view sub : spec->extra_include_subdirs) {
+            cmake << std::format(" \"${{CMAKE_CURRENT_SOURCE_DIR}}/{}\"", sub);
+        }
+        cmake << ")\n";
+        for (std::string_view def : spec->always_defines) {
+            std::string d = def.starts_with("-D") ? std::string(def.substr(2)) : std::string(def);
+            cmake << std::format("target_compile_definitions({} PRIVATE \"{}\")\n", tgt, d);
+        }
+        for (std::string_view fdef : spec->forwarded_defines) {
+            if (std::find(plan.cflags.begin(), plan.cflags.end(), fdef) != plan.cflags.end()) {
+                std::string d = fdef.starts_with("-D") ? std::string(fdef.substr(2)) : std::string(fdef);
+                cmake << std::format("target_compile_definitions({} PRIVATE \"{}\")\n", tgt, d);
+            }
+        }
+        if (spec->id == "sqlite" && plan.use_vendored_sqlite3) {
+            cmake << std::format("target_link_libraries({} PRIVATE cfire_sqlite3)\n", tgt);
+        }
+        cmake << "if (CMAKE_CXX_COMPILER_ID MATCHES \"Clang|AppleClang\")\n";
+        cmake << std::format("    target_compile_options({} PRIVATE -std=c++2b)\n", tgt);
+        cmake << "endif()\n\n";
+    }
     cmake << std::format("add_executable(app {})\n", main_src);
     cmake << "if (CMAKE_CXX_COMPILER_ID MATCHES \"Clang|AppleClang\")\n";
     cmake << "    target_compile_options(app PRIVATE -std=c++2b";
@@ -3219,6 +3568,9 @@ inline void prune_unpinned_shard_objects(
     cmake << "if (UNIX AND NOT APPLE)\n";
     cmake << "    target_link_libraries(app PRIVATE ${CMAKE_DL_LIBS} m)\n";
     cmake << "endif()\n";
+    for (const auto& tgt : emitted_rt_targets) {
+        cmake << std::format("target_link_libraries(app PRIVATE {})\n", tgt);
+    }
     for (std::size_t i = 0; i < plan.pkg_config_deps.size(); ++i) {
         cmake << std::format("target_link_libraries(app PRIVATE PkgConfig::DEP_{})\n", i);
     }
@@ -3238,6 +3590,8 @@ inline void prune_unpinned_shard_objects(
         std::string flag = dep_strip_quotes(plan.ldflags[i]);
         if (flag.find("libcfire_sqlite3.a") != std::string::npos ||
             flag.find("libcfire_simdjson.a") != std::string::npos ||
+            flag.find("libcfire_stb.a") != std::string::npos ||
+            flag.find("libcfire_") != std::string::npos ||
             flag == "-pthread" || flag == "-lpthread" || flag == "-ldl" || flag == "-lm") {
             continue;
         }
@@ -3275,25 +3629,17 @@ inline void prune_unpinned_shard_objects(
         std::ofstream out(out_dir / main_src, std::ios::binary | std::ios::trunc);
         out << cpp_code;
     }
-    for (const char* hdr : {"cfire_prelude.hpp", "cfire_test_runtime.hpp", "cfire_core_stdlib.hpp"}) {
+    for (const char* hdr : {"cfire_abi.h", "cfire_web_host.h", "cfire_prelude.hpp", "cfire_test_runtime.hpp", "cfire_core_stdlib.hpp"}) {
         std::error_code ec;
         std::filesystem::copy_file(runtime_dir / hdr, out_dir / hdr,
             std::filesystem::copy_options::overwrite_existing, ec);
     }
-    if (std::filesystem::exists(runtime_dir / "core")) {
+    for (const char* sub : {"core", "abi", "src", "vendor", "detail", "apple"}) {
         std::error_code ec;
-        std::filesystem::copy(runtime_dir / "core", out_dir / "core",
-            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-    }
-    if (std::filesystem::exists(runtime_dir / "vendor")) {
-        std::error_code ec;
-        std::filesystem::copy(runtime_dir / "vendor", out_dir / "vendor",
-            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-    }
-    if (std::filesystem::exists(runtime_dir / "detail")) {
-        std::error_code ec;
-        std::filesystem::copy(runtime_dir / "detail", out_dir / "detail",
-            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+        if (std::filesystem::exists(runtime_dir / sub, ec)) {
+            std::filesystem::copy(runtime_dir / sub, out_dir / sub,
+                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+        }
     }
 
     std::filesystem::path cf_dir = std::filesystem::absolute(cf_file).parent_path();

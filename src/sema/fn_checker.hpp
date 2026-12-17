@@ -5,6 +5,7 @@
 #include "json_support.hpp"
 #include "type_capabilities.hpp"
 #include "stdlib_index.hpp"
+#include "../stdlib_registry.hpp"
 #include "builtin_methods.hpp"
 #include <algorithm>
 #include <chrono>
@@ -161,6 +162,8 @@ public:
 
     [[nodiscard]] auto resolve_stdlib_ns_sema(std::string_view qualifier) const -> std::string;
 
+    [[nodiscard]] auto resolve_pkg_for_qualifier_sema(std::string_view qualifier) const -> std::string;
+
     [[nodiscard]] auto is_namespace_ident_sema(std::string_view name) const -> bool;
 
     [[nodiscard]] static auto is_common_stdlib_method_sema(std::string_view name) -> bool;
@@ -198,6 +201,8 @@ public:
     [[nodiscard]] auto is_type_comparable_sema(TypeId t) const -> bool;
     [[nodiscard]] auto is_type_ordered_sema(TypeId t) const -> bool;
     [[nodiscard]] auto satisfies_constraint_sema(TypeId concrete, std::string_view constraint) const -> bool;
+    [[nodiscard]] auto effective_call_type_params(const FnDecl& sig) const -> std::vector<TypeParam>;
+    [[nodiscard]] auto effective_call_type_args(const CallExpr& call) const -> std::vector<TypeRef>;
 
     // Unified compatibility gate emitting cfire/UNWRAPPED-OPTIONAL, cfire/UNHANDLED-RESULT, or cfire/TYPE-MISMATCH.
     [[nodiscard]] auto check_type_compatible(

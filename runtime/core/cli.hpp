@@ -1,11 +1,14 @@
 #pragma once
 #include "../cfire_prelude.hpp"
+#include "../detail/cfire_fd.hpp"
 
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <optional>
-#include <algorithm>
 #if !defined(_WIN32)
 #include <termios.h>
 #include <unistd.h>

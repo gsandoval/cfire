@@ -1,4 +1,6 @@
 #include "cfire_prelude.hpp"
+#include "detail/cfire_async.hpp"
+#include "detail/cfire_main.hpp"
 #include "core/sync.hpp"
 #if defined(_WIN32)
 #include "detail/win32_clean_macros.hpp"
@@ -20,12 +22,12 @@
         #line 8 "concurrency_and_closures.cf"
         (void)(scope.spawn([=]() mutable {
             #line 9 "concurrency_and_closures.cf"
-            (void)(std::println("worker 1 finished"));
+            (void)(cfire::rt_fmt::println_lit("worker 1 finished"));
         }));
         #line 11 "concurrency_and_closures.cf"
         (void)(scope.spawn([=]() mutable {
             #line 12 "concurrency_and_closures.cf"
-            (void)(std::println("worker 2 finished"));
+            (void)(cfire::rt_fmt::println_lit("worker 2 finished"));
         }));
         scope.join_all();
     }
@@ -53,7 +55,7 @@ auto main(int argc, char** argv) -> int {
         #line 26 "concurrency_and_closures.cf"
         (void)run_tasks();
         #line 27 "concurrency_and_closures.cf"
-        (void)(std::println("closure result: {}", res));
+        (void)(cfire::rt_fmt::Buf{}.lit("closure result: ").val(res).println());
         return 0;
     });
 }

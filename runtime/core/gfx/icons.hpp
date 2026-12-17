@@ -8,34 +8,6 @@
 
 namespace cfire::gfx {
 
-enum class Icon : std::int32_t {
-    ArrowRight = 0,
-    ArrowLeft = 1,
-    ArrowDown = 2,
-    ArrowUp = 3,
-    Check = 4,
-    Lock = 5,
-    Undo = 6,
-    Close = 7,
-    Star = 8,
-    Grid = 9,
-    Reset = 10,
-    Hint = 11,
-    Play = 12,
-    Calendar = 13,
-    Sliders = 14,
-    ChevronRight = 15,
-    ChevronLeft = 16,
-    Book = 17,
-    SoundOn = 18,
-    SoundOff = 19,
-    Layers = 20,
-    Split = 21,
-    Pinch = 22,
-    ChevronUp = 23,
-    ChevronDown = 24
-};
-
 inline void emit_polyline_arc(
     std::vector<DrawCmd>& cmds,
     float cx, float cy, float radius,

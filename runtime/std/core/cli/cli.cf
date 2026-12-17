@@ -1,0 +1,94 @@
+//! # Command-Line Argument Parser & Interactive Prompts (`core:cli`)
+//!
+//! Generates zero-boilerplate command-line flag parsers from struct field tags
+//! (`cli.parse[T]`), subcommand/positional argument helpers, and interactive
+//! terminal prompts.
+
+package cli
+
+extern "C" fn cfire_cli_argc() -> usize
+extern "C" fn cfire_cli_arg(idx: usize) -> abi.OwnedStr
+extern "C" fn cfire_cli_prompt(msg: abi.StrView, out_line: *mut abi.OwnedStr) -> i32
+extern "C" fn cfire_cli_prompt_password(msg: abi.StrView, out_line: *mut abi.OwnedStr) -> i32
+
+/// Returns the raw command-line arguments passed to the process (excluding `argv[0]`).
+/// ```cf
+/// raw := cli.args()
+/// ```
+pub fn args() -> []str {
+    n := cfire_cli_argc()
+    mut out := make([]str)
+    mut i := usize(0)
+    for i < n {
+        out.push(abi.take_str(cfire_cli_arg(i)))
+        i = i + usize(1)
+    }
+    return out
+}
+
+/// Returns the first non-flag positional argument (subcommand name) or `""` if none.
+/// ```cf
+/// cmd := cli.subcommand()
+/// ```
+pub fn subcommand() -> str {
+    all := args()
+    mut i := usize(1)
+    for i < all.length() {
+        a := all[i]
+        if a.length() > 0 && !a.starts_with("-") {
+            return a
+        }
+        i = i + usize(1)
+    }
+    return ""
+}
+
+/// Returns all non-flag positional arguments passed on the command line.
+/// ```cf
+/// files := cli.positional()
+/// ```
+pub fn positional() -> []str {
+    all := args()
+    mut out := make([]str)
+    mut i := usize(1)
+    for i < all.length() {
+        a := all[i]
+        if a == "--" {
+            mut j := i + usize(1)
+            for j < all.length() {
+                out.push(all[j])
+                j = j + usize(1)
+            }
+            break
+        }
+        if a.length() > 0 && !a.starts_with("-") {
+            out.push(a)
+        }
+        i = i + usize(1)
+    }
+    return out
+}
+
+/// Prints `message` to stderr and reads a line from stdin without trailing newline, or `none` on EOF.
+/// ```cf
+/// user := cli.prompt("Username: ") or { return }
+/// ```
+pub fn prompt(message: str = "") -> str? {
+    mut line := abi.owned_str_empty()
+    if cfire_cli_prompt(abi.str_view(message), &mut line) != 0 {
+        return abi.take_str(line)
+    }
+    return none
+}
+
+/// Prints `message` to stderr with terminal echo disabled (`termios` `~ECHO`) and reads a password line from stdin, or `none` on EOF.
+/// ```cf
+/// pw := cli.prompt_password("Password: ") or { return }
+/// ```
+pub fn prompt_password(message: str = "") -> str? {
+    mut line := abi.owned_str_empty()
+    if cfire_cli_prompt_password(abi.str_view(message), &mut line) != 0 {
+        return abi.take_str(line)
+    }
+    return none
+}

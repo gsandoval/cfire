@@ -705,17 +705,15 @@ void test_data_encodings_base64_hex_csv([[maybe_unused]] const std::filesystem::
     auto table2_res = cfire::csv::parse(serialized);
     require(table2_res.has_value() && *table2_res == table, "csv stringify and re-parse roundtrip");
 
-    // 4. Substring Search Primitives in core:str (STDLIB-P1-04)
+    // 4. Substring Search Primitives in builtin_methods
     std::string_view sample_path = "/usr/local/include/sqlite/sqlite.h";
-    require(cfire::str::index_of(sample_path, "/") == 0, "index_of first slash");
-    require(cfire::str::index_of(sample_path, "local") == 5, "index_of 'local'");
-    require(cfire::str::index_of(sample_path, "nonexistent") == -1, "index_of not found returns -1");
-    require(cfire::str::index_of(sample_path, "sqlite", 20) == 26, "index_of with start_pos offset");
-    require(cfire::str::last_index_of(sample_path, "/") == 25, "last_index_of slash");
-    require(cfire::str::last_index_of(sample_path, ".h") == 32, "last_index_of '.h'");
-    require(cfire::str::last_index_of(sample_path, "missing") == -1, "last_index_of not found returns -1");
-    require(cfire::str::rfind(sample_path, "/") == 25, "rfind default start_pos");
-    require(cfire::str::rfind(sample_path, "/", 24) == 18, "rfind with backward start_pos constraint");
+    require(cfire::bm::index_of(sample_path, "/") == 0, "index_of first slash");
+    require(cfire::bm::index_of(sample_path, "local") == 5, "index_of 'local'");
+    require(!cfire::bm::index_of(sample_path, "nonexistent").has_value(), "index_of not found returns nullopt");
+    require(cfire::bm::index_of(sample_path, "sqlite", 20) == 26, "index_of with start_pos offset");
+    require(cfire::bm::last_index_of(sample_path, "/") == 25, "last_index_of slash");
+    require(cfire::bm::last_index_of(sample_path, ".h") == 32, "last_index_of '.h'");
+    require(!cfire::bm::last_index_of(sample_path, "missing").has_value(), "last_index_of not found returns nullopt");
 
     // 5. Numeric Prelude Conversion Constructors (LANG-P0-01)
     double pi_dbl = 3.141592653589793;
@@ -756,30 +754,30 @@ void test_data_encodings_base64_hex_csv([[maybe_unused]] const std::filesystem::
     require((mixed & MASK_EXEC) == MASK_EXEC, "enum mixed bitwise | check");
     mixed &= ~1;
     require((mixed & MASK_READ) == 0, "enum mixed bitwise &= check");
-    // Test std::formatter for enums
-    std::string fmt_str = std::format("perms={}", perms);
-    require(fmt_str == "perms=5", "enum std::formatter specialization check");
+    // Test cfire::rt_fmt for enums
+    std::string fmt_str = cfire::rt_fmt::Buf{}.lit("perms=").val(perms).str();
+    require(fmt_str == "perms=5", "enum rt_fmt formatting check");
 
     // 7. String & Slice Pointer Offsets and C FFI Interop (LANG-P1-02)
     std::string msg = "Hello, Cfire!";
-    const char* p_start = cfire::str::byte_ptr(msg);
+    const char* p_start = cfire::bm::byte_ptr(msg);
     require(p_start != nullptr && *p_start == 'H', "byte_ptr on std::string");
-    char* p_mut = cfire::str::byte_ptr(msg);
+    char* p_mut = cfire::bm::byte_ptr(msg);
     *p_mut = 'h';
     require(msg[0] == 'h', "byte_ptr mutable char* mutation");
     msg[0] = 'H'; // revert
 
-    const char* p_off = cfire::str::byte_ptr_at(msg, 7);
+    const char* p_off = cfire::bm::byte_ptr_at(msg, 7);
     require(std::string_view(p_off) == "Cfire!", "byte_ptr_at valid offset");
-    const char* p_neg = cfire::str::byte_ptr_at(msg, -5);
+    const char* p_neg = cfire::bm::byte_ptr_at(msg, -5);
     require(p_neg == msg.data(), "byte_ptr_at negative offset clamps to 0");
-    const char* p_past = cfire::str::byte_ptr_at(msg, 100);
+    const char* p_past = cfire::bm::byte_ptr_at(msg, 100);
     require(p_past == msg.data() + msg.size(), "byte_ptr_at past end clamps to end");
 
     std::vector<int> nums = {10, 20, 30, 40};
-    int* p_num = cfire::str::byte_ptr(nums);
+    int* p_num = cfire::bm::byte_ptr(nums);
     require(p_num != nullptr && *p_num == 10, "byte_ptr on std::vector");
-    int* p_num_off = cfire::str::byte_ptr_at(nums, 2);
+    int* p_num_off = cfire::bm::byte_ptr_at(nums, 2);
     require(p_num_off != nullptr && *p_num_off == 30, "byte_ptr_at on std::vector");
 
     // Slice / Vector .data() / .data_ptr() C FFI buffer pointer access (LANG-P1-06)

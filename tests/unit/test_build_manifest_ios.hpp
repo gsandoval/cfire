@@ -288,10 +288,12 @@ fn main() {
         auto out_arc = tmp.path / "arc_smoke";
         auto plan = cfire::build::build_native(arc_cf, rt_dir, out_arc);
         require(plan.has_value(),
-            std::format("macOS ObjC++ (-fobjc-arc) build_native failed: {}", plan ? "" : plan.error()));
+            std::format("macOS WebUI pure-C++23 archive build_native failed: {}", plan ? "" : plan.error()));
         if (plan) {
-            require(plan->uses_objc, "ext:webui enables uses_objc (-fobjc-arc)");
-            require(std::filesystem::exists(out_arc), "macOS ARC binary exists");
+            require(!plan->uses_objc, "ext:webui user TUs stay pure C++23 (uses_objc == false)");
+            require(std::find(plan->runtime_archives.begin(), plan->runtime_archives.end(), "webui") != plan->runtime_archives.end(),
+                "ext:webui links precompiled libcfire_webui.a archive");
+            require(std::filesystem::exists(out_arc), "macOS WebUI binary exists");
         }
     }
 
@@ -1011,13 +1013,13 @@ fn main() {
             "device ios build without SignIdentity fails cleanly requiring non-adhoc signing");
     }
 
-    // 4. iOS Simulator Objective-C++ compile check with -Wall -Wextra -fobjc-arc (zero warnings)
+    // 4. iOS Simulator WebUI checks:
+    //    (a) Objective-C++ archive unit runtime/src/webui_macos_ios.mm compiles with -Wall -Wextra -fobjc-arc (0 warnings)
+    //    (b) Pure C++ TU including core/webui.hpp compiles without -x objective-c++ or -fobjc-arc (0 warnings)
     if (auto sim_sdk = cfire::build::resolve_ios_sdk_path(true); sim_sdk.has_value()) {
-        auto ios_mm = tmp.file("ios_webui_sim.mm", R"MM(
-#import <UIKit/UIKit.h>
-#import <WebKit/WebKit.h>
-#import <SafariServices/SafariServices.h>
-#import <UserNotifications/UserNotifications.h>
+        auto ios_mm = rt_dir / "src" / "webui_macos_ios.mm";
+        auto ios_mm_obj = tmp.path / "ios_webui_archive.o";
+        auto ios_cpp = tmp.file("ios_webui_cpp.cpp", R"CPP(
 #include "core/webui.hpp"
 
 int ios_compile_smoke() {
@@ -1027,33 +1029,38 @@ int ios_compile_smoke() {
     (void)app.native_window_handle();
     (void)app.native_webview_handle();
     (void)app.native_view_controller_handle();
-    Class clsScene = [CfireWebUISceneDelegate class];
-    Class clsVC = [CfireWebUIViewController class];
-    Class clsNav = [CfireWebUINavigationDelegate class];
-    Class clsNotif = [CfireWebUINotificationDelegate class];
-    Class clsSafari = [SFSafariViewController class];
-    NSNotificationName kbd = UIKeyboardWillShowNotification;
-    UIPasteboard* pb = [UIPasteboard generalPasteboard];
-    return (clsScene && clsVC && clsNav && clsNotif && clsSafari && kbd && pb) ? 0 : 1;
+    return 0;
 }
-)MM");
-        auto ios_obj = tmp.path / "ios_webui_sim.o";
+)CPP");
+        auto ios_cpp_obj = tmp.path / "ios_webui_cpp.o";
 #if defined(__aarch64__) || defined(_M_ARM64)
         const std::string ios_target = std::format("arm64-apple-ios{}-simulator", cfire::build::kDefaultIosMinVersion);
 #else
         const std::string ios_target = std::format("x86_64-apple-ios{}-simulator", cfire::build::kDefaultIosMinVersion);
 #endif
-        std::string comp_cmd = std::format(
+        std::string mm_cmd = std::format(
             "clang++ -std=c++2b -Wall -Wextra -fobjc-arc -x objective-c++ -target {} -isysroot {} -I{} -c {} -o {} 2>&1",
             ios_target,
             cfire::bridge::shell_quote(*sim_sdk),
             cfire::bridge::shell_quote(rt_dir.string()),
             cfire::bridge::shell_quote(ios_mm.string()),
-            cfire::bridge::shell_quote(ios_obj.string()));
-        int sim_rc = 0;
-        std::string sim_out = cfire::bridge::run_command_capture(comp_cmd, sim_rc);
-        require(sim_rc == 0, std::format("iOS Simulator WebUI ObjC++ compile failed (rc={}):\n{}", sim_rc, sim_out));
-        require(!sim_out.contains("warning:"), std::format("iOS Simulator WebUI ObjC++ emitted warnings:\n{}", sim_out));
+            cfire::bridge::shell_quote(ios_mm_obj.string()));
+        int mm_rc = 0;
+        std::string mm_out = cfire::bridge::run_command_capture(mm_cmd, mm_rc);
+        require(mm_rc == 0, std::format("iOS Simulator WebUI ObjC++ archive compile failed (rc={}):\n{}", mm_rc, mm_out));
+        require(!mm_out.contains("warning:"), std::format("iOS Simulator WebUI ObjC++ emitted warnings:\n{}", mm_out));
+
+        std::string cpp_cmd = std::format(
+            "clang++ -std=c++2b -Wall -Wextra -target {} -isysroot {} -I{} -c {} -o {} 2>&1",
+            ios_target,
+            cfire::bridge::shell_quote(*sim_sdk),
+            cfire::bridge::shell_quote(rt_dir.string()),
+            cfire::bridge::shell_quote(ios_cpp.string()),
+            cfire::bridge::shell_quote(ios_cpp_obj.string()));
+        int cpp_rc = 0;
+        std::string cpp_out = cfire::bridge::run_command_capture(cpp_cmd, cpp_rc);
+        require(cpp_rc == 0, std::format("iOS Simulator WebUI pure C++23 compile failed (rc={}):\n{}", cpp_rc, cpp_out));
+        require(!cpp_out.contains("warning:"), std::format("iOS Simulator WebUI pure C++23 emitted warnings:\n{}", cpp_out));
     }
 #endif
 }

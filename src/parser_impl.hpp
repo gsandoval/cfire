@@ -51,6 +51,7 @@ public:
                         const std::size_t s0 = f.structs.size();
                         const std::size_t e0 = f.enums.size();
                         const std::size_t i0 = f.interfaces.size();
+                        const std::size_t ta0 = f.type_aliases.size();
                         if (auto r = parse_type_decl(f); !r) {
                             record_error(r.error());
                             if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
@@ -59,6 +60,7 @@ public:
                             if (f.structs.size() > s0) f.structs.back().is_pub = true;
                             if (f.enums.size() > e0) f.enums.back().is_pub = true;
                             if (f.interfaces.size() > i0) f.interfaces.back().is_pub = true;
+                            if (f.type_aliases.size() > ta0) f.type_aliases.back().is_pub = true;
                         }
                     } else if (cur().kind == TokenKind::KwFn) {
                         auto fn = parse_fn_decl();
@@ -137,7 +139,56 @@ public:
                     break;
                 }
                 case TokenKind::Ident: {
-                    if ((cur().lexeme == "fuzz" || cur().lexeme == "bench") && peek(1).kind == TokenKind::String) {
+                    if (cur().lexeme == "extern" && peek(1).kind == TokenKind::String && peek(1).lexeme == "C") {
+                        Token ext_tok = advance(); // 'extern'
+                        advance(); // '"C"'
+                        auto parse_one_extern = [&]() -> bool {
+                            if (cur().kind != TokenKind::KwFn) {
+                                record_error(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col),
+                                    "expected 'fn' inside extern \"C\" declaration"});
+                                return false;
+                            }
+                            auto fn = parse_fn_decl(/*allow_bodyless=*/true);
+                            if (!fn) {
+                                record_error(fn.error());
+                                return false;
+                            }
+                            if (fn->receiver.has_value()) {
+                                record_error(SourceError{std::string(file_), static_cast<int>(fn->line), 1,
+                                    "extern \"C\" functions cannot declare a method receiver"});
+                                return false;
+                            }
+                            if (cur().kind == TokenKind::Semicolon) advance();
+                            fn->is_extern_c = true;
+                            fn->extern_link_name = fn->name;
+                            f.functions.push_back(std::move(*fn));
+                            return true;
+                        };
+                        if (cur().kind == TokenKind::LBrace) {
+                            advance(); // '{'
+                            while (cur().kind != TokenKind::RBrace && cur().kind != TokenKind::Eof) {
+                                if (!parse_one_extern()) {
+                                    if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
+                                    synchronize_decl();
+                                    break;
+                                }
+                            }
+                            if (auto rb = expect(TokenKind::RBrace); !rb) {
+                                record_error(rb.error());
+                                if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
+                            }
+                        } else if (cur().kind == TokenKind::KwFn) {
+                            if (!parse_one_extern()) {
+                                if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
+                                synchronize_decl();
+                            }
+                        } else {
+                            record_error(SourceError{std::string(file_), static_cast<int>(ext_tok.line), static_cast<int>(ext_tok.col),
+                                "expected 'fn' or '{' after extern \"C\""});
+                            if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
+                            synchronize_decl();
+                        }
+                    } else if ((cur().lexeme == "fuzz" || cur().lexeme == "bench") && peek(1).kind == TokenKind::String) {
                         auto td = parse_test_decl();
                         if (!td) {
                             record_error(td.error());
@@ -502,52 +553,24 @@ private:
         // Optional generic type parameters: `type Box[T: Bound1 + Bound2] struct` or `type Result[T, E] enum`
         std::vector<TypeParam> type_params;
         auto parse_type_params = [&](std::vector<TypeParam>& out) -> std::expected<void, SourceError> {
-            advance(); // '['
-            while (cur().kind != TokenKind::RBracket && cur().kind != TokenKind::Eof) {
-                auto tp_name = expect(TokenKind::Ident);
-                if (!tp_name) return std::unexpected(tp_name.error());
-                TypeParam tp;
-                tp.name = tp_name->lexeme;
-                if (cur().kind == TokenKind::Colon) {
-                    advance();
-                    auto parse_one_bound = [&]() -> std::expected<std::string, SourceError> {
-                        auto b1 = expect(TokenKind::Ident);
-                        if (!b1) return std::unexpected(b1.error());
-                        if (cur().kind == TokenKind::Dot) {
-                            advance();
-                            auto b2 = expect(TokenKind::Ident);
-                            if (!b2) return std::unexpected(b2.error());
-                            return b1->lexeme + "." + b2->lexeme;
-                        }
-                        if (cur().kind == TokenKind::DoubleColon) {
-                            Token sep = advance();
-                            auto b2 = expect(TokenKind::Ident);
-                            if (!b2) return std::unexpected(b2.error());
-                            record_error(SourceError{std::string(file_), static_cast<int>(sep.line), static_cast<int>(sep.col),
-                                std::format("'.' is the package member separator; use '{}.{}' instead of '{}::{}'", b1->lexeme, b2->lexeme, b1->lexeme, b2->lexeme),
-                                "cfire/DEPRECATED-SEPARATOR", {{"kind", "pkg-member"}}});
-                            return b1->lexeme + "." + b2->lexeme;
-                        }
-                        return b1->lexeme;
-                    };
-                    auto first_b = parse_one_bound();
-                    if (!first_b) return std::unexpected(first_b.error());
-                    tp.constraints.push_back(std::move(*first_b));
-                    while (cur().kind == TokenKind::Plus) {
-                        advance();
-                        auto next_b = parse_one_bound();
-                        if (!next_b) return std::unexpected(next_b.error());
-                        tp.constraints.push_back(std::move(*next_b));
-                    }
-                }
-                out.push_back(std::move(tp));
-                if (cur().kind == TokenKind::Comma) advance();
-            }
-            if (auto rb = expect(TokenKind::RBracket); !rb) return std::unexpected(rb.error());
-            return {};
+            return parse_type_params_into(out);
         };
         if (cur().kind == TokenKind::LBracket) {
             if (auto r = parse_type_params(type_params); !r) return std::unexpected(r.error());
+        }
+
+        if (cur().kind == TokenKind::Assign) {
+            advance(); // '='
+            auto target = parse_type_ref();
+            if (!target) return std::unexpected(target.error());
+            TypeAliasDecl ta;
+            ta.name = name_tok->lexeme;
+            ta.type_params = std::move(type_params);
+            ta.target = std::move(*target);
+            ta.line = start.line;
+            ta.source_path = file_;
+            f.type_aliases.push_back(std::move(ta));
+            return {};
         }
 
         if (cur().kind == TokenKind::KwStruct) {
@@ -717,7 +740,7 @@ private:
             return {};
         }
 
-        return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected 'struct', 'enum', or 'interface' after type name")});
+        return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected '=', 'struct', 'enum', or 'interface' after type name")});
     }
 
     static void hoist_nested_fallible_optional(TypeRef& rt) {
@@ -827,14 +850,23 @@ private:
             advance(); // 'fn'
             if (auto lp = expect(TokenKind::LParen); !lp) return std::unexpected(lp.error());
             std::vector<TypeRef> ptypes;
+            std::vector<std::string> pintents;
             while (cur().kind != TokenKind::RParen && cur().kind != TokenKind::Eof) {
+                std::string pintent = "in";
+                if (cur().kind == TokenKind::KwMut || cur().kind == TokenKind::KwMove || cur().kind == TokenKind::KwIn) {
+                    pintent = advance().lexeme;
+                }
                 if (cur().kind == TokenKind::Ident && peek(1).kind == TokenKind::Colon) {
                     advance(); // optional param name
                     advance(); // ':'
                 }
+                if (cur().kind == TokenKind::KwMut || cur().kind == TokenKind::KwMove || cur().kind == TokenKind::KwIn) {
+                    pintent = advance().lexeme;
+                }
                 auto pt = parse_type_ref();
                 if (!pt) return std::unexpected(pt.error());
                 ptypes.push_back(std::move(*pt));
+                pintents.push_back(std::move(pintent));
                 if (cur().kind == TokenKind::Comma) advance();
             }
             if (auto rp = expect(TokenKind::RParen); !rp) return std::unexpected(rp.error());
@@ -848,6 +880,7 @@ private:
             }
             tr.is_fn = true;
             tr.fn_params = std::move(ptypes);
+            tr.fn_param_intents = std::move(pintents);
             tr.fn_ret = std::make_shared<TypeRef>(std::move(rtype));
             tr.name = "fn(";
             for (std::size_t i = 0; i < tr.fn_params.size(); ++i) {
@@ -913,25 +946,70 @@ private:
         return tr;
     }
 
-    [[nodiscard]] auto parse_fn_decl() -> std::expected<FnDecl, SourceError> {
+    [[nodiscard]] auto parse_type_params_into(std::vector<TypeParam>& out) -> std::expected<void, SourceError> {
+        advance(); // '['
+        while (cur().kind != TokenKind::RBracket && cur().kind != TokenKind::Eof) {
+            auto tp_name = expect(TokenKind::Ident);
+            if (!tp_name) return std::unexpected(tp_name.error());
+            TypeParam tp;
+            tp.name = tp_name->lexeme;
+            if (cur().kind == TokenKind::Colon) {
+                advance();
+                auto parse_one_bound = [&]() -> std::expected<std::string, SourceError> {
+                    auto b1 = expect(TokenKind::Ident);
+                    if (!b1) return std::unexpected(b1.error());
+                    if (cur().kind == TokenKind::Dot) {
+                        advance();
+                        auto b2 = expect(TokenKind::Ident);
+                        if (!b2) return std::unexpected(b2.error());
+                        return b1->lexeme + "." + b2->lexeme;
+                    }
+                    if (cur().kind == TokenKind::DoubleColon) {
+                        Token sep = advance();
+                        auto b2 = expect(TokenKind::Ident);
+                        if (!b2) return std::unexpected(b2.error());
+                        record_error(SourceError{std::string(file_), static_cast<int>(sep.line), static_cast<int>(sep.col),
+                            std::format("'.' is the package member separator; use '{}.{}' instead of '{}::{}'", b1->lexeme, b2->lexeme, b1->lexeme, b2->lexeme),
+                            "cfire/DEPRECATED-SEPARATOR", {{"kind", "pkg-member"}}});
+                        return b1->lexeme + "." + b2->lexeme;
+                    }
+                    return b1->lexeme;
+                };
+                auto first_b = parse_one_bound();
+                if (!first_b) return std::unexpected(first_b.error());
+                tp.constraints.push_back(std::move(*first_b));
+                while (cur().kind == TokenKind::Plus) {
+                    advance();
+                    auto next_b = parse_one_bound();
+                    if (!next_b) return std::unexpected(next_b.error());
+                    tp.constraints.push_back(std::move(*next_b));
+                }
+            }
+            out.push_back(std::move(tp));
+            if (cur().kind == TokenKind::Comma) advance();
+        }
+        if (auto rb = expect(TokenKind::RBracket); !rb) return std::unexpected(rb.error());
+        return {};
+    }
+
+    [[nodiscard]] auto parse_fn_decl(bool allow_bodyless = false) -> std::expected<FnDecl, SourceError> {
         Token start = advance(); // 'fn'
         FnDecl fn;
         fn.return_type = TypeRef{"void"};
         fn.line = start.line;
         fn.source_path = file_;
 
-        // a constructor `fn (Type) make(...) -> Type` (a receiver type with no binding) becomes the plain
-        // function `cfire_ctor_<Type>`, which `make(Type, args...)` calls.
+        // Associated constructor `fn (Type[T]) make(...) -> Type` or static method `fn (Type[T]) name(...)`
         std::string ctor_type{};
-        int ctor_line = 0;
-        int ctor_col = 0;
-        if (cur().kind == TokenKind::LParen && peek(1).kind == TokenKind::Ident && peek(2).kind == TokenKind::RParen) {
+        if (cur().kind == TokenKind::LParen && peek(1).kind == TokenKind::Ident &&
+            (peek(2).kind == TokenKind::RParen || peek(2).kind == TokenKind::LBracket)) {
             advance(); // '('
             Token t = advance();
-            advance(); // ')'
             ctor_type = t.lexeme;
-            ctor_line = static_cast<int>(t.line);
-            ctor_col = static_cast<int>(t.col);
+            if (cur().kind == TokenKind::LBracket) {
+                if (auto r = parse_type_params_into(fn.owner_type_params); !r) return std::unexpected(r.error());
+            }
+            if (auto rp = expect(TokenKind::RParen); !rp) return std::unexpected(rp.error());
         }
         // Optional method receiver: `fn (s: Type)` or `fn (mut s: Type)`
         if (ctor_type.empty() && cur().kind == TokenKind::LParen) {
@@ -963,11 +1041,13 @@ private:
         if (!name_tok) return std::unexpected(name_tok.error());
         fn.name = name_tok->lexeme;
         if (!ctor_type.empty()) {
-            if (fn.name != "make") {
-                return std::unexpected(SourceError{std::string(file_), ctor_line, ctor_col, std::format("'fn ({}) {}' declares an associated function, but the only one a type can declare is its constructor 'make'; add a receiver binding ('fn (x: {}) {}') for a method", ctor_type, fn.name, ctor_type, fn.name), "cfire/INVALID-CONSTRUCTOR"});
-            }
-            fn.name = "cfire_ctor_" + ctor_type;
             fn.ctor_type = ctor_type;
+            if (fn.name == "make") {
+                fn.name = "cfire_ctor_" + ctor_type;
+                fn.is_static_method = false;
+            } else {
+                fn.is_static_method = true;
+            }
         }
 
         // Optional generic type parameters: `fn foo[T: A + pkg.B](...)`
@@ -1034,6 +1114,11 @@ private:
                 default:
                     break;
             }
+            bool is_var = false;
+            if (cur().kind == TokenKind::DotDotDot) {
+                advance();
+                is_var = true;
+            }
             auto p_tok = expect(TokenKind::Ident);
             if (!p_tok) return std::unexpected(p_tok.error());
             if (auto col = expect(TokenKind::Colon); !col) return std::unexpected(col.error());
@@ -1042,8 +1127,19 @@ private:
                 intent = "mut";
                 deprecated_mut_pos = true;
             }
+            if (!is_var && cur().kind == TokenKind::DotDotDot) {
+                advance();
+                is_var = true;
+            }
             auto t_ref = parse_type_ref();
             if (!t_ref) return std::unexpected(t_ref.error());
+            ExprPtr def_val{};
+            if (cur().kind == TokenKind::Assign) {
+                advance();
+                auto dv = parse_expr();
+                if (!dv) return std::unexpected(dv.error());
+                def_val = std::move(*dv);
+            }
             fn.params.push_back(ParamDecl{
                 .intent = std::move(intent),
                 .name = p_tok->lexeme,
@@ -1052,6 +1148,8 @@ private:
                 .col = p_tok->col,
                 .has_explicit_in = explicit_in,
                 .has_deprecated_mut_pos = deprecated_mut_pos,
+                .default_val = def_val,
+                .is_variadic = is_var,
             });
             if (cur().kind == TokenKind::Comma) advance();
         }
@@ -1067,6 +1165,9 @@ private:
             if (!ret) return std::unexpected(ret.error());
             fn.return_type = std::move(*ret);
             hoist_nested_fallible_optional(fn.return_type);
+        }
+        if (allow_bodyless && cur().kind != TokenKind::LBrace) {
+            return fn;
         }
         auto body = parse_block();
         if (!body) return std::unexpected(body.error());
@@ -2596,6 +2697,77 @@ private:
     }
 };
 
+CFIRE_PARSER_IMPL_INLINE void attach_doc_comments(std::string_view src, FileAST& f) {
+    if (!src.contains("///") && !src.contains("//!")) return;
+    std::vector<std::string> lines;
+    {
+        std::size_t pos = 0;
+        while (pos <= src.size()) {
+            std::size_t nl = src.find('\n', pos);
+            std::string_view line = (nl == std::string_view::npos) ? src.substr(pos) : src.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+            lines.emplace_back(line);
+            if (nl == std::string_view::npos) break;
+            pos = nl + 1;
+        }
+    }
+    auto trim_left = [](std::string_view s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+        return s;
+    };
+    {
+        std::string mod;
+        for (const auto& raw : lines) {
+            std::string_view t = trim_left(raw);
+            if (t.starts_with("//!")) {
+                t.remove_prefix(3);
+                if (!t.empty() && t.front() == ' ') t.remove_prefix(1);
+                if (!mod.empty()) mod.push_back('\n');
+                mod.append(t);
+            } else if (t.empty() || t.starts_with("package ")) {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if (!mod.empty()) f.module_doc = std::move(mod);
+    }
+    if (!src.contains("///")) return;
+    auto extract_above = [&](int line) -> std::string {
+        if (line <= 1 || static_cast<std::size_t>(line - 1) > lines.size()) return {};
+        std::vector<std::string> collected;
+        int idx = line - 2;
+        while (idx >= 0) {
+            std::string_view t = trim_left(lines[static_cast<std::size_t>(idx)]);
+            if (!t.starts_with("///")) break;
+            t.remove_prefix(3);
+            if (!t.empty() && t.front() == ' ') t.remove_prefix(1);
+            collected.emplace_back(t);
+            --idx;
+        }
+        if (collected.empty()) return {};
+        std::reverse(collected.begin(), collected.end());
+        std::string out;
+        for (std::size_t i = 0; i < collected.size(); ++i) {
+            if (i > 0) out.push_back('\n');
+            out += collected[i];
+        }
+        return out;
+    };
+    for (auto& st : f.structs) {
+        st.doc = extract_above(st.line);
+        for (auto& fld : st.fields) fld.doc = extract_above(fld.line);
+    }
+    for (auto& en : f.enums) {
+        en.doc = extract_above(en.line);
+        for (auto& v : en.variants) v.doc = extract_above(v.line);
+    }
+    for (auto& ifc : f.interfaces) ifc.doc = extract_above(ifc.line);
+    for (auto& ta : f.type_aliases) ta.doc = extract_above(ta.line);
+    for (auto& fn : f.functions) fn.doc = extract_above(fn.line);
+    for (auto& gv : f.global_vars) gv.doc = extract_above(gv.line);
+}
+
 [[nodiscard]] CFIRE_PARSER_IMPL_INLINE auto parse_source_resilient(std::string_view path, std::string_view src)
     -> ParseResult
 {
@@ -2608,6 +2780,7 @@ private:
     Parser p(std::string(path), std::move(*toks), true);
     auto res = p.parse_file_result();
     res.ast.arena = arena;
+    attach_doc_comments(src, res.ast);
     return res;
 }
 

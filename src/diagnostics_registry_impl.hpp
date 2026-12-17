@@ -1744,10 +1744,12 @@ CFIRE_DIAG_IMPL_INLINE auto apply_fixits(
         return ln.contains("cfire_prelude.hpp:") ||
                ln.contains("cfire_core_stdlib.hpp:") ||
                ln.contains("cfire_test_runtime.hpp:") ||
-               ln.contains("/runtime/core/");
+               ln.contains("/runtime/core/") ||
+               ln.contains("/runtime/detail/");
     };
     if (s.contains("cfire_prelude.hpp:") || s.contains("cfire_core_stdlib.hpp:") ||
-        s.contains("cfire_test_runtime.hpp:") || s.contains("/runtime/core/")) {
+        s.contains("cfire_test_runtime.hpp:") || s.contains("/runtime/core/") ||
+        s.contains("/runtime/detail/")) {
         auto raw_lines = split_lines(s);
         std::vector<std::string> out_lines;
         std::vector<bool> skip_line(raw_lines.size(), false);

@@ -9,9 +9,17 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <thread>
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN 1
+#endif
+#include <windows.h>
 #include <windowsx.h>
 
 namespace cfire::gfx::win32 {

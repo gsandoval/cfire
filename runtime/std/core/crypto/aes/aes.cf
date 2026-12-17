@@ -1,0 +1,152 @@
+//! # AES-256 Symmetric Encryption & GCM AEAD (`core:crypto/aes`)
+//!
+//! Archive: crypto
+//! CoreKey: crypto
+//!
+//! Constant-time NIST FIPS 197 AES-256 block cipher with Counter Mode (CTR)
+//! and Galois/Counter Mode (GCM) Authenticated Encryption with Associated Data.
+
+package aes
+
+extern "C" fn cfire_crypto_random_bytes(n: usize) -> abi.OwnedBytes
+extern "C" fn cfire_aes256_encrypt_ctr(
+    key: abi.BytesView,
+    iv: abi.BytesView,
+    plaintext: abi.BytesView,
+    out_ct: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_aes256_encrypt_gcm(
+    key: abi.BytesView,
+    nonce: abi.BytesView,
+    plaintext: abi.BytesView,
+    aad: abi.BytesView,
+    out_ct: *mut abi.OwnedBytes,
+    out_tag: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_aes256_decrypt_gcm(
+    key: abi.BytesView,
+    nonce: abi.BytesView,
+    ciphertext: abi.BytesView,
+    tag: abi.BytesView,
+    aad: abi.BytesView,
+    out_pt: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_aes256_encrypt_packet(
+    key: abi.BytesView,
+    plaintext: abi.BytesView,
+    aad: abi.BytesView,
+    out_packet: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_aes256_decrypt_packet(
+    key: abi.BytesView,
+    packet: abi.BytesView,
+    aad: abi.BytesView,
+    out_pt: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+
+/// Authenticated ciphertext + 16-byte GCM authentication tag returned by `aes.encrypt_gcm`.
+pub type GcmResult struct {
+    /// Encrypted payload bytes.
+    ciphertext: []byte
+    /// 16-byte GCM authentication tag.
+    tag: []byte
+}
+
+/// Generates a 32-byte (256-bit) cryptographically secure AES-256 key from OS entropy.
+/// ```cf
+/// key := aes.generate_key()
+/// ```
+pub fn generate_key() -> []byte {
+    return abi.take_bytes(cfire_crypto_random_bytes(usize(32)))
+}
+
+/// Encrypts `plaintext` with AES-256-GCM using a fresh 12-byte random nonce and returns `[12-byte nonce || ciphertext || 16-byte tag]`.
+/// ```cf
+/// blob := try aes.encrypt(key, secret, aad)
+/// ```
+pub fn encrypt(key: []byte, plaintext: []byte, aad: []byte = []) -> []byte! {
+    mut out_pkt := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_aes256_encrypt_packet(abi.bytes_view(key), abi.bytes_view(plaintext), abi.bytes_view(aad), &mut out_pkt, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out_pkt)
+}
+
+/// Authenticates and decrypts a combined `[12-byte nonce || ciphertext || 16-byte tag]` AES-256-GCM payload.
+/// ```cf
+/// pt := try aes.decrypt(key, blob, aad)
+/// ```
+pub fn decrypt(key: []byte, combined: []byte, aad: []byte = []) -> []byte! {
+    mut out_pt := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_aes256_decrypt_packet(abi.bytes_view(key), abi.bytes_view(combined), abi.bytes_view(aad), &mut out_pt, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out_pt)
+}
+
+/// Encrypts `plaintext` with AES-256-GCM AEAD, producing ciphertext and a 16-byte authentication tag.
+/// ```cf
+/// res := try aes.encrypt_gcm(key, nonce, secret, aad)
+/// ```
+pub fn encrypt_gcm(key: []byte, nonce: []byte, plaintext: []byte, aad: []byte = []) -> GcmResult! {
+    mut out_ct := abi.owned_bytes_empty()
+    mut out_tag := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_aes256_encrypt_gcm(abi.bytes_view(key), abi.bytes_view(nonce), abi.bytes_view(plaintext), abi.bytes_view(aad), &mut out_ct, &mut out_tag, &mut err)) {
+        return abi.take_err(err)
+    }
+    return GcmResult{
+        ciphertext: abi.take_bytes(out_ct),
+        tag: abi.take_bytes(out_tag),
+    }
+}
+
+/// Authenticates and decrypts AES-256-GCM ciphertext, failing if tag verification fails or data was tampered.
+/// ```cf
+/// pt := try aes.decrypt_gcm(key, nonce, res.ciphertext, res.tag, aad)
+/// ```
+pub fn decrypt_gcm(key: []byte, nonce: []byte, ciphertext: []byte, tag: []byte, aad: []byte = []) -> []byte! {
+    mut out_pt := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_aes256_decrypt_gcm(abi.bytes_view(key), abi.bytes_view(nonce), abi.bytes_view(ciphertext), abi.bytes_view(tag), abi.bytes_view(aad), &mut out_pt, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out_pt)
+}
+
+/// Decrypts an authenticated AES-GCM ciphertext and validates the tag, returning a UTF-8 string.
+/// ```cf
+/// pt := try aes.decrypt_gcm_str(key, nonce, ct, tag)
+/// ```
+pub fn decrypt_gcm_str(key: []byte, nonce: []byte, ciphertext: []byte, tag: []byte, aad: []byte = []) -> str! {
+    pt := try decrypt_gcm(key, nonce, ciphertext, tag, aad)
+    return str.from_utf8_lossy(pt)
+}
+
+/// Encrypts `plaintext` using AES-256-CTR mode.
+/// ```cf
+/// ct := try aes.encrypt_ctr(key, iv, pt)
+/// ```
+pub fn encrypt_ctr(key: []byte, iv: []byte, plaintext: []byte) -> []byte! {
+    mut out_ct := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_aes256_encrypt_ctr(abi.bytes_view(key), abi.bytes_view(iv), abi.bytes_view(plaintext), &mut out_ct, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out_ct)
+}
+
+/// Decrypts `ciphertext` using AES-256-CTR mode.
+/// ```cf
+/// pt := try aes.decrypt_ctr(key, iv, ct)
+/// ```
+pub fn decrypt_ctr(key: []byte, iv: []byte, ciphertext: []byte) -> []byte! {
+    return try encrypt_ctr(key, iv, ciphertext)
+}

@@ -832,7 +832,7 @@ fn main() {
                         cfire::frontend::find_builtin_method(cfire::frontend::BmStr, "find") == nullptr,
                         "UPSTREAM-03: str operations are builtin methods (core:str retired, find stays rejected)");
                 require(has_cat_fn("core:sync", "Channel.try_recv") && has_cat_fn("core:sync", "Channel.recv_timeout") &&
-                        has_cat_fn("core:sync", "Mutex") && has_cat_fn("core:sync", "Mutex.with_lock"),
+                        has_cat_fn("core:sync", "Mutex.make") && has_cat_fn("core:sync", "Mutex.with_lock"),
                         "UPSTREAM-03: core:sync try_recv, recv_timeout, and Mutex in stdlib_catalog");
                 require(has_cat_fn("ext:webui", "App.bind_async") && has_cat_fn("ext:webui", "App.emit_bytes") &&
                         has_cat_fn("ext:webui", "App.clipboard_set") && has_cat_fn("ext:webui", "App.clipboard_set_secret") &&
@@ -845,7 +845,7 @@ fn main() {
                         "ext:net/ssh functions in stdlib_catalog");
 
                 std::string llm_ref = cfire::doc::generate_llm_reference();
-                require(llm_ref.contains("[]byte(s_or_slice)") && llm_ref.contains("fn stdin() -> File") &&
+                require(llm_ref.contains("[]byte(s_or_slice)") && llm_ref.contains("fn stdin() -> fs.File") &&
                         llm_ref.contains("cfire/OPTIONAL-OR-ERR") && !llm_ref.contains("`bytes`, `[]byte`"),
                         "UPSTREAM-03: generate_llm_reference includes canonical []byte(x), os.stdin(), and OPTIONAL-OR-ERR");
 
@@ -870,7 +870,7 @@ fn main() {
                     for (const auto& mod : cfire::doc::stdlib_catalog()) {
                         if (mod.import_path == "core:sync") {
                             for (const auto& fn : mod.functions) {
-                                if (fn.name == "Channel.close" && fn.cf_sig.contains("mut ch: Channel[T]")) {
+                                if (fn.name == "Channel.close" && fn.cf_sig.contains("mut self: Channel[T]")) {
                                     found_mut_close = true;
                                 }
                             }

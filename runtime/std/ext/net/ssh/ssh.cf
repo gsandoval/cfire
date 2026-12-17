@@ -1,0 +1,484 @@
+//! # First-Class SSH Client, PTY, SFTP & Port Forwarding (`ext:net/ssh`)
+//!
+//! Archive: ssh
+//! CoreKey: ssh
+//! Defines: #define CFIRE_USE_SSH 1
+//! LinkTags: -lssh
+//! LinkFlags: -lssh (libssh)
+//!
+//! SSHv2 client, interactive PTY terminal sessions, one-shot command execution, SFTP file transfers,
+//! and TCP port forwarding backed by `libssh` (`CFIRE_HAS_LIBSSH=1`) with deterministic loopback/mock
+//! support (`ssh.enable_mock_server()`) for headless testing.
+
+package ssh
+
+extern "C" fn cfire_ssh_set_mock_enabled(enabled: bool)
+extern "C" fn cfire_ssh_channel_release(ch: abi.Handle)
+extern "C" fn cfire_ssh_channel_read_text(ch: abi.Handle, max_bytes: usize, out_text: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_channel_write_text(ch: abi.Handle, data: abi.BytesView, out_written: *mut usize, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_channel_resize_pty(ch: abi.Handle, cols: i32, rows: i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_channel_is_eof(ch: abi.Handle) -> bool
+extern "C" fn cfire_ssh_channel_close(ch: abi.Handle)
+
+extern "C" fn cfire_ssh_session_release(sess: abi.Handle)
+extern "C" fn cfire_ssh_dial(host: abi.StrView, port: u16, user: abi.StrView, timeout_ms: i64, out_sess: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_is_connected(sess: abi.Handle) -> bool
+extern "C" fn cfire_ssh_session_host_fingerprint(sess: abi.Handle) -> abi.OwnedStr
+extern "C" fn cfire_ssh_session_is_known_host(sess: abi.Handle) -> bool
+extern "C" fn cfire_ssh_session_write_known_host(sess: abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_auth_publickey_mem(sess: abi.Handle, private_key_pem: abi.StrView, passphrase: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_auth_publickey_file(sess: abi.Handle, private_key_path: abi.StrView, passphrase: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_auth_password(sess: abi.Handle, password: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_auth_agent(sess: abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_exec(sess: abi.Handle, command: abi.StrView, out_exit_code: *mut i32, out_stdout: *mut abi.OwnedStr, out_stderr: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_open_pty(sess: abi.Handle, term: abi.StrView, cols: i32, rows: i32, out_ch: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_open_forward(sess: abi.Handle, remote_host: abi.StrView, remote_port: u16, source_host: abi.StrView, local_port: u16, out_ch: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_sftp_write(sess: abi.Handle, remote_path: abi.StrView, data: abi.BytesView, mode: u32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_sftp_read(sess: abi.Handle, remote_path: abi.StrView, out_data: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_sftp_list_dir_packed(sess: abi.Handle, remote_path: abi.StrView, out_packed: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_sftp_mkdir(sess: abi.Handle, remote_path: abi.StrView, mode: u32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_sftp_remove(sess: abi.Handle, remote_path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_ssh_session_close(sess: abi.Handle)
+
+/// Exit status and captured output streams from `Session.exec`.
+/// ```cf
+/// res := try sess.exec("uname -a")
+/// ```
+pub type ExecResult struct {
+    /// Remote command exit code.
+    exit_code: i32 = 0
+    /// Captured standard output.
+    stdout: str = ""
+    /// Captured standard error.
+    stderr: str = ""
+}
+
+/// Remote directory entry metadata returned by `Session.sftp_list_dir`.
+/// ```cf
+/// entries := try sess.sftp_list_dir("/remote")
+/// ```
+pub type SftpEntry struct {
+    /// Entry filename.
+    name: str = ""
+    /// File size in bytes.
+    size: u64 = 0
+    /// `true` if the entry is a directory.
+    is_dir: bool = false
+    /// POSIX file mode permissions.
+    permissions: u32 = 0o644
+}
+
+type _SshChanInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _SshChanInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_ssh_channel_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Open SSH PTY shell or port-forwarding channel.
+/// ```cf
+/// mut ch := try sess.open_pty("xterm-256color", 120, 36)
+/// ```
+pub type Channel struct {
+    _inner: shared[_SshChanInner]
+}
+
+fn wrap_chan(h: abi.Handle) -> Channel {
+    mut box := _SshChanInner{_h: move h}
+    return Channel{_inner: make(shared[_SshChanInner], move box)}
+}
+
+type _SshSessInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _SshSessInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_ssh_session_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Connected SSHv2 client session supporting auth, exec, PTY, SFTP, and forwarding.
+/// ```cf
+/// mut sess := try ssh.connect("build-box", 22, "deploy")
+/// ```
+pub type Session struct {
+    _inner: shared[_SshSessInner]
+}
+
+fn wrap_sess(h: abi.Handle) -> Session {
+    mut box := _SshSessInner{_h: move h}
+    return Session{_inner: make(shared[_SshSessInner], move box)}
+}
+
+/// Enables or disables the deterministic in-memory loopback SSH/PTY/SFTP mock server for tests.
+/// ```cf
+/// ssh.enable_mock_server(true)
+/// ```
+pub fn enable_mock_server(enabled: bool = true) {
+    cfire_ssh_set_mock_enabled(enabled)
+}
+
+/// Connects an SSH session to `host:port` as `user` (default: local login name).
+/// ```cf
+/// mut sess := try ssh.connect("build-box", 22, "deploy")
+/// ```
+pub fn connect(host: str, port: u16 = u16(22), user: str = "", timeout_ms: i64 = i64(10000)) -> Session! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_dial(abi.str_view(host), port, abi.str_view(user), timeout_ms, &mut h, &mut err)) {
+        return abi.take_err(err)
+    }
+    return wrap_sess(move h)
+}
+
+/// Returns `true` if the SSH session is currently connected.
+/// ```cf
+/// if sess.is_connected() { ... }
+/// ```
+fn (self: Session) is_connected() -> bool {
+    return cfire_ssh_session_is_connected(self._inner._h)
+}
+
+/// Returns the connected server's public key fingerprint in `SHA256:<base64>` format.
+/// ```cf
+/// fp := sess.host_key_fingerprint()
+/// ```
+fn (self: Session) host_key_fingerprint() -> str {
+    return abi.take_str(cfire_ssh_session_host_fingerprint(self._inner._h))
+}
+
+/// Checks whether the server's public key matches `~/.ssh/known_hosts`.
+/// ```cf
+/// if !sess.is_known_host() { ... }
+/// ```
+fn (self: Session) is_known_host() -> bool {
+    return cfire_ssh_session_is_known_host(self._inner._h)
+}
+
+/// Appends the server's public key to `~/.ssh/known_hosts` (TOFU).
+/// ```cf
+/// try sess.write_known_host()
+/// ```
+fn (mut self: Session) write_known_host() -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_write_known_host(self._inner._h, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Authenticates using an in-memory private key (PEM/OpenSSH) without writing temporary files.
+/// ```cf
+/// try sess.auth_publickey_mem(pem_key, "")
+/// ```
+fn (mut self: Session) auth_publickey_mem(private_key_pem: str, passphrase: str = "") -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_auth_publickey_mem(
+        self._inner._h, abi.str_view(private_key_pem), abi.str_view(passphrase), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Authenticates using a private key file on disk.
+/// ```cf
+/// try sess.auth_publickey_file("/Users/me/.ssh/id_ed25519", "")
+/// ```
+fn (mut self: Session) auth_publickey_file(private_key_path: str, passphrase: str = "") -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_auth_publickey_file(
+        self._inner._h, abi.str_view(private_key_path), abi.str_view(passphrase), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Authenticates using password authentication.
+/// ```cf
+/// try sess.auth_password(secret_pw)
+/// ```
+fn (mut self: Session) auth_password(password: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_auth_password(self._inner._h, abi.str_view(password), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Authenticates via the local `ssh-agent` (`SSH_AUTH_SOCK`).
+/// ```cf
+/// try sess.auth_agent()
+/// ```
+fn (mut self: Session) auth_agent() -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_auth_agent(self._inner._h, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Executes a one-shot remote command and returns `ExecResult{exit_code, stdout, stderr}`.
+/// ```cf
+/// res := try sess.exec("uname -a")
+/// ```
+fn (mut self: Session) exec(command: str) -> ExecResult! {
+    mut code := i32(0)
+    mut out_s := abi.owned_str_empty()
+    mut err_s := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_exec(
+        self._inner._h, abi.str_view(command), &mut code, &mut out_s, &mut err_s, &mut err)) {
+        return abi.take_err(err)
+    }
+    return ExecResult{
+        exit_code: code,
+        stdout: abi.take_str(out_s),
+        stderr: abi.take_str(err_s),
+    }
+}
+
+/// Opens an interactive PTY shell channel with initial terminal type and dimensions.
+/// ```cf
+/// mut ch := try sess.open_pty("xterm-256color", 120, 36)
+/// ```
+fn (mut self: Session) open_pty(term: str = "xterm-256color", cols: i32 = i32(80), rows: i32 = i32(24)) -> Channel! {
+    mut ch := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_open_pty(self._inner._h, abi.str_view(term), cols, rows, &mut ch, &mut err)) {
+        return abi.take_err(err)
+    }
+    return wrap_chan(move ch)
+}
+
+/// Opens a direct TCP/IP port-forwarding channel (`ssh_channel_open_forward`).
+/// ```cf
+/// mut fwd := try sess.open_forward("127.0.0.1", 5432)
+/// ```
+fn (mut self: Session) open_forward(
+    remote_host: str,
+    remote_port: u16,
+    source_host: str = "127.0.0.1",
+    local_port: u16 = u16(0),
+) -> Channel! {
+    mut ch := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_open_forward(
+        self._inner._h,
+        abi.str_view(remote_host),
+        remote_port,
+        abi.str_view(source_host),
+        local_port,
+        &mut ch,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return wrap_chan(move ch)
+}
+
+/// Uploads UTF-8 `text` to `remote_path` over SFTP.
+/// ```cf
+/// try sess.sftp_write_text("/remote/app.conf", cfg_text)
+/// ```
+fn (mut self: Session) sftp_write_text(remote_path: str, text: str, mode: u32 = u32(0o644)) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_write(
+        self._inner._h, abi.str_view(remote_path), abi.bytes_view(text), mode, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Uploads binary `data` to `remote_path` over SFTP.
+/// ```cf
+/// try sess.sftp_write_bytes("/remote/app.bin", raw_bytes)
+/// ```
+fn (mut self: Session) sftp_write_bytes(remote_path: str, data: []byte, mode: u32 = u32(0o644)) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_write(
+        self._inner._h, abi.str_view(remote_path), abi.bytes_view(data), mode, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Downloads the UTF-8 text contents of `remote_path` over SFTP.
+/// ```cf
+/// body := try sess.sftp_read_text("/remote/app.conf")
+/// ```
+fn (mut self: Session) sftp_read_text(remote_path: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_read(self._inner._h, abi.str_view(remote_path), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Downloads the raw binary bytes of `remote_path` over SFTP.
+/// ```cf
+/// raw := try sess.sftp_read_bytes("/remote/app.bin")
+/// ```
+fn (mut self: Session) sftp_read_bytes(remote_path: str) -> []byte! {
+    s := try self.sftp_read_text(remote_path)
+    return s.bytes()
+}
+
+fn decode_u32_le(b: []byte, off: usize) -> u32 {
+    return u32(b[off]) | (u32(b[off + usize(1)]) << u32(8)) |
+           (u32(b[off + usize(2)]) << u32(16)) | (u32(b[off + usize(3)]) << u32(24))
+}
+
+fn decode_u64_le(b: []byte, off: usize) -> u64 {
+    mut v := u64(0)
+    mut i := usize(0)
+    for i < usize(8) {
+        v = v | (u64(b[off + i]) << u64(i * usize(8)))
+        i = i + usize(1)
+    }
+    return v
+}
+
+/// Lists directory entries in `remote_path` over SFTP.
+/// ```cf
+/// entries := try sess.sftp_list_dir("/remote")
+/// ```
+fn (mut self: Session) sftp_list_dir(remote_path: str) -> []SftpEntry! {
+    mut packed := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_list_dir_packed(
+        self._inner._h, abi.str_view(remote_path), &mut packed, &mut err)) {
+        _ = abi.take_bytes(packed)
+        return abi.take_err(err)
+    }
+    bytes := abi.take_bytes(packed)
+    mut entries := make([]SftpEntry)
+    if usize(bytes.length()) < usize(4) {
+        return entries
+    }
+    count := decode_u32_le(bytes, usize(0))
+    mut off := usize(4)
+    mut idx := u32(0)
+    for idx < count && off + usize(4) <= usize(bytes.length()) {
+        nlen := usize(decode_u32_le(bytes, off))
+        off = off + usize(4)
+        if off + nlen + usize(13) > usize(bytes.length()) {
+            break
+        }
+        name := str.from_utf8_lossy(bytes[off..off + nlen])
+        off = off + nlen
+        sz := decode_u64_le(bytes, off)
+        off = off + usize(8)
+        is_d := bytes[off] != byte(0)
+        off = off + usize(1)
+        perm := decode_u32_le(bytes, off)
+        off = off + usize(4)
+        entries.push(SftpEntry{name: name, size: sz, is_dir: is_d, permissions: perm})
+        idx = idx + u32(1)
+    }
+    return entries
+}
+
+/// Creates a remote directory over SFTP.
+/// ```cf
+/// try sess.sftp_mkdir("/remote/releases")
+/// ```
+fn (mut self: Session) sftp_mkdir(remote_path: str, mode: u32 = u32(0o755)) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_mkdir(self._inner._h, abi.str_view(remote_path), mode, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Removes a remote file over SFTP.
+/// ```cf
+/// try sess.sftp_remove("/remote/old.tmp")
+/// ```
+fn (mut self: Session) sftp_remove(remote_path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_session_sftp_remove(self._inner._h, abi.str_view(remote_path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Disconnects and frees the SSH session.
+/// ```cf
+/// defer sess.close()
+/// ```
+fn (mut self: Session) close() {
+    cfire_ssh_session_close(self._inner._h)
+}
+
+/// Non-blockingly reads up to `max_bytes` of UTF-8 text from the SSH channel.
+/// ```cf
+/// chunk := try ch.read_text(4096)
+/// ```
+fn (mut self: Channel) read_text(max_bytes: usize = usize(4096)) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_channel_read_text(self._inner._h, max_bytes, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Non-blockingly reads up to `max_bytes` of raw bytes from the SSH channel.
+/// ```cf
+/// raw := try ch.read_bytes(4096)
+/// ```
+fn (mut self: Channel) read_bytes(max_bytes: usize = usize(4096)) -> []byte! {
+    s := try self.read_text(max_bytes)
+    return s.bytes()
+}
+
+/// Writes UTF-8 `text` into the SSH channel (e.g. PTY stdin).
+/// ```cf
+/// _ = try ch.write_text("ls -la\n")
+/// ```
+fn (mut self: Channel) write_text(text: str) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_channel_write_text(self._inner._h, abi.bytes_view(text), &mut written, &mut err)) {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Writes binary `data` into the SSH channel.
+/// ```cf
+/// _ = try ch.write_bytes(raw)
+/// ```
+fn (mut self: Channel) write_bytes(data: []byte) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_channel_write_text(self._inner._h, abi.bytes_view(data), &mut written, &mut err)) {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Dynamically resizes an open interactive PTY (`ssh_channel_change_pty_size`).
+/// ```cf
+/// try ch.resize_pty(140, 42)
+/// ```
+fn (mut self: Channel) resize_pty(cols: i32, rows: i32) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_ssh_channel_resize_pty(self._inner._h, cols, rows, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Returns `true` if the remote channel has reached EOF.
+/// ```cf
+/// if ch.is_eof() { break }
+/// ```
+fn (self: Channel) is_eof() -> bool {
+    return cfire_ssh_channel_is_eof(self._inner._h)
+}
+
+/// Sends EOF and closes the SSH channel.
+/// ```cf
+/// defer ch.close()
+/// ```
+fn (mut self: Channel) close() {
+    cfire_ssh_channel_close(self._inner._h)
+}

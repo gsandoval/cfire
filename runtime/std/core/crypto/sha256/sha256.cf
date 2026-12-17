@@ -1,0 +1,60 @@
+//! # Cryptographic SHA-256 Digest & CSPRNG (`core:crypto/sha256`)
+//!
+//! Archive: crypto
+//! CoreKey: crypto
+//!
+//! Computes NIST FIPS 180-4 SHA-256 digests and generates OS-backed
+//! cryptographically secure random bytes (`arc4random_buf` / `/dev/urandom`).
+
+package sha256
+
+extern "C" fn cfire_sha256_hash_bytes(data: abi.BytesView) -> abi.OwnedBytes
+extern "C" fn cfire_sha256_hash_hex(data: abi.BytesView) -> abi.OwnedStr
+extern "C" fn cfire_sha256_hash_file_hex(path: abi.StrView, out_hex: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_crypto_random_bytes(n: usize) -> abi.OwnedBytes
+extern "C" fn cfire_crypto_random_hex(n: usize) -> abi.OwnedStr
+
+/// Returns the 32-byte binary SHA-256 digest of `data` (accepts `[]byte` or `str`).
+/// ```cf
+/// b := sha256.hash_bytes("abc")
+/// ```
+pub fn hash_bytes(data: []byte) -> []byte {
+    return abi.take_bytes(cfire_sha256_hash_bytes(abi.bytes_view(data)))
+}
+
+/// Returns a 64-character lowercase hex SHA-256 digest of `data` (accepts `[]byte` or `str`).
+/// ```cf
+/// digest := sha256.hash_hex("cfire")
+/// ```
+pub fn hash_hex(data: []byte) -> str {
+    return abi.take_str(cfire_sha256_hash_hex(abi.bytes_view(data)))
+}
+
+/// Computes the hex-encoded SHA-256 digest of a file on disk.
+/// ```cf
+/// h := try sha256.hash_file_hex("file.bin")
+/// ```
+pub fn hash_file_hex(path: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sha256_hash_file_hex(abi.str_view(path), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Generates `n` cryptographically secure random bytes from the OS CSPRNG.
+/// ```cf
+/// nonce := sha256.random_bytes(12)
+/// ```
+pub fn random_bytes(n: usize) -> []byte {
+    return abi.take_bytes(cfire_crypto_random_bytes(n))
+}
+
+/// Generates `n` cryptographically secure random bytes encoded as a `2*n`-character lowercase hex string.
+/// ```cf
+/// token := sha256.random_hex(16)
+/// ```
+pub fn random_hex(n: usize = 32) -> str {
+    return abi.take_str(cfire_crypto_random_hex(n))
+}

@@ -1,0 +1,342 @@
+//! # Cross-Platform Local IPC & Peer Credentials (`core:net/ipc`)
+//!
+//! Archive: net_ipc
+//! CoreKey: ipc
+//!
+//! Same-machine local IPC backed by `0600` Unix domain sockets (`AF_UNIX`) on macOS & Linux
+//! and owner-restricted Named Pipes (`PIPE_REJECT_REMOTE_CLIENTS`) on Windows, with OS-verified
+//! peer process and user credentials (`peer_credentials`) and full `_bytes`/`_text` streaming.
+
+package ipc
+
+extern "C" fn cfire_ipc_endpoint(name: abi.Ptr, len: usize, out: *mut abi.OwnedStr)
+extern "C" fn cfire_ipc_listen(ep: abi.Ptr, len: usize, out_srv: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_connect(ep: abi.Ptr, len: usize, timeout_ms: i32, out_conn: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+
+extern "C" fn cfire_ipc_server_destroy(srv: abi.Handle)
+extern "C" fn cfire_ipc_server_accept(srv: abi.Handle, out_conn: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_server_close(srv: abi.Handle)
+extern "C" fn cfire_ipc_server_is_open(srv: abi.Handle) -> i32
+extern "C" fn cfire_ipc_server_endpoint(srv: abi.Handle, out: *mut abi.OwnedStr)
+
+extern "C" fn cfire_ipc_conn_destroy(conn: abi.Handle)
+extern "C" fn cfire_ipc_conn_read_bytes(conn: abi.Handle, max_bytes: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_read_into(conn: abi.Handle, buf: abi.ByteMutPtr, cap: usize, out_n: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_read_bytes_until(conn: abi.Handle, delim: byte, max_bytes: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_read_line(conn: abi.Handle, max_bytes: usize, out: *mut abi.OwnedStr, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_read_exact(conn: abi.Handle, n: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_read_text(conn: abi.Handle, max_bytes: usize, out: *mut abi.OwnedStr, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_write_bytes(conn: abi.Handle, data: abi.Ptr, len: usize, out_written: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_write_text(conn: abi.Handle, data: abi.Ptr, len: usize, out_written: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_ipc_conn_set_timeout_ms(conn: abi.Handle, ms: i32)
+extern "C" fn cfire_ipc_conn_poll(conn: abi.Handle, timeout_ms: i32) -> i32
+extern "C" fn cfire_ipc_conn_peer_credentials_fields(
+    conn: abi.Handle,
+    out_pid: *mut i64,
+    out_same_user: *mut i32,
+    out_uid: *mut i64,
+    out_gid: *mut i64,
+    out_err: *mut abi.Error,
+) -> i32
+extern "C" fn cfire_ipc_conn_close(conn: abi.Handle)
+extern "C" fn cfire_ipc_conn_is_open(conn: abi.Handle) -> i32
+extern "C" fn cfire_ipc_conn_endpoint(conn: abi.Handle, out: *mut abi.OwnedStr)
+
+/// OS-authenticated peer process and user credentials on an IPC connection.
+/// ```cf
+/// cred := try conn.peer_credentials()
+/// ```
+pub type PeerCred struct {
+    /// OS process ID of the peer (`-1` if unavailable).
+    pid: i64 = -1
+    /// `true` if the peer runs as the same OS user.
+    same_user: bool = false
+    /// Peer effective user ID (`-1` if unavailable).
+    uid: i64 = -1
+    /// Peer effective group ID (`-1` if unavailable).
+    gid: i64 = -1
+}
+
+/// Move-only RAII local IPC stream connection.
+/// ```cf
+/// mut c := try ipc.connect(ep)
+/// ```
+pub type Conn struct {
+    _h: abi.Handle
+}
+
+fn (mut self: Conn) drop() {
+    if !abi.is_null(self._h) {
+        cfire_ipc_conn_destroy(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Move-only RAII local IPC server listener.
+/// ```cf
+/// mut ln := try ipc.listen(ep)
+/// ```
+pub type Listener struct {
+    _h: abi.Handle
+}
+
+fn (mut self: Listener) drop() {
+    if !abi.is_null(self._h) {
+        cfire_ipc_server_destroy(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Resolves a logical service name into a private per-user OS IPC endpoint.
+/// ```cf
+/// ep := ipc.endpoint("app-agent")
+/// ```
+pub fn endpoint(name: str) -> str {
+    mut out := abi.owned_str_empty()
+    cfire_ipc_endpoint(abi.slice_data(name), usize(name.length()), &mut out)
+    return abi.take_str(out)
+}
+
+/// Creates a private local IPC server (`0600` socket on POSIX, owner-only Named Pipe on Windows).
+/// ```cf
+/// mut ln := try ipc.listen(ep)
+/// ```
+pub fn listen(ep: str) -> Listener! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_ipc_listen(abi.slice_data(ep), usize(ep.length()), &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return Listener{_h: move h}
+}
+
+/// Connects to a local IPC listener endpoint within `timeout_ms`.
+/// ```cf
+/// mut c := try ipc.connect(ep)
+/// ```
+pub fn connect(ep: str, timeout_ms: i32 = i32(5000)) -> Conn! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_ipc_connect(abi.slice_data(ep), usize(ep.length()), timeout_ms, &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return Conn{_h: move h}
+}
+
+/// Waits for and accepts an incoming local IPC client connection.
+/// ```cf
+/// mut conn := try ln.accept()
+/// ```
+fn (mut self: Listener) accept() -> Conn! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_ipc_server_accept(self._h, &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return Conn{_h: move h}
+}
+
+/// Returns the bound endpoint path or pipe name.
+/// ```cf
+/// ep := ln.endpoint()
+/// ```
+fn (self: Listener) endpoint() -> str {
+    mut out := abi.owned_str_empty()
+    cfire_ipc_server_endpoint(self._h, &mut out)
+    return abi.take_str(out)
+}
+
+/// Returns `true` if the IPC listener is still open.
+/// ```cf
+/// if ln.is_open() { ... }
+/// ```
+fn (self: Listener) is_open() -> bool {
+    return cfire_ipc_server_is_open(self._h) != 0
+}
+
+/// Closes the listener and removes its POSIX socket path.
+/// ```cf
+/// ln.close()
+/// ```
+fn (mut self: Listener) close() {
+    cfire_ipc_server_close(self._h)
+}
+
+/// Returns `true` if the IPC connection handle is open.
+/// ```cf
+/// if conn.is_open() { ... }
+/// ```
+fn (self: Conn) is_open() -> bool {
+    return cfire_ipc_conn_is_open(self._h) != 0
+}
+
+/// Returns the connected IPC endpoint path or pipe name.
+/// ```cf
+/// ep := conn.endpoint()
+/// ```
+fn (self: Conn) endpoint() -> str {
+    mut out := abi.owned_str_empty()
+    cfire_ipc_conn_endpoint(self._h, &mut out)
+    return abi.take_str(out)
+}
+
+/// Polls the IPC stream for readability up to `timeout_ms` milliseconds.
+/// ```cf
+/// ready := conn.poll(50)
+/// ```
+fn (self: Conn) poll(timeout_ms: i64 = i64(0)) -> bool {
+    return cfire_ipc_conn_poll(self._h, i32(timeout_ms)) != 0
+}
+
+/// Sets read/write I/O timeout in milliseconds (`0` for blocking).
+/// ```cf
+/// conn.set_timeout_ms(2000)
+/// ```
+fn (mut self: Conn) set_timeout_ms(ms: i32) {
+    cfire_ipc_conn_set_timeout_ms(self._h, ms)
+}
+
+/// Writes all bytes in `payload` to the IPC stream.
+/// ```cf
+/// _ = try conn.write_bytes(raw)
+/// ```
+fn (mut self: Conn) write_bytes(payload: []byte) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if cfire_ipc_conn_write_bytes(self._h, abi.slice_data(payload), usize(payload.length()), &mut written, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Writes a UTF-8 string to the IPC stream.
+/// ```cf
+/// _ = try conn.write_text("PING\n")
+/// ```
+fn (mut self: Conn) write_text(text: str) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if cfire_ipc_conn_write_text(self._h, abi.slice_data(text), usize(text.length()), &mut written, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Reads up to `buf.length()` bytes from the IPC stream into `buf`.
+/// ```cf
+/// n := try conn.read_into(mut buf)
+/// ```
+fn (mut self: Conn) read_into(mut buf: []byte) -> usize! {
+    mut n := usize(0)
+    mut err := abi.error()
+    if cfire_ipc_conn_read_into(self._h, abi.bytes_mut_ptr(mut buf), usize(buf.length()), &mut n, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return n
+}
+
+/// Reads up to `max_bytes` bytes from the IPC stream.
+/// ```cf
+/// pkt := try conn.read_bytes(256)
+/// ```
+fn (mut self: Conn) read_bytes(max_bytes: usize = usize(4096)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_bytes(self._h, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads exactly `exact_bytes` from the IPC stream or fails on premature EOF.
+/// ```cf
+/// hdr := try conn.read_exact(8)
+/// ```
+fn (mut self: Conn) read_exact(exact_bytes: usize) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_exact(self._h, exact_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads up to `max_bytes` from the IPC stream as a UTF-8 string.
+/// ```cf
+/// msg := try conn.read_text(64)
+/// ```
+fn (mut self: Conn) read_text(max_bytes: usize = usize(4096)) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_text(self._h, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Reads bytes up to and including `delim` (or `max_bytes`).
+/// ```cf
+/// frame := try conn.read_bytes_until(byte(0))
+/// ```
+fn (mut self: Conn) read_bytes_until(delim: byte, max_bytes: usize = usize(65536)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_bytes_until(self._h, delim, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads text up to and including the first byte of `delim` (or `max_bytes`).
+/// ```cf
+/// msg := try conn.read_text_until("\n")
+/// ```
+fn (mut self: Conn) read_text_until(delim: str, max_bytes: usize = usize(65536)) -> str! {
+    if delim.is_empty() {
+        return error("read_text_until requires non-empty delimiter")
+    }
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_bytes_until(self._h, delim.bytes()[0], max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return try str.from_utf8(abi.take_bytes(out))
+}
+
+/// Reads the next line from the IPC stream, or `none` on EOF.
+/// ```cf
+/// line := conn.read_line() or { return }
+/// ```
+fn (mut self: Conn) read_line(max_bytes: usize = usize(65536)) -> str? {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if cfire_ipc_conn_read_line(self._h, max_bytes, &mut out, &mut err) == 0 {
+        _ = abi.take_err(err)
+        return none
+    }
+    return abi.take_str(out)
+}
+
+/// Queries OS-authenticated peer credentials (`pid`, `same_user`, `uid`, `gid`).
+/// ```cf
+/// cred := try conn.peer_credentials()
+/// ```
+fn (self: Conn) peer_credentials() -> PeerCred! {
+    mut pid := i64(-1)
+    mut same_u := i32(0)
+    mut uid := i64(-1)
+    mut gid := i64(-1)
+    mut err := abi.error()
+    if cfire_ipc_conn_peer_credentials_fields(self._h, &mut pid, &mut same_u, &mut uid, &mut gid, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return PeerCred{pid: pid, same_user: same_u != 0, uid: uid, gid: gid}
+}
+
+/// Closes the IPC stream connection.
+/// ```cf
+/// conn.close()
+/// ```
+fn (mut self: Conn) close() {
+    cfire_ipc_conn_close(self._h)
+}

@@ -244,12 +244,62 @@ inline void set_build_profile(BuildProfile profile) {
 #endif
 }
 
-[[nodiscard]] inline auto pch_instantiate_templates_flag() -> std::string_view {
+[[nodiscard]] inline auto umbrella_is_linux_pch_template_safe(std::string_view umbrella) -> bool {
+    if (umbrella.empty()) return false;
+    size_t pos = 0;
+    while (pos < umbrella.size()) {
+        size_t nl = umbrella.find('\n', pos);
+        std::string_view ln = (nl == std::string_view::npos) ? umbrella.substr(pos) : umbrella.substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? umbrella.size() : nl + 1;
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t')) ln.remove_suffix(1);
+        if (!ln.starts_with("#include ")) continue;
+        const bool allowed =
+            ln == "#include \"cfire_prelude.hpp\"" ||
+            ln == "#include \"cfire_test_runtime.hpp\"" ||
+            ln == "#include <variant>" ||
+            ln.starts_with("#include \"detail/cfire_") ||
+            ln == "#include \"core/builtin_methods.hpp\"" ||
+            ln == "#include \"core/collections.hpp\"" ||
+            ln == "#include \"core/math.hpp\"" ||
+            ln == "#include \"core/sync.hpp\"" ||
+            ln == "#include \"core/haptics.hpp\"" ||
+            ln == "#include \"core/compress.hpp\"" ||
+            ln == "#include \"core/crypto.hpp\"" ||
+            ln == "#include \"core/sodium.hpp\"" ||
+            ln == "#include \"core/fs.hpp\"" ||
+            ln == "#include \"core/platform.hpp\"" ||
+            ln == "#include \"core/time.hpp\"" ||
+            ln == "#include \"core/os.hpp\"" ||
+            ln == "#include \"core/keychain.hpp\"" ||
+            ln == "#include \"core/sqlite.hpp\"" ||
+            ln == "#include \"core/ssh.hpp\"" ||
+            ln == "#include \"core/audio.hpp\"" ||
+            ln == "#include \"core/net/url.hpp\"" ||
+            ln == "#include \"core/net/poller.hpp\"" ||
+            ln == "#include \"core/net/tcp.hpp\"" ||
+            ln == "#include \"core/net/tls.hpp\"" ||
+            ln == "#include \"core/net/ipc.hpp\"" ||
+            ln == "#include \"core/net/http.hpp\"" ||
+            ln == "#include \"core/net/websocket.hpp\"" ||
+            ln == "#include \"core/net.hpp\"" ||
+            ln == "#include \"core/gfx/raster.hpp\"" ||
+            ln == "#include \"core/gfx/surface.hpp\"" ||
+            ln == "#include \"core/webui.hpp\"" ||
+            ln == "#include \"core/ai.hpp\"" ||
+            ln == "#include \"tako.hpp\"" ||
+            ln == "#include \"core/tako.hpp\"";
+        if (!allowed) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline auto pch_instantiate_templates_flag(std::string_view umbrella = "") -> std::string_view {
 #if defined(__linux__)
     // Clang + GNU libstdc++ <format> drops inline virtual sink definitions (e.g. _Seq_sink::_M_bump)
     // in consuming TUs at -O0/-O1 when templates are pre-instantiated in a PCH without -fpch-codegen.
-    return "";
+    return umbrella_is_linux_pch_template_safe(umbrella) ? " -fpch-instantiate-templates" : "";
 #else
+    (void)umbrella;
     return " -fpch-instantiate-templates";
 #endif
 }
@@ -347,6 +397,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         if (!file_stat_fingerprint(entry.path(), mtime_ns, sz)) continue;
         auto rel = std::filesystem::relative(entry.path(), runtime_dir, ec);
         std::string rel_s = ec ? entry.path().filename().string() : rel.generic_string();
+        if (rel_s.starts_with("std/")) continue;
         entries.push_back(HdrEntry{std::move(rel_s), entry.path(), mtime_ns, sz});
     }
     std::sort(entries.begin(), entries.end(), [](const HdrEntry& a, const HdrEntry& b) {
@@ -438,7 +489,10 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
             out += "#include \"cfire_prelude.hpp\"\n";
             continue;
         }
-        if (line.starts_with("#include \"core/") && line.ends_with("\"")) {
+        if (line == "#include \"cfire_test_runtime.hpp\"" ||
+            line == "#include <variant>" ||
+            (line.starts_with("#include \"detail/cfire_") && line.ends_with("\"")) ||
+            (line.starts_with("#include \"core/") && line.ends_with("\""))) {
             out += std::string(line);
             out.push_back('\n');
             continue;
@@ -652,13 +706,13 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     auto filtered_cflags = filter_pch_relevant_cflags(runtime_dir, cflags);
 
     std::string key = std::format(
-        "v5|rt={}|rtfp={}|cc={}|opt={}|st={}|it={}\n",
+        "v6|rt={}|rtfp={}|cc={}|opt={}|st={}|it={}\n",
         (ec ? runtime_dir : can_rt).string(),
         rt_fp,
         compiler_fp,
         opt_flags,
         pch_static_flag(),
-        pch_instantiate_templates_flag()
+        pch_instantiate_templates_flag(umbrella_content)
     );
     for (const auto& cf : filtered_cflags) {
         key += "cf:";
@@ -756,7 +810,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         " {}{}{} -x c++-header \"{}\" -o \"{}\"",
         opt_flags,
         pch_static_flag(),
-        pch_instantiate_templates_flag(),
+        pch_instantiate_templates_flag(umbrella_content),
         umb_hpp.string(),
         tmp_pch_path.string()
     );

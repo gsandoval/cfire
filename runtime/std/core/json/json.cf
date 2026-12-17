@@ -1,0 +1,84 @@
+//! # Compile-Time SIMD JSON Reflection & Dynamic DOM (`core:json`)
+//!
+//! HeaderBacked: true
+//! Header: core/json.hpp
+//! CoreKey: json
+//! Defines: #define CFIRE_USE_SIMDJSON 1
+//! LinkTags: -lsimdjson
+//! LinkFlags: -lsimdjson (or header-only)
+//! CppNamespace: cfire::json
+//!
+//! Uses `json:"..."` struct tags (with automatic field-name fallback and `T?` optional field
+//! support) to emit specialized `simdjson::ondemand` parsers and fast format serializers with
+//! zero runtime reflection overhead, along with a zero-dependency dynamic DOM `json.Value`.
+
+package json
+
+/// A parsed JSON value of any shape, from `json.parse_dynamic`; inspect it with its methods.
+/// ```cf
+/// v := try json.parse_dynamic(raw)
+/// ```
+pub type Value struct {}
+
+/// Parses UTF-8 JSON into a struct `T` using `simdjson::ondemand`.
+/// - guarantees: Uses compile-time field reflection + `simdjson::ondemand`; validates `T?` vs required fields and `validate:"..."` constraints, returning `Error` on malformed JSON or constraint failure.
+/// - cpp: cfire::json::parse<T>(payload)
+/// ```cf
+/// cfg := try json.parse[Config](raw)
+/// ```
+pub fn parse[T](payload: any) -> T! {
+    _ = payload
+    return error("unimplemented")
+}
+
+/// Serializes a struct `T` (`str`, `u64`, `i64`, `i32`, `f64`, `bool`, `T?`, slices, nested structs) into a JSON string.
+/// - guarantees: Compile-time serializer; rejects unsupported field types (maps, closures, smart pointers) unless tagged `` `json:"-"` `` (`cfire/JSON-UNSUPPORTED-TYPE`).
+/// - cpp: cfire::json::stringify<T>(val)
+/// ```cf
+/// payload := json.stringify(metric)
+/// ```
+pub fn stringify[T](val: T) -> str {
+    _ = val
+    return ""
+}
+
+/// Generates a Draft 2020-12 / OpenAI Strict Mode / MCP JSON Schema string for struct `T` using `json:"..."` and `desc:"..."` tags.
+/// - guarantees: Deterministic JSON Schema string generated directly from compile-time struct reflection and field tags; never fails.
+/// - cpp: cfire::json::schema<T>()
+/// ```cf
+/// s := json.schema[SearchTool]()
+/// ```
+pub fn schema[T]() -> str {
+    return ""
+}
+
+/// Escapes quotes, backslashes, and control characters for JSON strings.
+/// - cpp: cfire::json::escape_string(s)
+/// ```cf
+/// esc := json.escape_string(raw_txt)
+/// ```
+pub fn escape_string(s: str) -> str {
+    _ = s
+    return ""
+}
+
+/// Parses arbitrary JSON into a recursive dynamic DOM `Value`.
+/// - cpp: cfire::json::parse_dynamic(payload)
+/// ```cf
+/// v := try json.parse_dynamic(raw)
+/// ```
+pub fn parse_dynamic(payload: str) -> Value! {
+    _ = payload
+    return error("unimplemented")
+}
+
+/// Serializes a dynamic DOM `Value` into compact or indented JSON.
+/// - cpp: cfire::json::stringify_dynamic(val, indent)
+/// ```cf
+/// s := json.stringify_dynamic(v, 2)
+/// ```
+pub fn stringify_dynamic(val: Value, indent: i32 = 0) -> str {
+    _ = val
+    _ = indent
+    return ""
+}

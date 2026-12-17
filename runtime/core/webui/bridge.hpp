@@ -12,6 +12,7 @@
 #include <cstring>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <future>
 #include <map>
@@ -52,7 +53,7 @@ extern "C" int _NSGetExecutablePath(char* buf, std::uint32_t* bufsize);
 #elif defined(__linux__)
 #include <unistd.h>
 #include <dlfcn.h>
-#if __has_include(<webkit2/webkit2.h>) && __has_include(<gtk/gtk.h>) && !defined(CFIRE_TEST_LINUX_WEBKITGTK_BACKEND)
+#if __has_include(<webkit2/webkit2.h>) && __has_include(<gtk/gtk.h>) && !defined(CFIRE_TEST_LINUX_WEBKITGTK_BACKEND) && (!defined(CFIRE_WEBUI_ARCHIVE_IMPL) || defined(CFIRE_USE_WEBKITGTK))
 #define CFIRE_HAS_LINUX_WEBKITGTK 1
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
@@ -82,6 +83,8 @@ extern "C" int _NSGetExecutablePath(char* buf, std::uint32_t* bufsize);
 
 namespace cfire::webui {
 
+#ifndef CFIRE_WEBUI_COMMON_TYPES_DEFINED
+#define CFIRE_WEBUI_COMMON_TYPES_DEFINED 1
 enum class StatusBarStyle {
     Auto = 0,
     Light,
@@ -96,6 +99,11 @@ struct is_expected : std::false_type {};
 
 template <typename V, typename E>
 struct is_expected<std::expected<V, E>> : std::true_type {};
+
+} // namespace detail
+#endif // CFIRE_WEBUI_COMMON_TYPES_DEFINED
+
+namespace detail {
 
 [[nodiscard]] inline auto normalize_asset_path(std::string_view raw) -> std::string {
     std::string p(raw);
@@ -616,7 +624,17 @@ struct AppState {
     HWND win32_hwnd{nullptr};
 #endif
 
-    AppState() = default;
+    AppState()
+#if defined(CFIRE_WEBUI_ARCHIVE_IMPL)
+        : devtools_enabled(cfire_rt_is_release_build() == 0),
+          context_menu_enabled(cfire_rt_is_release_build() == 0),
+          browser_keys_enabled(cfire_rt_is_release_build() == 0),
+          icon_path([]() -> std::string {
+              const char* p = cfire_rt_app_icon_path();
+              return p ? std::string(p) : std::string();
+          }())
+#endif
+    {}
 
     void record_emitted(std::string_view event, const std::string& payload) {
         std::lock_guard<std::recursive_mutex> lock(mtx);

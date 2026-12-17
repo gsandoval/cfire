@@ -2,6 +2,7 @@
 // src/build/cache_paths.hpp — Unified cache root, config paths, atomic writes, JSON helpers & SHA-256
 
 #include "../../runtime/cfire_prelude.hpp"
+#include "../../runtime/detail/cfire_cache_paths.hpp"
 
 #include <algorithm>
 #include <array>
@@ -476,6 +477,7 @@ struct Sha256State {
     }
 
     void update(const uint8_t* data, size_t len) {
+        if (!data || len == 0) return;
         total_bits += static_cast<uint64_t>(len) * 8ULL;
         size_t pos = 0;
         if (buf_len > 0) {

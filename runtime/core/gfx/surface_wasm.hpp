@@ -1,6 +1,7 @@
 #pragma once
 
 #if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
+#include "../../cfire_web_host.h"
 #include "surface_gl_common.hpp"
 #include "../time.hpp"
 
@@ -116,13 +117,7 @@ inline void main_loop_tick() {
 [[nodiscard]] inline auto is_supported() noexcept -> bool {
     const char* hl = std::getenv("CFIRE_HEADLESS_TEST");
     if (hl != nullptr && std::string_view(hl) == "1") return false;
-    int ok = EM_ASM_INT({
-        if (typeof document === 'undefined') return 0;
-        var c = document.getElementById('canvas');
-        if (!c || !c.getContext) return 0;
-        return c.getContext('webgl2') ? 1 : 0;
-    });
-    return ok != 0;
+    return cfire_web_surface_webgl2_supported() != 0;
 }
 
 template <typename RenderHookFn>

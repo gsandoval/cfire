@@ -1,0 +1,1041 @@
+//! # Immediate-Mode Native GPU 2D SDF Surface & Adaptive Display Loop (`ext:gfx/surface`)
+//!
+//! Archive: gfx_surface
+//! CoreKey: surface
+//! ExtraCoreKeys: raster
+//! LinkFlags: (Metal / Win32 WGL GL 3.3 / X11 GLX GL 3.3 / WebGL2 / CPU Parity Fallback)
+//!
+//! Battery-efficient 0/30/120 Hz adaptive GPU 2D SDF canvas backed by Metal on macOS and iOS
+//! (with embedded `.metallib` / `MTLBinaryArchive` cache, `CfireSurfaceSceneDelegate`, dirty sub-rect
+//! `stb_truetype` UTF-8 atlas uploads, 2-PSO Fast/Rich batching, isolated custom shader effects, and
+//! offscreen GPU-vs-CPU parity rendering via `ext:gfx/raster`).
+
+package surface
+
+import "ext:gfx/raster"
+
+extern "C" fn cfire_surface_is_windowed_supported() -> bool
+extern "C" fn cfire_surface_is_low_power_mode() -> bool
+extern "C" fn cfire_surface_set_frame_mode(mode: i32)
+extern "C" fn cfire_surface_request_redraw()
+extern "C" fn cfire_surface_request_active_frames(frames: i32)
+extern "C" fn cfire_surface_request_ambient_fps(fps: i32)
+extern "C" fn cfire_surface_metrics_out(
+    out_width_pt: *mut f32,
+    out_height_pt: *mut f32,
+    out_scale: *mut f32,
+    out_safe_top: *mut f32,
+    out_safe_bottom: *mut f32,
+    out_safe_left: *mut f32,
+    out_safe_right: *mut f32,
+    out_dark_mode: *mut bool,
+    out_low_power_mode: *mut bool,
+)
+extern "C" fn cfire_surface_pop_input_out(
+    out_kind: *mut i32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+    out_dx: *mut f32,
+    out_dy: *mut f32,
+    out_key_code: *mut i32,
+    out_timestamp_us: *mut i64,
+)
+extern "C" fn cfire_surface_inject_touch(kind: i32, x: f32, y: f32, dx: f32, dy: f32, key_code: i32)
+
+extern "C" fn cfire_surface_begin_frame(cr: f32, cg: f32, cb: f32, ca: f32)
+extern "C" fn cfire_surface_push_clip(x: f32, y: f32, w: f32, h: f32)
+extern "C" fn cfire_surface_pop_clip()
+extern "C" fn cfire_surface_push_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_rounded_rect(x: f32, y: f32, w: f32, h: f32, r_tl: f32, r_tr: f32, r_br: f32, r_bl: f32, border_w: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_dashed_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, dash_len: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_glow_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, spread: f32, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_dashed_circle(cx: f32, cy: f32, radius: f32, border_w: f32, dash_count: f32, rot_rad: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32, dashed: bool)
+extern "C" fn cfire_surface_push_glow_line(x1: f32, y1: f32, x2: f32, y2: f32, core_w: f32, bloom_r: f32, cadence: i32, casing: bool, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32, dashed: bool, arrowhead: bool)
+extern "C" fn cfire_surface_push_icon(cx: f32, cy: f32, size_pt: f32, icon_id: i32, thickness: f32, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_grid(x: f32, y: f32, w: f32, h: f32, step_pt: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_hatch_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, spacing_pt: f32, fr: f32, fg: f32, fb: f32, fa: f32, hr: f32, hg: f32, hb: f32, ha: f32, br: f32, bg: f32, bb: f32, ba: f32)
+extern "C" fn cfire_surface_push_scanlines(x: f32, y: f32, w: f32, h: f32, spacing_pt: f32, r: f32, g: f32, b: f32, a: f32)
+extern "C" fn cfire_surface_push_text(x: f32, y: f32, size_pt: f32, align: i32, font_id: i32, r: f32, g: f32, b: f32, a: f32, text: abi.StrView)
+
+extern "C" fn cfire_surface_font_id(role: i32) -> i32
+extern "C" fn cfire_surface_load_font(path: abi.StrView, out_id: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_load_font_bytes(data: abi.BytesView, out_id: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_set_font(role: i32, path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_set_font_bytes(role: i32, data: abi.BytesView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_measure_text_out(text: abi.StrView, size_pt: f32, font_id: i32, out_w: *mut f32, out_h: *mut f32, out_ascent: *mut f32, out_descent: *mut f32)
+extern "C" fn cfire_surface_wrap_text_packed(text: abi.StrView, max_width: f32, size_pt: f32, font_id: i32, out_packed: *mut abi.OwnedBytes)
+
+extern "C" fn cfire_surface_upload_texture(width: i32, height: i32, pixels_rgba8: abi.Ptr, pixels_len: usize, out_slot: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_free_texture(slot: i32)
+extern "C" fn cfire_surface_push_texture(slot: i32, x: f32, y: f32, w: f32, h: f32, tr: f32, tg: f32, tb: f32, ta: f32, corner_radius: f32)
+
+extern "C" fn cfire_surface_register_custom_effect(name: abi.StrView, metal_fn_src: abi.StrView, glsl_fn_src: abi.StrView, out_id: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_has_gpu_offscreen() -> bool
+extern "C" fn cfire_surface_push_custom(effect_id: i32, x: f32, y: f32, w: f32, h: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32, p0_x: f32, p0_y: f32, p0_z: f32, p0_w: f32, p1_x: f32, p1_y: f32)
+
+extern "C" fn cfire_surface_init_headless(width_pt: f32, height_pt: f32, scale: f32)
+extern "C" fn cfire_surface_set_headless_metrics(width_pt: f32, height_pt: f32, scale: f32)
+extern "C" fn cfire_surface_advance_headless_time(dt_sec: f32)
+extern "C" fn cfire_surface_headless_cmd_count() -> i32
+extern "C" fn cfire_surface_render_offscreen(prefer_gpu: bool, out_w: *mut i32, out_h: *mut i32, out_pixels: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_surface_shutdown_headless()
+
+/// Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).
+/// ```cf
+/// c := surface.from_hex(0x0B162B, 1.0)
+/// ```
+pub type Color = raster.Color
+
+/// Horizontal text alignment anchor relative to `x`.
+/// ```cf
+/// surface.push_text(215.0, 24.0, 20.0, surface.Align::Center, 0, fg, "SCORE")
+/// ```
+pub type Align = raster.Align
+
+/// Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.
+/// ```cf
+/// fid := surface.font_id(surface.FontRole::Bold)
+/// ```
+pub type FontRole = raster.FontRole
+
+/// Built-in vector UI icons rendered consistently across CPU and GPU backends.
+/// ```cf
+/// surface.push_icon(48.0, 48.0, 22.0, surface.Icon::Star, 2.0, accent)
+/// ```
+pub type Icon = raster.Icon
+
+/// Measured dimensions of a UTF-8 string at a given point size.
+/// ```cf
+/// tm := surface.measure_text("SCORE", 16.0, 0)
+/// ```
+pub type TextMetrics = raster.TextMetrics
+
+/// Axis-aligned rectangle in logical points.
+/// ```cf
+/// btn := surface.rect(16.0, 24.0, 120.0, 44.0)
+/// ```
+pub type Rect struct {
+    /// Left X coordinate.
+    x: f32 = 0.0
+    /// Top Y coordinate.
+    y: f32 = 0.0
+    /// Rectangle width.
+    w: f32 = 0.0
+    /// Rectangle height.
+    h: f32 = 0.0
+}
+
+/// Display refresh pacing mode.
+/// ```cf
+/// surface.set_frame_mode(surface.FrameMode::Adaptive)
+/// ```
+pub type FrameMode enum {
+    Adaptive,
+    OnDemand,
+    Continuous,
+}
+
+/// Pointer, touch, scroll, and keyboard input event kind.
+/// ```cf
+/// surface.inject_touch(surface.TouchKind::Down, 120.0, 240.0)
+/// ```
+pub type TouchKind enum {
+    None,
+    Down,
+    Move,
+    Up,
+    Cancel,
+    KeyDown,
+    KeyUp,
+    Scroll,
+}
+
+/// Per-pixel evaluation context passed to CPU fallback callbacks registered via `surface.set_custom_cpu_fallback`.
+/// ```cf
+/// fn eval_grad(ctx: surface.CustomEvalCtx) -> surface.Color { return ctx.fill }
+/// ```
+pub type CustomEvalCtx struct {
+    /// X coordinate inside the quad in logical points.
+    local_x: f32 = 0.0
+    /// Y coordinate inside the quad in logical points.
+    local_y: f32 = 0.0
+    /// Quad width in logical points.
+    size_w: f32 = 0.0
+    /// Quad height in logical points.
+    size_h: f32 = 0.0
+    /// Primary straight-alpha color passed to `push_custom`.
+    fill: Color = raster.Color{}
+    /// Secondary/border color passed to `push_custom`.
+    border: Color = raster.Color{}
+    /// Custom parameter 0 X component.
+    p0_x: f32 = 0.0
+    /// Custom parameter 0 Y component.
+    p0_y: f32 = 0.0
+    /// Custom parameter 0 Z component.
+    p0_z: f32 = 0.0
+    /// Custom parameter 0 W component.
+    p0_w: f32 = 0.0
+    /// Custom parameter 1 X component.
+    p1_x: f32 = 0.0
+    /// Custom parameter 1 Y component.
+    p1_y: f32 = 0.0
+    /// Elapsed surface animation time in seconds.
+    time_sec: f32 = 0.0
+    /// Antialiasing pixel width in logical points.
+    aa: f32 = 1.0
+}
+
+/// Queued input event returned by `surface.pop_input()`.
+/// ```cf
+/// ev := surface.pop_input()
+/// ```
+pub type InputEvent struct {
+    /// Event kind (`TouchKind::None` if queue is empty).
+    kind: TouchKind
+    /// Logical X coordinate.
+    x: f32 = 0.0
+    /// Logical Y coordinate.
+    y: f32 = 0.0
+    /// Horizontal delta.
+    dx: f32 = 0.0
+    /// Vertical delta.
+    dy: f32 = 0.0
+    /// UTF-16 key code on key events.
+    key_code: i32 = 0
+    /// Monotonic event timestamp in microseconds.
+    timestamp_us: i64 = 0
+}
+
+/// Live viewport, DPI scale, safe-area, and power metrics.
+/// ```cf
+/// m := surface.metrics()
+/// ```
+pub type Metrics struct {
+    /// Viewport width in logical points.
+    width_pt: f32 = 430.0
+    /// Viewport height in logical points.
+    height_pt: f32 = 932.0
+    /// Display backing scale factor.
+    scale: f32 = 2.0
+    /// Top safe-area inset in points.
+    safe_top: f32 = 0.0
+    /// Bottom safe-area inset in points.
+    safe_bottom: f32 = 0.0
+    /// Left safe-area inset in points.
+    safe_left: f32 = 0.0
+    /// Right safe-area inset in points.
+    safe_right: f32 = 0.0
+    /// `true` when dark appearance is active.
+    dark_mode: bool = false
+    /// `true` when OS Low Power Mode is active.
+    low_power_mode: bool = false
+}
+
+/// Damped spring animator that integrates smoothly with adaptive frame pacing.
+/// ```cf
+/// mut sp := surface.make_spring(0.0, 240.0, 22.0)
+/// ```
+pub type Spring struct {
+    /// Current spring value.
+    val: f32 = 0.0
+    /// Current spring velocity.
+    vel: f32 = 0.0
+    /// Spring stiffness constant.
+    stiffness: f32 = 240.0
+    /// Damping coefficient.
+    damping: f32 = 22.0
+}
+
+/// Vertical inertial scroll controller with drag tracking and bounds clamping.
+/// ```cf
+/// mut sc := surface.make_scroll(400.0)
+/// ```
+pub type MomentumScroll struct {
+    /// Current vertical scroll offset in points.
+    offset_y: f32 = 0.0
+    /// Current inertial scroll velocity in points/sec.
+    vel_y: f32 = 0.0
+    /// Maximum scroll offset in points.
+    max_scroll: f32 = 0.0
+    /// `true` while a drag gesture is active.
+    dragging: bool = false
+}
+
+fn f32_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo {
+        return lo
+    }
+    if x > hi {
+        return hi
+    }
+    return x
+}
+
+fn f32_abs(x: f32) -> f32 {
+    return if x < f32(0.0) { f32(0.0) - x } else { x }
+}
+
+fn frame_mode_to_i32(m: FrameMode) -> i32 {
+    match m {
+        FrameMode::Adaptive => return i32(0)
+        FrameMode::OnDemand => return i32(1)
+        FrameMode::Continuous => return i32(2)
+    }
+}
+
+fn touch_kind_to_i32(k: TouchKind) -> i32 {
+    match k {
+        TouchKind::None => return i32(0)
+        TouchKind::Down => return i32(1)
+        TouchKind::Move => return i32(2)
+        TouchKind::Up => return i32(3)
+        TouchKind::Cancel => return i32(4)
+        TouchKind::KeyDown => return i32(5)
+        TouchKind::KeyUp => return i32(6)
+        TouchKind::Scroll => return i32(7)
+    }
+}
+
+fn i32_to_touch_kind(v: i32) -> TouchKind {
+    if v == i32(1) { return TouchKind::Down }
+    if v == i32(2) { return TouchKind::Move }
+    if v == i32(3) { return TouchKind::Up }
+    if v == i32(4) { return TouchKind::Cancel }
+    if v == i32(5) { return TouchKind::KeyDown }
+    if v == i32(6) { return TouchKind::KeyUp }
+    if v == i32(7) { return TouchKind::Scroll }
+    return TouchKind::None
+}
+
+fn align_to_i32(al: Align) -> i32 {
+    match al {
+        Align::Left => return i32(0)
+        Align::Center => return i32(1)
+        Align::Right => return i32(2)
+    }
+}
+
+fn font_role_to_i32(role: FontRole) -> i32 {
+    match role {
+        FontRole::Sans => return i32(0)
+        FontRole::Mono => return i32(1)
+        FontRole::Bold => return i32(2)
+        FontRole::MonoBold => return i32(3)
+    }
+}
+
+fn icon_to_i32(ic: Icon) -> i32 {
+    match ic {
+        Icon::ArrowRight => return i32(0)
+        Icon::ArrowLeft => return i32(1)
+        Icon::ArrowDown => return i32(2)
+        Icon::ArrowUp => return i32(3)
+        Icon::Check => return i32(4)
+        Icon::Lock => return i32(5)
+        Icon::Undo => return i32(6)
+        Icon::Close => return i32(7)
+        Icon::Star => return i32(8)
+        Icon::Grid => return i32(9)
+        Icon::Reset => return i32(10)
+        Icon::Hint => return i32(11)
+        Icon::Play => return i32(12)
+        Icon::Calendar => return i32(13)
+        Icon::Sliders => return i32(14)
+        Icon::ChevronRight => return i32(15)
+        Icon::ChevronLeft => return i32(16)
+        Icon::Book => return i32(17)
+        Icon::SoundOn => return i32(18)
+        Icon::SoundOff => return i32(19)
+        Icon::Layers => return i32(20)
+        Icon::Split => return i32(21)
+        Icon::Pinch => return i32(22)
+        Icon::ChevronUp => return i32(23)
+        Icon::ChevronDown => return i32(24)
+    }
+}
+
+/// Constructs a `Rect` from origin `(x, y)` and size `(w, h)`.
+/// ```cf
+/// btn := surface.rect(16.0, 24.0, 120.0, 44.0)
+/// ```
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    return Rect{x: x, y: y, w: w, h: h}
+}
+
+/// Returns `true` if point `(px, py)` lies inside `rc`.
+/// ```cf
+/// if surface.hit_test(btn, ev.x, ev.y) { ... }
+/// ```
+pub fn hit_test(rc: Rect, px: f32, py: f32) -> bool {
+    return px >= rc.x && px <= (rc.x + rc.w) && py >= rc.y && py <= (rc.y + rc.h)
+}
+
+/// Returns `rc` shrunk inward symmetrically by `(dx, dy)`.
+/// ```cf
+/// inner := surface.inset(card, 12.0, 12.0)
+/// ```
+pub fn inset(rc: Rect, dx: f32, dy: f32) -> Rect {
+    nw := rc.w - dx * f32(2.0)
+    nh := rc.h - dy * f32(2.0)
+    return Rect{
+        x: rc.x + dx,
+        y: rc.y + dy,
+        w: if nw > f32(0.0) { nw } else { f32(0.0) },
+        h: if nh > f32(0.0) { nh } else { f32(0.0) },
+    }
+}
+
+/// Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).
+/// ```cf
+/// c := surface.rgba(1.0, 0.5, 0.0, 0.8)
+/// ```
+pub fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color {
+    return raster.rgba(r, g, b, a)
+}
+
+/// Constructs an opaque straight-alpha `Color`.
+/// ```cf
+/// c := surface.rgb(0.2, 0.6, 1.0)
+/// ```
+pub fn rgb(r: f32, g: f32, b: f32) -> Color {
+    return raster.rgb(r, g, b)
+}
+
+/// Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.
+/// ```cf
+/// c := surface.from_hex(0x0B162B, 1.0)
+/// ```
+pub fn from_hex(hex: u32, a: f32 = 1.0) -> Color {
+    return raster.from_hex(hex, a)
+}
+
+/// Creates a damped spring animator that automatically wakes adaptive frame pacing while moving.
+/// ```cf
+/// mut sp := surface.make_spring(0.0, 240.0, 22.0)
+/// ```
+pub fn make_spring(initial: f32, stiffness: f32 = 240.0, damping: f32 = 22.0) -> Spring {
+    return Spring{val: initial, vel: 0.0, stiffness: stiffness, damping: damping}
+}
+
+/// Advances the damped spring toward `target` by `dt` seconds and wakes adaptive pacing while unsettled.
+/// ```cf
+/// y := sp.step(dt, 100.0)
+/// ```
+fn (mut self: Spring) step(dt: f32, target: f32) -> f32 {
+    safe_dt := f32_clamp(dt, f32(0.001), f32(0.033))
+    force := (target - self.val) * self.stiffness - self.vel * self.damping
+    self.vel += force * safe_dt
+    self.val += self.vel * safe_dt
+    if !self.is_settled(target, f32(0.005)) {
+        request_active_frames(i32(2))
+    } else {
+        self.val = target
+        self.vel = f32(0.0)
+    }
+    return self.val
+}
+
+/// Returns `true` once position and velocity have settled within `eps` of `target`.
+/// ```cf
+/// done := sp.is_settled(100.0, 0.01)
+/// ```
+fn (self: Spring) is_settled(target: f32, eps: f32 = 0.01) -> bool {
+    return f32_abs(target - self.val) <= eps && f32_abs(self.vel) <= eps * f32(5.0)
+}
+
+/// Creates a vertical inertial scroll state bounded to `[0, max_scroll]`.
+/// ```cf
+/// mut sc := surface.make_scroll(400.0)
+/// ```
+pub fn make_scroll(max_scroll: f32) -> MomentumScroll {
+    ms := if max_scroll > f32(0.0) { max_scroll } else { f32(0.0) }
+    return MomentumScroll{offset_y: 0.0, vel_y: 0.0, max_scroll: ms, dragging: false}
+}
+
+/// Starts a touch/mouse drag gesture on the scroll container.
+/// ```cf
+/// sc.begin_drag()
+/// ```
+fn (mut self: MomentumScroll) begin_drag() {
+    self.dragging = true
+    self.vel_y = f32(0.0)
+    request_active_frames(i32(2))
+}
+
+/// Applies pointer delta `dy` over `dt` seconds and estimates release velocity.
+/// ```cf
+/// sc.drag(ev.dy, 0.016)
+/// ```
+fn (mut self: MomentumScroll) drag(dy: f32, dt: f32) {
+    hi := if self.max_scroll > f32(0.0) { self.max_scroll } else { f32(0.0) }
+    self.offset_y = f32_clamp(self.offset_y - dy, f32(0.0), hi)
+    safe_dt := f32_clamp(dt, f32(0.004), f32(0.05))
+    self.vel_y = (f32(0.0) - dy) / safe_dt
+    request_active_frames(i32(2))
+}
+
+/// Releases the drag gesture and transitions into inertial glide.
+/// ```cf
+/// sc.end_drag()
+/// ```
+fn (mut self: MomentumScroll) end_drag() {
+    self.dragging = false
+    request_active_frames(i32(2))
+}
+
+/// Integrates inertial deceleration and wakes adaptive pacing while moving.
+/// ```cf
+/// off := sc.step(dt)
+/// ```
+fn (mut self: MomentumScroll) step(dt: f32) -> f32 {
+    max_s := if self.max_scroll > f32(0.0) { self.max_scroll } else { f32(0.0) }
+    if !self.dragging {
+        safe_dt := f32_clamp(dt, f32(0.001), f32(0.033))
+        self.offset_y += self.vel_y * safe_dt
+        self.vel_y *= f32(f64(0.88).pow(f64(safe_dt) * 60.0))
+        if self.offset_y < f32(0.0) {
+            self.offset_y = f32(0.0)
+            self.vel_y = f32(0.0)
+        }
+        if self.offset_y > max_s {
+            self.offset_y = max_s
+            self.vel_y = f32(0.0)
+        }
+        if f32_abs(self.vel_y) < f32(1.0) {
+            self.vel_y = f32(0.0)
+        } else {
+            request_active_frames(i32(2))
+        }
+    }
+    return self.offset_y
+}
+
+/// Returns `true` while dragging or coasting with non-zero velocity.
+/// ```cf
+/// if sc.is_moving() { ... }
+/// ```
+fn (self: MomentumScroll) is_moving() -> bool {
+    return self.dragging || f32_abs(self.vel_y) >= f32(1.0)
+}
+
+/// Returns `true` if a live native GPU window can be opened in the current environment (`false` when headless).
+/// ```cf
+/// if surface.is_windowed_supported() { ... }
+/// ```
+pub fn is_windowed_supported() -> bool {
+    return cfire_surface_is_windowed_supported()
+}
+
+/// Returns `true` when OS Low Power Mode is active so apps can simplify ambient motion.
+/// ```cf
+/// if surface.is_low_power_mode() { ... }
+/// ```
+pub fn is_low_power_mode() -> bool {
+    return cfire_surface_is_low_power_mode()
+}
+
+/// Selects frame pacing policy (`Adaptive` 0/30/120 Hz default, `OnDemand`, or `Continuous`).
+/// ```cf
+/// surface.set_frame_mode(surface.FrameMode::Adaptive)
+/// ```
+pub fn set_frame_mode(mode: FrameMode) {
+    cfire_surface_set_frame_mode(frame_mode_to_i32(mode))
+}
+
+/// Wakes an idle/on-demand surface to render the next frame immediately.
+/// ```cf
+/// surface.request_redraw()
+/// ```
+pub fn request_redraw() {
+    cfire_surface_request_redraw()
+}
+
+/// Requests `frames` consecutive active full-rate frames during UI transitions before returning to idle 0 Hz.
+/// ```cf
+/// surface.request_active_frames(10)
+/// ```
+pub fn request_active_frames(frames: i32 = 2) {
+    cfire_surface_request_active_frames(frames)
+}
+
+/// Sets background/ambient animation cadence (`0..120`, clamped by Low Power and Thermal state).
+/// ```cf
+/// surface.request_ambient_fps(30)
+/// ```
+pub fn request_ambient_fps(fps: i32 = 30) {
+    cfire_surface_request_ambient_fps(fps)
+}
+
+/// Returns current logical viewport size, DPI scale, safe-area insets, dark mode, and low-power state.
+/// ```cf
+/// m := surface.metrics()
+/// ```
+pub fn metrics() -> Metrics {
+    mut w := f32(0.0)
+    mut h := f32(0.0)
+    mut sc := f32(1.0)
+    mut st := f32(0.0)
+    mut sb := f32(0.0)
+    mut sl := f32(0.0)
+    mut sr := f32(0.0)
+    mut dm := false
+    mut lpm := false
+    cfire_surface_metrics_out(&mut w, &mut h, &mut sc, &mut st, &mut sb, &mut sl, &mut sr, &mut dm, &mut lpm)
+    return Metrics{
+        width_pt: w, height_pt: h, scale: sc,
+        safe_top: st, safe_bottom: sb, safe_left: sl, safe_right: sr,
+        dark_mode: dm, low_power_mode: lpm,
+    }
+}
+
+/// Pops the next queued pointer, touch, scroll, or key event (`TouchKind::None` when empty).
+/// ```cf
+/// ev := surface.pop_input()
+/// ```
+pub fn pop_input() -> InputEvent {
+    mut k := i32(0)
+    mut x := f32(0.0)
+    mut y := f32(0.0)
+    mut dx := f32(0.0)
+    mut dy := f32(0.0)
+    mut kc := i32(0)
+    mut ts := i64(0)
+    cfire_surface_pop_input_out(&mut k, &mut x, &mut y, &mut dx, &mut dy, &mut kc, &mut ts)
+    return InputEvent{kind: i32_to_touch_kind(k), x: x, y: y, dx: dx, dy: dy, key_code: kc, timestamp_us: ts}
+}
+
+/// Injects a synthetic input event into the surface queue for deterministic automated playtesting.
+/// ```cf
+/// surface.inject_touch(surface.TouchKind::Down, 120.0, 240.0)
+/// ```
+pub fn inject_touch(kind: TouchKind, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0, key_code: i32 = 0) {
+    cfire_surface_inject_touch(touch_kind_to_i32(kind), x, y, dx, dy, key_code)
+}
+
+/// Clears the frame command list and clip stack, and sets the clear color.
+/// ```cf
+/// surface.begin_frame(surface.from_hex(0x0B162B))
+/// ```
+pub fn begin_frame(clear_color: Color = raster.Color{r: 0.0, g: 0.0, b: 0.0, a: 1.0}) {
+    cfire_surface_begin_frame(clear_color.r, clear_color.g, clear_color.b, clear_color.a)
+}
+
+/// Pushes a clip rectangle intersected with the active clip onto the stack.
+/// ```cf
+/// surface.push_clip(viewport)
+/// ```
+pub fn push_clip(rc: Rect) {
+    cfire_surface_push_clip(rc.x, rc.y, rc.w, rc.h)
+}
+
+/// Pops the top clip rectangle from the clip stack.
+/// ```cf
+/// surface.pop_clip()
+/// ```
+pub fn pop_clip() {
+    cfire_surface_pop_clip()
+}
+
+/// Queues an antialiased rounded rectangle with optional border stroke.
+/// ```cf
+/// surface.push_rect(card, 12.0, 1.5, fill, border)
+/// ```
+pub fn push_rect(rc: Rect, radius: f32, border_w: f32, fill: Color, border: Color) {
+    cfire_surface_push_rect(
+        rc.x, rc.y, rc.w, rc.h, radius, border_w,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues a rectangle with independent per-corner radii.
+/// ```cf
+/// surface.push_rounded_rect(tab, 8.0, 8.0, 0.0, 0.0, 1.0, fill, border)
+/// ```
+pub fn push_rounded_rect(rc: Rect, r_tl: f32, r_tr: f32, r_br: f32, r_bl: f32, border_w: f32, fill: Color, border: Color) {
+    cfire_surface_push_rounded_rect(
+        rc.x, rc.y, rc.w, rc.h, r_tl, r_tr, r_br, r_bl, border_w,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues a rounded rectangle with a dashed perimeter border.
+/// ```cf
+/// surface.push_dashed_rect(slot, 6.0, 1.5, 8.0, bg, accent)
+/// ```
+pub fn push_dashed_rect(rc: Rect, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color) {
+    cfire_surface_push_dashed_rect(
+        rc.x, rc.y, rc.w, rc.h, radius, border_w, dash_len,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues a soft optical bloom glow surrounding `rc`.
+/// ```cf
+/// surface.push_glow_rect(btn, 10.0, 6.0, accent)
+/// ```
+pub fn push_glow_rect(rc: Rect, radius: f32, spread: f32, col: Color) {
+    cfire_surface_push_glow_rect(rc.x, rc.y, rc.w, rc.h, radius, spread, col.r, col.g, col.b, col.a)
+}
+
+/// Queues an antialiased filled/stroked circle centered at `(cx, cy)`.
+/// ```cf
+/// surface.push_circle(120.0, 120.0, 24.0, 2.0, fill, border)
+/// ```
+pub fn push_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color) {
+    cfire_surface_push_circle(
+        cx, cy, radius, border_w,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues a dashed ring with configurable dash count and rotation angle.
+/// ```cf
+/// surface.push_dashed_circle(120.0, 120.0, 26.0, 2.0, 8.0, 0.0, clear, accent)
+/// ```
+pub fn push_dashed_circle(cx: f32, cy: f32, radius: f32, border_w: f32, dash_count: f32, rot_rad: f32, fill: Color, border: Color) {
+    cfire_surface_push_dashed_circle(
+        cx, cy, radius, border_w, dash_count, rot_rad,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues an antialiased solid or dashed capsule segment.
+/// ```cf
+/// surface.push_line(10.0, 20.0, 110.0, 20.0, 2.0, accent, false)
+/// ```
+pub fn push_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false) {
+    cfire_surface_push_line(x1, y1, x2, y2, thickness, col.r, col.g, col.b, col.a, dashed)
+}
+
+/// Queues a glowing beam with 5 line cadences and optional crossing bridge casing.
+/// ```cf
+/// surface.push_glow_line(20.0, 80.0, 220.0, 80.0, 2.5, 8.0, 0, true, accent)
+/// ```
+pub fn push_glow_line(x1: f32, y1: f32, x2: f32, y2: f32, core_w: f32, bloom_r: f32, cadence: i32, casing: bool, col: Color) {
+    cfire_surface_push_glow_line(x1, y1, x2, y2, core_w, bloom_r, cadence, casing, col.r, col.g, col.b, col.a)
+}
+
+/// Queues an antialiased filled triangle.
+/// ```cf
+/// surface.push_tri(20.0, 20.0, 60.0, 20.0, 40.0, 60.0, accent)
+/// ```
+pub fn push_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color) {
+    cfire_surface_push_tri(x0, y0, x1, y1, x2, y2, col.r, col.g, col.b, col.a)
+}
+
+/// Queues a quadratic Bezier arc with optional dashing and terminal arrowhead.
+/// ```cf
+/// surface.push_arc(10.0, 80.0, 60.0, 20.0, 110.0, 80.0, 2.0, accent, true, true)
+/// ```
+pub fn push_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false) {
+    cfire_surface_push_arc(x0, y0, cx, cy, x1, y1, thickness, col.r, col.g, col.b, col.a, dashed, arrowhead)
+}
+
+/// Queues one of the 25 built-in vector UI icons.
+/// ```cf
+/// surface.push_icon(48.0, 48.0, 22.0, surface.Icon::Star, 2.0, accent)
+/// ```
+pub fn push_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color) {
+    cfire_surface_push_icon(cx, cy, size_pt, icon_to_i32(icon), thickness, col.r, col.g, col.b, col.a)
+}
+
+/// Queues uniform blueprint grid lines spaced by `step_pt` inside `rc`.
+/// ```cf
+/// surface.push_grid(board_rc, 32.0, 1.0, grid_col)
+/// ```
+pub fn push_grid(rc: Rect, step_pt: f32, thickness: f32, col: Color) {
+    cfire_surface_push_grid(rc.x, rc.y, rc.w, rc.h, step_pt, thickness, col.r, col.g, col.b, col.a)
+}
+
+/// Queues a filled rectangle overlaid with clipped 45-degree diagonal hatching and border.
+/// ```cf
+/// surface.push_hatch_rect(wall, 4.0, 1.5, 8.0, fill, hatch, border)
+/// ```
+pub fn push_hatch_rect(rc: Rect, radius: f32, border_w: f32, spacing_pt: f32, fill: Color, hatch: Color, border: Color) {
+    cfire_surface_push_hatch_rect(
+        rc.x, rc.y, rc.w, rc.h, radius, border_w, spacing_pt,
+        fill.r, fill.g, fill.b, fill.a,
+        hatch.r, hatch.g, hatch.b, hatch.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Queues subtle horizontal CRT/instrument scanline strips over `rc`.
+/// ```cf
+/// surface.push_scanlines(screen_rc, 4.0, scan_col)
+/// ```
+pub fn push_scanlines(rc: Rect, spacing_pt: f32, col: Color) {
+    cfire_surface_push_scanlines(rc.x, rc.y, rc.w, rc.h, spacing_pt, col.r, col.g, col.b, col.a)
+}
+
+/// Queues antialiased UTF-8 text from the dynamic dirty-tracked glyph atlas.
+/// ```cf
+/// surface.push_text(215.0, 24.0, 20.0, surface.Align::Center, 0, fg, "KEYR — 4×4")
+/// ```
+pub fn push_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str) {
+    cfire_surface_push_text(
+        x, y, size_pt, align_to_i32(align), font_id,
+        col.r, col.g, col.b, col.a, abi.str_view(text),
+    )
+}
+
+/// Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.
+/// ```cf
+/// fid := surface.font_id(surface.FontRole::Bold)
+/// ```
+pub fn font_id(role: FontRole) -> i32 {
+    return cfire_surface_font_id(font_role_to_i32(role))
+}
+
+/// Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id`.
+/// ```cf
+/// fid := try surface.load_font("assets/mono.ttf")
+/// ```
+pub fn load_font(path: str) -> i32! {
+    mut id := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_load_font(abi.str_view(path), &mut id, &mut err)) {
+        return abi.take_err(err)
+    }
+    return id
+}
+
+/// Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.
+/// ```cf
+/// fid := try surface.load_font_bytes(ttf_bytes)
+/// ```
+pub fn load_font_bytes(data: []byte) -> i32! {
+    mut id := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_load_font_bytes(abi.bytes_view(data), &mut id, &mut err)) {
+        return abi.take_err(err)
+    }
+    return id
+}
+
+/// Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.
+/// ```cf
+/// try surface.set_font(surface.FontRole::Bold, "assets/fonts/Inter-Bold.ttf")
+/// ```
+pub fn set_font(role: FontRole, path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_set_font(font_role_to_i32(role), abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and invalidates cached atlas glyphs.
+/// ```cf
+/// try surface.set_font_bytes(surface.FontRole::MonoBold, mono_bold_ttf)
+/// ```
+pub fn set_font_bytes(role: FontRole, data: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_set_font_bytes(font_role_to_i32(role), abi.bytes_view(data), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Measures UTF-8 string width, height, ascent, and descent in logical points.
+/// ```cf
+/// tm := surface.measure_text("SCORE", 16.0, 0)
+/// ```
+pub fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics {
+    mut w := f32(0.0)
+    mut h := f32(0.0)
+    mut asc := f32(0.0)
+    mut desc := f32(0.0)
+    cfire_surface_measure_text_out(abi.str_view(text), size_pt, font_id, &mut w, &mut h, &mut asc, &mut desc)
+    return raster.TextMetrics{width: w, height: h, ascent: asc, descent: desc}
+}
+
+/// Word-wraps UTF-8 text into lines fitting within `max_width` points.
+/// ```cf
+/// lines := surface.wrap_text("Adaptive 120 Hz Metal", 140.0, 14.0, 0)
+/// ```
+pub fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str {
+    mut packed := abi.owned_bytes_empty()
+    cfire_surface_wrap_text_packed(abi.str_view(text), max_width, size_pt, font_id, &mut packed)
+    return abi.unpack_str_list(packed)
+}
+
+/// Uploads an `ext:gfx/raster` `Image` to a texture slot (`> 0`) for GPU/CPU sampling.
+/// ```cf
+/// slot := try surface.upload_texture(sprite_img)
+/// ```
+pub fn upload_texture(img: raster.Image) -> i32! {
+    mut slot := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_upload_texture(
+        img.width,
+        img.height,
+        abi.slice_data(img.pixels),
+        usize(img.pixels.length()),
+        &mut slot,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return slot
+}
+
+/// Releases a previously uploaded texture slot.
+/// ```cf
+/// surface.free_texture(slot)
+/// ```
+pub fn free_texture(slot: i32) {
+    cfire_surface_free_texture(slot)
+}
+
+/// Draws an uploaded texture slot into `dst` with optional tint and rounded corners.
+/// ```cf
+/// surface.push_texture(slot, surface.rect(20.0, 20.0, 64.0, 64.0))
+/// ```
+pub fn push_texture(slot: i32, dst: Rect, tint: Color = raster.Color{r: 1.0, g: 1.0, b: 1.0, a: 1.0}, corner_radius: f32 = 0.0) {
+    cfire_surface_push_texture(slot, dst.x, dst.y, dst.w, dst.h, tint.r, tint.g, tint.b, tint.a, corner_radius)
+}
+
+/// Compiles an isolated custom fragment shader effect (`cfire_custom_effect`) cached via `MTLBinaryArchive` and returns its `effect_id`.
+/// ```cf
+/// eff := try surface.register_custom_effect("tint", msl_code)
+/// ```
+pub fn register_custom_effect(name: str, metal_fn_src: str, glsl_fn_src: str = "") -> i32! {
+    mut id := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_register_custom_effect(
+        abi.str_view(name),
+        abi.str_view(metal_fn_src),
+        abi.str_view(glsl_fn_src),
+        &mut id,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return id
+}
+
+/// Registers a CPU fallback evaluator used by `render_offscreen(false)` or targets without GPU offscreen shader execution.
+/// ```cf
+/// surface.set_custom_cpu_fallback(eff, eval_grad_cpu)
+/// ```
+pub fn set_custom_cpu_fallback(effect_id: i32, cb: fn(CustomEvalCtx) -> Color) {
+    abi.surface_set_custom_cpu_fallback(
+        effect_id,
+        |lx: f32, ly: f32, sw: f32, sh: f32, fr: f32, fg: f32, fb: f32, fa: f32, br: f32, bg: f32, bb: f32, ba: f32, p0x: f32, p0y: f32, p0z: f32, p0w: f32, p1x: f32, p1y: f32, ts: f32, aa: f32, out_rgba: abi.F32MutPtr| {
+            col := cb(CustomEvalCtx{
+                local_x: lx, local_y: ly, size_w: sw, size_h: sh,
+                fill: raster.Color{r: fr, g: fg, b: fb, a: fa},
+                border: raster.Color{r: br, g: bg, b: bb, a: ba},
+                p0_x: p0x, p0_y: p0y, p0_z: p0z, p0_w: p0w,
+                p1_x: p1x, p1_y: p1y, time_sec: ts, aa: aa,
+            })
+            abi.write_f32_rgba(out_rgba, col.r, col.g, col.b, col.a)
+        },
+    )
+}
+
+/// Returns `true` when GPU-accelerated offscreen custom shader execution is supported in the current environment.
+/// ```cf
+/// if surface.has_gpu_offscreen() { ... }
+/// ```
+pub fn has_gpu_offscreen() -> bool {
+    return cfire_surface_has_gpu_offscreen()
+}
+
+/// Invokes a registered custom shader effect inside `rc` without polluting core UI shaders.
+/// ```cf
+/// surface.push_custom(eff, card, fill, border, 1.0, 0.0, 0.0, 0.0)
+/// ```
+pub fn push_custom(
+    effect_id: i32,
+    rc: Rect,
+    col: Color,
+    border_col: Color,
+    p0_x: f32 = 0.0,
+    p0_y: f32 = 0.0,
+    p0_z: f32 = 0.0,
+    p0_w: f32 = 0.0,
+    p1_x: f32 = 0.0,
+    p1_y: f32 = 0.0,
+) {
+    cfire_surface_push_custom(
+        effect_id, rc.x, rc.y, rc.w, rc.h,
+        col.r, col.g, col.b, col.a,
+        border_col.r, border_col.g, border_col.b, border_col.a,
+        p0_x, p0_y, p0_z, p0_w, p1_x, p1_y,
+    )
+}
+
+/// Initializes an offscreen/headless surface session with synthetic viewport metrics for CI QA.
+/// ```cf
+/// surface.init_headless(320.0, 240.0, 2.0)
+/// ```
+pub fn init_headless(width_pt: f32 = 430.0, height_pt: f32 = 932.0, scale: f32 = 2.0) {
+    cfire_surface_init_headless(width_pt, height_pt, scale)
+}
+
+/// Updates logical viewport dimensions and DPI scale during headless QA.
+/// ```cf
+/// surface.set_headless_metrics(390.0, 844.0, 3.0)
+/// ```
+pub fn set_headless_metrics(width_pt: f32, height_pt: f32, scale: f32 = 2.0) {
+    cfire_surface_set_headless_metrics(width_pt, height_pt, scale)
+}
+
+/// Advances shader `time_sec` deterministically during headless QA tests.
+/// ```cf
+/// surface.advance_headless_time(0.016)
+/// ```
+pub fn advance_headless_time(dt_sec: f32) {
+    cfire_surface_advance_headless_time(dt_sec)
+}
+
+/// Returns the number of queued draw commands in the current frame after clip-culling.
+/// ```cf
+/// n := surface.headless_cmd_count()
+/// ```
+pub fn headless_cmd_count() -> i32 {
+    return cfire_surface_headless_cmd_count()
+}
+
+/// Renders the current frame offscreen (Metal GPU when `prefer_gpu` is true, or CPU reference renderer when false) into a `raster.Image`.
+/// ```cf
+/// img := try surface.render_offscreen(true)
+/// ```
+pub fn render_offscreen(prefer_gpu: bool = true) -> raster.Image! {
+    mut w := i32(0)
+    mut h := i32(0)
+    mut px := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_surface_render_offscreen(prefer_gpu, &mut w, &mut h, &mut px, &mut err)) {
+        return abi.take_err(err)
+    }
+    return raster.Image{width: w, height: h, pixels: abi.take_bytes(px)}
+}
+
+/// Clears queued commands and resets headless surface state.
+/// ```cf
+/// surface.shutdown_headless()
+/// ```
+pub fn shutdown_headless() {
+    cfire_surface_shutdown_headless()
+}
+
+/// Opens the native GPU window/scene loop and invokes `on_frame(dt)` and `on_lifecycle(active)` callbacks.
+/// ```cf
+/// try surface.run("MyApp", 430, 932, render_frame, on_lifecycle)
+/// ```
+pub fn run(title: str, width: i32, height: i32, on_frame: fn(f32) -> void, on_lifecycle: fn(bool) -> void) -> void! {
+    mut err := abi.error()
+    if !abi.ok(abi.surface_run(abi.str_view(title), width, height, on_frame, on_lifecycle, &mut err)) {
+        return abi.take_err(err)
+    }
+}

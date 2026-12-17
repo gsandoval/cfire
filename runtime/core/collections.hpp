@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <format>
 #include <functional>
 #include <list>
 #include <map>
@@ -1372,153 +1371,104 @@ template <typename T, typename U = T>
 
 } // namespace cfire::sort
 
-// --- `std::formatter` Specializations for `core:collections` Containers ---
-#if defined(__cpp_lib_format_ranges) && __cpp_lib_format_ranges >= 202207L
+// --- `cfire::rt_fmt::Writer` Specializations for `core:collections` Containers ---
 template <typename T>
-inline constexpr auto std::format_kind<cfire::collections::Deque<T>> = std::range_format::disabled;
-template <typename T>
-inline constexpr auto std::format_kind<cfire::collections::Set<T>> = std::range_format::disabled;
-template <typename T>
-inline constexpr auto std::format_kind<cfire::collections::SortedSet<T>> = std::range_format::disabled;
-template <typename K, typename V>
-inline constexpr auto std::format_kind<cfire::collections::Map<K, V>> = std::range_format::disabled;
-template <typename K, typename V>
-inline constexpr auto std::format_kind<cfire::collections::SortedMap<K, V>> = std::range_format::disabled;
-#endif
-
-template <typename T>
-struct std::formatter<cfire::collections::Deque<T>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::Deque<T>& d, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '[';
+struct cfire::rt_fmt::Writer<cfire::collections::Deque<T>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::Deque<T>& d) {
+        b.push('[');
         bool first = true;
         for (const auto& item : d) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), item);
+            cfire::rt_fmt::write_value(b, item);
         }
-        *out++ = ']';
-        return out;
+        b.push(']');
     }
 };
 
 template <typename T>
-struct std::formatter<cfire::collections::Set<T>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::Set<T>& s, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '{';
+struct cfire::rt_fmt::Writer<cfire::collections::Set<T>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::Set<T>& s) {
+        b.push('{');
         bool first = true;
         for (const auto& item : s) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), item);
+            cfire::rt_fmt::write_value(b, item);
         }
-        *out++ = '}';
-        return out;
+        b.push('}');
     }
 };
 
 template <typename T>
-struct std::formatter<cfire::collections::SortedSet<T>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::SortedSet<T>& s, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '{';
+struct cfire::rt_fmt::Writer<cfire::collections::SortedSet<T>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::SortedSet<T>& s) {
+        b.push('{');
         bool first = true;
         for (const auto& item : s) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), item);
+            cfire::rt_fmt::write_value(b, item);
         }
-        *out++ = '}';
-        return out;
+        b.push('}');
     }
 };
 
 template <typename K, typename V>
-struct std::formatter<cfire::collections::Map<K, V>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::Map<K, V>& m, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '{';
+struct cfire::rt_fmt::Writer<cfire::collections::Map<K, V>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::Map<K, V>& m) {
+        b.push('{');
         bool first = true;
         for (const auto& [k, v] : m) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), k);
-            out = std::format_to(std::move(out), ": ");
-            out = cfire::detail::format_value_to(std::move(out), v);
+            cfire::rt_fmt::write_value(b, k);
+            b.lit(": ");
+            cfire::rt_fmt::write_value(b, v);
         }
-        *out++ = '}';
-        return out;
+        b.push('}');
     }
 };
 
 template <typename K, typename V>
-struct std::formatter<cfire::collections::SortedMap<K, V>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::SortedMap<K, V>& m, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '{';
+struct cfire::rt_fmt::Writer<cfire::collections::SortedMap<K, V>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::SortedMap<K, V>& m) {
+        b.push('{');
         bool first = true;
         for (const auto& [k, v] : m) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), k);
-            out = std::format_to(std::move(out), ": ");
-            out = cfire::detail::format_value_to(std::move(out), v);
+            cfire::rt_fmt::write_value(b, k);
+            b.lit(": ");
+            cfire::rt_fmt::write_value(b, v);
         }
-        *out++ = '}';
-        return out;
+        b.push('}');
     }
 };
 
 template <typename T, typename Compare>
-struct std::formatter<cfire::collections::PriorityQueue<T, Compare>, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const cfire::collections::PriorityQueue<T, Compare>& q, FormatContext& ctx) const {
-        auto out = ctx.out();
-        *out++ = '[';
+struct cfire::rt_fmt::Writer<cfire::collections::PriorityQueue<T, Compare>> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::collections::PriorityQueue<T, Compare>& q) {
+        b.push('[');
         const auto items = q.to_sorted_snapshot();
         bool first = true;
         for (const auto& item : items) {
-            if (!first) out = std::format_to(std::move(out), ", ");
+            if (!first) b.lit(", ");
             first = false;
-            out = cfire::detail::format_value_to(std::move(out), item);
+            cfire::rt_fmt::write_value(b, item);
         }
-        *out++ = ']';
-        return out;
+        b.push(']');
     }
 };

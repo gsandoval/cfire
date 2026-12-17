@@ -12,6 +12,8 @@
 #include "unit/test_fs_http_time_ipc.hpp"
 
 auto main() -> int {
+    cfire_rt_init();
+    cfire_rt_set_test_mode(1);
     ::signal(SIGPIPE, SIG_IGN);
     auto rt_dir = std::filesystem::current_path() / "runtime";
     test_sync_context(rt_dir);

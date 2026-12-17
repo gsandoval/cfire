@@ -1,0 +1,159 @@
+//! # RFC 4648 Base64 & URL-Safe Encoding/Decoding (`core:encoding/base64`)
+//!
+//! Pure `.cf` RFC 4648 standard (`+/=`) and URL-safe (`-_`, unpadded) Base64 encoder and decoder.
+
+package base64
+
+fn alphabet_byte(idx: u32, url_safe: bool) -> byte {
+    if idx < u32(26) {
+        return byte(u32(65) + idx)
+    }
+    if idx < u32(52) {
+        return byte(u32(97) + (idx - u32(26)))
+    }
+    if idx < u32(62) {
+        return byte(u32(48) + (idx - u32(52)))
+    }
+    if idx == u32(62) {
+        return if url_safe { byte(45) } else { byte(43) }
+    }
+    return if url_safe { byte(95) } else { byte(47) }
+}
+
+fn decode_b64_char(c: byte) -> i32 {
+    if c >= byte(65) && c <= byte(90) {
+        return i32(c) - 65
+    }
+    if c >= byte(97) && c <= byte(122) {
+        return i32(c) - 97 + 26
+    }
+    if c >= byte(48) && c <= byte(57) {
+        return i32(c) - 48 + 52
+    }
+    if c == byte(43) || c == byte(45) {
+        return 62
+    }
+    if c == byte(47) || c == byte(95) {
+        return 63
+    }
+    if c == byte(61) {
+        return -1
+    }
+    return -2
+}
+
+fn is_ascii_ws(c: byte) -> bool {
+    return c == byte(32) || c == byte(9) || c == byte(10) || c == byte(13) || c == byte(11) || c == byte(12)
+}
+
+/// Encodes raw bytes (or a string coerced to `[]byte`) into Base64 (`url_safe` omits `=` padding and uses `-_`).
+/// ```cf
+/// enc := base64.encode("hello")
+/// ```
+pub fn encode(data: []byte, url_safe: bool = false) -> str {
+    n := data.length()
+    mut out := make([]byte)
+    mut i := 0
+    for i < n {
+        rem := n - i
+        b0 := u32(data[i])
+        b1 := if rem > 1 { u32(data[i + 1]) } else { u32(0) }
+        b2 := if rem > 2 { u32(data[i + 2]) } else { u32(0) }
+        triple := (b0 << u32(16)) | (b1 << u32(8)) | b2
+
+        out.push(alphabet_byte((triple >> u32(18)) & u32(0x3F), url_safe))
+        out.push(alphabet_byte((triple >> u32(12)) & u32(0x3F), url_safe))
+        if rem > 1 {
+            out.push(alphabet_byte((triple >> u32(6)) & u32(0x3F), url_safe))
+        } else if !url_safe {
+            out.push(byte(61))
+        }
+        if rem > 2 {
+            out.push(alphabet_byte(triple & u32(0x3F), url_safe))
+        } else if !url_safe {
+            out.push(byte(61))
+        }
+        step := if rem >= 3 { 3 } else { rem }
+        i = i + step
+    }
+    return str.from_utf8_lossy(out)
+}
+
+/// Encodes a UTF-8 string into Base64 (`url_safe` omits `=` padding and uses `-_`).
+/// ```cf
+/// enc := base64.encode_str("cfire", url_safe: true)
+/// ```
+pub fn encode_str(s: str, url_safe: bool = false) -> str {
+    return encode(s.bytes(), url_safe)
+}
+
+/// Decodes a standard or URL-safe Base64 string (skipping ASCII whitespace) into raw bytes.
+/// ```cf
+/// raw := try base64.decode("aGVsbG8=")
+/// ```
+pub fn decode(s: str) -> []byte! {
+    src := s.bytes()
+    mut out := make([]byte)
+    mut quad := make([]i32)
+
+    for c in src {
+        if is_ascii_ws(c) {
+            continue
+        }
+        val := decode_b64_char(c)
+        if val == -2 {
+            ch := char.from_u32(u32(c)) or '?'
+            return error("invalid base64 character '{ch}'")
+        }
+        quad.push(val)
+        if quad.length() == 4 {
+            b0 := quad[0]
+            b1 := quad[1]
+            b2 := quad[2]
+            b3 := quad[3]
+            if b0 < 0 || b1 < 0 {
+                return error("malformed base64 padding")
+            }
+            p2 := if b2 < 0 { u32(0) } else { u32(b2) }
+            p3 := if b3 < 0 { u32(0) } else { u32(b3) }
+            triple := (u32(b0) << u32(18)) | (u32(b1) << u32(12)) | (p2 << u32(6)) | p3
+            out.push(byte((triple >> u32(16)) & u32(0xFF)))
+            if b2 != -1 {
+                out.push(byte((triple >> u32(8)) & u32(0xFF)))
+            }
+            if b3 != -1 {
+                out.push(byte(triple & u32(0xFF)))
+            }
+            quad.clear()
+        }
+    }
+
+    if !quad.is_empty() {
+        if quad.length() == 1 {
+            return error("truncated base64 input")
+        }
+        b0 := quad[0]
+        b1 := quad[1]
+        if b0 < 0 || b1 < 0 {
+            return error("malformed base64")
+        }
+        b2 := if quad.length() > 2 { quad[2] } else { -1 }
+        p2 := if b2 < 0 { u32(0) } else { u32(b2) }
+        triple := (u32(b0) << u32(18)) | (u32(b1) << u32(12)) | (p2 << u32(6))
+        out.push(byte((triple >> u32(16)) & u32(0xFF)))
+        if b2 != -1 {
+            out.push(byte((triple >> u32(8)) & u32(0xFF)))
+        }
+    }
+
+    return out
+}
+
+/// Decodes a Base64 string directly into a UTF-8 string.
+/// ```cf
+/// text := try base64.decode_str("aGVsbG8=")
+/// ```
+pub fn decode_str(s: str) -> str! {
+    b := try decode(s)
+    return str.from_utf8_lossy(b)
+}

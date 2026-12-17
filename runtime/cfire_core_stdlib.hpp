@@ -18,7 +18,7 @@
 #include "core/time.hpp"
 #include "core/log.hpp"
 #include "core/os.hpp"
-#include "core/str.hpp"
+#include "core/builtin_methods.hpp"
 #include "core/math.hpp"
 #include "core/regex.hpp"
 #include "core/collections.hpp"

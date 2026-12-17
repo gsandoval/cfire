@@ -1,4 +1,5 @@
 #include "cfire_prelude.hpp"
+#include "detail/cfire_main.hpp"
 #if defined(_WIN32)
 #include "detail/win32_clean_macros.hpp"
 #ifdef interface
@@ -51,13 +52,13 @@
 auto main(int argc, char** argv) -> int {
     return cfire::detail::run_main_guarded(argc, argv, [&]() -> int {
         #line 26 "control_flow.cf"
-        auto _defer_1 = cfire::scope_exit([&] { (void)(std::println("cleanup completed")); });
+        auto _defer_1 = cfire::scope_exit([&] { (void)(cfire::rt_fmt::println_lit("cleanup completed")); });
         #line 27 "control_flow.cf"
         std::string val = test_branches(15);
         #line 28 "control_flow.cf"
         std::int64_t total = test_loops();
         #line 29 "control_flow.cf"
-        (void)(std::println("val: {}, total: {}", val, total));
+        (void)(cfire::rt_fmt::Buf{}.lit("val: ").val(val).lit(", total: ").val(total).println());
         return 0;
     });
 }

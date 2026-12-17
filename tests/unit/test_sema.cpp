@@ -3442,6 +3442,276 @@ fn main() {
     std::println("--- PASS: test_closure_callbacks_mut_places_and_void_guards");
 }
 
+void test_wave_b1_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_wave_b1_stdlib_foundation_and_gaps");
+    cfire::StdlibRegistry::instance().init(rt_dir);
+
+    // G1: extern "C" and abi.* allowed inside runtime/std/, rejected outside, and leaked public abi.* rejected
+    require_sema_ok(R"CF(package testmod
+extern "C" fn cfire_test_sym(s: abi.StrView) -> abi.Status
+fn helper() -> abi.Error {
+    return abi.error()
+}
+)CF", (rt_dir / "std" / "core" / "testmod" / "testmod.cf").string());
+
+    require_sema_error(R"CF(package main
+extern "C" fn cfire_test_sym(s: abi.StrView) -> abi.Status
+fn main() {}
+)CF", "cfire/STDLIB-ABI-LEAK", "user_extern_c.cf");
+
+    require_sema_error(R"CF(package main
+fn leak(s: abi.StrView) -> abi.Status {
+    _ = s
+    return 0
+}
+fn main() {}
+)CF", "cfire/STDLIB-ABI-LEAK", "user_abi_type.cf");
+
+    require_sema_error(R"CF(package testmod
+pub fn leaked(s: abi.StrView) -> i32 {
+    _ = s
+    return 0
+}
+)CF", "cfire/STDLIB-ABI-LEAK", (rt_dir / "std" / "core" / "testmod" / "pub_leak.cf").string());
+
+    require_sema_error(R"CF(package testmod
+pub type LeakedStruct struct {
+    sv: abi.StrView
+}
+)CF", "cfire/STDLIB-ABI-LEAK", (rt_dir / "std" / "core" / "testmod" / "pub_struct_leak.cf").string());
+
+    // G4: //! module doc and /// declaration doc comments
+    {
+        const std::string doc_src = R"CF(//! # Demo Module
+//! Overview line.
+package demo
+
+/// Doc on point struct.
+pub type Point struct {
+    /// X coordinate.
+    x: i64
+}
+
+/// Doc on add helper.
+pub fn add(a: i64, b: i64 = 2) -> i64 {
+    return a + b
+}
+)CF";
+        auto pres = cfire::frontend::parse_source_resilient("doc_test.cf", doc_src);
+        require(pres.ast.module_doc.find("Demo Module") != std::string::npos, "module_doc captures //!");
+        require(!pres.ast.structs.empty() && pres.ast.structs[0].doc.find("Doc on point struct") != std::string::npos, "struct doc captures ///");
+        require(!pres.ast.structs[0].fields.empty() && pres.ast.structs[0].fields[0].doc.find("X coordinate") != std::string::npos, "field doc captures ///");
+        require(!pres.ast.functions.empty() && pres.ast.functions[0].doc.find("Doc on add helper") != std::string::npos, "fn doc captures ///");
+    }
+
+    // G6: Float generic constraint negative check
+    require_sema_error(R"CF(package main
+fn sq[T: Float](x: T) -> T { return x * x }
+fn main() {
+    _ = sq(4)
+}
+)CF", "cfire/UNSATISFIED-CONSTRAINT", "float_constraint_bad.cf");
+
+    // G7: variadic `...` parameters restricted to runtime/std/
+    require_sema_error(R"CF(package main
+fn sum_all(head: i64, ...rest: i64) -> i64 {
+    return head + i64(rest.length())
+}
+fn main() {}
+)CF", "cfire/STDLIB-ABI-LEAK", "user_variadic_bad.cf");
+
+    // G2 + G3 + G6 + G7 (core:log variadic) + all 5 pure .cf stdlib modules end-to-end execution
+    run_cfire_source(R"CF(package main
+
+import "core:log"
+import "core:unicode"
+import "core:encoding/hex"
+import "core:encoding/base64"
+import "core:encoding/csv"
+import "core:net/url"
+
+pub type Score = i64
+
+fn calc(base: Score, mult: Score = 2, offset: Score = 5) -> Score {
+    return base * mult + offset
+}
+
+fn sq[T: Float](x: T) -> T {
+    return x * x
+}
+
+fn main() {
+    // G2 + G3: defaults, named args (reordered), and type aliases
+    assert_eq(calc(10), 25)
+    assert_eq(calc(10, offset: 1, mult: 3), 31)
+    assert_eq(calc(base: 4, offset: 0), 8)
+
+    // G6: Float generic constraint
+    h64 := sq(3.0)
+    h32 := sq(f32(3.0))
+    assert(h64 > 8.9 && h64 < 9.1)
+    assert(h32 > f32(8.9) && h32 < f32(9.1))
+
+    // G7: stdlib variadic ...Formattable still works from core:log
+    log.set_level(log.Level::Error)
+    log.info("variadic ok", "count", 3, "flag", true)
+
+    // 5 migrated pure .cf stdlib modules + str -> []byte coercion + Url collections.Map
+    assert_eq(hex.encode("ab"), "6162")
+    assert_eq(try hex.decode_str("6366"), "cf")
+    assert_eq(base64.encode("hello"), "aGVsbG8=")
+    assert_eq(try base64.decode_str("aGVsbG8="), "hello")
+    rows := try csv.parse("k,v\n\"a,b\",1\n")
+    assert_eq(rows[1][0], "a,b")
+    assert_eq(csv.stringify([["x", "y"]]), "x,y\r\n")
+    assert(unicode.is_valid_utf8("Привет"))
+    assert_eq(unicode.to_upper("abc"), "ABC")
+    assert_eq(unicode.to_lower("ABC"), "abc")
+    u: url.Url = try url.parse("https://example.com/api?k=hello+world&n=1#top")
+    assert_eq(u.scheme, "https")
+    assert_eq(u.host, "example.com")
+    assert_eq(u.port, u16(443))
+    assert_eq(u.path, "/api")
+    assert_eq(u.fragment, "top")
+    assert_eq(u.query_params["k"], "hello world")
+    assert_eq(u.query_params["n"], "1")
+    println("wave-b1-ok")
+}
+)CF", "wave_b1_all_gaps_test")
+        .assert_ok("Wave B1 G2/G3/G6/G7 and pure .cf stdlib e2e passed")
+        .assert_contains("wave-b1-ok", "stdout confirms Wave B1 checks ran");
+
+    std::println("--- PASS: test_wave_b1_stdlib_foundation_and_gaps");
+}
+
+void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_wave_b2_tier1_cf_stdlib");
+    auto& reg = cfire::StdlibRegistry::instance();
+    reg.init(rt_dir);
+
+    const std::vector<std::string_view> tier1_mods = {
+        "core:unicode",
+        "core:encoding/hex",
+        "core:encoding/base64",
+        "core:encoding/csv",
+        "core:net/url",
+        "core:crypto/sha256",
+        "core:crypto/blake3",
+        "core:crypto/hmac",
+        "core:crypto/aes",
+        "core:rand",
+        "core:math",
+        "core:log",
+        "core:cli",
+    };
+    const auto manual = cfire::doc::manual_stdlib_import_paths();
+    for (std::string_view m : tier1_mods) {
+        require(reg.is_cf_implemented(m), std::format("{} is implemented in .cf", m));
+        require(std::find(manual.begin(), manual.end(), m) == manual.end(),
+            std::format("{} removed from manual catalog entries (zero dual-catalog conflict)", m));
+    }
+
+    run_cfire_source(R"CF(package main
+
+import "core:unicode"
+import "core:encoding/hex"
+import "core:encoding/base64"
+import "core:encoding/csv"
+import "core:net/url"
+import "core:crypto/sha256"
+import "core:crypto/blake3"
+import "core:crypto/hmac"
+import "core:crypto/aes"
+import "core:rand"
+import "core:math"
+import "core:log"
+import "core:cli"
+
+type WaveFlags struct {
+    name:  str `cli:"--name" default:"ok"`
+    count: i64 `cli:"--count" default:"1"`
+}
+
+fn main() {
+    // 1. Wave B1 modules sanity
+    assert_eq(hex.encode("cf"), "6366")
+    assert_eq(try base64.decode_str(base64.encode("ok")), "ok")
+    assert(unicode.is_valid_utf8("cfire"))
+    rows := try csv.parse("a,b\n1,2\n")
+    assert_eq(rows[1][1], "2")
+    u := try url.parse("https://cfire.dev/docs?q=1")
+    assert_eq(u.host, "cfire.dev")
+
+    // 2. sha256 & blake3
+    h1 := sha256.hash_hex("abc")
+    assert_eq(h1, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assert_eq(blake3.hash_hex("abc"), h1)
+    assert_eq(sha256.hash_bytes("abc").length(), usize(32))
+    assert_eq(sha256.random_bytes(usize(12)).length(), usize(12))
+
+    // 3. hmac
+    mac := hmac.sha256_hex("secret", "msg")
+    assert(hmac.verify("secret", "msg", mac))
+    assert(!hmac.verify("secret", "tampered", mac))
+    dk := hmac.pbkdf2_sha256("pw", "salt", u32(10), usize(16))
+    assert_eq(dk.length(), usize(16))
+
+    // 4. aes
+    k := aes.generate_key()
+    assert_eq(k.length(), usize(32))
+    pkt := try aes.encrypt(k, "wave-b2-secret", "aad")
+    dec_pkt := try aes.decrypt(k, pkt, "aad")
+    assert_eq(try str.from_utf8(dec_pkt), "wave-b2-secret")
+    nonce := "012345678901"
+    gcm := try aes.encrypt_gcm(k, nonce, "hello-gcm", "hdr")
+    assert_eq(try aes.decrypt_gcm_str(k, nonce, gcm.ciphertext, gcm.tag, "hdr"), "hello-gcm")
+
+    // 5. rand
+    mut r1 := rand.seeded(12345)
+    mut r2 := rand.seeded(12345)
+    assert_eq(r1.u64(), r2.u64())
+    rb := rand.bytes(usize(16))
+    assert_eq(rb.length(), usize(16))
+    rv := rand.range_i64(5, 10)
+    assert(rv >= 5 && rv <= 10)
+
+    // 6. math
+    assert(math.PI > 3.14 && math.PI < 3.15)
+    assert((math.hypot(3.0, 4.0) - 5.0).abs() < 1e-9)
+    assert_eq(math.gcd(42, 30), 6)
+    assert_eq(math.lcm(4, 6), 12)
+    assert((math.lerp(0.0, 10.0, 0.25) - 2.5).abs() < 1e-9)
+    assert((math.lerp(f32(0.0), f32(4.0), f32(0.5)) - f32(2.0)).abs() < f32(1e-5))
+    assert((math.smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-9)
+    assert((math.smoothstep(f32(0.0), f32(1.0), f32(0.5)) - f32(0.5)).abs() < f32(1e-5))
+    assert((math.remap(0.5, 0.0, 1.0, 10.0, 20.0) - 15.0).abs() < 1e-9)
+
+    // 7. log
+    log.set_level(log.Level::Debug)
+    log.set_format(log.Format::Json)
+    assert(log.get_level() == log.Level::Debug)
+    assert(log.get_format() == log.Format::Json)
+    log.info("wave-b2-log", "port", 8080, "ok", true)
+
+    // 8. cli
+    raw_args := cli.args()
+    assert(raw_args.length() >= usize(0))
+    flags := try cli.parse[WaveFlags](["--name", "wave", "--count", "3"])
+    assert_eq(flags.name, "wave")
+    assert_eq(flags.count, 3)
+
+    println("wave-b2-ok")
+}
+)CF", "wave_b2_tier1_test")
+        .assert_ok("Wave B2 Tier 1 .cf stdlib suite passed")
+        .assert_contains("wave-b2-ok", "stdout confirms Wave B2 checks ran");
+
+    std::println("--- PASS: test_wave_b2_tier1_cf_stdlib");
+}
+
 #include "test_closed_type_checker.hpp"
 #include "test_pub_and_unused_diagnostics.hpp"
 #include "test_typed_hir.hpp"
+#include "test_mir_lowering.hpp"
+#include "test_phase4_foundation.hpp"
+#include "test_self_hosted_stdlib.hpp"

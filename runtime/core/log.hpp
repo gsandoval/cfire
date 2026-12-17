@@ -1,5 +1,6 @@
 #pragma once
 #include "../cfire_prelude.hpp"
+#include "../detail/cfire_fd.hpp"
 
 #include "time.hpp"
 #include <mutex>

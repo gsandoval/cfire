@@ -365,8 +365,6 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_m
                     : (st.unwrap_mut ? std::string("auto") : std::string("const auto"));
                 std::string u_cpp_var = st.unwrap_cpp_var.empty() ? sanitize_cpp_ident(st.unwrap_var) : st.unwrap_cpp_var;
                 if (st.cond) {
-                    hoist_subexpr_tries(st.cond, in_main, stmt_line, false);
-                    std::string cond_s = emit_expr(st.cond);
                     writeln("{");
                     ++indent_;
                     writeln(std::format("{} _opt = {};", opt_cpp, init_s));
@@ -376,6 +374,8 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_m
                     if (st.unwrap_var != "_") {
                         writeln(std::format("{}& {} = *_opt;", bind_t, u_cpp_var));
                     }
+                    hoist_subexpr_tries(st.cond, in_main, stmt_line, false);
+                    std::string cond_s = emit_expr(st.cond);
                     writeln(std::format("if ({}) {{", cond_s));
                     ++indent_;
                     writeln("_taken = true;");
@@ -448,16 +448,29 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_m
                 --indent_;
                 writeln("}");
             } else if (st.kind == cfire::ir::IrForKind::WhileCond) {
-                std::string cond = emit_expr(st.iter_expr);
-                if (cond.starts_with('(') && cond.ends_with(')')) {
-                    writeln(std::format("while {} {{", cond));
+                if (expr_contains_try_or_block_or(st.iter_expr)) {
+                    writeln("while (true) {");
+                    ++indent_;
+                    auto saved_hoisted = hoisted_tries_;
+                    hoist_subexpr_tries(st.iter_expr, in_main, stmt_line, false);
+                    std::string cond = emit_expr(st.iter_expr);
+                    hoisted_tries_ = std::move(saved_hoisted);
+                    writeln(std::format("if (!({})) break;", cond));
+                    for (const auto& b : st.body) emit_stmt(b, in_main);
+                    --indent_;
+                    writeln("}");
                 } else {
-                    writeln(std::format("while ({}) {{", cond));
+                    std::string cond = emit_expr(st.iter_expr);
+                    if (cond.starts_with('(') && cond.ends_with(')')) {
+                        writeln(std::format("while {} {{", cond));
+                    } else {
+                        writeln(std::format("while ({}) {{", cond));
+                    }
+                    ++indent_;
+                    for (const auto& b : st.body) emit_stmt(b, in_main);
+                    --indent_;
+                    writeln("}");
                 }
-                ++indent_;
-                for (const auto& b : st.body) emit_stmt(b, in_main);
-                --indent_;
-                writeln("}");
             } else if (st.kind == cfire::ir::IrForKind::Range) {
                 hoist_subexpr_tries(st.iter_expr, in_main, stmt_line, false);
                 if (st.range_end) hoist_subexpr_tries(st.range_end, in_main, stmt_line, false);
@@ -690,6 +703,17 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
     bool in_main,
     std::ostringstream& sb
 ) {
+    struct MatchDepthGuard {
+        int& depth;
+        explicit MatchDepthGuard(int& d) : depth(d) { ++depth; }
+        ~MatchDepthGuard() { --depth; }
+    };
+    const int mdepth = match_depth_;
+    MatchDepthGuard mdepth_guard(match_depth_);
+    const std::string tvar = (mdepth == 0) ? std::string("_target") : std::format("_target_{}", mdepth);
+    const std::string mvar = (mdepth == 0) ? std::string("_matched") : std::format("_matched_{}", mdepth);
+    const std::string pvar = (mdepth == 0) ? std::string("_p") : std::format("_p_{}", mdepth);
+
     auto write_ln = [&](std::string_view line) {
         if (is_expr) {
             for (int i = 0; i < indent_; ++i) sb << "    ";
@@ -707,10 +731,38 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         }
     };
     auto emit_arm = [&](const std::vector<cfire::ir::IrStmtPtr>& body) {
-        if (is_expr) {
-            emit_match_arm_body(sb, body, true);
+        if (is_expr || !hoisted_match_dest_.empty()) {
+            std::ostringstream arm_sb;
+            emit_match_arm_body(arm_sb, body, true, in_main);
+            if (is_expr) {
+                sb << arm_sb.str();
+            } else {
+                buf_ << arm_sb.str();
+            }
         } else {
             for (const auto& b : body) emit_stmt(b, in_main);
+        }
+    };
+    auto emit_guarded_arm = [&](const cfire::ir::IrMatchArm& arm) {
+        if (arm.guard) {
+            std::string g_expr;
+            if (!is_expr && expr_contains_try_or_block_or(arm.guard)) {
+                std::string saved_dest = std::exchange(hoisted_match_dest_, "");
+                hoist_subexpr_tries(arm.guard, in_main, arm.line, false);
+                g_expr = emit_expr(arm.guard);
+                hoisted_match_dest_ = std::move(saved_dest);
+            } else {
+                g_expr = emit_expr(arm.guard);
+            }
+            write_ln(std::format("if ({}) {{", g_expr));
+            ++indent_;
+            write_ln(std::format("{} = true;", mvar));
+            emit_arm(arm.body);
+            --indent_;
+            write_ln("}");
+        } else {
+            write_ln(std::format("{} = true;", mvar));
+            emit_arm(arm.body);
         }
     };
 
@@ -729,8 +781,8 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         }
         write_ln(is_expr ? match_lambda_header() : std::string("{"));
         ++indent_;
-        write_ln(std::format("const auto& _target = {};", target_expr));
-        write_ln("bool _matched = false;");
+        write_ln(std::format("const auto& {} = {};", tvar, target_expr));
+        write_ln(std::format("bool {} = false;", mvar));
 
         for (const auto& arm : arms) {
             for (const auto& pat : arm.patterns) {
@@ -739,9 +791,9 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                     std::size_t tail_count = pat.slice_tail.size();
                     std::size_t min_size = head_count + tail_count;
                     std::string cond = !pat.slice_has_rest
-                        ? std::format("_target.size() == {}", min_size)
-                        : (min_size == 0 ? std::string("true") : std::format("_target.size() >= {}", min_size));
-                    write_ln(std::format("if (!_matched && {}) {{", cond));
+                        ? std::format("{}.size() == {}", tvar, min_size)
+                        : (min_size == 0 ? std::string("true") : std::format("{}.size() >= {}", tvar, min_size));
+                    write_ln(std::format("if (!{} && {}) {{", mvar, cond));
                     ++indent_;
 
                     std::string elem_bind = slice_elem_cpp ? std::format("const {}&", *slice_elem_cpp) : std::string("const auto&");
@@ -749,61 +801,44 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                         const std::string& raw = pat.slice_head[i];
                         const std::string& cpp = pat.cpp_slice_head[i];
                         if (raw != "_" && (stmts_reference_ident(arm.body, raw) || expr_references_ident(arm.guard, raw))) {
-                            write_ln(std::format("{} {} = _target[{}];", elem_bind, cpp, i));
+                            write_ln(std::format("{} {} = {}[{}];", elem_bind, cpp, tvar, i));
                         }
                     }
                     if (pat.slice_has_rest && !pat.slice_rest.empty() && pat.slice_rest != "_" &&
                         (stmts_reference_ident(arm.body, pat.slice_rest) || expr_references_ident(arm.guard, pat.slice_rest))) {
                         std::string rest_start = std::to_string(head_count);
-                        std::string rest_end = tail_count == 0 ? "_target.size()" : std::format("(_target.size() - {})", tail_count);
+                        std::string rest_end = tail_count == 0 ? (tvar + ".size()") : std::format("({}.size() - {})", tvar, tail_count);
                         std::string rest_type = "auto";
                         if (is_str_slice) {
                             rest_type = "cfire::str_ref";
                         } else if (slice_elem_cpp && *slice_elem_cpp != "bool") {
                             rest_type = std::format("cfire::slice_ref<{}>", *slice_elem_cpp);
                         }
-                        write_ln(std::format("{} {} = cfire::slice(_target, {}, {});", rest_type, pat.cpp_slice_rest, rest_start, rest_end));
+                        write_ln(std::format("{} {} = cfire::slice({}, {}, {});", rest_type, pat.cpp_slice_rest, tvar, rest_start, rest_end));
                     }
                     for (std::size_t i = 0; i < tail_count; ++i) {
                         const std::string& raw = pat.slice_tail[i];
                         const std::string& cpp = pat.cpp_slice_tail[i];
                         if (raw != "_" && (stmts_reference_ident(arm.body, raw) || expr_references_ident(arm.guard, raw))) {
-                            write_ln(std::format("{} {} = _target[_target.size() - {}];", elem_bind, cpp, tail_count - i));
+                            write_ln(std::format("{} {} = {}[{}.size() - {}];", elem_bind, cpp, tvar, tvar, tail_count - i));
                         }
                     }
-                    if (arm.guard) {
-                        write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                        ++indent_;
-                        write_ln("_matched = true;");
-                        emit_arm(arm.body);
-                        --indent_;
-                        write_ln("}");
-                    } else {
-                        write_ln("_matched = true;");
-                        emit_arm(arm.body);
-                    }
+                    emit_guarded_arm(arm);
                     --indent_;
                     write_ln("}");
                 } else if (pat.variant_name == "_") {
-                    write_ln("if (!_matched) {");
+                    write_ln(std::format("if (!{}) {{", mvar));
                     ++indent_;
-                    if (arm.guard) {
-                        write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                        ++indent_;
-                        write_ln("_matched = true;");
-                        emit_arm(arm.body);
-                        --indent_;
-                        write_ln("}");
-                    } else {
-                        write_ln("_matched = true;");
-                        emit_arm(arm.body);
-                    }
+                    emit_guarded_arm(arm);
                     --indent_;
                     write_ln("}");
                 }
             }
         }
-        if (is_expr) write_ln("cfire::assert_true(false, \"unreachable slice match\");");
+        if (is_expr || !hoisted_match_dest_.empty()) {
+            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable slice match\");")
+                             : std::format("cfire::assert_true({}, \"unreachable slice match\");", mvar));
+        }
         --indent_;
         if (is_expr) write_tail("})()");
         else write_ln("}");
@@ -816,33 +851,27 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         auto some_cpp = lower_type_id(cf_.type_table.unwrap_optional(target_type), LowerContext::Value);
         write_ln(is_expr ? match_lambda_header() : std::string("{"));
         ++indent_;
-        write_ln(std::format("const {}& _target = {};", opt_cpp.value_or("auto"), target_expr));
-        write_ln("bool _matched = false;");
+        write_ln(std::format("const {}& {} = {};", opt_cpp.value_or("auto"), tvar, target_expr));
+        write_ln(std::format("bool {} = false;", mvar));
         for (const auto& arm : arms) {
             const auto& pat0 = arm.patterns[0];
             bool is_none_arm = pat0.is_none || pat0.variant_name == "none";
             bool is_some_arm = pat0.is_some || pat0.variant_name == "Some";
-            std::string cond = is_none_arm ? "!_target.has_value()" : (is_some_arm ? "_target.has_value()" : "true");
-            write_ln(std::format("if (!_matched && ({})) {{", cond));
+            std::string cond = is_none_arm ? std::format("!{}.has_value()", tvar)
+                                           : (is_some_arm ? std::format("{}.has_value()", tvar) : std::string("true"));
+            write_ln(std::format("if (!{} && ({})) {{", mvar, cond));
             ++indent_;
             if (is_some_arm && !pat0.bindings.empty() && pat0.bindings[0] != "_") {
-                write_ln(std::format("const {}& {} = *_target;", some_cpp.value_or("auto"), pat0.cpp_bindings[0]));
+                write_ln(std::format("const {}& {} = *{};", some_cpp.value_or("auto"), pat0.cpp_bindings[0], tvar));
             }
-            if (arm.guard) {
-                write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                ++indent_;
-                write_ln("_matched = true;");
-                emit_arm(arm.body);
-                --indent_;
-                write_ln("}");
-            } else {
-                write_ln("_matched = true;");
-                emit_arm(arm.body);
-            }
+            emit_guarded_arm(arm);
             --indent_;
             write_ln("}");
         }
-        if (is_expr) write_ln("cfire::assert_true(false, \"unreachable optional match\");");
+        if (is_expr || !hoisted_match_dest_.empty()) {
+            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable optional match\");")
+                             : std::format("cfire::assert_true({}, \"unreachable optional match\");", mvar));
+        }
         --indent_;
         if (is_expr) write_tail("})()");
         else write_ln("}");
@@ -855,35 +884,29 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         auto ok_cpp = lower_type_id(cf_.type_table.unwrap_fallible(target_type), LowerContext::Value);
         write_ln(is_expr ? match_lambda_header() : std::string("{"));
         ++indent_;
-        write_ln(std::format("const {}& _target = {};", res_cpp.value_or("auto"), target_expr));
-        write_ln("bool _matched = false;");
+        write_ln(std::format("const {}& {} = {};", res_cpp.value_or("auto"), tvar, target_expr));
+        write_ln(std::format("bool {} = false;", mvar));
         for (const auto& arm : arms) {
             const auto& pat0 = arm.patterns[0];
             bool is_err_arm = pat0.is_err || pat0.variant_name == "Err";
             bool is_ok_arm = pat0.is_ok || pat0.variant_name == "Ok";
-            std::string cond = is_err_arm ? "!_target.has_value()" : (is_ok_arm ? "_target.has_value()" : "true");
-            write_ln(std::format("if (!_matched && ({})) {{", cond));
+            std::string cond = is_err_arm ? std::format("!{}.has_value()", tvar)
+                                          : (is_ok_arm ? std::format("{}.has_value()", tvar) : std::string("true"));
+            write_ln(std::format("if (!{} && ({})) {{", mvar, cond));
             ++indent_;
             if (is_ok_arm && !pat0.bindings.empty() && pat0.bindings[0] != "_") {
-                write_ln(std::format("const {}& {} = _target.value();", ok_cpp.value_or("auto"), pat0.cpp_bindings[0]));
+                write_ln(std::format("const {}& {} = {}.value();", ok_cpp.value_or("auto"), pat0.cpp_bindings[0], tvar));
             } else if (is_err_arm && !pat0.bindings.empty() && pat0.bindings[0] != "_") {
-                write_ln(std::format("const cfire::Error& {} = _target.error();", pat0.cpp_bindings[0]));
+                write_ln(std::format("const cfire::Error& {} = {}.error();", pat0.cpp_bindings[0], tvar));
             }
-            if (arm.guard) {
-                write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                ++indent_;
-                write_ln("_matched = true;");
-                emit_arm(arm.body);
-                --indent_;
-                write_ln("}");
-            } else {
-                write_ln("_matched = true;");
-                emit_arm(arm.body);
-            }
+            emit_guarded_arm(arm);
             --indent_;
             write_ln("}");
         }
-        if (is_expr) write_ln("cfire::assert_true(false, \"unreachable result match\");");
+        if (is_expr || !hoisted_match_dest_.empty()) {
+            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable result match\");")
+                             : std::format("cfire::assert_true({}, \"unreachable result match\");", mvar));
+        }
         --indent_;
         if (is_expr) write_tail("})()");
         else write_ln("}");
@@ -914,8 +937,8 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
         }
         write_ln(is_expr ? match_lambda_header() : std::string("{"));
         ++indent_;
-        write_ln(std::format("{} _target = {};", target_decl, target_expr));
-        write_ln("bool _matched = false;");
+        write_ln(std::format("{} {} = {};", target_decl, tvar, target_expr));
+        write_ln(std::format("bool {} = false;", mvar));
         auto lower_match_lit = [](std::string_view v) -> std::string {
             if (v.size() >= 2 && v.front() == '"' && v.back() == '"') {
                 return lower_string_literal_cpp(v.substr(1, v.size() - 2));
@@ -932,22 +955,12 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
             const auto& pats = arm.patterns;
             const bool is_catchall_bind = arm.is_catchall_binding && !pats.empty() && !pats[0].variant_name.empty();
             if ((pats.size() == 1 && pats[0].variant_name == "_" && pats[0].literal_val.empty() && !pats[0].is_range) || is_catchall_bind) {
-                write_ln("if (!_matched) {");
+                write_ln(std::format("if (!{}) {{", mvar));
                 ++indent_;
                 if (is_catchall_bind && pats[0].variant_name != "_") {
-                    write_ln(std::format("{} {} = _target;", catchall_decl, sanitize_cpp_ident(pats[0].variant_name)));
+                    write_ln(std::format("{} {} = {};", catchall_decl, sanitize_cpp_ident(pats[0].variant_name), tvar));
                 }
-                if (arm.guard) {
-                    write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                    ++indent_;
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                    --indent_;
-                    write_ln("}");
-                } else {
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                }
+                emit_guarded_arm(arm);
                 --indent_;
                 write_ln("}");
             } else {
@@ -956,8 +969,8 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                     if (pi > 0) cond += " || ";
                     if (pats[pi].is_range) {
                         std::string op = pats[pi].range_inclusive ? "<=" : "<";
-                        cond += std::format("(_target >= {} && _target {} {})",
-                            lower_match_lit(pats[pi].range_start), op, lower_match_lit(pats[pi].range_end));
+                        cond += std::format("({} >= {} && {} {} {})",
+                            tvar, lower_match_lit(pats[pi].range_start), tvar, op, lower_match_lit(pats[pi].range_end));
                     } else {
                         std::string pat;
                         if (!pats[pi].literal_val.empty()) {
@@ -976,27 +989,20 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                         } else {
                             pat = pats[pi].variant_name;
                         }
-                        cond += std::format("(_target == {})", pat);
+                        cond += std::format("({} == {})", tvar, pat);
                     }
                 }
-                write_ln(std::format("if (!_matched && ({})) {{", cond));
+                write_ln(std::format("if (!{} && ({})) {{", mvar, cond));
                 ++indent_;
-                if (arm.guard) {
-                    write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                    ++indent_;
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                    --indent_;
-                    write_ln("}");
-                } else {
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                }
+                emit_guarded_arm(arm);
                 --indent_;
                 write_ln("}");
             }
         }
-        if (is_expr) write_ln("cfire::assert_true(false, \"unreachable match\");");
+        if (is_expr || !hoisted_match_dest_.empty()) {
+            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable match\");")
+                             : std::format("cfire::assert_true({}, \"unreachable match\");", mvar));
+        }
         --indent_;
         if (is_expr) write_tail("})()");
         else write_ln("}");
@@ -1011,39 +1017,33 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
     if (auto eit = cf_.enums.find(enum_name); eit != cf_.enums.end()) {
         matched_enum = &eit->second;
     }
+    const bool is_generic_enum = (matched_enum && !matched_enum->type_params.empty());
     write_ln(is_expr ? match_lambda_header() : std::string("{"));
     ++indent_;
     if (is_rvalue) {
-        write_ln(std::format("auto&& _target = {};", emit_expr(target)));
+        write_ln(std::format("auto&& {} = {};", tvar, emit_expr(target)));
     } else {
         auto enum_cpp = lower_type_id(target_type, LowerContext::Value);
         std::string bind_t = enum_cpp.value_or(enum_name);
-        write_ln(std::format("const {}& _target = {};", bind_t.empty() ? std::string("auto") : bind_t, emit_expr(target)));
+        write_ln(std::format("const {}& {} = {};", bind_t.empty() ? std::string("auto") : bind_t, tvar, emit_expr(target)));
     }
-    write_ln("bool _matched = false;");
+    write_ln(std::format("bool {} = false;", mvar));
 
     for (const auto& arm : arms) {
         for (const auto& pat : arm.patterns) {
             if (pat.variant_name == "_") {
-                write_ln("if (!_matched) {");
+                write_ln(std::format("if (!{}) {{", mvar));
                 ++indent_;
-                if (arm.guard) {
-                    write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                    ++indent_;
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                    --indent_;
-                    write_ln("}");
-                } else {
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                }
+                emit_guarded_arm(arm);
                 --indent_;
                 write_ln("}");
             } else {
-                write_ln("if (!_matched) {");
+                write_ln(std::format("if (!{}) {{", mvar));
                 ++indent_;
-                write_ln(std::format("if (auto* _p = std::get_if<{}::_{}>(&_target._v)) {{", enum_name, pat.variant_name));
+                std::string variant_type = is_generic_enum
+                    ? std::format("typename std::decay_t<decltype({})>::_{}", tvar, pat.variant_name)
+                    : std::format("{}::_{}", enum_name, pat.variant_name);
+                write_ln(std::format("if (auto* {} = std::get_if<{}>(&{}._v)) {{", pvar, variant_type, tvar));
                 ++indent_;
                 const EnumVariant* matched_var = nullptr;
                 if (matched_enum && matched_enum->type_params.empty()) {
@@ -1055,25 +1055,15 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
                     if (pat.bindings[i] == "_") continue;
                     const std::string& bname = pat.cpp_bindings[i];
                     if (is_rvalue) {
-                        write_ln(std::format("auto&& {} = std::move(_p->_{});", bname, i));
+                        write_ln(std::format("auto&& {} = std::move({}->_{});", bname, pvar, i));
                     } else if (matched_var && i < matched_var->payload_types.size()) {
                         std::string p_cpp = lower_owning_type(matched_var->payload_types[i]);
-                        write_ln(std::format("const {}& {} = _p->_{};", p_cpp, bname, i));
+                        write_ln(std::format("const {}& {} = {}->_{};", p_cpp, bname, pvar, i));
                     } else {
-                        write_ln(std::format("const auto& {} = _p->_{};", bname, i));
+                        write_ln(std::format("const auto& {} = {}->_{};", bname, pvar, i));
                     }
                 }
-                if (arm.guard) {
-                    write_ln(std::format("if ({}) {{", emit_expr(arm.guard)));
-                    ++indent_;
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                    --indent_;
-                    write_ln("}");
-                } else {
-                    write_ln("_matched = true;");
-                    emit_arm(arm.body);
-                }
+                emit_guarded_arm(arm);
                 --indent_;
                 write_ln("}");
                 --indent_;
@@ -1081,7 +1071,10 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
             }
         }
     }
-    if (is_expr) write_ln("cfire::assert_true(false, \"unreachable enum match\");");
+    if (is_expr || !hoisted_match_dest_.empty()) {
+        write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable enum match\");")
+                         : std::format("cfire::assert_true({}, \"unreachable enum match\");", mvar));
+    }
     --indent_;
     if (is_expr) write_tail("})()");
     else write_ln("}");
@@ -1096,12 +1089,17 @@ CFIRE_CG_INLINE void Emitter::emit_match_stmt(const cfire::ir::IrMatch& ms, bool
 CFIRE_CG_INLINE void Emitter::emit_match_arm_body(
     std::ostringstream& sb,
     const std::vector<cfire::ir::IrStmtPtr>& body,
-    bool is_expr
+    bool is_expr,
+    bool in_main
 ) {
     if (body.empty()) {
         if (is_expr) {
             for (int i = 0; i < indent_; ++i) sb << "    ";
-            sb << "return {};\n";
+            if (!hoisted_match_dest_.empty()) {
+                if (hoisted_match_dest_ != "__VOID__") sb << hoisted_match_dest_ << ".emplace();\n";
+            } else {
+                sb << "return {};\n";
+            }
         }
         return;
     }
@@ -1110,11 +1108,39 @@ CFIRE_CG_INLINE void Emitter::emit_match_arm_body(
         if (is_expr && is_last) {
             if (std::holds_alternative<cfire::ir::IrExprStmt>(body[i]->node)) {
                 const auto& es = std::get<cfire::ir::IrExprStmt>(body[i]->node);
+                if (!hoisted_match_dest_.empty()) {
+                    Emitter sub = make_sub_emitter();
+                    sub.in_main_ = in_main;
+                    sub.hoisted_match_dest_.clear();
+                    const int sline = body[i]->span.line;
+                    sub.hoist_subexpr_tries(es.expr, in_main, sline, false);
+                    std::string em = sub.emit_expr(es.expr);
+                    try_count_ = sub.try_count_;
+                    defer_count_ = sub.defer_count_;
+                    if (es.expr) {
+                        if (const auto* lit = std::get_if<cfire::ir::IrLiteral>(&es.expr->node)) {
+                            if ((lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) &&
+                                !em.starts_with("std::format(") && !em.starts_with("std::string(") &&
+                                !em.starts_with("cfire::rt_fmt::")) {
+                                em = std::format("std::string({})", em);
+                            }
+                        }
+                    }
+                    sb << sub.buf_.str();
+                    for (int j = 0; j < indent_; ++j) sb << "    ";
+                    if (hoisted_match_dest_ == "__VOID__") {
+                        sb << "(void)(" << em << ");\n";
+                    } else {
+                        sb << hoisted_match_dest_ << ".emplace(" << em << ");\n";
+                    }
+                    continue;
+                }
                 std::string em = emit_expr(es.expr);
                 if (es.expr) {
                     if (const auto* lit = std::get_if<cfire::ir::IrLiteral>(&es.expr->node)) {
                         if ((lit->kind == TokenKind::String || lit->kind == TokenKind::RawString) &&
-                            !em.starts_with("std::format(") && !em.starts_with("std::string(")) {
+                            !em.starts_with("std::format(") && !em.starts_with("std::string(") &&
+                            !em.starts_with("cfire::rt_fmt::")) {
                             em = std::format("std::string({})", em);
                         }
                     }
@@ -1125,7 +1151,11 @@ CFIRE_CG_INLINE void Emitter::emit_match_arm_body(
             }
         }
         Emitter sub = make_sub_emitter();
-        sub.emit_stmt(body[i], false);
+        sub.in_main_ = in_main;
+        sub.hoisted_match_dest_.clear();
+        sub.emit_stmt(body[i], in_main);
+        try_count_ = sub.try_count_;
+        defer_count_ = sub.defer_count_;
         sb << sub.buf_.str();
     }
 }

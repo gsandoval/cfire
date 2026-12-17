@@ -6,7 +6,9 @@
 #include "../docgen/catalog_types.hpp"
 #include "../formatter.hpp"
 #include "../sema/types.hpp"
+#include <filesystem>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>

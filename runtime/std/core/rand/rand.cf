@@ -1,0 +1,127 @@
+//! # Pseudo-Random & CSPRNG Generation (`core:rand`)
+//!
+//! Fast, thread-safe pseudo-random number generators (`mt19937_64` via C-ABI),
+//! OS-backed CSPRNG byte generation (`rand.bytes`), and deterministic `SplitMix64`
+//! generators (`rand.seeded`).
+
+package rand
+
+extern "C" fn cfire_rand_u64() -> u64
+extern "C" fn cfire_rand_f64_unit() -> f64
+extern "C" fn cfire_rand_range_i64(lo: i64, hi: i64) -> i64
+extern "C" fn cfire_rand_bytes(n: usize) -> abi.OwnedBytes
+
+/// Deterministic SplitMix64 PRNG for procedural generation and reproducible tests.
+pub type Rng struct {
+    /// Internal 64-bit SplitMix64 generator state.
+    state: u64
+}
+
+/// Advances the SplitMix64 generator and returns the next 64-bit unsigned integer.
+/// ```cf
+/// x := rng.u64()
+/// ```
+fn (mut self: Rng) u64() -> u64 {
+    step: u64 = 0x9e3779b97f4a7c15
+    m1: u64 = 0xbf58476d1ce4e5b9
+    m2: u64 = 0x94d049bb133111eb
+    s30: u64 = 30
+    s27: u64 = 27
+    s31: u64 = 31
+    self.state = self.state.wrapping_add(step)
+    mut z := self.state
+    z = (z ^ (z >> s30)).wrapping_mul(m1)
+    z = (z ^ (z >> s27)).wrapping_mul(m2)
+    return z ^ (z >> s31)
+}
+
+/// Returns a deterministic uniform `f64` in `[0.0, 1.0)`.
+/// ```cf
+/// p := rng.f64_unit()
+/// ```
+fn (mut self: Rng) f64_unit() -> f64 {
+    s11: u64 = 11
+    return f64(self.u64() >> s11) * (1.0 / 9007199254740992.0)
+}
+
+/// Returns a deterministic uniform `f32` in `[0.0, 1.0)`.
+/// ```cf
+/// p := rng.f32_unit()
+/// ```
+fn (mut self: Rng) f32_unit() -> f32 {
+    s40: u64 = 40
+    return f32(self.u64() >> s40) * (f32(1.0) / f32(16777216.0))
+}
+
+/// Returns an unbiased deterministic integer in `[min_incl, max_incl]`.
+/// ```cf
+/// n := rng.range_i64(0, 9)
+/// ```
+fn (mut self: Rng) range_i64(min_incl: i64, max_incl: i64) -> i64 {
+    if max_incl <= min_incl {
+        return min_incl
+    }
+    zero_u: u64 = 0
+    one_u: u64 = 1
+    u_min := min_incl.wrapping_as[u64]()
+    u_max := max_incl.wrapping_as[u64]()
+    span := u_max.wrapping_sub(u_min).wrapping_add(one_u)
+    if span == zero_u {
+        return self.u64().wrapping_as[i64]()
+    }
+    max_u: u64 = 0xffffffffffffffff
+    limit := (max_u / span) * span
+    mut r := self.u64()
+    for limit > zero_u && r >= limit {
+        r = self.u64()
+    }
+    return u_min.wrapping_add(r % span).wrapping_as[i64]()
+}
+
+/// Returns `true` with probability `p` using the deterministic `Rng`.
+/// ```cf
+/// if rng.bool_with(0.5) { ... }
+/// ```
+fn (mut self: Rng) bool_with(p: f64) -> bool {
+    return self.f64_unit() < p
+}
+
+/// Creates a deterministic SplitMix64 `Rng` seeded with `seed`.
+/// ```cf
+/// mut rng := rand.seeded(42)
+/// ```
+pub fn seeded(seed: u64) -> Rng {
+    return Rng{state: seed}
+}
+
+/// Generates a random 64-bit unsigned integer from the thread-local PRNG (`mt19937_64`).
+/// ```cf
+/// id := rand.u64()
+/// ```
+pub fn u64() -> u64 {
+    return cfire_rand_u64()
+}
+
+/// Generates a uniform `f64` in `[0.0, 1.0)` from the thread-local PRNG.
+/// ```cf
+/// p := rand.f64_unit()
+/// ```
+pub fn f64_unit() -> f64 {
+    return cfire_rand_f64_unit()
+}
+
+/// Generates a uniform integer in `[min_incl, max_incl]` from the thread-local PRNG.
+/// ```cf
+/// n := rand.range_i64(1, 10)
+/// ```
+pub fn range_i64(min_incl: i64, max_incl: i64) -> i64 {
+    return cfire_rand_range_i64(min_incl, max_incl)
+}
+
+/// Generates `n` cryptographically secure random bytes from OS entropy.
+/// ```cf
+/// buf := rand.bytes(32)
+/// ```
+pub fn bytes(n: usize) -> []byte {
+    return abi.take_bytes(cfire_rand_bytes(n))
+}

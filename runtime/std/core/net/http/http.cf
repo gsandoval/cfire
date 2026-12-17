@@ -1,0 +1,532 @@
+//! # HTTP/1.1 & HTTPS Client, Server & Router (`core:net/http`)
+//!
+//! HeaderBacked: true
+//! Header: core/net.hpp
+//! CoreKey: http
+//! Archive: net_http
+//! CppNamespace: cfire::http
+//! LinkFlags: (POSIX sockets + TLS)
+//!
+//! RFC 9112 HTTP/1.1 & HTTPS client (`get`, `post`, `request`), wire parser (`parse_request`),
+//! response serializer (`Response`), HTTP/HTTPS server (`make(http.Server, port)`,
+//! `make(http.Server, port, tls: http.TlsConfig{...})`, per-connection `http.ServerLimits`),
+//! and request router (`make(http.Router)`) with integrated WebSocket route upgrade (`Router.ws`).
+
+package http
+
+import "core:collections"
+import "core:net/websocket"
+
+/// An HTTP request, as a handler receives it or as you build one to send.
+/// ```cf
+/// fn handle(req: http.Request) -> http.Response { return http.Response.text(200, req.path) }
+/// ```
+pub type Request struct {
+    /// The client's IP address (server side).
+    remote_addr: str = ""
+    /// `GET`, `POST`, ... (default `GET`).
+    method: str = "GET"
+    /// The path without the query string (default `/`).
+    path: str = "/"
+    /// The query string as received, without `?`.
+    raw_query: str = ""
+    /// Decoded query parameters; `req.query(key)` reads one.
+    query_params: collections.Map[str, str]
+    /// Headers with lower-case names; `req.header(name)` reads one.
+    headers: collections.Map[str, str]
+    /// Route parameters such as `:id`; `req.param(name)` reads one.
+    params: collections.Map[str, str]
+    /// The request body.
+    body: str = ""
+}
+
+/// An HTTP response; build one with `http.Response.text`, `.json`, `.html` or `.redirect`.
+/// ```cf
+/// return http.Response.text(200, "OK")
+/// ```
+pub type Response struct {
+    /// The status code (default `200`).
+    status: i32 = 200
+    /// The same status code, under its older name.
+    status_code: i32 = 200
+    /// The reason phrase (default `OK`).
+    status_text: str = "OK"
+    /// Headers with lower-case names.
+    headers: collections.Map[str, str]
+    /// The response body.
+    body: str = ""
+}
+
+/// Maps method and path patterns to handlers; registering a route returns the router, so calls chain.
+/// - guarantees: Fluent builder registering HTTP routes and WebSocket upgrade endpoints; exact/parametric matching (`:id`, `*path`) without heap allocation per route dispatch.
+/// ```cf
+/// mut router := make(http.Router)
+/// ```
+pub type Router struct {}
+
+/// An HTTP server bound to a port (`make(http.Server, port)`); `serve_in_background` runs it and `stop` ends it.
+/// - guarantees: Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); worker handlers execute concurrently across connections, so shared mutable state must use `core:sync`.
+/// ```cf
+/// mut srv := try make(http.Server, 0)
+/// ```
+pub type HttpServer struct {}
+
+/// The name `make(http.Server, port)` constructs; the same type as `http.HttpServer`.
+/// - guarantees: Event-loop accept/keep-alive scheduler + bounded worker pool (`ServerLimits`); call `stop()` before exit or let scope drop shut workers down cleanly.
+/// ```cf
+/// mut srv := try make(http.Server, 8443, tls: http.TlsConfig{cert_file: "cert.pem", key_file: "key.pem"})
+/// ```
+pub type Server = HttpServer
+
+/// One server-sent event.
+/// ```cf
+/// ev := http.SseEvent{event: "message", data: "hi", id: "1"}
+/// ```
+pub type SseEvent struct {
+    /// The event name (empty for the default `message`).
+    event: str = ""
+    /// The payload.
+    data: str = ""
+    /// The event id, for reconnecting clients.
+    id: str = ""
+}
+
+/// Per-connection limits for `http.Server` (with keep-alive and event-loop limits); pass to `server.set_limits(...)`.
+/// ```cf
+/// srv.set_limits(http.ServerLimits{max_body_bytes: 1048576, header_timeout_ms: 5000})
+/// ```
+pub type ServerLimits struct {
+    /// Maximum milliseconds to wait for request headers (default `10000`).
+    header_timeout_ms: i32 = 10000
+    /// Maximum milliseconds to wait for the request body (default `30000`).
+    body_timeout_ms: i32 = 30000
+    /// Maximum body size in bytes (default `10485760`).
+    max_body_bytes: usize = 10485760
+    /// Number of concurrent request worker threads (`0` = default 2x cores, min 4).
+    workers: usize = 0
+    /// Maximum queued requests waiting for a worker before returning 503 (default `128`).
+    max_pending: usize = 128
+    /// Idle keep-alive timeout in milliseconds (`0` disables keep-alive, default `5000`).
+    keepalive_timeout_ms: i32 = 5000
+    /// Maximum requests allowed per keep-alive connection (default `1000`).
+    max_requests_per_conn: usize = 1000
+    /// Maximum simultaneous upgraded WebSocket sessions (default `1024`).
+    max_websockets: usize = 1024
+    /// Maximum simultaneous open TCP connections before returning 503 (default `10000`).
+    max_connections: usize = 10000
+}
+
+/// Server certificate for `make(http.Server, port, tls: ...)`: set `cert_file`/`key_file`, or `cert_pem`/`key_pem` for in-memory PEM.
+/// ```cf
+/// tls: http.TlsConfig{cert_pem: pair.cert_pem, key_pem: pair.key_pem}
+/// ```
+pub type TlsConfig struct {
+    /// Path to the PEM-encoded X.509 certificate chain file.
+    cert_file: str = ""
+    /// Path to the PEM-encoded private key file.
+    key_file: str = ""
+    /// In-memory PEM-encoded X.509 certificate chain.
+    cert_pem: str = ""
+    /// In-memory PEM-encoded private key.
+    key_pem: str = ""
+}
+
+/// Executes an HTTP or HTTPS GET request against a target URL within the end-to-end `timeout_ms` deadline (`0` disables) and optional `max_response_bytes` cap (`0` disables).
+/// - param url: Target `http://` or `https://` URL (redirects resolved when supported by transport).
+/// - param headers: Optional extra HTTP request headers.
+/// - param verify_peer: Enforces TLS X.509 certificate + hostname validation on `https://` requests; disable only for local self-signed tests.
+/// - param timeout_ms: End-to-end request deadline in milliseconds (`0` disables timeout).
+/// - param max_response_bytes: Maximum permitted response body size in bytes (`0` disables cap).
+/// - guarantees: Uses OpenSSL on `https://`; validates certificates by default.
+/// - cpp: cfire::http::get(url, headers, verify_peer, timeout_ms, max_response_bytes)
+/// ```cf
+/// resp := try http.get("https://127.0.0.1:8443/health", {}, false, timeout_ms: 5000)
+/// ```
+pub fn get(
+    url: str,
+    headers: collections.Map[str, str] = {},
+    verify_peer: bool = true,
+    timeout_ms: i64 = 30000,
+    max_response_bytes: usize = 0,
+) -> Response! {
+    _ = url
+    _ = headers
+    _ = verify_peer
+    _ = timeout_ms
+    _ = max_response_bytes
+    return error("unimplemented")
+}
+
+/// Executes an HTTP or HTTPS POST request with payload body within `timeout_ms` (`0` disables) and optional `max_response_bytes` cap (`0` disables).
+/// - param url: Target `http://` or `https://` endpoint URL.
+/// - param body: Request payload bytes sent as the POST body.
+/// - param content_type: Value of the `Content-Type` header.
+/// - param headers: Optional additional HTTP request headers.
+/// - param verify_peer: Enforces TLS certificate validation on `https://` connections.
+/// - param timeout_ms: End-to-end request deadline in milliseconds (`0` disables timeout).
+/// - param max_response_bytes: Maximum response body size in bytes (`0` disables cap).
+/// - guarantees: Sends `Content-Type: <content_type>` along with `headers` within `timeout_ms`.
+/// - cpp: cfire::http::post(url, body, content_type, headers, verify_peer, timeout_ms, max_response_bytes)
+/// ```cf
+/// resp := try http.post("http://127.0.0.1:8080/items", "{\"id\": 1}")
+/// ```
+pub fn post(
+    url: str,
+    body: str,
+    content_type: str = "application/json",
+    headers: collections.Map[str, str] = {},
+    verify_peer: bool = true,
+    timeout_ms: i64 = 30000,
+    max_response_bytes: usize = 0,
+) -> Response! {
+    _ = url
+    _ = body
+    _ = content_type
+    _ = headers
+    _ = verify_peer
+    _ = timeout_ms
+    _ = max_response_bytes
+    return error("unimplemented")
+}
+
+/// Executes an arbitrary HTTP or HTTPS request (PUT, DELETE, PATCH, etc.) within `timeout_ms` (`0` disables) and optional `max_response_bytes` cap (`0` disables).
+/// - cpp: cfire::http::request(method, url, body, content_type, headers, verify_peer, ca_file, timeout_ms, max_response_bytes)
+/// ```cf
+/// resp := try http.request("DELETE", "http://127.0.0.1:8080/items/1")
+/// ```
+pub fn request(
+    method: str,
+    url: str,
+    body: str = "",
+    content_type: str = "",
+    headers: collections.Map[str, str] = {},
+    verify_peer: bool = true,
+    ca_file: str = "",
+    timeout_ms: i64 = 30000,
+    max_response_bytes: usize = 0,
+) -> Response! {
+    _ = method
+    _ = url
+    _ = body
+    _ = content_type
+    _ = headers
+    _ = verify_peer
+    _ = ca_file
+    _ = timeout_ms
+    _ = max_response_bytes
+    return error("unimplemented")
+}
+
+/// Streams an HTTP/HTTPS POST response using Server-Sent Events (`text/event-stream`) and chunked transfer encoding, invoking `on_event` for each event.
+/// - param url: Target SSE endpoint URL.
+/// - param body: POST payload sent when opening the stream.
+/// - param headers: Optional HTTP request headers.
+/// - param on_event: Callback invoked for each decoded `SseEvent`; return `false` to abort streaming early.
+/// - param verify_peer: Enforces TLS certificate validation on `https://` connections.
+/// - param ca_file: Optional PEM CA bundle file used to verify the server certificate.
+/// - param timeout_ms: Idle/request timeout in milliseconds (`0` disables timeout).
+/// - guarantees: Stops early and returns cleanly when `on_event` returns `false`.
+/// - cpp: cfire::http::post_sse(url, body, headers, on_event, verify_peer, ca_file, timeout_ms)
+/// ```cf
+/// try http.post_sse(url, payload, headers, |ev| { print("{}", ev.data); return true })
+/// ```
+pub fn post_sse(
+    url: str,
+    body: str,
+    headers: collections.Map[str, str] = {},
+    on_event: fn(SseEvent) -> bool = |ev| { _ = ev; return true },
+    verify_peer: bool = true,
+    ca_file: str = "",
+    timeout_ms: i64 = 30000,
+) -> Response! {
+    _ = url
+    _ = body
+    _ = headers
+    _ = on_event
+    _ = verify_peer
+    _ = ca_file
+    _ = timeout_ms
+    return error("unimplemented")
+}
+
+/// Binds a server on `host:port`, starts its background event loop, and returns the live `HttpServer` handle.
+/// - cpp: cfire::http::serve_in_background(port, handler, tls, host)
+/// ```cf
+/// mut srv := try http.serve_in_background(0, router, host: "127.0.0.1")
+/// ```
+pub fn serve_in_background[T](port: u16, handler: T, tls: TlsConfig = TlsConfig{}, host: str = "0.0.0.0") -> HttpServer! {
+    _ = port
+    _ = handler
+    _ = tls
+    _ = host
+    return error("unimplemented")
+}
+
+/// `make(http.Server, port)` creates an HTTP server listening on `host:port` (`0` picks an ephemeral port); `make(http.Server, port, tls: http.TlsConfig{cert_file: c, key_file: k})` serves HTTPS, and `host: "127.0.0.1"` restricts binding to loopback.
+/// - param port: TCP port to bind (`0` lets the OS choose an available ephemeral port).
+/// - param tls: Optional `http.TlsConfig` enabling HTTPS with disk files or in-memory PEM certs.
+/// - param host: Local interface IP to bind (`"127.0.0.1"` restricts to loopback).
+/// - guarantees: Port `0` picks an OS-assigned ephemeral port queryable via `.port()`.
+/// - cpp: cfire::http::make_server(port, tls, host)
+/// ```cf
+/// mut srv := try make(http.Server, 8443, tls: http.TlsConfig{cert_file: "cert.pem", key_file: "key.pem"}, host: "127.0.0.1")
+/// ```
+fn (Server) make(port: u16 = 0, tls: TlsConfig = TlsConfig{}, host: str = "0.0.0.0") -> HttpServer! {
+    _ = port
+    _ = tls
+    _ = host
+    return error("unimplemented")
+}
+
+/// `make(http.Router)` creates an independent HTTP & WebSocket request router supporting path parameters (`:id`) and wildcards (`*path`).
+/// - cpp: cfire::http::make_router()
+/// ```cf
+/// mut router := make(http.Router)
+/// ```
+fn (Router) make() -> Router {
+    return Router{}
+}
+
+/// Parses raw HTTP/1.1 wire text into a structured `Request` model.
+/// - cpp: cfire::http::parse_request(raw)
+/// ```cf
+/// req := try http.parse_request(raw_text)
+/// ```
+pub fn parse_request(raw: str) -> Request! {
+    _ = raw
+    return error("unimplemented")
+}
+
+/// Creates an HTTP `Response` with `text/plain` content-type and standard status reason.
+/// - cpp: cfire::http::Response::text(code, payload)
+/// ```cf
+/// return http.Response.text(200, "OK")
+/// ```
+fn (Response) text(code: i32, payload: str) -> Response {
+    _ = code
+    _ = payload
+    return Response{}
+}
+
+/// Creates an HTTP `Response` with `application/json` content-type.
+/// - cpp: cfire::http::Response::json(code, json_str)
+/// ```cf
+/// return http.Response.json(200, "{\"status\":\"ok\"}")
+/// ```
+fn (Response) json(code: i32, json_str: str) -> Response {
+    _ = code
+    _ = json_str
+    return Response{}
+}
+
+/// Creates an HTTP `Response` with `text/html` content-type.
+/// - cpp: cfire::http::Response::html(code, html)
+/// ```cf
+/// return http.Response.html(200, "<h1>Hello</h1>")
+/// ```
+fn (Response) html(code: i32, html: str) -> Response {
+    _ = code
+    _ = html
+    return Response{}
+}
+
+/// Creates an HTTP redirect `Response` setting the `Location` header.
+/// - cpp: cfire::http::Response::redirect(location, code)
+/// ```cf
+/// return http.Response.redirect("/login", 302)
+/// ```
+fn (Response) redirect(location: str, code: i32 = 302) -> Response {
+    _ = location
+    _ = code
+    return Response{}
+}
+
+/// Sets or replaces an HTTP response header.
+/// - cpp: self.set_header(key, val)
+/// ```cf
+/// res.set_header("Content-Type", "text/event-stream")
+/// ```
+fn (mut self: Response) set_header(key: str, val: str) {
+    _ = self
+    _ = key
+    _ = val
+}
+
+/// Registers an HTTP GET route with optional path parameters (`:id`) or wildcards (`*path`).
+/// - cpp: self.get(pattern, handler)
+/// ```cf
+/// r.get("/users/:id", |req| http.Response.text(200, req.param("id")))
+/// ```
+fn (mut self: Router) get(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers an HTTP POST route handler.
+/// - cpp: self.post(pattern, handler)
+/// ```cf
+/// r.post("/items", |req| http.Response.json(201, "{}"))
+/// ```
+fn (mut self: Router) post(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers an HTTP PUT route handler.
+/// - cpp: self.put(pattern, handler)
+/// ```cf
+/// r.put("/items/:id", |req| http.Response.json(200, req.body))
+/// ```
+fn (mut self: Router) put(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers an HTTP DELETE route handler.
+/// - cpp: self.delete_(pattern, handler)
+/// ```cf
+/// r.delete_("/items/:id", |req| http.Response.text(204, ""))
+/// ```
+fn (mut self: Router) delete_(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers a WebSocket route that automatically upgrades matching HTTP requests and invokes `handler(req, mut ws)`.
+/// - cpp: self.ws(pattern, handler)
+/// ```cf
+/// r.ws("/chat/:room", |req, mut ws| { ... })
+/// ```
+fn (mut self: Router) ws(pattern: str, handler: fn(Request, mut websocket.Conn) -> void) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Dispatches an HTTP request through the router in-memory without open network sockets.
+/// - cpp: self.dispatch(req)
+/// ```cf
+/// res := router.dispatch(test_req)
+/// ```
+fn (self: Router) dispatch(req: Request) -> Response {
+    _ = self
+    _ = req
+    return Response{}
+}
+
+/// Registers pre-routing middleware that can short-circuit or validate HTTP and WebSocket upgrade requests.
+/// - cpp: self.use(mw)
+/// ```cf
+/// r.use(|req| { return None })
+/// ```
+fn (mut self: Router) use(mw: fn(mut Request) -> Response?) -> Router {
+    _ = self
+    _ = mw
+    return Router{}
+}
+
+/// Replaces the per-connection limits; omitted fields keep their defaults.
+/// - cpp: self.set_limits(limits)
+/// ```cf
+/// srv.set_limits(http.ServerLimits{max_body_bytes: 1048576})
+/// ```
+fn (mut self: HttpServer) set_limits(limits: ServerLimits) {
+    _ = self
+    _ = limits
+}
+
+/// Enables TLS on the server using certificate and private key PEM files.
+/// - cpp: self.enable_tls_files(cert_file, key_file)
+/// ```cf
+/// try srv.enable_tls_files("cert.pem", "key.pem")
+/// ```
+fn (mut self: HttpServer) enable_tls_files(cert_file: str, key_file: str) -> void! {
+    _ = self
+    _ = cert_file
+    _ = key_file
+}
+
+/// Enables TLS on the server using in-memory certificate and private key PEM strings.
+/// - cpp: self.enable_tls_pem(cert_pem, key_pem)
+/// ```cf
+/// try srv.enable_tls_pem(pair.cert_pem, pair.key_pem)
+/// ```
+fn (mut self: HttpServer) enable_tls_pem(cert_pem: str, key_pem: str) -> void! {
+    _ = self
+    _ = cert_pem
+    _ = key_pem
+}
+
+/// Starts a non-blocking background accept loop serving HTTP and WebSocket upgrade requests.
+/// - cpp: self.serve_in_background(handler)
+/// ```cf
+/// server.serve_in_background(router)
+/// ```
+fn (mut self: HttpServer) serve_in_background[T](handler: T) {
+    _ = self
+    _ = handler
+}
+
+/// Returns the port the server is listening on (useful after binding port `0`).
+/// - cpp: self.port()
+/// ```cf
+/// port := srv.port()
+/// ```
+fn (self: HttpServer) port() -> u16 {
+    _ = self
+    return 0
+}
+
+/// Gracefully closes the listening socket and stops worker threads.
+/// - cpp: self.stop()
+/// ```cf
+/// server.stop()
+/// ```
+fn (mut self: HttpServer) stop() {
+    _ = self
+}
+
+/// Retrieves a named route path parameter extracted by the router.
+/// - cpp: self.param(key, fallback)
+/// ```cf
+/// id := req.param("id")
+/// ```
+fn (self: Request) param(key: str, fallback: str = "") -> str {
+    _ = self
+    _ = key
+    _ = fallback
+    return ""
+}
+
+/// Retrieves a decoded URL query parameter.
+/// - cpp: self.query(key, fallback)
+/// ```cf
+/// page := req.query("page", "1")
+/// ```
+fn (self: Request) query(key: str, fallback: str = "") -> str {
+    _ = self
+    _ = key
+    _ = fallback
+    return ""
+}
+
+/// Performs a case-insensitive header lookup.
+/// - cpp: self.header(key, fallback)
+/// ```cf
+/// auth := req.header("Authorization")
+/// ```
+fn (self: Request) header(key: str, fallback: str = "") -> str {
+    _ = self
+    _ = key
+    _ = fallback
+    return ""
+}

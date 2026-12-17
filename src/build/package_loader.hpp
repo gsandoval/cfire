@@ -2,6 +2,7 @@
 // src/build/package_loader.hpp — Multi-Package `.cf` Import Resolution & iOS Target Triples
 
 #include "deps.hpp"
+#include "../stdlib_registry.hpp"
 #include <deque>
 #include <unordered_map>
 
@@ -128,9 +129,14 @@ namespace cfire::build {
     const std::filesystem::path& root_base_dir,
     frontend::FileAST& root_ast,
     BuildPlan& plan,
-    const std::filesystem::path& /*runtime_dir*/,
+    const std::filesystem::path& runtime_dir,
     bool test_mode,
     const std::unordered_map<std::string, std::string>* source_overlays) -> std::expected<void, std::string> {
+    if (!runtime_dir.empty()) {
+        cfire::StdlibRegistry::instance().init(runtime_dir);
+    } else {
+        cfire::StdlibRegistry::instance().ensure_initialized();
+    }
     std::vector<frontend::ImportDecl> kept_imports;
     std::unordered_set<std::string> visited_files;
     std::unordered_set<std::string> visited_build_cfs;
@@ -488,6 +494,13 @@ namespace cfire::build {
                     if (ifc.source_path.empty()) ifc.source_path = fpath_str;
                     root_ast.interfaces.push_back(std::move(ifc));
                 }
+                for (auto& ta : sub_ast->type_aliases) {
+                    if (ta.package_name.empty() && !sub_pkg_tag.empty()) {
+                        ta.package_name = sub_pkg_tag;
+                    }
+                    if (ta.source_path.empty()) ta.source_path = fpath_str;
+                    root_ast.type_aliases.push_back(std::move(ta));
+                }
                 for (auto& gv : sub_ast->global_vars) {
                     if (gv.package_name.empty() && !sub_pkg_tag.empty()) {
                         gv.package_name = sub_pkg_tag;
@@ -513,6 +526,95 @@ namespace cfire::build {
                     if (td.source_path.empty()) td.source_path = fpath_str;
                     root_ast.tests.push_back(std::move(td));
                 }
+            }
+        } else if (!imp.is_cpp && (imp.path.starts_with("core:") || imp.path.starts_with("ext:")) &&
+                   cfire::StdlibRegistry::instance().is_cf_implemented(imp.path)) {
+            const auto* std_entry = cfire::StdlibRegistry::instance().find(imp.path);
+            if (!std_entry) {
+                kept_imports.push_back(imp);
+                continue;
+            }
+            const std::string target_pkg = std_entry->pkg_tag;
+            const std::string alias_key = imp.alias.empty() ? std_entry->ns_alias : imp.alias;
+            root_ast.pkg_import_aliases[item.importer_pkg][alias_key] = target_pkg;
+            record_pkg_import(item.importer_pkg, target_pkg);
+            if (item.file_import_idx.has_value() && *item.file_import_idx < root_ast.file_imports.size()) {
+                auto& fi = root_ast.file_imports[*item.file_import_idx];
+                if (fi.resolved_pkg_name.empty()) {
+                    fi.resolved_pkg_name = target_pkg;
+                }
+            }
+            for (const auto& ar : std_entry->runtime_archives) {
+                if (std::find(plan.runtime_archives.begin(), plan.runtime_archives.end(), ar) == plan.runtime_archives.end()) {
+                    plan.runtime_archives.push_back(ar);
+                }
+            }
+            for (const auto& fpath : std_entry->cf_files) {
+                std::error_code fec;
+                auto canon_p = std::filesystem::weakly_canonical(fpath, fec);
+                std::string canon = (!fec && !canon_p.empty()) ? canon_p.string() : fpath.string();
+                if (visited_files.contains(canon)) continue;
+                auto raw = read_file_or_overlay(fpath, source_overlays);
+                if (!raw) return std::unexpected(raw.error());
+                auto sub_ast = frontend::parse_source(fpath.string(), *raw);
+                if (!sub_ast) return std::unexpected(sub_ast.error());
+                visited_files.insert(canon);
+                file_canon_to_pkg_tag[canon] = target_pkg;
+                record_source_file(canon);
+
+                for (auto simp : sub_ast->imports) {
+                    if (simp.source_path.empty()) simp.source_path = fpath.string();
+                    simp.package_name = target_pkg;
+                    const std::size_t idx = root_ast.file_imports.size();
+                    root_ast.file_imports.push_back(simp);
+                    queue.push_back({fpath.parent_path(), std::move(simp), false, target_pkg, idx});
+                }
+
+                if (sub_ast->arena) root_ast.child_arenas.push_back(sub_ast->arena);
+                root_ast.child_arenas.insert(root_ast.child_arenas.end(),
+                    sub_ast->child_arenas.begin(), sub_ast->child_arenas.end());
+
+                const std::string fpath_str = fpath.string();
+                for (auto& st : sub_ast->structs) {
+                    st.is_stdlib = true;
+                    st.package_name = target_pkg;
+                    if (st.source_path.empty()) st.source_path = fpath_str;
+                    root_ast.structs.push_back(std::move(st));
+                }
+                for (auto& en : sub_ast->enums) {
+                    en.is_stdlib = true;
+                    en.package_name = target_pkg;
+                    if (en.source_path.empty()) en.source_path = fpath_str;
+                    root_ast.enums.push_back(std::move(en));
+                }
+                for (auto& ifc : sub_ast->interfaces) {
+                    ifc.is_stdlib = true;
+                    ifc.package_name = target_pkg;
+                    if (ifc.source_path.empty()) ifc.source_path = fpath_str;
+                    root_ast.interfaces.push_back(std::move(ifc));
+                }
+                for (auto& ta : sub_ast->type_aliases) {
+                    ta.is_stdlib = true;
+                    ta.package_name = target_pkg;
+                    if (ta.source_path.empty()) ta.source_path = fpath_str;
+                    root_ast.type_aliases.push_back(std::move(ta));
+                }
+                for (auto& gv : sub_ast->global_vars) {
+                    gv.is_stdlib = true;
+                    gv.package_name = target_pkg;
+                    if (gv.source_path.empty()) gv.source_path = fpath_str;
+                }
+                root_ast.global_vars.insert(root_ast.global_vars.begin(),
+                    std::make_move_iterator(sub_ast->global_vars.begin()),
+                    std::make_move_iterator(sub_ast->global_vars.end()));
+                for (auto& fn : sub_ast->functions) {
+                    fn.is_stdlib = true;
+                    fn.package_name = target_pkg;
+                    if (fn.source_path.empty()) fn.source_path = fpath_str;
+                }
+                root_ast.functions.insert(root_ast.functions.begin(),
+                    std::make_move_iterator(sub_ast->functions.begin()),
+                    std::make_move_iterator(sub_ast->functions.end()));
             }
         } else {
             record_pkg_nonlocal(item.importer_pkg, imp);
@@ -548,10 +650,16 @@ namespace cfire::build {
     for (const auto& st : root_ast.structs) type_counts[st.name]++;
     for (const auto& en : root_ast.enums) type_counts[en.name]++;
     for (const auto& ifc : root_ast.interfaces) type_counts[ifc.name]++;
+    for (const auto& ta : root_ast.type_aliases) type_counts[ta.name]++;
 
     std::unordered_map<std::string, std::string> pkg_type_renames;
     for (auto& st : root_ast.structs) {
-        if (!st.package_name.empty() && type_counts[st.name] > 1) {
+        if (st.is_stdlib && !st.package_name.empty()) {
+            std::string mangled = std::format("cfire_std_{}__{}", st.package_name, st.name);
+            pkg_type_renames[st.package_name + "." + st.name] = mangled;
+            pkg_type_renames[st.package_name + "::" + st.name] = mangled;
+            st.name = mangled;
+        } else if (!st.package_name.empty() && type_counts[st.name] > 1) {
             std::string mangled = std::format("cfire_pkg_{}__{}", st.package_name, st.name);
             pkg_type_renames[st.package_name + "." + st.name] = mangled;
             pkg_type_renames[st.package_name + "::" + st.name] = mangled;
@@ -559,7 +667,12 @@ namespace cfire::build {
         }
     }
     for (auto& en : root_ast.enums) {
-        if (!en.package_name.empty() && type_counts[en.name] > 1) {
+        if (en.is_stdlib && !en.package_name.empty()) {
+            std::string mangled = std::format("cfire_std_{}__{}", en.package_name, en.name);
+            pkg_type_renames[en.package_name + "." + en.name] = mangled;
+            pkg_type_renames[en.package_name + "::" + en.name] = mangled;
+            en.name = mangled;
+        } else if (!en.package_name.empty() && type_counts[en.name] > 1) {
             std::string mangled = std::format("cfire_pkg_{}__{}", en.package_name, en.name);
             pkg_type_renames[en.package_name + "." + en.name] = mangled;
             pkg_type_renames[en.package_name + "::" + en.name] = mangled;
@@ -567,11 +680,29 @@ namespace cfire::build {
         }
     }
     for (auto& ifc : root_ast.interfaces) {
-        if (!ifc.package_name.empty() && type_counts[ifc.name] > 1) {
+        if (ifc.is_stdlib && !ifc.package_name.empty()) {
+            std::string mangled = std::format("cfire_std_{}__{}", ifc.package_name, ifc.name);
+            pkg_type_renames[ifc.package_name + "." + ifc.name] = mangled;
+            pkg_type_renames[ifc.package_name + "::" + ifc.name] = mangled;
+            ifc.name = mangled;
+        } else if (!ifc.package_name.empty() && type_counts[ifc.name] > 1) {
             std::string mangled = std::format("cfire_pkg_{}__{}", ifc.package_name, ifc.name);
             pkg_type_renames[ifc.package_name + "." + ifc.name] = mangled;
             pkg_type_renames[ifc.package_name + "::" + ifc.name] = mangled;
             ifc.name = mangled;
+        }
+    }
+    for (auto& ta : root_ast.type_aliases) {
+        if (ta.is_stdlib && !ta.package_name.empty()) {
+            std::string mangled = std::format("cfire_std_{}__{}", ta.package_name, ta.name);
+            pkg_type_renames[ta.package_name + "." + ta.name] = mangled;
+            pkg_type_renames[ta.package_name + "::" + ta.name] = mangled;
+            ta.name = mangled;
+        } else if (!ta.package_name.empty() && type_counts[ta.name] > 1) {
+            std::string mangled = std::format("cfire_pkg_{}__{}", ta.package_name, ta.name);
+            pkg_type_renames[ta.package_name + "." + ta.name] = mangled;
+            pkg_type_renames[ta.package_name + "::" + ta.name] = mangled;
+            ta.name = mangled;
         }
     }
 
@@ -585,15 +716,38 @@ namespace cfire::build {
                     return it->second;
                 }
             }
+            if (auto sp = tname.find_first_of(".:"); sp != std::string::npos) {
+                const bool is_dc = (tname[sp] == ':' && sp + 1 < tname.size() && tname[sp + 1] == ':');
+                std::string mod = tname.substr(0, sp);
+                std::string rest = tname.substr(sp + (is_dc ? 2 : 1));
+                auto check_alias = [&](const std::string& scope_pkg) -> std::string {
+                    if (auto ait = root_ast.pkg_import_aliases.find(scope_pkg); ait != root_ast.pkg_import_aliases.end()) {
+                        if (auto pit = ait->second.find(mod); pit != ait->second.end()) {
+                            if (auto rit = pkg_type_renames.find(pit->second + "." + rest); rit != pkg_type_renames.end()) {
+                                return rit->second;
+                            }
+                        }
+                    }
+                    return {};
+                };
+                if (!cur_pkg.empty()) {
+                    if (auto r = check_alias(cur_pkg); !r.empty()) return r;
+                }
+                if (auto r = check_alias(default_pkg); !r.empty()) return r;
+                if (auto r = check_alias(""); !r.empty()) return r;
+            }
             return tname;
         };
 
         auto rewrite_tref = [&](const auto& self, frontend::TypeRef& tr, const std::string& cur_pkg) -> void {
             tr.name = resolve_type_name(tr.name, cur_pkg);
+            if (!tr.raw_name.empty()) tr.raw_name = resolve_type_name(tr.raw_name, cur_pkg);
             if (tr.elem_type) self(self, *tr.elem_type, cur_pkg);
             if (tr.key_type) self(self, *tr.key_type, cur_pkg);
             for (auto& ta : tr.type_args) self(self, ta, cur_pkg);
             for (auto& tt : tr.tuple_types) self(self, tt, cur_pkg);
+            for (auto& fp : tr.fn_params) self(self, fp, cur_pkg);
+            if (tr.fn_ret) self(self, *tr.fn_ret, cur_pkg);
         };
 
         auto rewrite_expr = [&](const auto& self, const auto& rewrite_stmts, frontend::ExprPtr& e, const std::string& cur_pkg) -> void {
@@ -618,8 +772,10 @@ namespace cfire::build {
                     self(self, rewrite_stmts, ex.right, cur_pkg);
                 } else if constexpr (std::is_same_v<T, frontend::MemberExpr>) {
                     if (const auto* id = ex.object ? std::get_if<frontend::IdentExpr>(&ex.object->node) : nullptr) {
-                        if (auto it = pkg_type_renames.find(id->name + "." + ex.field); it != pkg_type_renames.end()) {
-                            e->node = frontend::IdentExpr{it->second};
+                        std::string joined = id->name + "." + ex.field;
+                        std::string resolved = resolve_type_name(joined, cur_pkg);
+                        if (resolved != joined) {
+                            e->node = frontend::IdentExpr{std::move(resolved)};
                             return;
                         }
                     }
@@ -746,16 +902,35 @@ namespace cfire::build {
                 rewrite_tref(rewrite_tref, m.return_type, ifc.package_name);
             }
         }
+        for (auto& ta : root_ast.type_aliases) {
+            for (auto& tp : ta.type_params) {
+                for (auto& c : tp.constraints) c = resolve_type_name(c, ta.package_name);
+            }
+            rewrite_tref(rewrite_tref, ta.target, ta.package_name);
+        }
         for (auto& gv : root_ast.global_vars) {
             if (gv.type) rewrite_tref(rewrite_tref, *gv.type, gv.package_name);
             rewrite_expr(rewrite_expr, rewrite_stmts, gv.value, gv.package_name);
         }
         for (auto& fn : root_ast.functions) {
+            for (auto& tp : fn.owner_type_params) {
+                for (auto& c : tp.constraints) c = resolve_type_name(c, fn.package_name);
+            }
             for (auto& tp : fn.type_params) {
                 for (auto& c : tp.constraints) c = resolve_type_name(c, fn.package_name);
             }
+            if (!fn.ctor_type.empty()) {
+                std::string resolved_ctor = resolve_type_name(fn.ctor_type, fn.package_name);
+                if (!fn.is_static_method && fn.name == "cfire_ctor_" + fn.ctor_type) {
+                    fn.name = "cfire_ctor_" + resolved_ctor;
+                }
+                fn.ctor_type = std::move(resolved_ctor);
+            }
             if (fn.receiver) rewrite_tref(rewrite_tref, fn.receiver->type, fn.package_name);
-            for (auto& p : fn.params) rewrite_tref(rewrite_tref, p.type, fn.package_name);
+            for (auto& p : fn.params) {
+                rewrite_tref(rewrite_tref, p.type, fn.package_name);
+                if (p.default_val) rewrite_expr(rewrite_expr, rewrite_stmts, p.default_val, fn.package_name);
+            }
             rewrite_tref(rewrite_tref, fn.return_type, fn.package_name);
             rewrite_stmts(rewrite_stmts, rewrite_expr, fn.body, fn.package_name);
         }

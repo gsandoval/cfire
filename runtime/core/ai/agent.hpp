@@ -1,17 +1,19 @@
 #pragma once
 // cfire runtime — runtime/core/ai/agent.hpp
-// Part of the ext:ai module implementation: unified tool registry for McpServer and Agent,
-// multi-turn tool execution loops, and self-correcting structured output extraction.
+// Thin C++23 Wrapper for MCP Server and Multi-Turn Agent Orchestrator
 
 #include "client.hpp"
-#include <iostream>
-#include <memory>
+
+#include <cstdint>
+#include <exception>
+#include <expected>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace cfire::ai {
-
-// ---------------------------------------------------------------------------
-// 5. MCP Server Helper (JSON-RPC 2.0 over stdio or HTTP)
-// ---------------------------------------------------------------------------
 
 class McpServer {
 public:
@@ -64,107 +66,78 @@ public:
     }
 
     [[nodiscard]] auto handle_jsonrpc(std::string_view line) const -> std::string {
-        auto req = cfire::json::parse_dynamic(line);
-        if (!req || !req->is_object()) {
-            return R"({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})";
+        std::vector<cfire_ai_tool_view> tviews;
+        tviews.reserve(tools_.size());
+        for (const auto& t : tools_) {
+            tviews.push_back(cfire_ai_tool_view{
+                .name = cfire::abi::view(t.spec.name),
+                .description = cfire::abi::view(t.spec.description),
+                .schema_json = cfire::abi::view(t.spec.schema_json),
+            });
         }
-
-        std::string id_raw = "null";
-        if (auto id_val = req->get("id")) {
-            id_raw = cfire::json::stringify_dynamic(*id_val, 0);
-        }
-
-        auto m_val = req->get("method");
-        if (!m_val || !m_val->is_string()) {
-            return std::format(R"({{"jsonrpc":"2.0","id":{},"error":{{"code":-32600,"message":"Invalid Request"}}}})", id_raw);
-        }
-        std::string method = std::string(m_val->as_str());
-
-        if (method.starts_with("notifications/")) {
-            return "";
-        }
-
-        if (method == "initialize") {
-            return std::format(
-                R"({{"jsonrpc":"2.0","id":{},"result":{{"protocolVersion":"2024-11-05","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"{}","version":"{}"}}}}}})",
-                id_raw,
-                cfire::json::escape_string(name_),
-                cfire::json::escape_string(version_));
-        }
-
-        if (method == "ping") {
-            return std::format(R"({{"jsonrpc":"2.0","id":{},"result":{{}}}})", id_raw);
-        }
-
-        if (method == "tools/list") {
-            std::string list_json = "[";
-            for (std::size_t i = 0; i < tools_.size(); ++i) {
-                if (i > 0) list_json += ",";
-                list_json += std::format(
-                    R"({{"name":"{}","description":"{}","inputSchema":{}}})",
-                    cfire::json::escape_string(tools_[i].spec.name),
-                    cfire::json::escape_string(tools_[i].spec.description),
-                    tools_[i].spec.schema_json);
-            }
-            list_json += "]";
-            return std::format(R"({{"jsonrpc":"2.0","id":{},"result":{{"tools":{}}}}})", id_raw, list_json);
-        }
-
-        if (method == "tools/call") {
-            auto params = req->get("params");
-            if (!params || !params->is_object()) {
-                return std::format(R"({{"jsonrpc":"2.0","id":{},"error":{{"code":-32602,"message":"Missing params"}}}})", id_raw);
-            }
-            auto tname = params->get("name");
-            if (!tname || !tname->is_string()) {
-                return std::format(R"({{"jsonrpc":"2.0","id":{},"error":{{"code":-32602,"message":"Missing tool name"}}}})", id_raw);
-            }
-            std::string args_str = "{}";
-            if (auto args_val = params->get("arguments")) {
-                args_str = cfire::json::stringify_dynamic(*args_val, 0);
-            }
-            for (const auto& t : tools_) {
-                if (t.spec.name == tname->as_str()) {
-                    // Exception barrier: a throwing tool reports isError instead of killing the server.
-                    std::expected<std::string, cfire::Error> res;
-                    try {
-                        res = t.handler(args_str);
-                    } catch (const std::exception& e) {
-                        res = std::unexpected(cfire::Error(std::format("internal error in tool '{}': {}", t.spec.name, e.what())));
-                    } catch (...) {
-                        res = std::unexpected(cfire::Error(std::format("internal error in tool '{}': unknown exception", t.spec.name)));
-                    }
-                    if (!res) {
-                        return std::format(
-                            R"({{"jsonrpc":"2.0","id":{},"result":{{"content":[{{"type":"text","text":"{}"}}],"isError":true}}}})",
-                            id_raw,
-                            cfire::json::escape_string(res.error().message()));
-                    }
-                    return std::format(
-                        R"({{"jsonrpc":"2.0","id":{},"result":{{"content":[{{"type":"text","text":"{}"}}],"isError":false}}}})",
-                        id_raw,
-                        cfire::json::escape_string(*res));
-                }
-            }
-            return std::format(R"({{"jsonrpc":"2.0","id":{},"error":{{"code":-32601,"message":"Unknown tool"}}}})", id_raw);
-        }
-
-        return std::format(R"({{"jsonrpc":"2.0","id":{},"error":{{"code":-32601,"message":"Method not found"}}}})", id_raw);
+        return cfire::abi::take_str(cfire_ai_mcp_handle_jsonrpc(
+            cfire::abi::view(name_),
+            cfire::abi::view(version_),
+            cfire::abi::view(line),
+            tviews.data(),
+            tviews.size(),
+            &McpServer::invoke_cb,
+            const_cast<McpServer*>(this)));
     }
 
     auto serve_stdio() const -> int {
-        std::string line;
-        while (std::getline(std::cin, line)) {
-            if (line.empty()) continue;
-            std::string reply = handle_jsonrpc(line);
-            if (!reply.empty()) {
-                std::cout << reply << "\n" << std::flush;
-            }
+        std::vector<cfire_ai_tool_view> tviews;
+        tviews.reserve(tools_.size());
+        for (const auto& t : tools_) {
+            tviews.push_back(cfire_ai_tool_view{
+                .name = cfire::abi::view(t.spec.name),
+                .description = cfire::abi::view(t.spec.description),
+                .schema_json = cfire::abi::view(t.spec.schema_json),
+            });
         }
-        return 0;
+        return cfire_ai_mcp_serve_stdio(
+            cfire::abi::view(name_),
+            cfire::abi::view(version_),
+            tviews.data(),
+            tviews.size(),
+            &McpServer::invoke_cb,
+            const_cast<McpServer*>(this));
     }
 
 private:
+    static cfire_status_t invoke_cb(
+        void* ctx,
+        cfire_str_view tool_name,
+        cfire_str_view args_json,
+        cfire_owned_str* out_text,
+        cfire_error* out_err
+    ) {
+        const auto* self = static_cast<const McpServer*>(ctx);
+        std::string_view nm = cfire::abi::to_sv(tool_name);
+        std::string_view args = cfire::abi::to_sv(args_json);
+        for (const auto& t : self->tools_) {
+            if (t.spec.name == nm) {
+                std::expected<std::string, cfire::Error> res;
+                try {
+                    res = t.handler(args);
+                } catch (const std::exception& e) {
+                    res = std::unexpected(cfire::Error(
+                        std::string("internal error in tool '") + t.spec.name + "': " + e.what()));
+                } catch (...) {
+                    res = std::unexpected(cfire::Error(
+                        std::string("internal error in tool '") + t.spec.name + "': unknown exception"));
+                }
+                if (!res) {
+                    cfire::abi::set_err(out_err, res.error());
+                    return CFIRE_AI_ERR;
+                }
+                if (out_text) *out_text = cfire_owned_str_copy(res->data(), res->size());
+                return CFIRE_OK;
+            }
+        }
+        return CFIRE_AI_ERR_NOT_FOUND;
+    }
+
     std::string name_{"cfire-mcp"};
     std::string version_{"1.0.0"};
     std::vector<RegisteredTool> tools_;
@@ -173,10 +146,6 @@ private:
 [[nodiscard]] inline auto make_mcp_server(std::string name, std::string version = "1.0.0") -> McpServer {
     return McpServer(std::move(name), std::move(version));
 }
-
-// ---------------------------------------------------------------------------
-// 6. Agent Orchestrator (Multi-Turn Tool Loop + Self-Correcting Validation)
-// ---------------------------------------------------------------------------
 
 class Agent {
 public:
@@ -291,7 +260,8 @@ public:
                 }
                 if (!matched) {
                     ++tool_error_retries;
-                    std::string err_msg = std::format("Unknown tool '{}' requested; please call a registered tool.", tc.name);
+                    std::string err_msg = std::string("Unknown tool '") + tc.name +
+                        "' requested; please call a registered tool.";
                     if (tool_error_retries > max_retries_) {
                         return std::unexpected(cfire::Error("ai.Agent: " + err_msg));
                     }
@@ -303,11 +273,9 @@ public:
                 auto tool_out = matched->handler(args_str);
                 if (!tool_out) {
                     ++tool_error_retries;
-                    std::string err_msg = std::format(
-                        "Tool '{}' failed validation or execution: {}. Fix arguments and retry.",
-                        tc.name,
-                        tool_out.error().message()
-                    );
+                    std::string err_msg = std::string("Tool '") + tc.name +
+                        "' failed validation or execution: " + tool_out.error().message() +
+                        ". Fix arguments and retry.";
                     if (tool_error_retries > max_retries_) {
                         return std::unexpected(cfire::Error("ai.Agent: " + err_msg));
                     }
@@ -318,10 +286,9 @@ public:
             }
         }
 
-        return std::unexpected(cfire::Error(std::format(
-            "ai.Agent: exceeded max_steps ({}) without reaching a final response",
-            max_steps_
-        )));
+        return std::unexpected(cfire::Error(
+            std::string("ai.Agent: exceeded max_steps (") + std::to_string(max_steps_) +
+            ") without reaching a final response"));
     }
 
     [[nodiscard]] auto run(std::string_view prompt) -> std::expected<std::string, cfire::Error> {
@@ -333,11 +300,8 @@ public:
     template <typename Out, typename Validator>
     [[nodiscard]] auto run_struct_validated(std::string_view prompt, Validator&& validator) -> std::expected<Out, cfire::Error> {
         std::string schema_str = cfire::json::schema<Out>();
-        std::string full_prompt = std::format(
-            "{}\n\nRespond ONLY with a valid JSON object matching this JSON Schema:\n{}",
-            prompt,
-            schema_str
-        );
+        std::string full_prompt = std::string(prompt) +
+            "\n\nRespond ONLY with a valid JSON object matching this JSON Schema:\n" + schema_str;
 
         auto res = run_messages({user(std::move(full_prompt))});
         if (!res) return std::unexpected(res.error());
@@ -349,10 +313,8 @@ public:
                 if (attempt == max_retries_) {
                     return std::unexpected(parsed.error());
                 }
-                std::string retry_msg = std::format(
-                    "Output validation failed: {}. Respond ONLY with valid JSON matching the schema.",
-                    parsed.error().message()
-                );
+                std::string retry_msg = std::string("Output validation failed: ") + parsed.error().message() +
+                    ". Respond ONLY with valid JSON matching the schema.";
                 res = run_messages({user(std::move(retry_msg))});
                 if (!res) return std::unexpected(res.error());
                 continue;
@@ -363,10 +325,8 @@ public:
                 if (attempt == max_retries_) {
                     return std::unexpected(val_res.error());
                 }
-                std::string retry_msg = std::format(
-                    "Output validation failed: {}. Respond ONLY with valid JSON matching the schema.",
-                    val_res.error().message()
-                );
+                std::string retry_msg = std::string("Output validation failed: ") + val_res.error().message() +
+                    ". Respond ONLY with valid JSON matching the schema.";
                 res = run_messages({user(std::move(retry_msg))});
                 if (!res) return std::unexpected(res.error());
                 continue;

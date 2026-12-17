@@ -1,0 +1,629 @@
+//! # Audio Engine, Polyphonic Mixer, Synth & WAV (`ext:audio`)
+//!
+//! Archive: audio
+//! CoreKey: audio
+//! LinkFlags: (AudioToolbox / WinMM / WebAudio / ALSA)
+//!
+//! Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic `Sound` playback
+//! with pitch/pan/looping, and real-time float32 `Stream` DSP across macOS, iOS, Windows,
+//! WebAssembly, and Linux.
+
+package audio
+
+import "core:fs"
+
+extern "C" fn cfire_audio_init(sample_rate: i32, channels: i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_audio_close()
+extern "C" fn cfire_audio_is_ready() -> bool
+extern "C" fn cfire_audio_has_hardware_output() -> bool
+extern "C" fn cfire_audio_set_session_mode(mode: i32)
+extern "C" fn cfire_audio_set_idle_suspend_ms(ms: i64)
+extern "C" fn cfire_audio_set_master_volume(vol: f32)
+extern "C" fn cfire_audio_master_volume() -> f32
+extern "C" fn cfire_audio_step_mixer(frames: i32)
+extern "C" fn cfire_audio_rms_level() -> f32
+extern "C" fn cfire_audio_peak_level() -> f32
+
+extern "C" fn cfire_audio_wave_apply_adsr(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, attack_sec: f32, decay_sec: f32, sustain_level: f32, release_sec: f32)
+extern "C" fn cfire_audio_wave_mix_tone_burst(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32, kind: i32)
+extern "C" fn cfire_audio_wave_mix_noise_burst(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32, seed: u32)
+extern "C" fn cfire_audio_wave_clamp_samples(samples: abi.F32MutPtr, sample_count: usize, limit: f32)
+
+extern "C" fn cfire_audio_create_wave_out(duration_sec: f32, sample_rate: i32, channels: i32, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32)
+extern "C" fn cfire_audio_gen_tone_out(kind: i32, freq_hz: f32, duration_sec: f32, volume: f32, sample_rate: i32, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32)
+extern "C" fn cfire_audio_gen_chirp_out(start_hz: f32, end_hz: f32, duration_sec: f32, kind: i32, volume: f32, sample_rate: i32, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32)
+extern "C" fn cfire_audio_gen_sfx_out(preset: i32, sample_rate: i32, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32)
+extern "C" fn cfire_audio_encode_wav(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32) -> abi.OwnedBytes
+extern "C" fn cfire_audio_decode_wav_out(data: abi.BytesView, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32, out_err: *mut abi.Error) -> abi.Status
+
+extern "C" fn cfire_audio_sound_from_wave(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32) -> abi.Handle
+extern "C" fn cfire_audio_sound_release(s: abi.Handle)
+extern "C" fn cfire_audio_sound_play(s: abi.Handle)
+extern "C" fn cfire_audio_sound_stop(s: abi.Handle)
+extern "C" fn cfire_audio_sound_pause(s: abi.Handle)
+extern "C" fn cfire_audio_sound_resume(s: abi.Handle)
+extern "C" fn cfire_audio_sound_is_playing(s: abi.Handle) -> bool
+extern "C" fn cfire_audio_sound_set_volume(s: abi.Handle, vol: f32)
+extern "C" fn cfire_audio_sound_set_pitch(s: abi.Handle, pitch: f32)
+extern "C" fn cfire_audio_sound_set_pan(s: abi.Handle, pan: f32)
+extern "C" fn cfire_audio_sound_set_looping(s: abi.Handle, loop_: bool)
+
+extern "C" fn cfire_audio_open_stream(sample_rate: i32, channels: i32, out_stream: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_audio_stream_release(st: abi.Handle)
+extern "C" fn cfire_audio_stream_push_samples(st: abi.Handle, samples: abi.F32Ptr, count: usize)
+extern "C" fn cfire_audio_stream_queued_frames(st: abi.Handle) -> i32
+extern "C" fn cfire_audio_stream_rms_level(st: abi.Handle) -> f32
+extern "C" fn cfire_audio_stream_peak_level(st: abi.Handle) -> f32
+extern "C" fn cfire_audio_stream_set_volume(st: abi.Handle, vol: f32)
+extern "C" fn cfire_audio_stream_play(st: abi.Handle)
+extern "C" fn cfire_audio_stream_pause(st: abi.Handle)
+extern "C" fn cfire_audio_stream_stop(st: abi.Handle)
+extern "C" fn cfire_audio_stream_close(st: abi.Handle)
+
+/// OS audio session mixing category.
+/// ```cf
+/// audio.set_session_mode(audio.SessionMode::Ambient)
+/// ```
+pub type SessionMode enum {
+    Ambient,
+    Playback,
+    Solo,
+}
+
+/// Procedural oscillator waveform shape.
+/// ```cf
+/// w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)
+/// ```
+pub type Waveform enum {
+    Sine,
+    Square,
+    Saw,
+    Triangle,
+    Noise,
+}
+
+/// Zero-asset procedural sound effect presets.
+/// ```cf
+/// coin := audio.gen_sfx(audio.SfxPreset::Coin)
+/// ```
+pub type SfxPreset enum {
+    Tap,
+    Coin,
+    Laser,
+    Explosion,
+    PowerUp,
+    Jump,
+    Alert,
+}
+
+/// Interleaved 32-bit float PCM wave buffer.
+/// ```cf
+/// mut w := audio.create_wave(0.25, 48000, 2)
+/// ```
+pub type Wave struct {
+    /// Interleaved float32 PCM samples (`-1.0..1.0`).
+    samples: []f32 = []
+    /// Sample rate in Hz (default `48000`).
+    sample_rate: i32 = 48000
+    /// Channel count (`1` mono, `2` stereo).
+    channels: i32 = 2
+}
+
+type _SoundInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _SoundInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_audio_sound_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Polyphonic playable sound handle backed by mixer storage.
+/// ```cf
+/// sfx := audio.load_sound_from_wave(coin)
+/// ```
+pub type Sound struct {
+    _inner: shared[_SoundInner]
+}
+
+type _StreamInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _StreamInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_audio_stream_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Real-time push audio stream for custom float32 DSP synthesis.
+/// ```cf
+/// stream := try audio.open_stream(48000, 2)
+/// ```
+pub type Stream struct {
+    _inner: shared[_StreamInner]
+}
+
+fn session_mode_to_i32(m: SessionMode) -> i32 {
+    match m {
+        SessionMode::Ambient => return i32(0)
+        SessionMode::Playback => return i32(1)
+        SessionMode::Solo => return i32(2)
+    }
+}
+
+fn waveform_to_i32(w: Waveform) -> i32 {
+    match w {
+        Waveform::Sine => return i32(0)
+        Waveform::Square => return i32(1)
+        Waveform::Saw => return i32(2)
+        Waveform::Triangle => return i32(3)
+        Waveform::Noise => return i32(4)
+    }
+}
+
+fn sfx_preset_to_i32(p: SfxPreset) -> i32 {
+    match p {
+        SfxPreset::Tap => return i32(0)
+        SfxPreset::Coin => return i32(1)
+        SfxPreset::Laser => return i32(2)
+        SfxPreset::Explosion => return i32(3)
+        SfxPreset::PowerUp => return i32(4)
+        SfxPreset::Jump => return i32(5)
+        SfxPreset::Alert => return i32(6)
+    }
+}
+
+/// Initializes the hardware audio output queue (or headless software mixer in CI).
+/// ```cf
+/// try audio.init(48000, 2)
+/// ```
+pub fn init(sample_rate: i32 = i32(48000), channels: i32 = i32(2)) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_audio_init(sample_rate, channels, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Stops all active sounds and streams and releases audio hardware resources.
+/// ```cf
+/// defer audio.close()
+/// ```
+pub fn close() {
+    cfire_audio_close()
+}
+
+/// Returns `true` if the audio subsystem is initialized.
+/// ```cf
+/// if audio.is_ready() { ... }
+/// ```
+pub fn is_ready() -> bool {
+    return cfire_audio_is_ready()
+}
+
+/// Returns `true` when audio is backed by a live OS hardware output device.
+/// ```cf
+/// if audio.has_hardware_output() { ... }
+/// ```
+pub fn has_hardware_output() -> bool {
+    return cfire_audio_has_hardware_output()
+}
+
+/// Configures the OS audio session category (`Ambient`, `Playback`, `Solo`).
+/// ```cf
+/// audio.set_session_mode(audio.SessionMode::Ambient)
+/// ```
+pub fn set_session_mode(mode: SessionMode) {
+    cfire_audio_set_session_mode(session_mode_to_i32(mode))
+}
+
+/// Opts into automatic engine pause after `ms` milliseconds of silence (`0` disables idle suspend).
+/// ```cf
+/// audio.set_idle_suspend_ms(15000)
+/// ```
+pub fn set_idle_suspend_ms(ms: i64) {
+    cfire_audio_set_idle_suspend_ms(ms)
+}
+
+/// Sets the master output volume multiplier (`0.0` to `1.0`).
+/// ```cf
+/// audio.set_master_volume(0.8)
+/// ```
+pub fn set_master_volume(vol: f32) {
+    cfire_audio_set_master_volume(vol)
+}
+
+/// Returns the current master output volume multiplier.
+/// ```cf
+/// v := audio.master_volume()
+/// ```
+pub fn master_volume() -> f32 {
+    return cfire_audio_master_volume()
+}
+
+/// Advances the software mixer by `frames` frames (used in headless DSP tests).
+/// ```cf
+/// audio.step_mixer(256)
+/// ```
+pub fn step_mixer(frames: i32 = i32(256)) {
+    cfire_audio_step_mixer(frames)
+}
+
+/// Returns the live master RMS amplitude (`0.0` to `1.0`) for UI audio meters.
+/// ```cf
+/// rms := audio.rms_level()
+/// ```
+pub fn rms_level() -> f32 {
+    return cfire_audio_rms_level()
+}
+
+/// Returns the live master peak amplitude (`0.0` to `1.0`) for UI visualizers.
+/// ```cf
+/// pk := audio.peak_level()
+/// ```
+pub fn peak_level() -> f32 {
+    return cfire_audio_peak_level()
+}
+
+/// Creates a zero-initialized in-memory `Wave` buffer for layering procedural audio.
+/// ```cf
+/// mut w := audio.create_wave(0.25, 48000, 2)
+/// ```
+pub fn create_wave(duration_sec: f32, sample_rate: i32 = i32(48000), channels: i32 = i32(2)) -> Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut sr := i32(48000)
+    mut ch := i32(2)
+    cfire_audio_create_wave_out(duration_sec, sample_rate, channels, &mut pcm, &mut sr, &mut ch)
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: sr, channels: ch}
+}
+
+/// Synthesizes a stereo waveform (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`) with ADSR envelope.
+/// ```cf
+/// w := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.25, 0.5)
+/// ```
+pub fn gen_tone(kind: Waveform, freq_hz: f32, duration_sec: f32, volume: f32 = f32(0.5), sample_rate: i32 = i32(48000)) -> Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut sr := i32(48000)
+    mut ch := i32(2)
+    cfire_audio_gen_tone_out(waveform_to_i32(kind), freq_hz, duration_sec, volume, sample_rate, &mut pcm, &mut sr, &mut ch)
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: sr, channels: ch}
+}
+
+/// Synthesizes a frequency-swept tone from `start_hz` to `end_hz`.
+/// ```cf
+/// sweep := audio.gen_chirp(220.0, 880.0, 0.2, audio.Waveform::Saw, 0.4)
+/// ```
+pub fn gen_chirp(
+    start_hz: f32,
+    end_hz: f32,
+    duration_sec: f32,
+    kind: Waveform = Waveform::Sine,
+    volume: f32 = f32(0.5),
+    sample_rate: i32 = i32(48000),
+) -> Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut sr := i32(48000)
+    mut ch := i32(2)
+    cfire_audio_gen_chirp_out(start_hz, end_hz, duration_sec, waveform_to_i32(kind), volume, sample_rate, &mut pcm, &mut sr, &mut ch)
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: sr, channels: ch}
+}
+
+/// Generates a zero-asset procedural sound effect (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`).
+/// ```cf
+/// coin := audio.gen_sfx(audio.SfxPreset::Coin)
+/// ```
+pub fn gen_sfx(preset: SfxPreset, sample_rate: i32 = i32(48000)) -> Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut sr := i32(48000)
+    mut ch := i32(2)
+    cfire_audio_gen_sfx_out(sfx_preset_to_i32(preset), sample_rate, &mut pcm, &mut sr, &mut ch)
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: sr, channels: ch}
+}
+
+/// Returns the total number of audio frames in the waveform.
+/// ```cf
+/// frames := w.frame_count()
+/// ```
+fn (self: Wave) frame_count() -> i32 {
+    if self.channels <= i32(0) {
+        return i32(0)
+    }
+    return i32(self.samples.length() / i64(self.channels))
+}
+
+/// Returns the duration of the waveform in seconds.
+/// ```cf
+/// secs := w.duration_sec()
+/// ```
+fn (self: Wave) duration_sec() -> f32 {
+    if self.sample_rate <= i32(0) || self.channels <= i32(0) {
+        return f32(0.0)
+    }
+    return f32(self.frame_count()) / f32(self.sample_rate)
+}
+
+/// Applies an attack/decay/sustain/release amplitude envelope to the `Wave` buffer in place.
+/// ```cf
+/// w.apply_adsr(0.01, 0.05, 0.7, 0.1)
+/// ```
+fn (mut self: Wave) apply_adsr(attack_sec: f32, decay_sec: f32, sustain_level: f32, release_sec: f32) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_apply_adsr(
+        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
+        attack_sec, decay_sec, sustain_level, release_sec)
+}
+
+/// Mixes an exponentially decaying swept oscillator burst into an existing `Wave` buffer.
+/// ```cf
+/// w.mix_tone_burst(0.0, 0.12, 880.0, 440.0, 0.4, 12.0, audio.Waveform::Sine)
+/// ```
+fn (mut self: Wave) mix_tone_burst(
+    start_sec: f32,
+    duration_sec: f32,
+    start_hz: f32,
+    end_hz: f32,
+    amp: f32,
+    decay_rate: f32 = f32(8.0),
+    kind: Waveform = Waveform::Sine,
+) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_mix_tone_burst(
+        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
+        start_sec, duration_sec, start_hz, end_hz, amp, decay_rate, waveform_to_i32(kind))
+}
+
+/// Mixes an exponentially decaying deterministic noise transient into an existing `Wave` buffer.
+/// ```cf
+/// w.mix_noise_burst(0.0, 0.08, 0.35, 18.0)
+/// ```
+fn (mut self: Wave) mix_noise_burst(
+    start_sec: f32,
+    duration_sec: f32,
+    amp: f32,
+    decay_rate: f32 = f32(12.0),
+    seed: u32 = u32(0x51A7F00D),
+) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_mix_noise_burst(
+        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
+        start_sec, duration_sec, amp, decay_rate, seed)
+}
+
+/// Clamps all samples in the `Wave` buffer to `[-limit, limit]`.
+/// ```cf
+/// w.clamp_samples(0.95)
+/// ```
+fn (mut self: Wave) clamp_samples(limit: f32 = f32(0.98)) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_clamp_samples(abi.f32_mut_ptr(mut self.samples), n, limit)
+}
+
+/// Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice.
+/// ```cf
+/// wav_bytes := audio.encode_wav(w)
+/// ```
+pub fn encode_wav(wave: Wave) -> []byte {
+    return abi.take_bytes(cfire_audio_encode_wav(
+        abi.f32_ptr(wave.samples), usize(wave.samples.length()), wave.sample_rate, wave.channels))
+}
+
+/// Decodes a RIFF/WAV byte slice into a `Wave`.
+/// ```cf
+/// w := try audio.decode_wav(wav_bytes)
+/// ```
+pub fn decode_wav(data: []byte) -> Wave! {
+    mut pcm := abi.owned_bytes_empty()
+    mut sr := i32(48000)
+    mut ch := i32(2)
+    mut err := abi.error()
+    if !abi.ok(cfire_audio_decode_wav_out(abi.bytes_view(data), &mut pcm, &mut sr, &mut ch, &mut err)) {
+        return abi.take_err(err)
+    }
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: sr, channels: ch}
+}
+
+/// Writes a `Wave` to disk as a standard `.wav` file.
+/// ```cf
+/// try audio.save_wav(w, "tone.wav")
+/// ```
+pub fn save_wav(wave: Wave, path: str) -> void! {
+    try fs.write_bytes(path, encode_wav(wave))
+}
+
+/// Loads and decodes a `.wav` file from disk or app bundle.
+/// ```cf
+/// w := try audio.load_wav("tone.wav")
+/// ```
+pub fn load_wav(path: str) -> Wave! {
+    raw := try fs.read_bytes(path)
+    return try decode_wav(raw)
+}
+
+/// Registers an in-memory `Wave` with the polyphonic mixer and returns a playable `Sound` handle.
+/// ```cf
+/// sfx := audio.load_sound_from_wave(coin)
+/// ```
+pub fn load_sound_from_wave(wave: Wave) -> Sound {
+    h := cfire_audio_sound_from_wave(
+        abi.f32_ptr(wave.samples), usize(wave.samples.length()), wave.sample_rate, wave.channels)
+    mut box := _SoundInner{_h: move h}
+    return Sound{_inner: make(shared[_SoundInner], move box)}
+}
+
+/// Loads a `.wav` file from disk into a playable polyphonic `Sound` handle.
+/// ```cf
+/// sfx := try audio.load_sound("click.wav")
+/// ```
+pub fn load_sound(path: str) -> Sound! {
+    w := try load_wav(path)
+    return load_sound_from_wave(w)
+}
+
+/// Triggers polyphonic playback of the sound.
+/// ```cf
+/// sfx.play()
+/// ```
+fn (self: Sound) play() {
+    cfire_audio_sound_play(self._inner._h)
+}
+
+/// Stops active voices playing this sound.
+/// ```cf
+/// sfx.stop()
+/// ```
+fn (self: Sound) stop() {
+    cfire_audio_sound_stop(self._inner._h)
+}
+
+/// Pauses active voices for this sound.
+/// ```cf
+/// sfx.pause()
+/// ```
+fn (self: Sound) pause() {
+    cfire_audio_sound_pause(self._inner._h)
+}
+
+/// Resumes paused voices for this sound.
+/// ```cf
+/// sfx.resume()
+/// ```
+fn (self: Sound) resume() {
+    cfire_audio_sound_resume(self._inner._h)
+}
+
+/// Returns `true` while any voice for this sound is playing.
+/// ```cf
+/// if sfx.is_playing() { ... }
+/// ```
+fn (self: Sound) is_playing() -> bool {
+    return cfire_audio_sound_is_playing(self._inner._h)
+}
+
+/// Sets playback gain (`0.0` to `2.0`) for this sound.
+/// ```cf
+/// sfx.set_volume(0.75)
+/// ```
+fn (self: Sound) set_volume(vol: f32) {
+    cfire_audio_sound_set_volume(self._inner._h, vol)
+}
+
+/// Sets playback pitch/rate multiplier (`1.0` = original pitch).
+/// ```cf
+/// sfx.set_pitch(1.25)
+/// ```
+fn (self: Sound) set_pitch(pitch: f32) {
+    cfire_audio_sound_set_pitch(self._inner._h, pitch)
+}
+
+/// Sets constant-power stereo pan (`-1.0` left, `0.0` center, `+1.0` right).
+/// ```cf
+/// sfx.set_pan(-0.5)
+/// ```
+fn (self: Sound) set_pan(pan: f32) {
+    cfire_audio_sound_set_pan(self._inner._h, pan)
+}
+
+/// Enables or disables seamless loop playback.
+/// ```cf
+/// sfx.set_looping(true)
+/// ```
+fn (self: Sound) set_looping(loop_: bool) {
+    cfire_audio_sound_set_looping(self._inner._h, loop_)
+}
+
+/// Opens a real-time push `Stream` for custom DSP synthesis.
+/// ```cf
+/// stream := try audio.open_stream(48000, 2)
+/// ```
+pub fn open_stream(sample_rate: i32 = i32(48000), channels: i32 = i32(2)) -> Stream! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_audio_open_stream(sample_rate, channels, &mut h, &mut err)) {
+        return abi.take_err(err)
+    }
+    mut box := _StreamInner{_h: move h}
+    return Stream{_inner: make(shared[_StreamInner], move box)}
+}
+
+/// Pushes interleaved `f32` PCM samples into the stream's lock-free ring buffer.
+/// ```cf
+/// stream.push_samples(pcm_chunk)
+/// ```
+fn (self: Stream) push_samples(samples: []f32) {
+    cfire_audio_stream_push_samples(self._inner._h, abi.f32_ptr(samples), usize(samples.length()))
+}
+
+/// Returns `true` when buffered frames fall below `target_frames`.
+/// ```cf
+/// if stream.needs_data(1024) { ... }
+/// ```
+fn (self: Stream) needs_data(target_frames: i32 = i32(2048)) -> bool {
+    return self.queued_frames() < target_frames
+}
+
+/// Returns the number of frames currently buffered in the stream.
+/// ```cf
+/// n := stream.queued_frames()
+/// ```
+fn (self: Stream) queued_frames() -> i32 {
+    return cfire_audio_stream_queued_frames(self._inner._h)
+}
+
+/// Returns the stream's live RMS output amplitude (`0.0` to `1.0`).
+/// ```cf
+/// rms := stream.rms_level()
+/// ```
+fn (self: Stream) rms_level() -> f32 {
+    return cfire_audio_stream_rms_level(self._inner._h)
+}
+
+/// Returns the stream's live peak output amplitude (`0.0` to `1.0`).
+/// ```cf
+/// pk := stream.peak_level()
+/// ```
+fn (self: Stream) peak_level() -> f32 {
+    return cfire_audio_stream_peak_level(self._inner._h)
+}
+
+/// Sets stream playback gain (`0.0` to `2.0`).
+/// ```cf
+/// stream.set_volume(0.8)
+/// ```
+fn (self: Stream) set_volume(vol: f32) {
+    cfire_audio_stream_set_volume(self._inner._h, vol)
+}
+
+/// Starts or resumes stream playback.
+/// ```cf
+/// stream.play()
+/// ```
+fn (self: Stream) play() {
+    cfire_audio_stream_play(self._inner._h)
+}
+
+/// Pauses stream playback.
+/// ```cf
+/// stream.pause()
+/// ```
+fn (self: Stream) pause() {
+    cfire_audio_stream_pause(self._inner._h)
+}
+
+/// Stops and flushes the audio stream.
+/// ```cf
+/// stream.stop()
+/// ```
+fn (self: Stream) stop() {
+    cfire_audio_stream_stop(self._inner._h)
+}
+
+/// Closes the audio stream and releases mixer resources.
+/// ```cf
+/// stream.close()
+/// ```
+fn (self: Stream) close() {
+    cfire_audio_stream_close(self._inner._h)
+}

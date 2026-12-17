@@ -1,9 +1,29 @@
 #pragma once
+// runtime/core/sync.hpp — Thin C++23 Wrapper for core:sync (libcfire_sync.a)
+
 #include "../cfire_prelude.hpp"
+#if !defined(CFIRE_ABI_NO_SUBSYSTEM_HEADERS)
+#include "../abi/cfire_sync_abi.h"
+#else
+#ifndef CFIRE_MUTEX_ABI_DECLARED
+#define CFIRE_MUTEX_ABI_DECLARED 1
+extern "C" {
+typedef struct cfire_mutex_s* cfire_mutex_t;
+cfire_mutex_t cfire_mutex_create(void);
+void cfire_mutex_retain(cfire_mutex_t mu);
+void cfire_mutex_release(cfire_mutex_t mu);
+void cfire_mutex_lock(cfire_mutex_t mu);
+void cfire_mutex_unlock(cfire_mutex_t mu);
+bool cfire_mutex_try_lock(cfire_mutex_t mu);
+}
+#endif
+#endif
+#include "../abi/cfire_abi_cpp.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,223 +31,159 @@
 #include <queue>
 #include <string>
 #include <string_view>
-#include <thread>
-#include <vector>
-#include <expected>
+#include <utility>
 
+#if !defined(CFIRE_ABI_NO_SUBSYSTEM_HEADERS)
 namespace cfire::sync::context {
 
-struct ContextState {
-    std::atomic<bool> cancelled{false};
-    std::string reason{"cancelled"};
-    mutable std::mutex mu{};
-    mutable std::condition_variable cv{};
-    std::uint64_t next_cb_id = 1;
-    std::vector<std::pair<std::uint64_t, std::function<void()>>> callbacks{};
-    std::thread timer_thread{};
-    // Link to the parent's cancellation callback. Held weakly: a child must never keep its
-    // parent alive, and a parent only keeps weak references to its children.
-    std::weak_ptr<ContextState> parent{};
-    std::uint64_t parent_cb_id = 0;
+namespace detail {
 
-    // Removes this context's registration from its parent, so long-lived parents (background())
-    // don't accumulate callbacks for every request-scoped child.
-    void detach_from_parent() {
-        std::shared_ptr<ContextState> p;
-        std::uint64_t id = 0;
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            p = parent.lock();
-            id = std::exchange(parent_cb_id, 0);
-            parent.reset();
+inline void fn_invoke(void* p) {
+    auto* fp = static_cast<std::function<void()>*>(p);
+    if (fp && *fp) (*fp)();
+}
+
+inline void fn_drop(void* p) {
+    delete static_cast<std::function<void()>*>(p);
+}
+
+class WeakContext {
+public:
+    WeakContext() = default;
+    explicit WeakContext(cfire_ctx_weak_t w) noexcept : weak_(w) {}
+    ~WeakContext() { reset(); }
+    WeakContext(const WeakContext&) = delete;
+    auto operator=(const WeakContext&) -> WeakContext& = delete;
+    WeakContext(WeakContext&& o) noexcept : weak_(std::exchange(o.weak_, nullptr)) {}
+    auto operator=(WeakContext&& o) noexcept -> WeakContext& {
+        if (this != &o) {
+            reset();
+            weak_ = std::exchange(o.weak_, nullptr);
         }
-        if (!p || id == 0) return;
-        std::lock_guard<std::mutex> lk(p->mu);
-        auto& cbs = p->callbacks;
-        cbs.erase(std::remove_if(cbs.begin(), cbs.end(),
-            [id](const auto& kv) { return kv.first == id; }), cbs.end());
+        return *this;
     }
 
-    ~ContextState() {
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            cancelled.store(true, std::memory_order_relaxed);
+    void reset() noexcept {
+        if (weak_) {
+            cfire_ctx_weak_release(weak_);
+            weak_ = nullptr;
         }
-        cv.notify_all();
-        if (timer_thread.joinable()) {
-            if (timer_thread.get_id() == std::this_thread::get_id()) {
-                timer_thread.detach();
-            } else {
-                timer_thread.join();
-            }
-        }
-        detach_from_parent();
     }
+
+    [[nodiscard]] auto expired() const noexcept -> bool {
+        return !weak_ || cfire_ctx_weak_expired(weak_);
+    }
+
+private:
+    cfire_ctx_weak_t weak_ = nullptr;
 };
+
+} // namespace detail
 
 class Context {
 public:
-    Context() : state_(std::make_shared<ContextState>()) {}
-    explicit Context(std::shared_ptr<ContextState> state) : state_(std::move(state)) {}
+    Context() noexcept : handle_(cfire_ctx_create()) {}
+    explicit Context(cfire_ctx_t owned_handle) noexcept : handle_(owned_handle) {}
+    ~Context() {
+        if (handle_) cfire_ctx_release(handle_);
+    }
+    Context(const Context& o) noexcept : handle_(o.handle_) {
+        if (handle_) cfire_ctx_retain(handle_);
+    }
+    auto operator=(const Context& o) noexcept -> Context& {
+        if (this != &o) {
+            if (o.handle_) cfire_ctx_retain(o.handle_);
+            if (handle_) cfire_ctx_release(handle_);
+            handle_ = o.handle_;
+        }
+        return *this;
+    }
+    Context(Context&& o) noexcept : handle_(std::exchange(o.handle_, nullptr)) {}
+    auto operator=(Context&& o) noexcept -> Context& {
+        if (this != &o) {
+            if (handle_) cfire_ctx_release(handle_);
+            handle_ = std::exchange(o.handle_, nullptr);
+        }
+        return *this;
+    }
 
     [[nodiscard]] bool is_cancelled() const noexcept {
-        return state_ && state_->cancelled.load(std::memory_order_relaxed);
+        return cfire_ctx_is_cancelled(handle_);
     }
     [[nodiscard]] bool done() const noexcept {
         return is_cancelled();
     }
     [[nodiscard]] std::string reason() const {
-        if (!state_) return "";
-        std::lock_guard<std::mutex> lk(state_->mu);
-        return state_->reason;
+        return cfire::abi::take_str(cfire_ctx_reason(handle_));
     }
     auto on_cancel(std::function<void()> cb) const -> std::uint64_t {
-        if (!state_ || !cb) return 0;
-        {
-            std::lock_guard<std::mutex> lk(state_->mu);
-            if (!state_->cancelled.load(std::memory_order_relaxed)) {
-                std::uint64_t id = state_->next_cb_id++;
-                state_->callbacks.emplace_back(id, std::move(cb));
-                return id;
-            }
-        }
-        // Already cancelled: run outside the lock, since callbacks may query this context.
-        cb();
-        return 0;
+        if (!handle_ || !cb) return 0;
+        auto* heap_fn = new std::function<void()>(std::move(cb));
+        return cfire_ctx_on_cancel(handle_, cfire_closure_void{detail::fn_invoke, heap_fn, detail::fn_drop});
     }
     void remove_cancel_callback(std::uint64_t id) const {
-        if (!state_ || id == 0) return;
-        std::lock_guard<std::mutex> lk(state_->mu);
-        auto& cbs = state_->callbacks;
-        cbs.erase(std::remove_if(cbs.begin(), cbs.end(),
-            [id](const auto& kv) { return kv.first == id; }), cbs.end());
+        cfire_ctx_remove_cancel_cb(handle_, id);
     }
     void wait() const {
-        if (!state_) return;
-        std::unique_lock<std::mutex> lk(state_->mu);
-        state_->cv.wait(lk, [&] { return state_->cancelled.load(std::memory_order_relaxed); });
+        cfire_ctx_wait(handle_);
     }
     [[nodiscard]] bool wait_for(std::int64_t ms) const {
-        if (!state_) return false;
-        std::unique_lock<std::mutex> lk(state_->mu);
-        return state_->cv.wait_for(lk, std::chrono::milliseconds(ms), [&] {
-            return state_->cancelled.load(std::memory_order_relaxed);
-        });
+        return cfire_ctx_wait_timeout(handle_, ms);
     }
 
-    [[nodiscard]] auto raw_state() const noexcept -> const std::shared_ptr<ContextState>& {
-        return state_;
+    [[nodiscard]] auto abi_handle() const noexcept -> cfire_ctx_t {
+        return handle_;
+    }
+
+    [[nodiscard]] auto weak_for_test() const noexcept -> detail::WeakContext {
+        return detail::WeakContext(cfire_ctx_downgrade(handle_));
+    }
+
+    [[nodiscard]] auto pending_callbacks_for_test() const noexcept -> std::size_t {
+        return cfire_ctx_pending_callback_count(handle_);
     }
 
 private:
-    std::shared_ptr<ContextState> state_;
+    cfire_ctx_t handle_ = nullptr;
 };
 
 class CancelFunc {
 public:
     CancelFunc() = default;
-    explicit CancelFunc(std::function<void(std::string_view)> fn) : fn_(std::move(fn)) {}
-
+    explicit CancelFunc(Context target) noexcept : target_(std::move(target)) {}
     void operator()() const {
-        if (fn_) fn_("cancelled");
+        if (target_) cfire_ctx_cancel(target_->abi_handle(), cfire::abi::view("cancelled"));
     }
     void operator()(std::string_view reason) const {
-        if (fn_) fn_(reason);
+        if (!target_) return;
+        std::string r = reason.empty() ? "cancelled" : std::string(reason);
+        cfire_ctx_cancel(target_->abi_handle(), cfire::abi::view(r));
     }
 
 private:
-    std::function<void(std::string_view)> fn_;
+    std::optional<Context> target_{};
 };
 
 [[nodiscard]] inline auto background() -> Context {
-    return Context(std::make_shared<ContextState>());
+    return Context();
 }
 
 [[nodiscard]] inline auto with_cancel(const Context& parent) -> std::pair<Context, CancelFunc> {
-    auto child_state = std::make_shared<ContextState>();
-    Context child(child_state);
-
-    // Cancels `st` once, runs its callbacks outside the lock, and unregisters it from its parent.
-    auto cancel_state = [](const std::shared_ptr<ContextState>& st, std::string_view reason) {
-        std::vector<std::pair<std::uint64_t, std::function<void()>>> to_run;
-        {
-            std::lock_guard<std::mutex> lk(st->mu);
-            if (st->cancelled.exchange(true, std::memory_order_relaxed)) return;
-            if (!reason.empty()) st->reason = std::string(reason);
-            to_run = std::move(st->callbacks);
-        }
-        st->cv.notify_all();
-        st->detach_from_parent();
-        for (auto& [id, cb] : to_run) {
-            if (cb) cb();
-        }
-    };
-
-    // The parent holds only weak references: capturing `parent` or the child strongly here
-    // created a cycle that leaked every context derived from background(), including timer threads.
-    std::weak_ptr<ContextState> weak_child = child_state;
-    std::weak_ptr<ContextState> weak_parent = parent.raw_state();
-    std::uint64_t cb_id = parent.on_cancel([weak_child, weak_parent, cancel_state] {
-        auto c = weak_child.lock();
-        if (!c) return;
-        std::string reason = "cancelled";
-        if (auto p = weak_parent.lock()) {
-            std::lock_guard<std::mutex> lk(p->mu);
-            reason = p->reason;
-        }
-        cancel_state(c, reason);
-    });
-    if (cb_id != 0) {
-        std::lock_guard<std::mutex> lk(child_state->mu);
-        child_state->parent = weak_parent;
-        child_state->parent_cb_id = cb_id;
-    }
-
-    CancelFunc fn([child_state, cancel_state](std::string_view r) { cancel_state(child_state, r); });
-    return {child, fn};
+    Context child(cfire_ctx_with_cancel(parent.abi_handle()));
+    return {child, CancelFunc(child)};
 }
 
 [[nodiscard]] inline auto with_timeout(const Context& parent, std::int64_t ms) -> std::pair<Context, CancelFunc> {
-    auto [child, cancel] = with_cancel(parent);
-    if (ms <= 0) {
-        cancel("deadline exceeded");
-        return {child, cancel};
-    }
-
-    auto raw = child.raw_state();
-    std::thread timer([raw, ms] {
-        std::unique_lock<std::mutex> lk(raw->mu);
-        if (raw->cv.wait_for(lk, std::chrono::milliseconds(ms), [&] {
-            return raw->cancelled.load(std::memory_order_relaxed);
-        })) {
-            return;
-        }
-        std::vector<std::pair<std::uint64_t, std::function<void()>>> to_run;
-        raw->cancelled.store(true, std::memory_order_relaxed);
-        raw->reason = "deadline exceeded";
-        to_run = std::move(raw->callbacks);
-        lk.unlock();
-        raw->cv.notify_all();
-        raw->detach_from_parent();
-        for (auto& [id, cb] : to_run) {
-            if (cb) cb();
-        }
-    });
-
-    {
-        std::lock_guard<std::mutex> lk(raw->mu);
-        raw->timer_thread = std::move(timer);
-    }
-
-    return {child, cancel};
+    Context child(cfire_ctx_with_timeout(parent.abi_handle(), ms));
+    return {child, CancelFunc(child)};
 }
 
 } // namespace cfire::sync::context
 
 namespace cfire::context {
-    using namespace cfire::sync::context;
+using namespace cfire::sync::context;
 }
-
+#endif
 
 namespace cfire::sync {
 
@@ -303,23 +259,43 @@ public:
         return len();
     }
 
-    [[nodiscard]] auto recv_ctx(const context::Context& ctx) const -> std::expected<T, cfire::Error> {
+    template <typename Ctx>
+    [[nodiscard]] auto recv_ctx(const Ctx& ctx) const -> std::expected<T, cfire::Error> {
+        auto ctx_is_cancelled = [&]() -> bool {
+            if constexpr (requires { ctx.is_cancelled(); }) return ctx.is_cancelled();
+            else return cfire_method_is_cancelled(ctx);
+        };
+        auto ctx_reason = [&]() -> std::string {
+            if constexpr (requires { ctx.reason(); }) return ctx.reason();
+            else return cfire_method_reason(ctx);
+        };
+        auto ctx_on_cancel = [&](std::function<void()> cb) -> std::uint64_t {
+            if constexpr (requires { ctx.on_cancel(std::move(cb)); }) return ctx.on_cancel(std::move(cb));
+            else return cfire_method_on_cancel(ctx, std::move(cb));
+        };
+        auto ctx_remove_cancel = [&](std::uint64_t id) {
+            if constexpr (requires { ctx.remove_cancel_cb(id); }) ctx.remove_cancel_cb(id);
+            else if constexpr (requires { ctx.remove_cancel_callback(id); }) ctx.remove_cancel_callback(id);
+            else cfire_method_remove_cancel_cb(ctx, id);
+        };
         std::unique_lock<std::mutex> lk(state_->mu);
-        if (ctx.is_cancelled()) {
-            return cfire::make_error("context cancelled: " + ctx.reason());
+        if (ctx_is_cancelled()) {
+            return cfire::make_error("context cancelled: " + ctx_reason());
         }
         std::weak_ptr<State> weak_state = state_;
-        std::uint64_t cb_id = ctx.on_cancel([weak_state] {
+        std::uint64_t cb_id = ctx_on_cancel([weak_state] {
             if (auto st = weak_state.lock()) {
                 st->cv.notify_all();
             }
         });
-        auto cb_guard = cfire::scope_exit([&] { ctx.remove_cancel_callback(cb_id); });
-        state_->cv.wait(lk, [&] {
-            return !state_->q.empty() || state_->closed || ctx.is_cancelled();
+        auto cb_guard = cfire::scope_exit([&] {
+            ctx_remove_cancel(cb_id);
         });
-        if (ctx.is_cancelled()) {
-            return cfire::make_error("context cancelled: " + ctx.reason());
+        state_->cv.wait(lk, [&] {
+            return !state_->q.empty() || state_->closed || ctx_is_cancelled();
+        });
+        if (ctx_is_cancelled()) {
+            return cfire::make_error("context cancelled: " + ctx_reason());
         }
         if (state_->q.empty()) {
             return cfire::make_error("channel closed");
@@ -359,7 +335,6 @@ public:
     [[nodiscard]] auto end() const noexcept -> std::default_sentinel_t {
         return std::default_sentinel;
     }
-
 
 private:
     struct State {
@@ -448,40 +423,79 @@ private:
     std::shared_ptr<State> state_;
 };
 
-// `sync.Mutex[void]` is the pure lock (no protected value); `Mutex` is kept as its C++ name.
 template <>
 class MutexT<void> {
 public:
-    MutexT() : mu_(std::make_shared<std::mutex>()) {}
-    void lock() const { mu_->lock(); }
-    void unlock() const { mu_->unlock(); }
-    [[nodiscard]] auto try_lock() const -> bool { return mu_->try_lock(); }
+    MutexT() noexcept : mu_(cfire_mutex_create()) {}
+    ~MutexT() { if (mu_) cfire_mutex_release(mu_); }
+    MutexT(const MutexT& o) noexcept : mu_(o.mu_) { if (mu_) cfire_mutex_retain(mu_); }
+    auto operator=(const MutexT& o) noexcept -> MutexT& {
+        if (this != &o) {
+            if (o.mu_) cfire_mutex_retain(o.mu_);
+            if (mu_) cfire_mutex_release(mu_);
+            mu_ = o.mu_;
+        }
+        return *this;
+    }
+    MutexT(MutexT&& o) noexcept : mu_(std::exchange(o.mu_, nullptr)) {}
+    auto operator=(MutexT&& o) noexcept -> MutexT& {
+        if (this != &o) {
+            if (mu_) cfire_mutex_release(mu_);
+            mu_ = std::exchange(o.mu_, nullptr);
+        }
+        return *this;
+    }
+
+    void lock() const { cfire_mutex_lock(mu_); }
+    void unlock() const { cfire_mutex_unlock(mu_); }
+    [[nodiscard]] auto try_lock() const -> bool { return cfire_mutex_try_lock(mu_); }
 
     template <typename Fn>
     decltype(auto) with_lock(Fn&& fn) const {
-        std::lock_guard<std::mutex> lk(*mu_);
+        lock();
+        auto guard = cfire::scope_exit([this] { unlock(); });
         return fn();
     }
 
 private:
-    std::shared_ptr<std::mutex> mu_;
+    cfire_mutex_t mu_ = nullptr;
 };
 
 class Mutex {
 public:
-    Mutex() : mu_(std::make_shared<std::mutex>()) {}
-    void lock() const { mu_->lock(); }
-    void unlock() const { mu_->unlock(); }
-    [[nodiscard]] auto try_lock() const -> bool { return mu_->try_lock(); }
+    Mutex() noexcept : mu_(cfire_mutex_create()) {}
+    ~Mutex() { if (mu_) cfire_mutex_release(mu_); }
+    Mutex(const Mutex& o) noexcept : mu_(o.mu_) { if (mu_) cfire_mutex_retain(mu_); }
+    auto operator=(const Mutex& o) noexcept -> Mutex& {
+        if (this != &o) {
+            if (o.mu_) cfire_mutex_retain(o.mu_);
+            if (mu_) cfire_mutex_release(mu_);
+            mu_ = o.mu_;
+        }
+        return *this;
+    }
+    Mutex(Mutex&& o) noexcept : mu_(std::exchange(o.mu_, nullptr)) {}
+    auto operator=(Mutex&& o) noexcept -> Mutex& {
+        if (this != &o) {
+            if (mu_) cfire_mutex_release(mu_);
+            mu_ = std::exchange(o.mu_, nullptr);
+        }
+        return *this;
+    }
+
+    void lock() const { cfire_mutex_lock(mu_); }
+    void unlock() const { cfire_mutex_unlock(mu_); }
+    [[nodiscard]] auto try_lock() const -> bool { return cfire_mutex_try_lock(mu_); }
 
     template <typename Fn>
     decltype(auto) with_lock(Fn&& fn) const {
-        std::lock_guard<std::mutex> lk(*mu_);
+        lock();
+        auto guard = cfire::scope_exit([this] { unlock(); });
         return fn();
     }
 
 private:
-    std::shared_ptr<std::mutex> mu_;
+    cfire_mutex_t mu_ = nullptr;
 };
 
 template <typename T>
@@ -519,4 +533,3 @@ template <typename T = int64_t>
 }
 
 } // namespace cfire::sync
-

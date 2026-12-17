@@ -174,7 +174,7 @@ type Config struct {
     ScopedTempDir rpc_frame_ws("cfire_lsp_ws");
     std::filesystem::create_directory(rpc_frame_ws.path / ".git");  // workspace-root marker
     auto rpc_frame = [ws_uri = cfire::lsp::detail::path_to_uri(rpc_frame_ws.path) + "/"](std::string_view body) {
-        std::string rebased(cfire::str::replace_all(body, "file:///tmp/", ws_uri));
+        std::string rebased(cfire::bm::replace_all(body, "file:///tmp/", ws_uri));
         return std::format("Content-Length: {}\r\n\r\n{}", rebased.size(), rebased);
     };
     std::stringstream lsp_in;
@@ -279,7 +279,7 @@ type Config struct {
         "LSP initialize capabilities check");
     require(rpc_resp.contains("cfire/MUT-CALLSITE"),
         "LSP publishDiagnostics expected cfire/MUT-CALLSITE");
-    require(rpc_resp.contains("cfire::fs::read_bytes"),
+    require(rpc_resp.contains("cfire_std_core_fs__read_bytes"),
         "LSP hover on fs.read_bytes expected C++23 lowering");
     require(rpc_resp.contains("\"label\":\"write_bytes\""),
         "LSP completion on fs. expected write_bytes");
@@ -666,9 +666,9 @@ fn main() {
 
     // 4. Test Core Library additions and catalog alignment
     {
-        require(cfire::str::contains("cfire language", "fire"), "cfire::str::contains check");
-        require(!cfire::str::contains("cfire language", "rust"), "cfire::str::contains false check");
-        require(cfire::str::replace("hello world", "world", "cfire") == "hello cfire", "cfire::str::replace check");
+        require(cfire::bm::contains("cfire language", "fire"), "cfire::bm::contains check");
+        require(!cfire::bm::contains("cfire language", "rust"), "cfire::bm::contains false check");
+        require(cfire::bm::replace("hello world", "world", "cfire") == "hello cfire", "cfire::bm::replace check");
         require(cfire::math::clamp_f64(1.5, 0.0, 1.0) == 1.0, "cfire::math::clamp_f64 check");
         require(cfire::math::sqrt(16.0) == 4.0, "cfire::math::sqrt check");
         auto r_u64 = cfire::rand::u64();
@@ -1071,6 +1071,22 @@ test "counter sibling test" {
         // The literal filter `$(echo injected)` must NOT be expanded by a shell
         require(!test_inject_resp.contains("injected"),
             std::format("expected direct argv execution to prevent shell expansion, got: {}", test_inject_resp));
+
+        // Wave B1 LSP-STD: Go-to-definition into runtime/std/core/unicode/unicode.cf
+        cfire::StdlibRegistry::instance().init(rt_dir);
+        auto std_ref_cf = sync_tmp.file("std_ref.cf", R"CF(package main
+import "core:unicode"
+fn main() {
+    _ = unicode.rune_count("hi")
+}
+)CF");
+        std::string std_ref_uri = cfire::lsp::detail::path_to_uri(std_ref_cf);
+        std::string unicode_def_imp = lsp_sync.compute_definition(std_ref_uri, 1, 10);
+        require(unicode_def_imp.contains("runtime/std/core/unicode/unicode.cf"),
+            std::format("LSP-STD-01: expected import jump into runtime/std/core/unicode/unicode.cf, got: {}", unicode_def_imp));
+        std::string unicode_def_sym = lsp_sync.compute_definition(std_ref_uri, 3, 18);
+        require(unicode_def_sym.contains("runtime/std/core/unicode/unicode.cf"),
+            std::format("LSP-STD-02: expected symbol jump into runtime/std/core/unicode/unicode.cf, got: {}", unicode_def_sym));
     }
 
     std::println("--- PASS: test_formatter_lsp_and_docgen");

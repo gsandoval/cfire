@@ -1,0 +1,191 @@
+//! # Embedded SQLite3 & SQLCipher with WAL, Vector Search & Row Mapping (`ext:db/sqlite`)
+//!
+//! HeaderBacked: true
+//! Header: core/sqlite.hpp
+//! CoreKey: sqlite
+//! Archive: sqlite
+//! Defines: #define CFIRE_USE_SQLITE 1
+//! LinkTags: -lsqlite3
+//! LinkFlags: -lsqlite3 / -lsqlcipher
+//! CppNamespace: cfire::sqlite
+//!
+//! RAII SQLite3 & SQLCipher wrapper enabling `PRAGMA journal_mode=WAL`, `open_encrypted`
+//! full-database encryption, parameterized queries, `[]f32` embedding BLOB binding, built-in
+//! SQL vector similarity functions (`vec_cosine_similarity`, `vec_l2_distance`, `vec_dot`),
+//! dynamic extension loading (`sqlite-vec`), atomic transactions, and compile-time `sql:"..."`
+//! struct row mapping.
+
+package sqlite
+
+/// RAII connection with `WAL` mode enabled on `sqlite.open`; closed automatically when dropped and rolls back active `tx` closures on error.
+/// - guarantees: RAII connection with `WAL` mode enabled on `sqlite.open`; closed automatically when dropped and rolls back active `tx` closures on error.
+/// ```cf
+/// mut db := try sqlite.open("app.db")
+/// ```
+pub type Conn struct {}
+
+/// Opens an SQLite3 database connection, enables WAL mode, and registers vector SQL functions (`vec_cosine_similarity`, `vec_cosine_distance`, `vec_l2_distance`, `vec_dot`, `vec_dims`).
+/// - param path: SQLite database path on disk, or `":memory:"` for an isolated in-memory database.
+/// - guarantees: Creates database file if missing; enables `PRAGMA journal_mode=WAL` automatically.
+/// - cpp: cfire::sqlite::open(path)
+/// ```cf
+/// mut db := try sqlite.open("app.db")
+/// ```
+pub fn open(path: str) -> Conn! {
+    _ = path
+    return error("unimplemented")
+}
+
+/// Opens an SQLite3 / SQLCipher database and applies `PRAGMA key` encryption immediately before schema access.
+/// - cpp: cfire::sqlite::open_encrypted(path, key)
+/// ```cf
+/// mut db := try sqlite.open_encrypted("vault.db", master_key)
+/// ```
+pub fn open_encrypted(path: str, key: str) -> Conn! {
+    _ = path
+    _ = key
+    return error("unimplemented")
+}
+
+/// Applies an encryption key (`sqlite3_key` / `PRAGMA key`) to an open database connection.
+/// - cpp: self.apply_key(key)
+/// ```cf
+/// try db.apply_key(master_key)
+/// ```
+fn (mut self: Conn) apply_key(key: str) -> void! {
+    _ = self
+    _ = key
+}
+
+/// Rotates the database encryption key (`sqlite3_rekey` / `PRAGMA rekey`).
+/// - cpp: self.rekey(new_key)
+/// ```cf
+/// try db.rekey(next_key)
+/// ```
+fn (mut self: Conn) rekey(new_key: str) -> void! {
+    _ = self
+    _ = new_key
+}
+
+/// Executes a parameterized SQL statement (`?1`, `?2`, ...), including `[]f32` vector and `[]byte` BLOB parameters.
+/// - cpp: self.exec(sql, args...)
+/// ```cf
+/// try db.exec("INSERT INTO docs VALUES (?1, ?2)", id, vec)
+/// ```
+fn (mut self: Conn) exec(sql: str, ...args: any) -> void! {
+    _ = self
+    _ = sql
+    _ = args
+}
+
+/// Executes a `SELECT` query and maps rows directly into struct `T` via `sql:"..."` tags (supporting `str`, `i64`, `f64`, `[]f32`, `[]byte`).
+/// - cpp: self.query<T>(sql, args...)
+/// ```cf
+/// rows := try db.query[Doc]("SELECT id, text FROM docs ORDER BY vec_cosine_similarity(vec, ?1) DESC", qvec)
+/// ```
+fn (mut self: Conn) query[T](sql: str, ...args: any) -> []T! {
+    _ = self
+    _ = sql
+    _ = args
+    return []
+}
+
+/// Executes a parameterized query returning at most one integer column value (`none` if 0 rows or SQL `NULL`).
+/// - cpp: self.query_scalar_i64(sql, args...)
+/// ```cf
+/// n := (try db.query_scalar_i64("SELECT count(*) FROM items WHERE active = ?1", 1)) or 0
+/// ```
+fn (mut self: Conn) query_scalar_i64(sql: str, ...args: any) -> i64?! {
+    _ = self
+    _ = sql
+    _ = args
+    return none
+}
+
+/// Executes a parameterized query returning at most one float column value (`none` if 0 rows or SQL `NULL`).
+/// - cpp: self.query_scalar_f64(sql, args...)
+/// ```cf
+/// avg := try db.query_scalar_f64("SELECT avg(score) FROM runs")
+/// ```
+fn (mut self: Conn) query_scalar_f64(sql: str, ...args: any) -> f64?! {
+    _ = self
+    _ = sql
+    _ = args
+    return none
+}
+
+/// Executes a parameterized query returning at most one string column value (`none` if 0 rows or SQL `NULL`).
+/// - cpp: self.query_scalar_str(sql, args...)
+/// ```cf
+/// val := try db.query_scalar_str("SELECT val FROM kv WHERE key = ?1", k)
+/// ```
+fn (mut self: Conn) query_scalar_str(sql: str, ...args: any) -> str?! {
+    _ = self
+    _ = sql
+    _ = args
+    return none
+}
+
+/// Reads SQLite `PRAGMA user_version` for database schema migration tracking.
+/// - cpp: self.user_version()
+/// ```cf
+/// ver := try db.user_version()
+/// ```
+fn (mut self: Conn) user_version() -> i64! {
+    _ = self
+    return 0
+}
+
+/// Updates SQLite `PRAGMA user_version` after applying a schema migration.
+/// - cpp: self.set_user_version(version)
+/// ```cf
+/// try db.set_user_version(1)
+/// ```
+fn (mut self: Conn) set_user_version(version: i64) -> void! {
+    _ = self
+    _ = version
+}
+
+/// Dynamically loads a native SQLite extension shared library (e.g. `sqlite-vec` `vec0` or `sqlite-vss`).
+/// - param path: Shared library path to load into this connection.
+/// - param entry_point: Optional custom C init symbol (`""` lets SQLite derive the default entry point).
+/// - guarantees: Temporarily enables extension loading for this `load_extension` call and checks SQLite error status.
+/// - cpp: self.load_extension(path, entry_point)
+/// ```cf
+/// try db.load_extension("./vec0")
+/// ```
+fn (mut self: Conn) load_extension(path: str, entry_point: str = "") -> void! {
+    _ = self
+    _ = path
+    _ = entry_point
+}
+
+/// Runs a closure inside an atomic `BEGIN IMMEDIATE ... COMMIT` transaction with automatic rollback on error.
+/// - guarantees: Commits if `block` succeeds and rolls back automatically (`ROLLBACK`) if `block` returns an `Error`.
+/// - cpp: self.tx([&](Conn& tx) { ... })
+/// ```cf
+/// try db.tx |mut tx| { ... }
+/// ```
+fn (mut self: Conn) tx(block: fn(mut Conn) -> void!) -> void! {
+    _ = self
+    _ = block
+}
+
+/// Returns `true` when linked against SQLCipher encryption support.
+/// - cpp: self.has_cipher_support()
+/// ```cf
+/// if db.has_cipher_support() { ... }
+/// ```
+fn (self: Conn) has_cipher_support() -> bool {
+    _ = self
+    return false
+}
+
+/// Closes the database handle early (also closed automatically on scope exit).
+/// - cpp: self.close()
+/// ```cf
+/// db.close()
+/// ```
+fn (mut self: Conn) close() {
+    _ = self
+}

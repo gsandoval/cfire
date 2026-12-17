@@ -39,6 +39,53 @@ enum class Align : std::int32_t {
     Right = 2
 };
 
+enum class FontRole : std::int32_t {
+    Sans = 0,
+    Mono = 1,
+    Bold = 2,
+    MonoBold = 3
+};
+
+[[nodiscard]] constexpr inline auto font_role_id(FontRole role) noexcept -> std::int32_t {
+    const auto r = static_cast<std::int32_t>(role);
+    return (r >= 0 && r <= 3) ? r : 0;
+}
+
+struct TextMetrics {
+    float width = 0.0f;
+    float height = 0.0f;
+    float ascent = 0.0f;
+    float descent = 0.0f;
+};
+
+enum class Icon : std::int32_t {
+    ArrowRight = 0,
+    ArrowLeft = 1,
+    ArrowDown = 2,
+    ArrowUp = 3,
+    Check = 4,
+    Lock = 5,
+    Undo = 6,
+    Close = 7,
+    Star = 8,
+    Grid = 9,
+    Reset = 10,
+    Hint = 11,
+    Play = 12,
+    Calendar = 13,
+    Sliders = 14,
+    ChevronRight = 15,
+    ChevronLeft = 16,
+    Book = 17,
+    SoundOn = 18,
+    SoundOff = 19,
+    Layers = 20,
+    Split = 21,
+    Pinch = 22,
+    ChevronUp = 23,
+    ChevronDown = 24
+};
+
 enum class CmdKind : std::uint32_t {
     Rect = 0,
     Circle = 1,

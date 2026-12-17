@@ -1,0 +1,84 @@
+//! # Cross-Platform Tactile Haptics & Detent Engine (`ext:haptics`)
+//!
+//! Archive: haptics
+//! CoreKey: haptics
+//!
+//! Cross-platform tactile feedback API backed by `CoreHaptics` and UIKit
+//! feedback generators on iOS, `NSHapticFeedbackManager` on macOS trackpads,
+//! and honest capability reporting (`is_supported() == false`, documented safe
+//! no-op) on Linux, Windows, and WebAssembly.
+
+package haptics
+
+extern "C" fn cfire_haptics_is_supported() -> i32
+extern "C" fn cfire_haptics_init()
+extern "C" fn cfire_haptics_on_lifecycle(active: i32)
+extern "C" fn cfire_haptics_impact(style: i32)
+extern "C" fn cfire_haptics_selection()
+extern "C" fn cfire_haptics_notify(kind: i32)
+extern "C" fn cfire_haptics_transient(intensity: f32, sharpness: f32)
+extern "C" fn cfire_haptics_set_continuous(active: i32, intensity: f32, sharpness: f32)
+
+/// Returns `true` when tactile haptic actuators are supported on the active OS target (iOS and macOS).
+/// ```cf
+/// if haptics.is_supported() { haptics.selection() }
+/// ```
+pub fn is_supported() -> bool {
+    return cfire_haptics_is_supported() != 0
+}
+
+/// Pre-warms the native haptic engine if supported by the current OS.
+/// ```cf
+/// haptics.init()
+/// ```
+pub fn init() {
+    cfire_haptics_init()
+}
+
+/// Notifies the haptic engine of app foreground/background transitions so iOS `CHHapticEngine` stops cleanly when backgrounded.
+/// ```cf
+/// haptics.on_lifecycle(true)
+/// ```
+pub fn on_lifecycle(active: bool) {
+    cfire_haptics_on_lifecycle(if active { 1 } else { 0 })
+}
+
+/// Triggers a tactile impact pulse (`0=light`, `1=medium`, `2=heavy`, `3=rigid`, `4=soft`).
+/// ```cf
+/// haptics.impact(1)
+/// ```
+pub fn impact(style: i32 = 1) {
+    cfire_haptics_impact(style)
+}
+
+/// Triggers a crisp UI detent/picker selection click.
+/// ```cf
+/// haptics.selection()
+/// ```
+pub fn selection() {
+    cfire_haptics_selection()
+}
+
+/// Triggers a semantic feedback pattern (`0=success`, `1=warning`, `2=error`).
+/// ```cf
+/// haptics.notify(0)
+/// ```
+pub fn notify(kind: i32 = 0) {
+    cfire_haptics_notify(kind)
+}
+
+/// Fires a parameterized transient impulse (`0.0..1.0` intensity and sharpness).
+/// ```cf
+/// haptics.transient(f32(0.85), f32(0.75))
+/// ```
+pub fn transient(intensity: f32 = f32(0.7), sharpness: f32 = f32(0.5)) {
+    cfire_haptics_transient(intensity, sharpness)
+}
+
+/// Starts, updates, or stops continuous tactile modulation during dial scrubbing.
+/// ```cf
+/// haptics.set_continuous(true, f32(0.35), f32(0.5))
+/// ```
+pub fn set_continuous(active: bool, intensity: f32 = f32(0.4), sharpness: f32 = f32(0.4)) {
+    cfire_haptics_set_continuous(if active { 1 } else { 0 }, intensity, sharpness)
+}

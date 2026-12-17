@@ -103,6 +103,11 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_error_binding_and_named_arg_validation", run_test_error_binding_and_named_arg_validation, false, false, 1},
     {"unit", "test_closed_type_checker", run_test_closed_type_checker, false, false, 2},
     {"unit", "test_typed_hir_lowering_and_verifier", run_test_typed_hir_lowering_and_verifier, false, false, 2},
+    {"unit", "test_mir_stage_3a_and_3b", test_mir_stage_3a_and_3b, false, false, 5},
+    {"unit", "test_wave_b1_stdlib_foundation_and_gaps", test_wave_b1_stdlib_foundation_and_gaps, false, false, 10},
+    {"unit", "test_wave_b2_tier1_cf_stdlib", test_wave_b2_tier1_cf_stdlib, false, false, 10},
+    {"unit", "test_phase4_foundation", test_phase4_foundation, false, false, 5},
+    {"unit", "test_self_hosted_stdlib", test_self_hosted_stdlib, false, false, 15},
     {"unit", "test_pub_and_unused_diagnostics", test_pub_and_unused_diagnostics, false, false, 15},
     {"unit", "test_webui_security_and_desktop", test_webui_security_and_desktop, true, false, 75},
     {"unit", "test_build_manifest_ios", test_build_manifest_ios, false, false, 20},
@@ -242,7 +247,7 @@ void prewarm_composite_pchs(const std::filesystem::path& rt_dir) {
         (void)cfire::build::ensure_composite_pch(rt_dir, "#pragma once\n#include \"cfire_prelude.hpp\"\n", opt_flags, plan->cflags);
         (void)cfire::build::ensure_composite_pch(
             rt_dir,
-            "#pragma once\n#include \"cfire_prelude.hpp\"\n#include \"core/str.hpp\"\n#include \"core/builtin_methods.hpp\"\n",
+            "#pragma once\n#include \"cfire_prelude.hpp\"\n#include \"core/builtin_methods.hpp\"\n",
             opt_flags,
             plan->cflags
         );
@@ -366,6 +371,8 @@ auto run_selected_parallel(
 } // namespace
 
 auto main(int argc, char** argv) -> int {
+    cfire_rt_init();
+    cfire_rt_set_test_mode(1);
     test_ignore_sigpipe();
     auto rt_dir = std::filesystem::current_path() / "runtime";
 

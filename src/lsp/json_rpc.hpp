@@ -1,6 +1,7 @@
 #pragma once
 // src/lsp/json_rpc.hpp — JSON-RPC 2.0 Framing, Structure-Aware Key Extraction & AST Scope Walkers
 
+#include "../../runtime/detail/cfire_encoding_util.hpp"
 #include "../clang_bridge.hpp"
 #include "../docgen/catalog_types.hpp"
 #include "../formatter.hpp"

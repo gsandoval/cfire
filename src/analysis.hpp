@@ -10,6 +10,8 @@
 #include "diagnostics.hpp"
 #include "ir/lower.hpp"
 #include "ir/verify.hpp"
+#include "ir/mir_lower.hpp"
+#include "ir/mir_verify.hpp"
 #include "codegen.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
@@ -477,10 +479,22 @@ struct ScopedDevDebugGuard {
         diags.push_back(std::move(d));
     }
 
-    // 5. Always verify HIR invariants; conditionally run single-pass C++23 backend syntax check over stdin
+    // 5. Always verify HIR + MIR invariants; conditionally run single-pass C++23 backend syntax check over stdin
     if (chk.errors.empty() && !unresolved_local_package) {
         auto ir_prog = cfire::ir::lower_to_ir(chk, is_test_f);
-        if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
+        auto verrs = cfire::ir::verify_ir(ir_prog);
+        if (verrs.empty()) {
+            auto mir_prog = cfire::ir::lower_mir_3a(ir_prog);
+            verrs = cfire::ir::verify_mir_3a(mir_prog);
+            if (verrs.empty()) {
+                cfire::ir::lower_mir_3b(mir_prog, ir_prog);
+                verrs = cfire::ir::verify_mir_3b(mir_prog);
+            }
+            if (verrs.empty()) {
+                ir_prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir_prog));
+            }
+        }
+        if (!verrs.empty()) {
             for (auto& d : verrs) {
                 if (d.file.empty()) d.file = std::string(file_path);
                 if (d.file == file_path) {

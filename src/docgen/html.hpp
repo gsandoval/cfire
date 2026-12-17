@@ -6,10 +6,13 @@
 #include "markdown.hpp"
 #include "../clang_bridge.hpp"
 #include "../../runtime/cfire_prelude.hpp"
+#include "../../runtime/detail/cfire_cache_paths.hpp"
 #include "../parser.hpp"
 #include "../sema.hpp"
 #include "../ir/lower.hpp"
 #include "../ir/verify.hpp"
+#include "../ir/mir_lower.hpp"
+#include "../ir/mir_verify.hpp"
 #include "../codegen.hpp"
 #include <expected>
 #include <filesystem>
@@ -77,6 +80,15 @@ namespace cfire::doc {
     if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
         return std::format("// IR verifier error: {}\n", verrs[0].message);
     }
+    auto mir_prog = cfire::ir::lower_mir_3a(ir_prog);
+    if (auto m3a = cfire::ir::verify_mir_3a(mir_prog); !m3a.empty()) {
+        return std::format("// MIR 3A verifier error: {}\n", m3a[0].message);
+    }
+    cfire::ir::lower_mir_3b(mir_prog, ir_prog);
+    if (auto m3b = cfire::ir::verify_mir_3b(mir_prog); !m3b.empty()) {
+        return std::format("// MIR 3B verifier error: {}\n", m3b[0].message);
+    }
+    ir_prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir_prog));
     return cfire::frontend::emit_cpp(ir_prog);
 }
 

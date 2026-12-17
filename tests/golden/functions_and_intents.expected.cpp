@@ -1,5 +1,6 @@
 #include "cfire_prelude.hpp"
 #include "core/builtin_methods.hpp"
+#include "detail/cfire_main.hpp"
 #if defined(_WIN32)
 #include "detail/win32_clean_macros.hpp"
 #ifdef interface
@@ -43,7 +44,7 @@ auto main(int argc, char** argv) -> int {
         #line 20 "functions_and_intents.cf"
         std::int64_t len = consume_payload(std::move(msg));
         #line 21 "functions_and_intents.cf"
-        (void)(std::println("q: {}, r: {}, nums_len: {}, len: {}", q, r, static_cast<std::int64_t>(nums.size()), len));
+        (void)(cfire::rt_fmt::Buf{}.lit("q: ").val(q).lit(", r: ").val(r).lit(", nums_len: ").val(static_cast<std::int64_t>(nums.size())).lit(", len: ").val(len).println());
         return 0;
     });
 }

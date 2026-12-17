@@ -1,0 +1,178 @@
+//! # Memory-Hard Argon2id KDF, BLAKE2b, Subkey Derivation & XChaCha20-Poly1305 AEAD (`ext:crypto/sodium`)
+//!
+//! Archive: sodium
+//! CoreKey: sodium
+//!
+//! Modern cryptographic primitives backed by `libsodium` (`crypto_pwhash`
+//! Argon2id password hashing, `crypto_generichash` keyed/unkeyed BLAKE2b,
+//! `crypto_kdf_derive_from_key` subkey derivation, and
+//! `crypto_aead_xchacha20poly1305_ietf` 192-bit nonce AEAD).
+
+package sodium
+
+extern "C" fn cfire_sodium_warmup() -> i32
+extern "C" fn cfire_sodium_random_bytes(n: usize) -> abi.OwnedBytes
+extern "C" fn cfire_sodium_memzero(ptr: abi.ByteMutPtr, len: usize)
+extern "C" fn cfire_sodium_blake2b(
+    data: abi.BytesView,
+    out_len: usize,
+    key: abi.BytesView,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_sodium_derive_subkey(
+    master_key: abi.BytesView,
+    subkey_id: u64,
+    context: abi.StrView,
+    out_len: usize,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_sodium_argon2id(
+    password: abi.BytesView,
+    salt: abi.BytesView,
+    out_len: usize,
+    opslimit: u64,
+    memlimit: usize,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_sodium_argon2id_str(
+    password: abi.StrView,
+    opslimit: u64,
+    memlimit: usize,
+    out_str: *mut abi.OwnedStr,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_sodium_argon2id_verify(encoded: abi.StrView, password: abi.StrView) -> i32
+extern "C" fn cfire_sodium_xchacha_encrypt(
+    key: abi.BytesView,
+    plaintext: abi.BytesView,
+    aad: abi.BytesView,
+    out_packet: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_sodium_xchacha_decrypt(
+    key: abi.BytesView,
+    packet: abi.BytesView,
+    aad: abi.BytesView,
+    out_pt: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+
+/// Derives a cryptographic key of `out_len` bytes from `password` and a 16-byte `salt` using Argon2id.
+/// ```cf
+/// key := try sodium.argon2id(master_pw, salt, usize(32))
+/// ```
+pub fn argon2id(
+    password: []byte,
+    salt: []byte,
+    out_len: usize = usize(32),
+    opslimit: u64 = u64(2),
+    memlimit: usize = usize(67108864),
+) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_argon2id(abi.bytes_view(password), abi.bytes_view(salt), out_len, opslimit, memlimit, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Hashes a password into a PHC-formatted `$argon2id$...` verification string.
+/// ```cf
+/// encoded := try sodium.argon2id_str(password)
+/// ```
+pub fn argon2id_str(
+    password: str,
+    opslimit: u64 = u64(2),
+    memlimit: usize = usize(67108864),
+) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_argon2id_str(abi.str_view(password), opslimit, memlimit, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Verifies a password against an encoded Argon2id hash string in constant time.
+/// ```cf
+/// ok := sodium.argon2id_verify(encoded, password)
+/// ```
+pub fn argon2id_verify(encoded: str, password: str) -> bool {
+    return cfire_sodium_argon2id_verify(abi.str_view(encoded), abi.str_view(password)) != 0
+}
+
+/// Computes a keyed or unkeyed BLAKE2b hash (`crypto_generichash`) of `out_len` bytes (16..64).
+/// ```cf
+/// mac := try sodium.blake2b(payload, usize(32), key)
+/// ```
+pub fn blake2b(input: []byte, out_len: usize = usize(32), key: []byte = []) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_blake2b(abi.bytes_view(input), out_len, abi.bytes_view(key), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Derives a domain-separated subkey of `out_len` bytes (16..64) from a 32-byte `master_key`, `subkey_id`, and 8-byte `context`.
+/// ```cf
+/// sub := try sodium.derive_subkey(master_key, u64(1), "flintkdf", usize(32))
+/// ```
+pub fn derive_subkey(
+    master_key: []byte,
+    subkey_id: u64,
+    context: str,
+    out_len: usize = usize(32),
+) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_derive_subkey(abi.bytes_view(master_key), subkey_id, abi.str_view(context), out_len, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Encrypts `plaintext` with a 32-byte key using XChaCha20-Poly1305, returning `[24-byte nonce || ciphertext || 16-byte tag]`.
+/// ```cf
+/// sealed := try sodium.xchacha20poly1305_encrypt(key, secret)
+/// ```
+pub fn xchacha20poly1305_encrypt(key: []byte, plaintext: []byte, aad: []byte = []) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_xchacha_encrypt(abi.bytes_view(key), abi.bytes_view(plaintext), abi.bytes_view(aad), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Authenticates and decrypts a `[24-byte nonce || ciphertext || 16-byte tag]` XChaCha20-Poly1305 payload.
+/// ```cf
+/// pt := try sodium.xchacha20poly1305_decrypt(key, sealed)
+/// ```
+pub fn xchacha20poly1305_decrypt(key: []byte, combined: []byte, aad: []byte = []) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_sodium_xchacha_decrypt(abi.bytes_view(key), abi.bytes_view(combined), abi.bytes_view(aad), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Generates `n` cryptographically secure random bytes (`randombytes_buf`).
+/// ```cf
+/// salt := sodium.random_bytes(usize(16))
+/// ```
+pub fn random_bytes(n: usize) -> []byte {
+    return abi.take_bytes(cfire_sodium_random_bytes(n))
+}
+
+/// Securely zeroes sensitive key material in memory (`sodium_memzero`).
+/// ```cf
+/// sodium.memzero(mut key)
+/// ```
+pub fn memzero(mut buf: []byte) {
+    cfire_sodium_memzero(abi.bytes_mut_ptr(mut buf), usize(buf.length()))
+}

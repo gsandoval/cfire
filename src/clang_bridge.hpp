@@ -1,6 +1,7 @@
 #pragma once
 // src/clang_bridge.hpp — C++23 Clang AST Header Ingestor, ParmVarDecl Extractor & Persistent Cache
 
+#include "../runtime/detail/cfire_cache_paths.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>

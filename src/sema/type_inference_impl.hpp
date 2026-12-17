@@ -205,7 +205,21 @@
                 register_tracked_binding(p.name, p.line, p.col,
                     /*is_param=*/true, /*is_mut_param=*/p.intent == "mut", /*is_self=*/false);
             }
-            (void)check_type_ref_separators(p.type, p.line, p.col);  // recorded by emit_error
+            TypeRef effective_tr = p.type;
+            if (p.is_variadic) {
+                TypeRef elem_tr = (p.type.name == "Formattable" || p.type.name == "any")
+                    ? TypeRef{"str", "str"}
+                    : p.type;
+                if (!(p.type.name == "Formattable" || p.type.name == "any")) {
+                    (void)check_type_ref_separators(p.type, p.line, p.col);
+                }
+                effective_tr = TypeRef{};
+                effective_tr.is_slice = true;
+                effective_tr.name = "[]" + elem_tr.name;
+                effective_tr.elem_type = std::make_shared<TypeRef>(std::move(elem_tr));
+            } else {
+                (void)check_type_ref_separators(p.type, p.line, p.col);  // recorded by emit_error
+            }
             param_names_.insert(p.name);
             if (!p.name.empty() && p.name != "_") {
                 if (auto prev = var_scope_depth_.find(p.name); prev != var_scope_depth_.end() && prev->second == 0) {
@@ -221,12 +235,12 @@
                     var_decl_line_[p.name] = p.line;
                 }
             }
-            TypeId ptid = resolve_typeref(p.type);
+            TypeId ptid = resolve_typeref(effective_tr);
             if (ptid.is_valid()) var_type_ids_[p.name] = ptid;
-            if (!p.type.smart_wrap.empty() && p.type.elem_type && !p.type.elem_type->name.empty()) {
-                var_types_[p.name] = p.type.elem_type->name;
-            } else if (!p.type.name.empty() || p.type.is_slice || p.type.is_array || p.type.is_map || p.type.is_tuple || p.type.is_fn) {
-                var_types_[p.name] = format_type_ref_sema(p.type);
+            if (!effective_tr.smart_wrap.empty() && effective_tr.elem_type && !effective_tr.elem_type->name.empty()) {
+                var_types_[p.name] = effective_tr.elem_type->name;
+            } else if (!effective_tr.name.empty() || effective_tr.is_slice || effective_tr.is_array || effective_tr.is_map || effective_tr.is_tuple || effective_tr.is_fn) {
+                var_types_[p.name] = format_type_ref_sema(effective_tr);
             }
             if (p.type.is_optional) {
                 optional_vars_.insert(p.name);
@@ -732,6 +746,7 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_stdlib_ns_sema(std::string_view qualifier) const -> std::string {
         if (cf_.shadowed_default_qualifiers.contains(std::string(qualifier))) return "";
+        if (!resolve_pkg_for_qualifier_sema(qualifier).empty()) return "";
         if (auto it = cf_.core_aliases.find(std::string(qualifier)); it != cf_.core_aliases.end()) {
             return it->second;
         }
@@ -742,13 +757,59 @@
     }
 
 
+    CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_pkg_for_qualifier_sema(std::string_view qualifier) const -> std::string {
+        if (qualifier.empty()) return "";
+        const std::string cur_file = cf_.normalize_file_key(path_);
+        for (const auto& imp : cf_.ast.file_imports) {
+            if (imp.is_cpp || imp.resolved_pkg_name.empty()) continue;
+            std::string imp_file = cf_.normalize_file_key(imp.source_path.empty() ? std::string_view(cf_.ast.path) : std::string_view(imp.source_path));
+            if (imp_file != cur_file) continue;
+            if (!imp.alias.empty()) {
+                if (imp.alias == qualifier) return imp.resolved_pkg_name;
+            } else {
+                auto [ns, _] = cfire::modules::canonical_ns_for_import(imp.path);
+                if (!ns.empty() && ns == qualifier) return imp.resolved_pkg_name;
+                auto slash = imp.path.rfind('/');
+                std::string_view tail = (slash == std::string::npos) ? std::string_view(imp.path) : std::string_view(imp.path).substr(slash + 1);
+                if (tail == qualifier) return imp.resolved_pkg_name;
+            }
+        }
+        auto check_aliases = [&](const std::string& scope_pkg) -> std::string {
+            if (auto it = cf_.ast.pkg_import_aliases.find(scope_pkg); it != cf_.ast.pkg_import_aliases.end()) {
+                if (auto ait = it->second.find(std::string(qualifier)); ait != it->second.end()) {
+                    return ait->second;
+                }
+            }
+            return {};
+        };
+        if (!pkg_name_.empty()) {
+            if (auto r = check_aliases(pkg_name_); !r.empty()) return r;
+        }
+        const std::string root_pkg = cf_.ast.package_name.empty() ? std::string("main") : cf_.ast.package_name;
+        if (auto r = check_aliases(root_pkg); !r.empty()) return r;
+        if (auto r = check_aliases(""); !r.empty()) return r;
+        return "";
+    }
+
     CFIRE_SEMA_INLINE auto SemaFnChecker::is_namespace_ident_sema(std::string_view name) const -> bool {
         if (cf_.shadowed_default_qualifiers.contains(std::string(name))) return false;
         if (name == "cpp") return true;
+        if (name == "abi" && CheckedFile::is_stdlib_source_path(path_)) return true;
         if (is_cpp_qualifier_sema(name)) return true;
         if (is_vendor_alias_sema(name)) return true;
         if (cf_.core_aliases.contains(std::string(name))) return true;
         if (StdlibCatalogIndex::instance().has_namespace(name)) return true;
+        {
+            auto has_alias_in = [&](const std::string& scope_pkg) -> bool {
+                if (auto it = cf_.ast.pkg_import_aliases.find(scope_pkg); it != cf_.ast.pkg_import_aliases.end()) {
+                    return it->second.contains(std::string(name));
+                }
+                return false;
+            };
+            if (!pkg_name_.empty() && has_alias_in(pkg_name_)) return true;
+            const std::string root_pkg = cf_.ast.package_name.empty() ? std::string("main") : cf_.ast.package_name;
+            if (has_alias_in(root_pkg) || has_alias_in("")) return true;
+        }
         for (const auto& imp : cf_.ast.imports) {
             if (!imp.alias.empty() && imp.alias == name) return true;
             auto slash = imp.path.rfind('/');
@@ -791,12 +852,86 @@
 
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_member_call_sig(const MemberExpr& mem) const -> const FnDecl* {
-        const auto* obj_id = mem.object ? std::get_if<IdentExpr>(&mem.object->node) : nullptr;
-        if (obj_id && is_namespace_ident_sema(obj_id->name) && !is_ident_in_scope_sema(obj_id->name)) {
-            if (auto it = cf_.fn_sigs.find(obj_id->name + "." + mem.field); it != cf_.fn_sigs.end()) {
-                return &it->second;
+        auto lookup_static_for_owner = [&](std::string_view owner_in, std::string_view pkg_hint = {}) -> const FnDecl* {
+            if (owner_in.empty()) return nullptr;
+            std::string o(owner_in);
+            if (auto lb = o.find('['); lb != std::string::npos) o = o.substr(0, lb);
+            auto try_key = [&](const std::string& base) -> const FnDecl* {
+                if (auto it = cf_.static_methods.find(base + "::" + mem.field); it != cf_.static_methods.end()) {
+                    return &it->second;
+                }
+                return nullptr;
+            };
+            if (!pkg_hint.empty()) {
+                for (const std::string& cand : {
+                         std::string(pkg_hint) + "." + o,
+                         std::format("cfire_std_{}__{}", pkg_hint, o),
+                         std::format("cfire_pkg_{}__{}", pkg_hint, o)}) {
+                    if (const auto* r = try_key(cand)) return r;
+                }
+            }
+            if (const auto* r = try_key(o)) return r;
+            if (!pkg_name_.empty()) {
+                for (const std::string& cand : {
+                         pkg_name_ + "." + o,
+                         std::format("cfire_std_{}__{}", pkg_name_, o),
+                         std::format("cfire_pkg_{}__{}", pkg_name_, o)}) {
+                    if (const auto* r = try_key(cand)) return r;
+                }
+            }
+            if (auto dot = o.find('.'); dot != std::string::npos) {
+                std::string pkg = o.substr(0, dot);
+                std::string sym = o.substr(dot + 1);
+                for (const std::string& cand : {
+                         std::format("cfire_std_{}__{}", pkg, sym),
+                         std::format("cfire_pkg_{}__{}", pkg, sym)}) {
+                    if (const auto* r = try_key(cand)) return r;
+                }
             }
             return nullptr;
+        };
+        const auto* obj_id = mem.object ? std::get_if<IdentExpr>(&mem.object->node) : nullptr;
+        if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+            if (const auto* st_sig = lookup_static_for_owner(obj_id->name)) {
+                return st_sig;
+            }
+            if (std::string rpkg = resolve_pkg_for_qualifier_sema(obj_id->name); !rpkg.empty()) {
+                if (auto it = cf_.fn_sigs.find(rpkg + "." + mem.field); it != cf_.fn_sigs.end()) {
+                    return &it->second;
+                }
+            }
+            if (is_namespace_ident_sema(obj_id->name)) {
+                if (auto it = cf_.fn_sigs.find(obj_id->name + "." + mem.field); it != cf_.fn_sigs.end()) {
+                    return &it->second;
+                }
+                return nullptr;
+            }
+        }
+        if (const auto* sub_mem = mem.object ? std::get_if<MemberExpr>(&mem.object->node) : nullptr) {
+            if (const auto* pid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr;
+                pid && !is_ident_in_scope_sema(pid->name)) {
+                std::string rpkg = resolve_pkg_for_qualifier_sema(pid->name);
+                if (rpkg.empty()) rpkg = pid->name;
+                if (const auto* st_sig = lookup_static_for_owner(sub_mem->field, rpkg)) {
+                    return st_sig;
+                }
+            }
+        } else if (const auto* ix = mem.object ? std::get_if<IndexExpr>(&mem.object->node) : nullptr) {
+            if (const auto* tid = ix->object ? std::get_if<IdentExpr>(&ix->object->node) : nullptr;
+                tid && !is_ident_in_scope_sema(tid->name)) {
+                if (const auto* st_sig = lookup_static_for_owner(tid->name)) {
+                    return st_sig;
+                }
+            } else if (const auto* tmem = ix->object ? std::get_if<MemberExpr>(&ix->object->node) : nullptr) {
+                if (const auto* pid = tmem->object ? std::get_if<IdentExpr>(&tmem->object->node) : nullptr;
+                    pid && !is_ident_in_scope_sema(pid->name)) {
+                    std::string rpkg = resolve_pkg_for_qualifier_sema(pid->name);
+                    if (rpkg.empty()) rpkg = pid->name;
+                    if (const auto* st_sig = lookup_static_for_owner(tmem->field, rpkg)) {
+                        return st_sig;
+                    }
+                }
+            }
         }
         if (mem.object) {
             TypeId recv_t = unwrap_receiver_type(infer_expr_type_id_sema(mem.object), /*unwrap_opt=*/true);
@@ -816,11 +951,16 @@
                         return &mit->second;
                     }
                     if (auto dot = o.find('.'); dot != std::string::npos) {
-                        std::string mangled = std::format("cfire_pkg_{}__{}", o.substr(0, dot), o.substr(dot + 1));
-                        if (auto mit = cf_.methods.find(mangled + "::" + mem.field); mit != cf_.methods.end()) {
-                            return &mit->second;
+                        std::string pkg = o.substr(0, dot);
+                        std::string sym = o.substr(dot + 1);
+                        for (const std::string& mangled : {
+                                 std::format("cfire_std_{}__{}", pkg, sym),
+                                 std::format("cfire_pkg_{}__{}", pkg, sym)}) {
+                            if (auto mit = cf_.methods.find(mangled + "::" + mem.field); mit != cf_.methods.end()) {
+                                return &mit->second;
+                            }
                         }
-                        if (auto mit = cf_.methods.find(o.substr(dot + 1) + "::" + mem.field); mit != cf_.methods.end()) {
+                        if (auto mit = cf_.methods.find(sym + "::" + mem.field); mit != cf_.methods.end()) {
                             return &mit->second;
                         }
                     }
@@ -1004,9 +1144,11 @@
             std::string canon = canonical_nominal_path_sema(name);
             if (auto it = cf_.struct_defs.find(canon); it != cf_.struct_defs.end()) return &it->second;
             if (auto dot = canon.find('.'); dot != std::string::npos) {
-                std::string mangled = std::format("cfire_pkg_{}__{}", canon.substr(0, dot), canon.substr(dot + 1));
-                if (auto it = cf_.struct_defs.find(mangled); it != cf_.struct_defs.end()) return &it->second;
-                if (auto it = cf_.struct_defs.find(canon.substr(dot + 1)); it != cf_.struct_defs.end()) return &it->second;
+                std::string pkg = canon.substr(0, dot);
+                std::string sym = canon.substr(dot + 1);
+                if (auto it = cf_.struct_defs.find(std::format("cfire_std_{}__{}", pkg, sym)); it != cf_.struct_defs.end()) return &it->second;
+                if (auto it = cf_.struct_defs.find(std::format("cfire_pkg_{}__{}", pkg, sym)); it != cf_.struct_defs.end()) return &it->second;
+                if (auto it = cf_.struct_defs.find(sym); it != cf_.struct_defs.end()) return &it->second;
             }
             return nullptr;
         };
@@ -1074,6 +1216,7 @@
                 return type_id_of(it->second);
             }
             if (foreign_vars_.contains(id->name) || is_cpp_qualifier_sema(id->name)) {
+                cf_.has_cpp_interop = true;
                 return TypeId::Foreign();
             }
             if (auto vit = cf_.variant_to_enum.find(id->name); vit != cf_.variant_to_enum.end()) {
@@ -1109,13 +1252,36 @@
             if (mem->object) {
                 if (const auto* id = std::get_if<IdentExpr>(&mem->object->node)) {
                     if (cf_.enums.contains(id->name)) return type_id_of(id->name);
+                    if (!is_ident_in_scope_sema(id->name)) {
+                        if (const auto* en = resolve_enum_by_prefix_sema(id->name)) {
+                            std::string ename = (en->package_name.empty() || en->name.starts_with("cfire_std_") || en->name.starts_with("cfire_pkg_"))
+                                ? en->name
+                                : (en->package_name + "." + en->name);
+                            return type_id_of(ename);
+                        }
+                        if (auto dcol = mem->field.find("::"); dcol != std::string::npos) {
+                            if (const auto* en = resolve_enum_by_prefix_sema(id->name + "." + mem->field.substr(0, dcol))) {
+                                std::string ename = (en->package_name.empty() || en->name.starts_with("cfire_std_") || en->name.starts_with("cfire_pkg_"))
+                                    ? en->name
+                                    : (en->package_name + "." + en->name);
+                                return type_id_of(ename);
+                            }
+                        }
+                        std::string rpkg = resolve_pkg_for_qualifier_sema(id->name);
+                        if (rpkg.empty()) rpkg = id->name;
+                        if (auto gvit = var_type_ids_.find(rpkg + "." + mem->field); gvit != var_type_ids_.end()) {
+                            return gvit->second;
+                        }
+                    }
                     if (is_cpp_qualifier_sema(id->name) || foreign_vars_.contains(id->name)) {
                         return TypeId::Foreign();
                     }
                 } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem->object->node)) {
                     if (const auto* sid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr) {
                         if (const auto* en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field)) {
-                            std::string ename = en->package_name.empty() ? en->name : (en->package_name + "." + en->name);
+                            std::string ename = (en->package_name.empty() || en->name.starts_with("cfire_std_") || en->name.starts_with("cfire_pkg_"))
+                                ? en->name
+                                : (en->package_name + "." + en->name);
                             return type_id_of(ename);
                         }
                         if (std::string ns = resolve_stdlib_ns_sema(sid->name); !ns.empty()) {
@@ -1125,7 +1291,10 @@
                                 return type_id_of(sid->name + "." + sub_mem->field);
                             }
                         }
-                        if (is_cpp_qualifier_sema(sid->name)) return TypeId::Foreign();
+                        if (is_cpp_qualifier_sema(sid->name)) {
+                            cf_.has_cpp_interop = true;
+                            return TypeId::Foreign();
+                        }
                     }
                     if (cf_.enums.contains(sub_mem->field)) return type_id_of(sub_mem->field);
                 }
@@ -1170,14 +1339,16 @@
         }
         if (const auto* call = std::get_if<CallExpr>(&e->node)) {
             auto infer_fn_decl_ret = [&](const FnDecl& decl) -> TypeId {
-                if (!decl.type_params.empty()) {
+                const auto eff_tps = effective_call_type_params(decl);
+                if (!eff_tps.empty()) {
+                    const auto eff_targs = effective_call_type_args(*call);
                     std::unordered_map<std::string, TypeId> pat_env;
                     std::unordered_map<std::string, TypeId> inst_env;
-                    for (std::size_t idx = 0; idx < decl.type_params.size(); ++idx) {
-                        const auto& tp = decl.type_params[idx];
+                    for (std::size_t idx = 0; idx < eff_tps.size(); ++idx) {
+                        const auto& tp = eff_tps[idx];
                         pat_env[tp.name] = cf_.type_table.make_type_param(tp.name, tp.constraints);
-                        if (idx < call->type_args.size()) {
-                            TypeId ta = resolve_typeref(call->type_args[idx]);
+                        if (idx < eff_targs.size()) {
+                            TypeId ta = resolve_typeref(eff_targs[idx]);
                             if (ta.is_valid()) inst_env[tp.name] = ta;
                         }
                     }
@@ -1308,6 +1479,7 @@
                     return map_cpp_qualtype_to_type_id(rtit->second);
                 }
                 if (cf_.cpp_fn_params.contains(cid->name) || is_cpp_qualifier_sema(cid->name) || foreign_vars_.contains(cid->name)) {
+                    cf_.has_cpp_interop = true;
                     return TypeId::Foreign();
                 }
                 if (auto vit = var_type_ids_.find(cid->name); vit != var_type_ids_.end()) {
@@ -1315,10 +1487,53 @@
                     if (vd.kind == TypeKind::Function) return vd.ret_type;
                 }
             } else if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
+                if (const auto* static_sig = resolve_member_call_sig(*mem);
+                    static_sig && static_sig->is_static_method) {
+                    std::unordered_map<std::string, TypeId> env;
+                    std::vector<TypeParam> eff_tps = static_sig->owner_type_params;
+                    if (eff_tps.empty() && !static_sig->ctor_type.empty()) {
+                        if (const StructDecl* sdef = lookup_struct_def(static_sig->ctor_type)) {
+                            eff_tps = sdef->type_params;
+                        }
+                    }
+                    for (const auto& tp : static_sig->type_params) eff_tps.push_back(tp);
+                    if (!eff_tps.empty()) {
+                        std::unordered_map<std::string, TypeId> pat_env;
+                        for (std::size_t idx = 0; idx < eff_tps.size(); ++idx) {
+                            const auto& tp = eff_tps[idx];
+                            pat_env[tp.name] = cf_.type_table.make_type_param(tp.name, tp.constraints);
+                            if (idx < call->type_args.size()) {
+                                TypeId ta = resolve_typeref(call->type_args[idx]);
+                                if (ta.is_valid()) env[tp.name] = ta;
+                            }
+                        }
+                        if (const auto* ix = mem->object ? std::get_if<IndexExpr>(&mem->object->node) : nullptr;
+                            ix && ix->index && !eff_tps.empty() && !env.contains(eff_tps[0].name)) {
+                            if (const auto* idx_id = std::get_if<IdentExpr>(&ix->index->node)) {
+                                TypeId ta = resolve_typeref(TypeRef{idx_id->name, idx_id->name});
+                                if (ta.is_valid()) env[eff_tps[0].name] = ta;
+                            }
+                        }
+                        for (std::size_t idx = 0; idx < call->args.size() && idx < static_sig->params.size(); ++idx) {
+                            TypeId pat = cf_.type_table.from_typeref(
+                                canonical_typeref_in_pkg_sema(static_sig->params[idx].type, static_sig->package_name), &pat_env);
+                            TypeId got = infer_expr_type_id_sema(call->args[idx].value);
+                            (void)cf_.type_table.unify(pat, got, env);
+                        }
+                    }
+                    TypeRef ret_tr = canonical_typeref_in_pkg_sema(static_sig->return_type, static_sig->package_name);
+                    if (!env.empty()) {
+                        return cf_.type_table.from_typeref(ret_tr, &env);
+                    }
+                    return resolve_typeref_in_pkg(ret_tr, static_sig->package_name);
+                }
                 if (mem->object) {
                     if (const auto* id = std::get_if<IdentExpr>(&mem->object->node)) {
-                        if (cf_.enums.contains(id->name)) {
-                            TypeId et = type_id_of(id->name);
+                        if (const auto* en = (!is_ident_in_scope_sema(id->name) ? resolve_enum_by_prefix_sema(id->name) : nullptr)) {
+                            std::string ename = (en->package_name.empty() || en->name.starts_with("cfire_std_") || en->name.starts_with("cfire_pkg_"))
+                                ? en->name
+                                : (en->package_name + "." + en->name);
+                            TypeId et = type_id_of(ename);
                             if (mem->field == "from_i32" || mem->field == "from_i64" || mem->field == "from_string") {
                                 return cf_.type_table.make_optional(et);
                             }
@@ -1327,7 +1542,9 @@
                     } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem->object->node)) {
                         if (const auto* sid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr) {
                             if (const auto* en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field)) {
-                                std::string ename = en->package_name.empty() ? en->name : (en->package_name + "." + en->name);
+                                std::string ename = (en->package_name.empty() || en->name.starts_with("cfire_std_") || en->name.starts_with("cfire_pkg_"))
+                                    ? en->name
+                                    : (en->package_name + "." + en->name);
                                 TypeId et = type_id_of(ename);
                                 if (mem->field == "from_i32" || mem->field == "from_i64" || mem->field == "from_string") {
                                     return cf_.type_table.make_optional(et);
@@ -1354,15 +1571,77 @@
                         }
                         return TypeId::Foreign();
                     }
+                    if (recv_id->name == "abi" && !is_ident_in_scope_sema("abi")) {
+                        if (mem->field == "take_str") return TypeId::Str();
+                        if (mem->field == "take_bytes") return cf_.type_table.make_slice(TypeId::Byte());
+                        if (mem->field == "take_err") return TypeId::Error();
+                        if (mem->field == "ok") return TypeId::Bool();
+                        if (mem->field == "null_handle") return resolve_typeref(TypeRef{"abi.Handle", "abi.Handle"});
+                        if (mem->field == "is_null") return TypeId::Bool();
+                        if (mem->field == "slice_data") return resolve_typeref(TypeRef{"abi.Ptr", "abi.Ptr"});
+                        if (mem->field == "slice_len") return TypeId::Usize();
+                        if (mem->field == "str_slice") return TypeId::Str();
+                        if (mem->field == "bytes_slice") return cf_.type_table.make_slice(TypeId::Byte());
+                        if (mem->field == "to_str") return TypeId::Str();
+                        if (mem->field == "null_owned_str_ptr") return resolve_typeref(TypeRef{"abi.OwnedStrPtr", "abi.OwnedStrPtr"});
+                        if (mem->field == "take_owned_str_array") return cf_.type_table.make_slice(TypeId::Str());
+                        if (mem->field == "str_views") return resolve_typeref(TypeRef{"abi.StrViews", "abi.StrViews"});
+                        if (mem->field == "str_views_ptr") return resolve_typeref(TypeRef{"abi.StrViewsPtr", "abi.StrViewsPtr"});
+                        if (mem->field == "bytes_mut_ptr") return resolve_typeref(TypeRef{"abi.ByteMutPtr", "abi.ByteMutPtr"});
+                        if (mem->field == "f32_ptr") return resolve_typeref(TypeRef{"abi.F32Ptr", "abi.F32Ptr"});
+                        if (mem->field == "f32_mut_ptr") return resolve_typeref(TypeRef{"abi.F32MutPtr", "abi.F32MutPtr"});
+                        if (mem->field == "take_f32_from_bytes") return cf_.type_table.make_slice(TypeId::Float32());
+                        if (mem->field == "borrow_handle") return resolve_typeref(TypeRef{"abi.MutPtr", "abi.MutPtr"});
+                        if (mem->field == "register_signal") return TypeId::Void();
+                        if (mem->field == "ctx_on_cancel") return TypeId::Uint64();
+                        if (mem->field == "unpack_str_list") return cf_.type_table.make_slice(TypeId::Str());
+                        if (mem->field == "surface_run") return resolve_typeref(TypeRef{"abi.Status", "abi.Status"});
+                        if (mem->field == "write_f32_rgba") return TypeId::Void();
+                        if (mem->field == "surface_set_custom_cpu_fallback") return TypeId::Void();
+                        if (mem->field == "app_version") return TypeId::Str();
+                        if (mem->field == "app_build") return TypeId::Str();
+                        if (mem->field == "os_exit") return TypeId::Void();
+                        if (mem->field == "pipe_open") return TypeId::Int32();
+                        if (mem->field == "fs_stat_into") return TypeId::Int32();
+                        if (mem->field == "time_cal_field") return TypeId::Int32();
+                        if (mem->field == "str_view") return resolve_typeref(TypeRef{"abi.StrView", "abi.StrView"});
+                        if (mem->field == "bytes_view") return resolve_typeref(TypeRef{"abi.BytesView", "abi.BytesView"});
+                        if (mem->field == "error") return resolve_typeref(TypeRef{"abi.Error", "abi.Error"});
+                        if (mem->field == "owned_str_empty") return resolve_typeref(TypeRef{"abi.OwnedStr", "abi.OwnedStr"});
+                        if (mem->field == "owned_bytes_empty") return resolve_typeref(TypeRef{"abi.OwnedBytes", "abi.OwnedBytes"});
+                    }
+                    if (!is_ident_in_scope_sema(recv_id->name)) {
+                        std::string rpkg = resolve_pkg_for_qualifier_sema(recv_id->name);
+                        if (!rpkg.empty()) {
+                            if (rpkg == "core_cli" && (mem->field == "parse" || mem->field == "try_parse") && !call->type_args.empty()) {
+                                return cf_.type_table.make_fallible(resolve_typeref(call->type_args[0]));
+                            }
+                            if (auto pit = cf_.fn_sigs.find(rpkg + "." + mem->field); pit != cf_.fn_sigs.end()) {
+                                return infer_fn_decl_ret(pit->second);
+                            }
+                        }
+                    }
                     std::string ns_name = resolve_stdlib_ns_sema(recv_id->name);
                     if (!ns_name.empty() && !is_ident_in_scope_sema(recv_id->name)) {
                         if (const auto* std_sig = StdlibCatalogIndex::instance().find_ns_fn(ns_name, mem->field)) {
                             const std::string& ur = std_sig->unwrapped_return_type;
-                            if (!call->type_args.empty() && (ur == "T" || ur == "[]T" || ur == "T?")) {
-                                TypeId ta = resolve_typeref(call->type_args[0]);
-                                TypeId base = (ur == "[]T") ? cf_.type_table.make_slice(ta)
-                                    : (ur == "T?") ? cf_.type_table.make_optional(ta) : ta;
-                                return wrap_stdlib_ret(*std_sig, base);
+                            if (ur == "T" || ur == "[]T" || ur == "T?") {
+                                TypeId ta = TypeId::Unknown();
+                                if (!call->type_args.empty()) {
+                                    ta = resolve_typeref(call->type_args[0]);
+                                } else {
+                                    for (std::size_t pi = 0; pi < std_sig->params.size() && pi < call->args.size(); ++pi) {
+                                        if (std_sig->params[pi].type_str == "T") {
+                                            ta = infer_expr_type_id_sema(call->args[pi].value);
+                                            if (ta.is_valid() && !ta.is_unknown()) break;
+                                        }
+                                    }
+                                }
+                                if (ta.is_valid() && !ta.is_unknown()) {
+                                    TypeId base = (ur == "[]T") ? cf_.type_table.make_slice(ta)
+                                        : (ur == "T?") ? cf_.type_table.make_optional(ta) : ta;
+                                    return wrap_stdlib_ret(*std_sig, base);
+                                }
                             }
                             if (ur.empty() || ur == "void") {
                                 return wrap_stdlib_ret(*std_sig, TypeId::Void());
@@ -1931,7 +2210,10 @@
                 if (oid->name == "math" && is_math_constant(mem->field)) {
                     return TypeId::Float64();
                 }
-                if (is_cpp_qualifier_sema(oid->name)) return TypeId::Foreign();
+                if (is_cpp_qualifier_sema(oid->name)) {
+                    cf_.has_cpp_interop = true;
+                    return TypeId::Foreign();
+                }
                 if (is_unresolved_local_pkg_alias_sema(oid->name)) return TypeId::Error();
                 if (auto it = var_type_ids_.find(oid->name + "." + mem->field); it != var_type_ids_.end() && !it->second.is_unknown()) {
                     return it->second;
@@ -1976,28 +2258,46 @@
                     if (ns.empty()) ns = raw_ns;
                     std::string tname = ot.substr(dot + 1);
                     if (auto lb = tname.find('['); lb != std::string::npos) tname = tname.substr(0, lb);
-                    for (const auto& mod : cfire::doc::stdlib_catalog()) {
-                        if (mod.ns_alias != ns) continue;
-                        for (const auto& td : mod.type_docs) {
-                            if (td.bare_name() != tname) continue;
-                            for (const auto& f : td.fields) {
-                                if (f.name != mem->field) continue;
-                                std::string ft = f.type;
-                                auto qualify_own = [&](std::string_view own) {
-                                    if (ft == own) ft = raw_ns + "." + std::string(own);
-                                    else if (ft == "[]" + std::string(own)) ft = "[]" + raw_ns + "." + std::string(own);
-                                    else if (ft == std::string(own) + "?") ft = raw_ns + "." + std::string(own) + "?";
-                                };
-                                for (const auto& own : mod.types) {
-                                    qualify_own(own);
+                    auto lookup_stdlib_field = [&](auto& self, std::string_view cur_ns, std::string_view cur_raw_ns, std::string_view cur_tname, int depth) -> TypeId {
+                        for (const auto& mod : cfire::doc::stdlib_catalog()) {
+                            if (mod.ns_alias != cur_ns) continue;
+                            for (const auto& td : mod.type_docs) {
+                                if (td.bare_name() != cur_tname) continue;
+                                if (td.fields.empty() && !td.alias_target.empty() && depth < 4) {
+                                    std::string tgt = td.alias_target;
+                                    if (auto lb = tgt.find('['); lb != std::string::npos) tgt = tgt.substr(0, lb);
+                                    if (auto tdot = tgt.find('.'); tdot != std::string::npos) {
+                                        std::string tns = tgt.substr(0, tdot);
+                                        std::string tt = tgt.substr(tdot + 1);
+                                        if (TypeId at = self(self, tns, tns, tt, depth + 1); at.is_valid() && !at.is_unknown()) return at;
+                                    } else {
+                                        if (TypeId at = self(self, cur_ns, cur_raw_ns, tgt, depth + 1); at.is_valid() && !at.is_unknown()) return at;
+                                    }
                                 }
-                                if (auto nit = StdlibCatalogIndex::instance().ns_types_and_consts.find(ns);
-                                    nit != StdlibCatalogIndex::instance().ns_types_and_consts.end()) {
-                                    for (const auto& own : nit->second) qualify_own(own);
+                                for (const auto& f : td.fields) {
+                                    if (f.name != mem->field) continue;
+                                    std::string ft = f.type;
+                                    auto qualify_own = [&](std::string_view own) {
+                                        if (ft == own) ft = std::string(cur_raw_ns) + "." + std::string(own);
+                                        else if (ft == "[]" + std::string(own)) ft = "[]" + std::string(cur_raw_ns) + "." + std::string(own);
+                                        else if (ft == std::string(own) + "?") ft = std::string(cur_raw_ns) + "." + std::string(own) + "?";
+                                    };
+                                    for (const auto& own : mod.types) {
+                                        qualify_own(own);
+                                    }
+                                    if (auto nit = StdlibCatalogIndex::instance().ns_types_and_consts.find(std::string(cur_ns));
+                                        nit != StdlibCatalogIndex::instance().ns_types_and_consts.end()) {
+                                        for (const auto& own : nit->second) qualify_own(own);
+                                    }
+                                    if (TypeId t = type_id_of(ft); t.is_valid() && !t.is_unknown()) return t;
                                 }
-                                if (TypeId t = type_id_of(ft); t.is_valid() && !t.is_unknown()) return t;
                             }
                         }
+                        return TypeId::Unknown();
+                    };
+                    if (TypeId t = lookup_stdlib_field(lookup_stdlib_field, ns, raw_ns, tname, 0);
+                        t.is_valid() && !t.is_unknown()) {
+                        return t;
                     }
                     if (const StdlibStruct* sst = lookup_stdlib_struct(ot)) {
                         for (const auto& sf : stdlib_struct_fields(*sst)) {
@@ -2183,17 +2483,57 @@
                 : cf_.type_table.from_name(canonical_type_name_in_pkg_sema(tr.name, owner_pkg), &fn_type_param_ids_);
             return cf_.type_table.make_mut_ptr(elem);
         }
+        if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||
+            tr.name.starts_with("abi.") || tr.name.starts_with("abi::")) {
+            std::string aname = !tr.raw_name.empty() ? tr.raw_name : tr.name;
+            if (aname.starts_with("abi::")) aname = "abi." + aname.substr(5);
+            if (aname == "abi.Status") return TypeId::Int32();
+            TypeDesc ad;
+            ad.kind = TypeKind::NominalStruct;
+            ad.name = std::move(aname);
+            return cf_.type_table.intern(std::move(ad));
+        }
+        {
+            const TypeAliasDecl* ta_decl = nullptr;
+            std::string lookup = canonical_type_name_in_pkg_sema(tr.name, owner_pkg);
+            if (auto it = cf_.type_aliases.find(lookup); it != cf_.type_aliases.end()) ta_decl = &it->second;
+            else if (!owner_pkg.empty() && owner_pkg != "main") {
+                if (auto it2 = cf_.type_aliases.find(std::string(owner_pkg) + "." + tr.name); it2 != cf_.type_aliases.end()) ta_decl = &it2->second;
+            }
+            if (!ta_decl) {
+                if (auto it3 = cf_.type_aliases.find(tr.name); it3 != cf_.type_aliases.end()) ta_decl = &it3->second;
+            }
+            if (ta_decl) {
+                static thread_local std::unordered_set<std::string> alias_visiting;
+                const std::string visit_key = ta_decl->package_name + "." + ta_decl->name;
+                if (alias_visiting.insert(visit_key).second) {
+                    std::unordered_map<std::string, TypeId> alias_env;
+                    for (std::size_t ti = 0; ti < ta_decl->type_params.size() && ti < tr.type_args.size(); ++ti) {
+                        alias_env[ta_decl->type_params[ti].name] = resolve_typeref_in_pkg(tr.type_args[ti], owner_pkg);
+                    }
+                    TypeId expanded = resolve_typeref_in_pkg(ta_decl->target, ta_decl->package_name);
+                    alias_visiting.erase(visit_key);
+                    if (!alias_env.empty() && expanded.is_valid()) {
+                        expanded = cf_.type_table.substitute(expanded, alias_env);
+                    }
+                    return expanded;
+                }
+            }
+        }
         if (!tr.type_args.empty()) {
             std::string canon_base = canonical_nominal_path_in_pkg_sema(tr.name, owner_pkg);
             if (canon_base == "cpp" || canon_base.starts_with("cpp.") || canon_base.starts_with("cpp::")) {
+                cf_.has_cpp_interop = true;
                 return TypeId::Foreign();
             }
             if (auto dot = canon_base.find('.'); dot != std::string::npos) {
                 if (is_cpp_qualifier_sema(std::string_view(canon_base.data(), dot))) {
+                    cf_.has_cpp_interop = true;
                     return TypeId::Foreign();
                 }
             } else if (auto dcol = canon_base.find("::"); dcol != std::string::npos) {
                 if (is_cpp_qualifier_sema(std::string_view(canon_base.data(), dcol))) {
+                    cf_.has_cpp_interop = true;
                     return TypeId::Foreign();
                 }
             }
@@ -2209,10 +2549,12 @@
         }
         std::string canon_name = canonical_type_name_in_pkg_sema(tr.name, owner_pkg);
         if (cf_.cpp_qualifiers.contains(canon_name) || canon_name.starts_with("cpp.")) {
+            cf_.has_cpp_interop = true;
             return TypeId::Foreign();
         }
         if (auto dot = canon_name.find('.'); dot != std::string::npos) {
             if (is_cpp_qualifier_sema(std::string_view(canon_name.data(), dot))) {
+                cf_.has_cpp_interop = true;
                 return TypeId::Foreign();
             }
         }
@@ -2325,6 +2667,10 @@
             if (constraint == "Ordered") return is_type_ordered_sema(concrete);
             if (constraint == "Numeric") return cf_.type_table.is_numeric_or_constrained(concrete);
             if (constraint == "Integer") return cf_.type_table.is_integer_or_constrained(concrete);
+            if (constraint == "Float") return cf_.type_table.is_float_or_constrained(concrete);
+            if (constraint == "Hashable") return compute_type_capabilities(cf_, concrete).hashable;
+            if (constraint == "Formattable") return compute_type_capabilities(cf_, concrete).formattable;
+            if (constraint == "Default") return compute_type_capabilities(cf_, concrete).default_constructible;
             return false;
         }
         TypeId un_t = unwrap_receiver_type(concrete, /*unwrap_opt=*/false);
@@ -2333,10 +2679,13 @@
         std::string lookup_owner = canonical_type_name_sema(ud.kind == TypeKind::GenericInst ? ud.base_name : ud.name);
         if (auto lb = lookup_owner.find('['); lb != std::string::npos) lookup_owner = lookup_owner.substr(0, lb);
         std::string mangled_owner = lookup_owner;
+        std::string std_mangled_owner = lookup_owner;
         if (auto dot = lookup_owner.find('.'); dot != std::string::npos) {
             mangled_owner = std::format("cfire_pkg_{}__{}", lookup_owner.substr(0, dot), lookup_owner.substr(dot + 1));
+            std_mangled_owner = std::format("cfire_std_{}__{}", lookup_owner.substr(0, dot), lookup_owner.substr(dot + 1));
         }
         auto find_impl_method = [&](const std::string& mname) -> const FnDecl* {
+            if (auto mit = cf_.methods.find(std_mangled_owner + "::" + mname); mit != cf_.methods.end()) return &mit->second;
             if (auto mit = cf_.methods.find(mangled_owner + "::" + mname); mit != cf_.methods.end()) return &mit->second;
             if (auto mit = cf_.methods.find(lookup_owner + "::" + mname); mit != cf_.methods.end()) return &mit->second;
             if (auto dot = lookup_owner.find('.'); dot != std::string::npos) {
@@ -2679,10 +3028,12 @@
         if (is_cpp_qualifier_sema(ns)) return true;
         if (is_vendor_alias_sema(ns)) return true;
         if (cf_.core_aliases.contains(std::string(ns))) return true;
+        if (!resolve_pkg_for_qualifier_sema(ns).empty()) return true;
         const auto& idx = StdlibCatalogIndex::instance();
         auto mod_it = idx.ns_to_import.find(std::string(ns));
         std::string_view expected_mod = (mod_it != idx.ns_to_import.end()) ? std::string_view(mod_it->second) : std::string_view{};
-        for (const auto& imp : cf_.ast.imports) {
+        const auto& imps = !cf_.ast.file_imports.empty() ? cf_.ast.file_imports : cf_.ast.imports;
+        for (const auto& imp : imps) {
             if (!imp.alias.empty() && imp.alias == ns) return true;
             if (!expected_mod.empty() && imp.path == expected_mod) return true;
             auto colon = imp.path.rfind(':');
@@ -2757,19 +3108,54 @@
     }
 
 
+    CFIRE_SEMA_INLINE auto SemaFnChecker::effective_call_type_params(const FnDecl& sig) const -> std::vector<TypeParam> {
+        std::vector<TypeParam> out;
+        auto push_tp = [&](const TypeParam& tp) {
+            if (std::none_of(out.begin(), out.end(), [&](const TypeParam& e) { return e.name == tp.name; })) {
+                out.push_back(tp);
+            }
+        };
+        if (!sig.owner_type_params.empty()) {
+            for (const auto& tp : sig.owner_type_params) push_tp(tp);
+        } else if (sig.is_static_method && !sig.ctor_type.empty()) {
+            if (const auto* st = json_support::find_struct_decl(cf_, sig.ctor_type, sig.package_name)) {
+                for (const auto& tp : st->type_params) push_tp(tp);
+            } else if (const auto* en = json_support::find_enum_decl(cf_, sig.ctor_type, sig.package_name)) {
+                for (const auto& tp : en->type_params) push_tp(tp);
+            }
+        }
+        for (const auto& tp : sig.type_params) push_tp(tp);
+        return out;
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::effective_call_type_args(const CallExpr& call) const -> std::vector<TypeRef> {
+        std::vector<TypeRef> out;
+        if (const auto* mem = call.callee ? std::get_if<MemberExpr>(&call.callee->node) : nullptr) {
+            if (const auto* ix = mem->object ? std::get_if<IndexExpr>(&mem->object->node) : nullptr; ix && ix->index) {
+                if (const auto* iid = std::get_if<IdentExpr>(&ix->index->node)) {
+                    out.push_back(TypeRef{iid->name, iid->name});
+                }
+            }
+        }
+        for (const auto& ta : call.type_args) out.push_back(ta);
+        return out;
+    }
+
     // a type argument bound to `T: Constraint` (built-in Comparable/Ordered/Numeric/Integer or user interface
     // / compound bounds) must unify consistently at call sites and satisfy every required constraint.
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_interface_constraints(const CallExpr& call, const FnDecl& sig, int line, int col)
         -> std::expected<void, std::string> {
-        if (sig.type_params.empty()) return {};
+        const auto eff_tps = effective_call_type_params(sig);
+        if (eff_tps.empty()) return {};
+        const auto eff_targs = effective_call_type_args(call);
         std::unordered_map<std::string, TypeId> pat_env;
         std::unordered_map<std::string, TypeId> bindings;
         std::unordered_map<std::string, std::pair<int, int>> bound_locs;
-        for (std::size_t idx = 0; idx < sig.type_params.size(); ++idx) {
-            const auto& tp = sig.type_params[idx];
+        for (std::size_t idx = 0; idx < eff_tps.size(); ++idx) {
+            const auto& tp = eff_tps[idx];
             pat_env[tp.name] = cf_.type_table.make_type_param(tp.name, tp.constraints);
-            if (idx < call.type_args.size()) {
-                TypeId ta = resolve_typeref(call.type_args[idx]);
+            if (idx < eff_targs.size()) {
+                TypeId ta = resolve_typeref(eff_targs[idx]);
                 if (ta.is_valid() && !ta.is_unknown()) {
                     bindings[tp.name] = ta;
                     bound_locs[tp.name] = {line, col};
@@ -2832,8 +3218,8 @@
                 bound_locs[param->type.name] = {arg.line, arg.col};
             }
         }
-        for (std::size_t tp_idx = 0; tp_idx < sig.type_params.size(); ++tp_idx) {
-            const auto& tp = sig.type_params[tp_idx];
+        for (std::size_t tp_idx = 0; tp_idx < eff_tps.size(); ++tp_idx) {
+            const auto& tp = eff_tps[tp_idx];
             if (tp.constraints.empty()) continue;
             auto bit = bindings.find(tp.name);
             if (bit == bindings.end()) continue;
@@ -3184,12 +3570,14 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_call_argument_types(const CallExpr& call, const FnDecl& sig) -> std::expected<void, std::string> {
         std::unordered_map<std::string, TypeId> pat_env;
         std::unordered_map<std::string, TypeId> bindings;
-        if (!sig.type_params.empty()) {
-            for (std::size_t idx = 0; idx < sig.type_params.size(); ++idx) {
-                const auto& tp = sig.type_params[idx];
+        const auto eff_tps = effective_call_type_params(sig);
+        if (!eff_tps.empty()) {
+            const auto eff_targs = effective_call_type_args(call);
+            for (std::size_t idx = 0; idx < eff_tps.size(); ++idx) {
+                const auto& tp = eff_tps[idx];
                 pat_env[tp.name] = cf_.type_table.make_type_param(tp.name, tp.constraints);
-                if (idx < call.type_args.size()) {
-                    TypeId ta = resolve_typeref(call.type_args[idx]);
+                if (idx < eff_targs.size()) {
+                    TypeId ta = resolve_typeref(eff_targs[idx]);
                     if (ta.is_valid() && !ta.is_unknown()) bindings[tp.name] = ta;
                 }
             }
@@ -3221,20 +3609,30 @@
                 }
             }
         }
+        const bool has_variadic = !sig.params.empty() && sig.params.back().is_variadic;
         if (!pat_env.empty()) {
-            for (std::size_t i = 0; i < call.args.size() && i < sig.params.size(); ++i) {
-                const ParamDecl* param = &sig.params[i];
+            std::size_t pos_idx = 0;
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+                const ParamDecl* param = nullptr;
                 if (!call.args[i].label.empty()) {
                     auto it = std::find_if(sig.params.begin(), sig.params.end(), [&](const ParamDecl& pd) { return pd.name == call.args[i].label; });
                     if (it == sig.params.end()) continue;
                     param = &*it;
+                } else {
+                    if (has_variadic && pos_idx + 1 >= sig.params.size()) {
+                        param = &sig.params.back();
+                    } else if (pos_idx < sig.params.size()) {
+                        param = &sig.params[pos_idx++];
+                    }
                 }
+                if (!param) continue;
+                if (param->is_variadic && (param->type.name == "Formattable" || param->type.name == "any")) continue;
                 TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(param->type, sig.package_name), &pat_env);
                 TypeId got = infer_expr_type_id_sema(call.args[i].value);
                 (void)cf_.type_table.unify(pat, got, bindings);
             }
-            if (call.block_arg && call.args.size() < sig.params.size()) {
-                TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(sig.params[call.args.size()].type, sig.package_name), &pat_env);
+            if (call.block_arg && pos_idx < sig.params.size() && !sig.params[pos_idx].is_variadic) {
+                TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(sig.params[pos_idx].type, sig.package_name), &pat_env);
                 TypeId got = infer_closure_type_id_sema(*call.block_arg);
                 (void)cf_.type_table.unify(pat, got, bindings);
             }
@@ -3245,24 +3643,51 @@
                 : resolve_typeref_in_pkg(param.type, sig.package_name);
             if (cf_.type_table.contains_type_param(want)) {
                 bool still_unsubstituted = false;
-                for (const auto& tp : sig.type_params) {
+                for (const auto& tp : eff_tps) {
                     if (!bindings.contains(tp.name)) still_unsubstituted = true;
                 }
                 if (still_unsubstituted) return TypeId::Unknown();
             }
             return want;
         };
-        for (std::size_t i = 0; i < call.args.size() && i < sig.params.size(); ++i) {
+        std::size_t pos_chk = 0;
+        for (std::size_t i = 0; i < call.args.size(); ++i) {
             const auto& arg = call.args[i];
-            const ParamDecl* param = &sig.params[i];
+            const ParamDecl* param = nullptr;
             if (!arg.label.empty()) {
                 auto it = std::find_if(sig.params.begin(), sig.params.end(), [&](const ParamDecl& pd) { return pd.name == arg.label; });
                 if (it == sig.params.end()) continue;
                 param = &*it;
+            } else if (has_variadic && pos_chk + 1 >= sig.params.size()) {
+                param = &sig.params.back();
+            } else if (pos_chk < sig.params.size()) {
+                param = &sig.params[pos_chk++];
+            }
+            if (!param) continue;
+            if (param->is_variadic && (param->type.name == "Formattable" || param->type.name == "any")) {
+                TypeId got = infer_expr_type_id_sema(arg.value);
+                if (is_concrete_checkable_type(got) && !compute_type_capabilities(cf_, got).formattable) {
+                    if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/NOT-FORMATTABLE",
+                        std::format("argument {} of '{}' requires Formattable value, got '{}'", i + 1, sig.name, cf_.type_table.to_string(got)))); !r) return r;
+                }
+                continue;
             }
             TypeId want = resolve_param_want(*param);
             if (want.is_unknown()) continue;
             TypeId got = infer_expr_type_id_sema(arg.value);
+            if (sig.is_stdlib && param->intent != "mut" && param->intent != "out" &&
+                (param->type.is_slice && (param->type.name == "[]byte" || param->type.name == "[]u8" ||
+                 (param->type.elem_type && (param->type.elem_type->name == "byte" || param->type.elem_type->name == "u8")))) &&
+                (got == TypeId::Str() || cf_.type_table.to_string(got) == "&str")) {
+                continue;
+            }
+            if (sig.is_stdlib && param->intent != "mut" && param->intent != "out" &&
+                want == TypeId::Str() && cf_.type_table.to_string(got) == "path" &&
+                (sig.package_name == "core:fs" || sig.package_name == "fs" ||
+                 param->name == "path" || param->name.ends_with("path") ||
+                 param->name == "file" || param->name == "dir")) {
+                continue;
+            }
             std::string ctx = std::format("argument {} of '{}'", i + 1, sig.name);
             if (cf_.type_table.get(want).kind == TypeKind::Function) {
                 const auto* cl = arg.value ? std::get_if<ClosureExpr>(&arg.value->node) : nullptr;
@@ -3273,8 +3698,8 @@
                 return r;
             }
         }
-        if (call.block_arg && call.args.size() < sig.params.size()) {
-            TypeId want = resolve_param_want(sig.params[call.args.size()]);
+        if (call.block_arg && pos_chk < sig.params.size() && !sig.params[pos_chk].is_variadic) {
+            TypeId want = resolve_param_want(sig.params[pos_chk]);
             if (!want.is_unknown() && cf_.type_table.get(want).kind == TypeKind::Function) {
                 TypeId got = infer_closure_type_id_sema(*call.block_arg);
                 std::string ctx = std::format("argument {} of '{}'", call.args.size() + 1, sig.name);

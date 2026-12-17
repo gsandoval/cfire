@@ -273,35 +273,40 @@ fn main() {
             require(has_bad_target, "non-lvalue destructure target emits cfire/INVALID-ASSIGN-TARGET");
         }
 
-        // (g) C++23 format_range_elem_to helper coverage (always compiled on every platform)
+        // (g) cfire::rt_fmt helper & ABI layout coverage (always compiled on every platform)
         {
-            std::string s_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(s_out), "z");
-            require(s_out == "\"z\"", "format_range_elem_to quotes string literals");
+            static_assert(sizeof(cfire_fmt_spec) == 16u, "cfire_fmt_spec must be 16B");
+            static_assert(sizeof(cfire_handle_t) == sizeof(void*), "cfire_handle_t must be pointer-sized");
 
-            std::string c_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(c_out), 'a');
-            require(c_out == "'a'", "format_range_elem_to quotes char values");
+            auto fmt_range = [](const auto& v) -> std::string {
+                cfire::rt_fmt::Buf b;
+                cfire::rt_fmt::write_range_elem(b, v);
+                return b.str();
+            };
 
-            std::string i_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(i_out), std::int64_t{42});
-            require(i_out == "42", "format_range_elem_to formats integers cleanly");
+            require(fmt_range("z") == "\"z\"", "write_range_elem quotes string literals");
+            require(fmt_range('a') == "'a'", "write_range_elem quotes char values");
+            require(fmt_range(std::int64_t{42}) == "42", "write_range_elem formats integers cleanly");
+            require(fmt_range(cfire::Char{'a'}) == "\"a\"", "write_range_elem quotes cfire::Char values");
+            require(fmt_range(std::vector<cfire::Char>{cfire::Char{'a'}, cfire::Char{'b'}}) == "[\"a\", \"b\"]",
+                "write_range_elem recurses into vector elements");
+            require(fmt_range(std::vector<std::vector<cfire::Char>>{{cfire::Char{'a'}}}) == "[[\"a\"]]",
+                "write_range_elem recurses into nested vectors");
+            require(fmt_range(std::tuple<cfire::Char, std::int64_t>{cfire::Char{'a'}, 7}) == "(\"a\", 7)",
+                "write_range_elem recurses into tuple elements");
 
-            std::string ch_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(ch_out), cfire::Char{'a'});
-            require(ch_out == "\"a\"", "format_range_elem_to quotes cfire::Char values");
+            require(cfire::rt_fmt::vformat_str("{:08x}", 0x1a2bu) == "00001a2b", "rt_fmt zero-padded hex");
+            require(cfire::rt_fmt::vformat_str("{:.2f}", 3.14159) == "3.14", "rt_fmt fixed float precision");
+            require(cfire::rt_fmt::vformat_str("{:>6}", "ok") == "    ok", "rt_fmt right alignment");
+            require(cfire::rt_fmt::vformat_str("{:^5}", "x") == "  x  ", "rt_fmt center alignment");
+            require(cfire::rt_fmt::vformat_str("{:+#x}", 15) == "+0xf", "rt_fmt alt+sign hex");
+            require(cfire::rt_fmt::vformat_str("{}", -0.0) == "-0", "rt_fmt signed zero");
+            require(cfire::rt_fmt::vformat_str("{}", std::numeric_limits<double>::infinity()) == "inf", "rt_fmt inf");
+            require(cfire::rt_fmt::vformat_str("{}", std::numeric_limits<double>::quiet_NaN()) == "nan", "rt_fmt nan");
 
-            std::string vec_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(vec_out), std::vector<cfire::Char>{cfire::Char{'a'}, cfire::Char{'b'}});
-            require(vec_out == "[\"a\", \"b\"]", "format_range_elem_to recurses into vector elements");
-
-            std::string nested_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(nested_out), std::vector<std::vector<cfire::Char>>{{cfire::Char{'a'}}});
-            require(nested_out == "[[\"a\"]]", "format_range_elem_to recurses into nested vectors");
-
-            std::string tup_out;
-            cfire::detail::format_range_elem_to(std::back_inserter(tup_out), std::tuple<cfire::Char, std::int64_t>{cfire::Char{'a'}, 7});
-            require(tup_out == "(\"a\", 7)", "format_range_elem_to recurses into tuple elements");
+            cfire::rt_fmt::Buf nul_b;
+            nul_b.lit(std::string_view("a\0b", 3)).val(7);
+            require(nul_b.str() == std::string("a\0b7", 4), "rt_fmt preserves embedded NUL bytes");
         }
 
         // (h) Persistent-view vs owning-materialization lowering and verify_ir() enforcement

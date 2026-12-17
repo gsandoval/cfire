@@ -64,6 +64,14 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
     auto tags_it = cf_.struct_tags.find(st.name);
 
     bool can_emit_arbitrary = emit_arbitrary_reflection_ && st.type_params.empty();
+    if (can_emit_arbitrary && prog_ && prog_->mir) {
+        for (const auto& sm : prog_->mir->structs) {
+            if (sm.name == st.name && sm.package_name == st.package_name) {
+                can_emit_arbitrary = sm.caps.emit_arbitrary;
+                break;
+            }
+        }
+    }
     if (can_emit_arbitrary) {
         for (const auto& fld : st.fields) {
             if (is_non_value_field_type(fld.type, 0)) {
@@ -281,12 +289,12 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
                     }
                     if (v.has_min) {
                         writeln(std::format(
-                            "if ({0} < static_cast<std::decay_t<decltype({0})>>({1})) return cfire::make_error(std::format(\"validation failed for field '{2}': value {{}} is less than min {1}\", {0}));",
+                            "if ({0} < static_cast<std::decay_t<decltype({0})>>({1})) return cfire::make_error(cfire::rt_fmt::Buf{{}}.lit(\"validation failed for field '{2}': value \").val({0}).lit(\" is less than min {1}\").str());",
                             val_expr, v.min_raw, jkey));
                     }
                     if (v.has_max) {
                         writeln(std::format(
-                            "if ({0} > static_cast<std::decay_t<decltype({0})>>({1})) return cfire::make_error(std::format(\"validation failed for field '{2}': value {{}} exceeds max {1}\", {0}));",
+                            "if ({0} > static_cast<std::decay_t<decltype({0})>>({1})) return cfire::make_error(cfire::rt_fmt::Buf{{}}.lit(\"validation failed for field '{2}': value \").val({0}).lit(\" exceeds max {1}\").str());",
                             val_expr, v.max_raw, jkey));
                     }
                     if (v.non_empty) {
@@ -296,12 +304,12 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
                     }
                     if (v.has_min_len) {
                         writeln(std::format(
-                            "if ({0}.size() < {1}u) return cfire::make_error(std::format(\"validation failed for field '{2}': length {{}} is less than min_len {1}\", {0}.size()));",
+                            "if ({0}.size() < {1}u) return cfire::make_error(cfire::rt_fmt::Buf{{}}.lit(\"validation failed for field '{2}': length \").val({0}.size()).lit(\" is less than min_len {1}\").str());",
                             val_expr, v.min_len, jkey));
                     }
                     if (v.has_max_len) {
                         writeln(std::format(
-                            "if ({0}.size() > {1}u) return cfire::make_error(std::format(\"validation failed for field '{2}': length {{}} exceeds max_len {1}\", {0}.size()));",
+                            "if ({0}.size() > {1}u) return cfire::make_error(cfire::rt_fmt::Buf{{}}.lit(\"validation failed for field '{2}': length \").val({0}.size()).lit(\" exceeds max_len {1}\").str());",
                             val_expr, v.max_len, jkey));
                     }
                     if (!v.oneof.empty()) {
@@ -316,7 +324,7 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
                             allowed_list += escape_unescaped_quotes(v.oneof[oi]);
                         }
                         writeln(std::format(
-                            "if ({0}) return cfire::make_error(std::format(\"validation failed for field '{1}': '{{}}' is not one of [{2}]\", {3}));",
+                            "if ({0}) return cfire::make_error(cfire::rt_fmt::Buf{{}}.lit(\"validation failed for field '{1}': '\").val({3}).lit(\"' is not one of [{2}]\").str());",
                             cond, jkey, allowed_list, val_expr));
                     }
                     if (t.field_type.is_optional) {
@@ -335,7 +343,8 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
             writeln(std::format("{}auto cfire::json::stringify_struct<{}>(const {}& val) -> std::string {{", opt_inline, st.name, st.name));
         ++indent_;
         writeln("(void)val;");
-        writeln("std::string out = \"{\";");
+        writeln("cfire::rt_fmt::Buf _jbuf;");
+        writeln("_jbuf.push('{');");
         bool first_j = true;
         for (const auto& t : tags) {
             std::string jkey = (t.json_key == "-") ? "" : (!t.json_key.empty() ? t.json_key : t.field_name);
@@ -345,18 +354,18 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
                 first_j = false;
                 if (t.field_type.is_optional || t.field_type.is_slice || is_local_type(t.field_type.name) ||
                     json_support::is_json_dynamic_value_name(t.field_type.name, &cf_)) {
-                    writeln(std::format("out += std::format(\"{}\\\"{}\\\":{{}}\", cfire::json::stringify(val.{}));", prefix, jkey, fname));
+                    writeln(std::format("_jbuf.lit(\"{}\\\"{}\\\":\").lit(cfire::json::stringify(val.{}));", prefix, jkey, fname));
                 } else if (t.field_type.name == "str") {
-                    writeln(std::format("out += std::format(\"{}\\\"{}\\\":\\\"{{}}\\\"\", cfire::json::escape_string(val.{}));", prefix, jkey, fname));
+                    writeln(std::format("_jbuf.lit(\"{}\\\"{}\\\":\\\"\").lit(cfire::json::escape_string(val.{})).push('\"');", prefix, jkey, fname));
                 } else if (t.field_type.name == "bool") {
-                    writeln(std::format("out += std::format(\"{}\\\"{}\\\":{{}}\", val.{} ? \"true\" : \"false\");", prefix, jkey, fname));
+                    writeln(std::format("_jbuf.lit(\"{}\\\"{}\\\":\").lit(val.{} ? \"true\" : \"false\");", prefix, jkey, fname));
                 } else {
-                    writeln(std::format("out += std::format(\"{}\\\"{}\\\":{{}}\", val.{});", prefix, jkey, fname));
+                    writeln(std::format("_jbuf.lit(\"{}\\\"{}\\\":\").val(val.{});", prefix, jkey, fname));
                 }
             }
         }
-        writeln("out += \"}\";");
-        writeln("return out;");
+        writeln("_jbuf.push('}');");
+        writeln("return _jbuf.str();");
         --indent_;
         writeln("}");
 
@@ -405,10 +414,10 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
                     }
                 }
                 if (!desc_str.empty() || !extra_schema.empty()) {
-                    writeln(std::format("props += std::format(\"{}\\\"{}\\\":{{}}\", cfire::json::with_schema_meta(cfire::json::schema<{}>(), R\"desc({})desc\", R\"meta({})meta\"));",
+                    writeln(std::format("props += cfire::rt_fmt::Buf{{}}.lit(\"{}\\\"{}\\\":\").lit(cfire::json::with_schema_meta(cfire::json::schema<{}>(), R\"desc({})desc\", R\"meta({})meta\")).str();",
                         p_prefix, jkey, f_cpp, desc_str, extra_schema));
                 } else {
-                    writeln(std::format("props += std::format(\"{}\\\"{}\\\":{{}}\", cfire::json::schema<{}>());",
+                    writeln(std::format("props += cfire::rt_fmt::Buf{{}}.lit(\"{}\\\"{}\\\":\").lit(cfire::json::schema<{}>()).str();",
                         p_prefix, jkey, f_cpp));
                 }
                 if (!t.field_type.is_optional) {
@@ -419,7 +428,7 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
             }
             writeln("props += \"}\";");
             writeln("req += \"]\";");
-            writeln("return std::format(R\"({{\"type\":\"object\",\"properties\":{},\"required\":{},\"additionalProperties\":false}})\", props, req);");
+            writeln("return cfire::rt_fmt::Buf{}.lit(\"{\\\"type\\\":\\\"object\\\",\\\"properties\\\":\").lit(props).lit(\",\\\"required\\\":\").lit(req).lit(\",\\\"additionalProperties\\\":false}\").str();");
             --indent_;
             writeln("}");
         }

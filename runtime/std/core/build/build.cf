@@ -1,0 +1,328 @@
+//! # Declarative Project & Cross-Platform Build System (`build.cf`) (`core:build`)
+//!
+//! ManifestOnly: true
+//! CoreKey: buildsys
+//! LinkFlags: (compiler-integrated)
+//!
+//! Declarative build manifest module (`build.cf`) for configuring packages (`build.Package`),
+//! native/GUI/WebAssembly/iOS executables (`build.Executable`, `build.App`), static/shared libraries
+//! (`build.Library`), pre-build codegen steps (`build.Step`, `build.Command`), C/C++ source targets
+//! (`build.CC`), external CMake/Make/Ninja/Git/Archive dependencies (`build.CMake`, `build.Make`,
+//! `build.Ninja`, `build.Git`, `build.Archive`), native pkg-config/library/include/define/framework
+//! settings (`build.PkgConfig`, `build.Link`, `build.Libraries`, `build.Include`, `build.Includes`,
+//! `build.Define`, `build.Defines`, `build.Frameworks`), and compile-time host/target queries
+//! (`build.os()`, `build.arch()`).
+
+package build
+
+/// In `build.cf`: declares package metadata and manifest-level `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, and `Defines`.
+pub type Package struct {}
+
+/// In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`).
+pub type Executable struct {}
+
+/// In `build.cf`: alias for `build.Executable(...)`.
+pub type App struct {}
+
+/// In `build.cf`: declares a static or shared library target.
+pub type Library struct {}
+
+/// In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`).
+pub type Test struct {}
+
+/// In `build.cf`: a code-generation step run when its inputs are newer than its outputs.
+pub type Step struct {}
+
+/// In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`).
+pub type CC struct {}
+
+/// In `build.cf`: an external CMake project built as a dependency.
+pub type CMake struct {}
+
+/// In `build.cf`: an external Make project built as a dependency.
+pub type Make struct {}
+
+/// In `build.cf`: an external Ninja project built as a dependency.
+pub type Ninja struct {}
+
+/// In `build.cf`: a dependency fetched from a Git repository at a pinned revision.
+pub type Git struct {}
+
+/// In `build.cf`: a dependency fetched as a checksummed archive.
+pub type Archive struct {}
+
+/// In `build.cf`: a command run as part of the build.
+pub type Command struct {}
+
+/// In `build.cf`: links one or more libraries found through pkg-config.
+pub type PkgConfig struct {}
+
+/// In `build.cf`: links a library by name.
+pub type Link struct {}
+
+/// In `build.cf`: adds a header search directory.
+pub type Include struct {}
+
+/// In `build.cf`: adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`).
+pub type Define struct {}
+
+/// In `build.cf`: adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map).
+pub type Defines struct {}
+
+/// In `build.cf`: links one or more libraries by name.
+pub type Libraries struct {}
+
+/// In `build.cf`: adds one or more header search directories.
+pub type Includes struct {}
+
+/// In `build.cf`: adds one or more Apple frameworks.
+pub type Frameworks struct {}
+
+/// In `build.cf`: what `build.Executable` and `build.Library` return.
+pub type Target struct {}
+
+/// In `build.cf`: what `build.Test` returns.
+pub type TestTarget struct {}
+
+/// In `build.cf`: what `build.Step` and `build.Command` return.
+pub type StepTarget struct {}
+
+/// In `build.cf`: what `build.CC`, `build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, and `build.Archive` return.
+pub type DepTarget struct {}
+
+/// In `build.cf`: what `build.Package` returns.
+pub type PackageTarget struct {}
+
+/// Declares package metadata and manifest-level native defaults (`Name`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `Defines`, `Entry`, `OutDir`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Package({ Name: "myapp", PkgConfig: ["libzstd"] })
+/// ```
+pub fn Package(cfg: any, extra: any = none) -> PackageTarget {
+    _ = cfg
+    _ = extra
+    return PackageTarget{}
+}
+
+/// Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Version`, `BuildNumber`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Resources`, `SceneDelegate`, `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// app := build.Executable("Flint", { Entry: "src/main.cf", Subsystem: "gui", BundleId: "dev.flint.app", Icon: "assets/icon.png" })
+/// ```
+pub fn Executable(name_or_cfg: any, cfg: any = none) -> Target {
+    _ = name_or_cfg
+    _ = cfg
+    return Target{}
+}
+
+/// Alias for `build.Executable` declaring an application executable target.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// app := build.App("Flint", { Entry: "src/main.cf", Subsystem: "gui" })
+/// ```
+pub fn App(name_or_cfg: any, cfg: any = none) -> Target {
+    _ = name_or_cfg
+    _ = cfg
+    return Target{}
+}
+
+/// Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// lib := build.Library("corelib", { Sources: ["native/bridge.cpp"], Includes: ["native"] })
+/// ```
+pub fn Library(name_or_cfg: any, cfg: any = none) -> Target {
+    _ = name_or_cfg
+    _ = cfg
+    return Target{}
+}
+
+/// Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// day5 := build.Test("day5", { Entry: "day5.cf", Timeout: 10, MemLimit: 512, Params: { path: ["day5_sample.txt", "day5_input.txt"] }, Inputs: ["day5_*.txt"] })
+/// ```
+pub fn Test(name_or_cfg: any, cfg: any = none) -> TestTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return TestTarget{}
+}
+
+/// Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// gen := build.Step("assets", { Command: "python3", Args: ["scripts/bundle.py"], Inputs: ["ui/index.html"], Outputs: ["ui/bundle.js"] })
+/// ```
+pub fn Step(name_or_cfg: any, cfg: any = none) -> StepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return StepTarget{}
+}
+
+/// Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// native_c := build.CC({ Sources: ["csrc/helper.c"], Includes: ["csrc"] })
+/// ```
+pub fn CC(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// dep := build.CMake("zstd", { Url: "https://github.com/facebook/zstd.git", Branch: "v1.5.6" })
+/// ```
+pub fn CMake(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Declares an external GNU Make dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// dep := build.Make("lua", { Url: "https://github.com/lua/lua.git", Tag: "v5.4.6" })
+/// ```
+pub fn Make(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Declares an external Ninja dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// dep := build.Ninja("mydep", { Target: "all" })
+/// ```
+pub fn Ninja(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Fetches a pinned Git dependency (`Url`, `Commit`/`Branch`/`Tag`, `Driver`, `Target`, `Includes`, `Flags`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// dep := build.Git("stb", { Url: "https://github.com/nothings/stb.git", Commit: "..." })
+/// ```
+pub fn Git(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Fetches and verifies a source archive dependency (`Url`, `Sha256`, `Driver`, `Includes`, `Flags`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// dep := build.Archive("zlib", { Url: "https://zlib.net/zlib-1.3.1.tar.gz", Sha256: "..." })
+/// ```
+pub fn Archive(name_or_cfg: any, cfg: any = none) -> DepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return DepTarget{}
+}
+
+/// Alias for `build.Step` declaring a custom pre-build command step.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// gen := build.Command("codegen", { Command: "python3", Args: ["gen.py"] })
+/// ```
+pub fn Command(name_or_cfg: any, cfg: any = none) -> StepTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return StepTarget{}
+}
+
+/// Adds a system library (`"sqlite3"`) or Apple framework (`"-framework Security"`) to the linker flags.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Link("sqlite3")
+/// ```
+pub fn Link(lib: str) {
+    _ = lib
+}
+
+/// Adds a relative or absolute header search directory (`-I<dir>`) for `import cpp` headers.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Include("src/native/include")
+/// ```
+pub fn Include(dir: str) {
+    _ = dir
+}
+
+/// Adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`) for `import cpp` headers and native C/C++ sources.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Define("STB_IMAGE_IMPLEMENTATION")
+/// ```
+pub fn Define(key: str, value: any = "") {
+    _ = key
+    _ = value
+}
+
+/// Adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map) for `import cpp` headers and native targets.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Defines({ STB_IMAGE_IMPLEMENTATION: true, BUFFER_SIZE: "4096" })
+/// ```
+pub fn Defines(defs: any) {
+    _ = defs
+}
+
+/// Queries `pkg-config --cflags --libs` for a package name or list of package names (`str` or `[]str`) and links the resolved flags into the build.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.PkgConfig(["libssh", "libzstd"])
+/// ```
+pub fn PkgConfig(pkg: any) {
+    _ = pkg
+}
+
+/// Adds one or more native libraries (`str` or `[]str`) to the linker flags.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Libraries(["sqlite3", "z"])
+/// ```
+pub fn Libraries(libs: any) {
+    _ = libs
+}
+
+/// Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Includes(["include", "third_party/inc"])
+/// ```
+pub fn Includes(dirs: any) {
+    _ = dirs
+}
+
+/// Adds one or more Apple frameworks (`str` or `[]str`) on macOS/iOS builds.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.Frameworks(["Cocoa", "Metal"])
+/// ```
+pub fn Frameworks(frameworks: any) {
+    _ = frameworks
+}
+
+/// Returns the target operating system identifier (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`).
+/// - cpp: (compile-time constant)
+/// ```cf
+/// if build.os() == "macos" { ... }
+/// ```
+pub fn os() -> str {
+    return ""
+}
+
+/// Returns the target CPU architecture identifier (`"arm64"`, `"x86_64"`, `"wasm32"`).
+/// - cpp: (compile-time constant)
+/// ```cf
+/// if build.arch() == "arm64" { ... }
+/// ```
+pub fn arch() -> str {
+    return ""
+}

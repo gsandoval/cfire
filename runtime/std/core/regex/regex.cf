@@ -1,0 +1,130 @@
+//! # ECMAScript Regular Expressions (`core:regex`)
+//!
+//! Archive: regex
+//!
+//! Pattern matching, group extraction, and text substitution backed by C++23 `<regex>`.
+
+package regex
+
+extern "C" fn cfire_regex_compile(pattern: abi.StrView, out_re: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_regex_free(re: abi.Handle)
+extern "C" fn cfire_regex_is_match(re: abi.Handle, text: abi.StrView) -> bool
+extern "C" fn cfire_regex_find(re: abi.Handle, text: abi.StrView, out_match: *mut abi.OwnedStr) -> bool
+extern "C" fn cfire_regex_find_all(re: abi.Handle, text: abi.StrView, out_items: *mut abi.OwnedStrPtr, out_count: *mut usize) -> abi.Status
+extern "C" fn cfire_regex_str_list_free(items: abi.OwnedStrPtr, count: usize)
+extern "C" fn cfire_regex_replace_all(re: abi.Handle, text: abi.StrView, repl: abi.StrView) -> abi.OwnedStr
+extern "C" fn cfire_regex_pattern(re: abi.Handle) -> abi.StrView
+
+type _RegexInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _RegexInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_regex_free(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Compiled reusable ECMAScript regular expression.
+pub type Regex struct {
+    _inner: shared[_RegexInner]
+}
+
+/// Compiles an ECMAScript regex pattern into a reusable `Regex` object.
+/// ```cf
+/// re := try regex.compile("\\d+")
+/// ```
+pub fn compile(pattern: str) -> Regex! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_regex_compile(abi.str_view(pattern), &mut h, &mut err)) {
+        return abi.take_err(err)
+    }
+    mut box := _RegexInner{_h: move h}
+    return Regex{_inner: make(shared[_RegexInner], move box)}
+}
+
+/// Tests whether a regex pattern matches anywhere in `text`.
+/// ```cf
+/// ok := try regex.is_match("^[a-z]+$", s)
+/// ```
+pub fn is_match(pattern: str, text: str) -> bool! {
+    re := try compile(pattern)
+    return re.is_match(text)
+}
+
+/// Returns the first match of `pattern` in `text`, or `none`; an invalid pattern is an error.
+/// ```cf
+/// word := try regex.find("[a-z]+", s) or { return }
+/// ```
+pub fn find(pattern: str, text: str) -> str?! {
+    re := try compile(pattern)
+    return re.find(text)
+}
+
+/// Returns every non-overlapping match of `pattern` in `text`.
+/// ```cf
+/// nums := try regex.find_all("[0-9]+", line)
+/// ```
+pub fn find_all(pattern: str, text: str) -> []str! {
+    re := try compile(pattern)
+    return re.find_all(text)
+}
+
+/// Replaces all occurrences matching `pattern` in `text` with `repl`.
+/// ```cf
+/// res := try regex.replace_all("\\s+", s, " ")
+/// ```
+pub fn replace_all(pattern: str, text: str, repl: str) -> str! {
+    re := try compile(pattern)
+    return re.replace_all(text, repl)
+}
+
+/// Tests whether the compiled pattern matches anywhere in `text`.
+/// ```cf
+/// if re.is_match(line) { ... }
+/// ```
+fn (self: Regex) is_match(text: str) -> bool {
+    return cfire_regex_is_match(self._inner._h, abi.str_view(text))
+}
+
+/// Returns the first match in `text`, or `none`.
+/// ```cf
+/// m := re.find(line) or { continue }
+/// ```
+fn (self: Regex) find(text: str) -> str? {
+    mut out := abi.owned_str_empty()
+    if !cfire_regex_find(self._inner._h, abi.str_view(text), &mut out) {
+        return none
+    }
+    return abi.take_str(out)
+}
+
+/// Returns every non-overlapping match in `text`.
+/// ```cf
+/// nums := re.find_all(line)
+/// ```
+fn (self: Regex) find_all(text: str) -> []str {
+    mut items := abi.null_owned_str_ptr()
+    mut count := usize(0)
+    _ = cfire_regex_find_all(self._inner._h, abi.str_view(text), &mut items, &mut count)
+    defer cfire_regex_str_list_free(items, count)
+    return abi.take_owned_str_array(items, count)
+}
+
+/// Replaces every match in `text` with `repl` (`$1` refers to a group).
+/// ```cf
+/// clean := re.replace_all(s, " ")
+/// ```
+fn (self: Regex) replace_all(text: str, repl: str) -> str {
+    return abi.take_str(cfire_regex_replace_all(self._inner._h, abi.str_view(text), abi.str_view(repl)))
+}
+
+/// Returns the source pattern string.
+/// ```cf
+/// println(re.pattern())
+/// ```
+fn (self: Regex) pattern() -> str {
+    return abi.to_str(cfire_regex_pattern(self._inner._h))
+}

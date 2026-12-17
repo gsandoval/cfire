@@ -10,6 +10,7 @@ fn compile_all_ssh_surface() -> void! {
     ssh.enable_mock_server(false)
     mut sess := try ssh.connect("127.0.0.1", 22, "cfire", 200)
     defer sess.close()
+    _ = sess.is_connected()
     _ = sess.host_key_fingerprint()
     _ = sess.is_known_host()
     try sess.write_known_host()

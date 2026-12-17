@@ -1,6 +1,8 @@
 #pragma once
 // runtime/detail/cfire_demangle.hpp — Zero-Allocation Async-Signal-Safe Cfire Symbol Demangler & Frame Filter
 
+#include "../cfire_abi.h"
+
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -181,8 +183,8 @@ inline void translate_cfire_ident(std::string_view name, std::string_view recv_t
         return;
     }
 
-    // cfire_pkg_<pkg>__cfire_ctor_<Type> / cfire_pkg_<pkg>__<fn>
-    if (sv_starts_with(name, "cfire_pkg_")) {
+    // cfire_pkg_<pkg>__cfire_ctor_<Type> / cfire_pkg_<pkg>__<fn> and cfire_std_<mod>__<fn>
+    if (sv_starts_with(name, "cfire_pkg_") || sv_starts_with(name, "cfire_std_")) {
         std::string_view rest = name.substr(10);
         std::size_t sep = std::string_view::npos;
         for (std::size_t i = 0; i + 1 < rest.size(); ++i) {
@@ -214,8 +216,8 @@ inline void translate_cfire_ident(std::string_view name, std::string_view recv_t
     if (sv_starts_with(name, "cfire_method_")) {
         std::string_view m = name.substr(13);
         if (!recv_type.empty() && !sv_starts_with(recv_type, "std::")) {
-            // Translate cfire_pkg_<p>__<Type> inside receiver type as well.
-            if (sv_starts_with(recv_type, "cfire_pkg_")) {
+            // Translate cfire_pkg_<p>__<Type> / cfire_std_<m>__<Type> inside receiver type as well.
+            if (sv_starts_with(recv_type, "cfire_pkg_") || sv_starts_with(recv_type, "cfire_std_")) {
                 char tmp[160];
                 BufWriter tw{tmp, sizeof(tmp), 0};
                 translate_cfire_ident(recv_type, {}, {}, tw);
@@ -534,6 +536,12 @@ inline auto demangle_cfire_symbol(
     std::string_view raw,
     std::string_view active_test_name = {}
 ) -> std::string {
+    if (active_test_name.empty()) {
+        cfire_owned_str owned = cfire_demangle(cfire_str_view{raw.data(), raw.size()});
+        std::string out = (owned.ptr && owned.len > 0) ? std::string(owned.ptr, owned.len) : std::string{};
+        cfire_owned_str_free(&owned);
+        return out;
+    }
     std::string raw_null(raw);
     char buf[512]{};
     std::size_t n = demangle_cfire_symbol(raw_null.c_str(), buf, sizeof(buf), active_test_name);

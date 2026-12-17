@@ -1,0 +1,773 @@
+//! # Hybrid Native WebView & Two-Way Typed RPC Application Framework (`ext:webui`)
+//!
+//! HeaderBacked: true
+//! Header: core/webui.hpp
+//! CoreKey: webui
+//! Archive: webui
+//! ExtraCoreKeys: json
+//! Defines: #define CFIRE_USE_SIMDJSON 1
+//! LinkTags: -lsimdjson
+//! LinkFlags: (WKWebView / WebKitGTK / WebView2 + JSON-RPC 2.0)
+//! CppNamespace: cfire::webui
+//!
+//! Wails/Tauri-style hybrid desktop and mobile application runtime hosting an OS-native WebView
+//! (`WKWebView` on macOS & iOS, `WebKitGTK` on Linux, `WebView2` on Windows) over a custom
+//! `app://localhost/` URI scheme with two-way typed struct RPC (`app.bind[T]`), live event
+//! streaming (`app.on`, `app.emit`), reactive key-value state (`app.set_state`), and an injected
+//! `window.backend.*` ES6 Proxy + `window.invoke` + `window.runtime.*` JavaScript bridge.
+
+package webui
+
+/// A native desktop window running a web UI, with RPC between the page and cfire.
+/// ```cf
+/// mut app := make(webui.App, "Studio", 1280, 800)
+/// ```
+pub type App struct {}
+
+/// `make(webui.App, title, width, height)` creates a native WebView application window.
+/// - param title: Initial OS window title.
+/// - param width: Initial window width in logical pixels.
+/// - param height: Initial window height in logical pixels.
+/// - guarantees: Creates the native window controller (`WKWebView`/`WebKitGTK`/`WebView2`); call `app.run()` on the main thread.
+/// - cpp: cfire::webui::new_app(title, width, height)
+/// ```cf
+/// mut app := make(webui.App, "Studio", 1280, 800)
+/// ```
+fn (App) make(title: str = "cfire WebUI", width: i32 = 960, height: i32 = 640) -> App {
+    _ = title
+    _ = width
+    _ = height
+    return App{}
+}
+
+/// Binds a typed `cfire` closure to `window.backend.<name>(params)` and `window.invoke(name, params)`, automatically deserializing incoming JSON into struct `T` and serializing the return value.
+/// - cpp: self.bind<T>(name, handler)
+/// ```cf
+/// app.bind[TrackMix]("set_track") |req| { return compute_mix(req) }
+/// ```
+fn (mut self: App) bind[T](name: str, handler: fn(T) -> any!) {
+    _ = self
+    _ = name
+    _ = handler
+}
+
+/// Binds a typed RPC handler that executes asynchronously on a background worker thread without blocking the main UI/WebView thread.
+/// - cpp: self.bind_async<T>(name, handler)
+/// ```cf
+/// app.bind_async[ConnectReq]("connect_ssh") |req| { return dial(req) }
+/// ```
+fn (mut self: App) bind_async[T](name: str, handler: fn(T) -> any!) {
+    _ = self
+    _ = name
+    _ = handler
+}
+
+/// Binds a zero-argument action closure to `window.backend.<name>()`.
+/// - cpp: self.bind_action(name, handler)
+/// ```cf
+/// app.bind_action("reset_desk") || { return "ok" }
+/// ```
+fn (mut self: App) bind_action(name: str, handler: fn() -> any!) {
+    _ = self
+    _ = name
+    _ = handler
+}
+
+/// Binds a zero-argument RPC action that executes asynchronously on a background worker thread.
+/// - cpp: self.bind_action_async(name, handler)
+/// ```cf
+/// app.bind_action_async("sync_now") || { return run_sync() }
+/// ```
+fn (mut self: App) bind_action_async(name: str, handler: fn() -> any!) {
+    _ = self
+    _ = name
+    _ = handler
+}
+
+/// Binds a raw JSON string RPC handler to `window.backend.<name>(params)`.
+/// - cpp: self.bind_raw(name, handler)
+/// ```cf
+/// app.bind_raw("raw_op") |raw_json| { return raw_json }
+/// ```
+fn (mut self: App) bind_raw(name: str, handler: fn(str) -> str!) {
+    _ = self
+    _ = name
+    _ = handler
+}
+
+/// Subscribes a backend callback to frontend events (`window.runtime.EventsEmit`) and native desktop/mobile lifecycle events.
+/// - cpp: self.on(event, handler)
+/// ```cf
+/// app.on("app:open_url") |payload| { println("{}", payload) }
+/// ```
+fn (mut self: App) on(event: str, handler: fn(str)) {
+    _ = self
+    _ = event
+    _ = handler
+}
+
+/// Serializes `payload` as JSON and dispatches it to all frontend `window.runtime.EventsOn(event, fn)` listeners.
+/// - cpp: self.emit(event, payload)
+/// ```cf
+/// app.emit("meter:peak", status)
+/// ```
+fn (mut self: App) emit(event: str, payload: any) {
+    _ = self
+    _ = event
+    _ = payload
+}
+
+/// Emits a binary `[]byte` payload to frontend `window.runtime.EventsOn(event, fn)` listeners as a Base64-decoded `Uint8Array`.
+/// - cpp: self.emit_bytes(event, data)
+/// ```cf
+/// app.emit_bytes("pty:data", chunk)
+/// ```
+fn (mut self: App) emit_bytes(event: str, data: []byte) {
+    _ = self
+    _ = event
+    _ = data
+}
+
+/// Clears the bounded in-memory ring buffer of recorded emitted events.
+/// - cpp: self.clear_history()
+/// ```cf
+/// app.clear_history()
+/// ```
+fn (mut self: App) clear_history() {
+    _ = self
+}
+
+/// Sets the maximum number of emitted events retained per event name for testing inspection (`0` disables history retention).
+/// - cpp: self.set_max_history(max_events)
+/// ```cf
+/// app.set_max_history(128)
+/// ```
+fn (mut self: App) set_max_history(max_events: usize) {
+    _ = self
+    _ = max_events
+}
+
+/// Copies `text` to the native OS system clipboard, optionally marking it concealed and auto-clearing after `clear_after_ms` if unchanged.
+/// - cpp: self.clipboard_set(text, concealed, clear_after_ms)
+/// ```cf
+/// app.clipboard_set(token, true, 15000)
+/// ```
+fn (self: App) clipboard_set(text: str, concealed: bool = false, clear_after_ms: i64 = 0) {
+    _ = self
+    _ = text
+    _ = concealed
+    _ = clear_after_ms
+}
+
+/// Copies a sensitive secret to the OS clipboard marked as concealed/transient and automatically clears it after `clear_after_ms`.
+/// - cpp: self.clipboard_set_secret(text, clear_after_ms)
+/// ```cf
+/// app.clipboard_set_secret(password, 30000)
+/// ```
+fn (self: App) clipboard_set_secret(text: str, clear_after_ms: i64 = 30000) {
+    _ = self
+    _ = text
+    _ = clear_after_ms
+}
+
+/// Returns `true` if the most recent clipboard write was marked as concealed/secret.
+/// - cpp: self.is_clipboard_concealed()
+/// ```cf
+/// concealed := app.is_clipboard_concealed()
+/// ```
+fn (self: App) is_clipboard_concealed() -> bool {
+    _ = self
+    return false
+}
+
+/// Reads current plain text from the native OS system clipboard.
+/// - cpp: self.clipboard_get()
+/// ```cf
+/// clip := app.clipboard_get()
+/// ```
+fn (self: App) clipboard_get() -> str {
+    _ = self
+    return ""
+}
+
+/// Enumerates installed system monospace font families.
+/// - cpp: self.monospace_fonts()
+/// ```cf
+/// fonts := app.monospace_fonts()
+/// ```
+fn (self: App) monospace_fonts() -> []str {
+    _ = self
+    return []
+}
+
+/// Sets the application window and dock/taskbar icon from a `.png`, `.icns`, or `.ico` file.
+/// - cpp: self.set_icon(icon_path)
+/// ```cf
+/// app.set_icon("assets/icon.png")
+/// ```
+fn (mut self: App) set_icon(icon_path: str) {
+    _ = self
+    _ = icon_path
+}
+
+/// Configures a system tray / menu-bar status item.
+/// - cpp: self.set_tray(icon_path, tooltip)
+/// ```cf
+/// app.set_tray("assets/tray.png", "Flint")
+/// ```
+fn (mut self: App) set_tray(icon_path: str, tooltip: str = "") {
+    _ = self
+    _ = icon_path
+    _ = tooltip
+}
+
+/// Appends a menu item to the system tray context menu that emits `event` to `app.on(event)` when clicked (or `"-"` for a separator).
+/// - cpp: self.add_tray_item(title, event)
+/// ```cf
+/// app.add_tray_item("Quick Connect", "tray:connect")
+/// ```
+fn (mut self: App) add_tray_item(title: str, event: str) {
+    _ = self
+    _ = title
+    _ = event
+}
+
+/// Returns `true` when the OS system tray / status item was successfully displayed/embedded.
+/// - cpp: self.tray_shown()
+/// ```cf
+/// shown := app.tray_shown()
+/// ```
+fn (self: App) tray_shown() -> bool {
+    _ = self
+    return false
+}
+
+/// Updates the displayed label of the tray menu item registered for `event` cleanly on the UI thread.
+/// - cpp: self.set_tray_item_title(event, title)
+/// ```cf
+/// app.set_tray_item_title("tray:connect", "Connected")
+/// ```
+fn (mut self: App) set_tray_item_title(event: str, title: str) {
+    _ = self
+    _ = event
+    _ = title
+}
+
+/// Hides the native application window without terminating the process or system tray.
+/// - cpp: self.hide_window()
+/// ```cf
+/// app.hide_window()
+/// ```
+fn (mut self: App) hide_window() {
+    _ = self
+}
+
+/// Restores and focuses a hidden or minimized native application window.
+/// - cpp: self.show_window()
+/// ```cf
+/// app.show_window()
+/// ```
+fn (mut self: App) show_window() {
+    _ = self
+}
+
+/// Intercepts the window close button to hide the window to the system tray instead of exiting.
+/// - cpp: self.set_hide_on_close(enabled)
+/// ```cf
+/// app.set_hide_on_close(true)
+/// ```
+fn (mut self: App) set_hide_on_close(enabled: bool) {
+    _ = self
+    _ = enabled
+}
+
+/// Adds a custom menu item with keyboard shortcut to the application menu bar that emits `event` to `app.on(event)`.
+/// - cpp: self.add_menu_item(menu, title, shortcut, event)
+/// ```cf
+/// app.add_menu_item("Shell", "New Tab", "t", "menu:new_tab")
+/// ```
+fn (mut self: App) add_menu_item(menu: str, title: str, shortcut: str, event: str) {
+    _ = self
+    _ = menu
+    _ = title
+    _ = shortcut
+    _ = event
+}
+
+/// Updates a reactive key-value state entry and broadcasts a `state:change` event (`{key, value}`) to the frontend.
+/// - cpp: self.set_state(key, val)
+/// ```cf
+/// app.set_state("preset", "Warm Tape")
+/// ```
+fn (mut self: App) set_state(key: str, val: str) {
+    _ = self
+    _ = key
+    _ = val
+}
+
+/// Reads the current string value for `key` from the application's state store.
+/// - cpp: self.get_state(key)
+/// ```cf
+/// p := app.get_state("preset")
+/// ```
+fn (self: App) get_state(key: str) -> str {
+    _ = self
+    _ = key
+    return ""
+}
+
+/// Registers inline HTML content as `/index.html` on the `app://localhost/` virtual filesystem.
+/// - cpp: self.set_html(html)
+/// ```cf
+/// app.set_html("<!doctype html><html><body><h1>Hello</h1></body></html>")
+/// ```
+fn (mut self: App) set_html(html: str) {
+    _ = self
+    _ = html
+}
+
+/// Embeds an in-memory asset (`.html`, `.css`, `.js`, `.svg`, etc.) into the `app://localhost/` virtual filesystem.
+/// - cpp: self.embed_asset(path, content, mime)
+/// ```cf
+/// app.embed_asset("/app.css", "body { background: #111; }", "text/css")
+/// ```
+fn (mut self: App) embed_asset(path: str, content: str, mime: str = "") {
+    _ = self
+    _ = path
+    _ = content
+    _ = mime
+}
+
+/// Mounts a local or bundled asset directory (e.g. `"./ui"`) under `app://localhost/`.
+/// - cpp: self.serve_dir(dir_path)
+/// ```cf
+/// app.serve_dir("./ui")
+/// ```
+fn (mut self: App) serve_dir(dir_path: str) {
+    _ = self
+    _ = dir_path
+}
+
+/// Asynchronously evaluates arbitrary JavaScript inside the active WebView on the main UI thread.
+/// - cpp: self.eval(js)
+/// ```cf
+/// app.eval("document.body.classList.add('ready')")
+/// ```
+fn (mut self: App) eval(js: str) {
+    _ = self
+    _ = js
+}
+
+/// Updates the native window title.
+/// - cpp: self.set_title(title)
+/// ```cf
+/// app.set_title("Mastering Studio — Active")
+/// ```
+fn (mut self: App) set_title(title: str) {
+    _ = self
+    _ = title
+}
+
+/// Resizes the native application window.
+/// - cpp: self.set_size(width, height)
+/// ```cf
+/// app.set_size(1280, 800)
+/// ```
+fn (mut self: App) set_size(width: i32, height: i32) {
+    _ = self
+    _ = width
+    _ = height
+}
+
+/// Sets the minimum resizable dimensions for the native window.
+/// - cpp: self.set_min_size(min_w, min_h)
+/// ```cf
+/// app.set_min_size(640, 420)
+/// ```
+fn (mut self: App) set_min_size(min_w: i32, min_h: i32) {
+    _ = self
+    _ = min_w
+    _ = min_h
+}
+
+/// Sets the maximum resizable dimensions for the native window.
+/// - cpp: self.set_max_size(max_w, max_h)
+/// ```cf
+/// app.set_max_size(1920, 1080)
+/// ```
+fn (mut self: App) set_max_size(max_w: i32, max_h: i32) {
+    _ = self
+    _ = max_w
+    _ = max_h
+}
+
+/// Configures a frameless full-size content view window with CSS `--wails-draggable: drag` support.
+/// - cpp: self.set_frameless(frameless)
+/// ```cf
+/// app.set_frameless(true)
+/// ```
+fn (mut self: App) set_frameless(frameless: bool) {
+    _ = self
+    _ = frameless
+}
+
+/// Enables or disables transparent window and WebView background rendering.
+/// - cpp: self.set_transparent(transparent)
+/// ```cf
+/// app.set_transparent(true)
+/// ```
+fn (mut self: App) set_transparent(transparent: bool) {
+    _ = self
+    _ = transparent
+}
+
+/// Configures dark or light native window appearance.
+/// - cpp: self.set_dark_mode(dark)
+/// ```cf
+/// app.set_dark_mode(true)
+/// ```
+fn (mut self: App) set_dark_mode(dark: bool) {
+    _ = self
+    _ = dark
+}
+
+/// Floats the application window above standard desktop windows.
+/// - cpp: self.set_always_on_top(on_top)
+/// ```cf
+/// app.set_always_on_top(true)
+/// ```
+fn (mut self: App) set_always_on_top(on_top: bool) {
+    _ = self
+    _ = on_top
+}
+
+/// Explicitly enables or disables the native Web Inspector / DevTools.
+/// - cpp: self.set_devtools(enabled)
+/// ```cf
+/// app.set_devtools(false)
+/// ```
+fn (mut self: App) set_devtools(enabled: bool) {
+    _ = self
+    _ = enabled
+}
+
+/// Returns whether native Web Inspector / DevTools are currently enabled for this application.
+/// - cpp: self.devtools_enabled()
+/// ```cf
+/// dev := app.devtools_enabled()
+/// ```
+fn (self: App) devtools_enabled() -> bool {
+    _ = self
+    return false
+}
+
+/// Explicitly enables or disables the default browser right-click context menu.
+/// - cpp: self.set_context_menu(enabled)
+/// ```cf
+/// app.set_context_menu(false)
+/// ```
+fn (mut self: App) set_context_menu(enabled: bool) {
+    _ = self
+    _ = enabled
+}
+
+/// Returns whether the default browser context menu is currently enabled for this application.
+/// - cpp: self.context_menu_enabled()
+/// ```cf
+/// ctx := app.context_menu_enabled()
+/// ```
+fn (self: App) context_menu_enabled() -> bool {
+    _ = self
+    return false
+}
+
+/// Explicitly enables or disables built-in browser accelerator keys (`F5`, `Ctrl+R`, `Ctrl+W`).
+/// - cpp: self.set_browser_keys(enabled)
+/// ```cf
+/// app.set_browser_keys(false)
+/// ```
+fn (mut self: App) set_browser_keys(enabled: bool) {
+    _ = self
+    _ = enabled
+}
+
+/// Returns whether browser accelerator keys are currently enabled for this application.
+/// - cpp: self.browser_keys_enabled()
+/// ```cf
+/// bk := app.browser_keys_enabled()
+/// ```
+fn (self: App) browser_keys_enabled() -> bool {
+    _ = self
+    return false
+}
+
+/// Enables or disables browser form autofill and password autosave.
+/// - cpp: self.set_autofill(enabled)
+/// ```cf
+/// app.set_autofill(false)
+/// ```
+fn (mut self: App) set_autofill(enabled: bool) {
+    _ = self
+    _ = enabled
+}
+
+/// Returns whether browser form autofill / password autosave is currently enabled.
+/// - cpp: self.autofill_enabled()
+/// ```cf
+/// af := app.autofill_enabled()
+/// ```
+fn (self: App) autofill_enabled() -> bool {
+    _ = self
+    return false
+}
+
+/// Toggles native fullscreen window mode.
+/// - cpp: self.fullscreen()
+/// ```cf
+/// app.fullscreen()
+/// ```
+fn (mut self: App) fullscreen() {
+    _ = self
+}
+
+/// Sets native fullscreen window mode explicitly to `on`.
+/// - cpp: self.set_fullscreen(on)
+/// ```cf
+/// app.set_fullscreen(true)
+/// ```
+fn (mut self: App) set_fullscreen(on: bool) {
+    _ = self
+    _ = on
+}
+
+/// Returns `true` if the application window is currently in fullscreen mode.
+/// - cpp: self.is_fullscreen()
+/// ```cf
+/// fs := app.is_fullscreen()
+/// ```
+fn (self: App) is_fullscreen() -> bool {
+    _ = self
+    return false
+}
+
+/// Minimizes the native window to the dock or taskbar.
+/// - cpp: self.minimize()
+/// ```cf
+/// app.minimize()
+/// ```
+fn (mut self: App) minimize() {
+    _ = self
+}
+
+/// Zooms or maximizes the native window.
+/// - cpp: self.maximize()
+/// ```cf
+/// app.maximize()
+/// ```
+fn (mut self: App) maximize() {
+    _ = self
+}
+
+/// Centers the native window on the active screen.
+/// - cpp: self.center()
+/// ```cf
+/// app.center()
+/// ```
+fn (mut self: App) center() {
+    _ = self
+}
+
+/// Opens a native OS file picker dialog and returns the selected path (or `""` if cancelled).
+/// - cpp: self.open_file_dialog(title)
+/// ```cf
+/// path := app.open_file_dialog("Select Audio Track")
+/// ```
+fn (self: App) open_file_dialog(title: str = "Open File") -> str {
+    _ = self
+    _ = title
+    return ""
+}
+
+/// Opens a native OS save-file dialog and returns the chosen destination path.
+/// - cpp: self.save_file_dialog(title, default_name)
+/// ```cf
+/// dest := app.save_file_dialog("Export Preset", "studio.json")
+/// ```
+fn (self: App) save_file_dialog(title: str = "Save File", default_name: str = "") -> str {
+    _ = self
+    _ = title
+    _ = default_name
+    return ""
+}
+
+/// Permits in-WebView navigation to an additional exact `scheme://host[:port]` origin (for embedded OAuth/dev flows).
+/// - cpp: self.allow_navigation_origin(origin)
+/// ```cf
+/// app.allow_navigation_origin("https://auth.example.com")
+/// ```
+fn (mut self: App) allow_navigation_origin(origin: str) {
+    _ = self
+    _ = origin
+}
+
+/// Returns the cold-start Universal Link or deep-link URL that launched the app, if any (`none` on normal launch).
+/// - cpp: self.initial_url()
+/// ```cf
+/// if u := app.initial_url() { route(u) }
+/// ```
+fn (self: App) initial_url() -> str? {
+    _ = self
+    return none
+}
+
+/// Directly invokes a bound RPC handler in-memory without opening a window (ideal for `cfire test` and `fuzz` blocks).
+/// - cpp: self.call_rpc(method, params_json)
+/// ```cf
+/// res := try app.call_rpc("set_track", "{\"channel\":1}")
+/// ```
+fn (mut self: App) call_rpc(method: str, params_json: str = "{}") -> str! {
+    _ = self
+    _ = method
+    _ = params_json
+    return ""
+}
+
+/// Dispatches a synthetic frontend event to `app.on(event)` listeners during headless testing.
+/// - cpp: self.dispatch_event(event, data_json)
+/// ```cf
+/// app.dispatch_event("fader:input", "{\"channel\":1}")
+/// ```
+fn (mut self: App) dispatch_event(event: str, data_json: str = "{}") {
+    _ = self
+    _ = event
+    _ = data_json
+}
+
+/// Returns the MIME type the embedded asset server reports for `path`.
+/// - cpp: self.resolve_asset_mime(path)
+/// ```cf
+/// mime := app.resolve_asset_mime("/index.html")
+/// ```
+fn (self: App) resolve_asset_mime(path: str) -> str {
+    _ = self
+    _ = path
+    return ""
+}
+
+/// Returns the number of times `app.emit(event, ...)` has been triggered.
+/// - cpp: self.emitted_events_count(event)
+/// ```cf
+/// n := app.emitted_events_count("meter:peak")
+/// ```
+fn (self: App) emitted_events_count(event: str = "") -> i64 {
+    _ = self
+    _ = event
+    return 0
+}
+
+/// Returns the most recent JSON payload emitted for `event`.
+/// - cpp: self.last_emitted_payload(event)
+/// ```cf
+/// last := app.last_emitted_payload("meter:peak")
+/// ```
+fn (self: App) last_emitted_payload(event: str) -> str {
+    _ = self
+    _ = event
+    return ""
+}
+
+/// Returns the topic name of the most recently emitted event (or `""` if none).
+/// - cpp: self.last_emitted_topic()
+/// ```cf
+/// topic := app.last_emitted_topic()
+/// ```
+fn (self: App) last_emitted_topic() -> str {
+    _ = self
+    return ""
+}
+
+/// Boots an offscreen native `WKWebView`, executes the loaded page's JavaScript and RPC calls until `window.runtime.Quit()` or `timeout_ms`, and returns `true` if `Quit()` was reached.
+/// - cpp: self.run_webview_test(timeout_ms)
+/// ```cf
+/// ok := try app.run_webview_test(3000)
+/// ```
+fn (mut self: App) run_webview_test(timeout_ms: i32 = 3000) -> bool! {
+    _ = self
+    _ = timeout_ms
+    return false
+}
+
+/// Launches the native OS window and WebView event loop.
+/// - cpp: self.run()
+/// ```cf
+/// app.run()
+/// ```
+fn (mut self: App) run() {
+    _ = self
+}
+
+/// Requests termination of the native WebView event loop.
+/// - cpp: self.quit()
+/// ```cf
+/// app.quit()
+/// ```
+fn (mut self: App) quit() {
+    _ = self
+}
+
+/// Deterministic RAII cleanup handle for `defer app.close()`.
+/// - cpp: self.close()
+/// ```cf
+/// defer app.close()
+/// ```
+fn (mut self: App) close() {
+    _ = self
+}
+
+/// Reads plaintext from the system clipboard.
+/// - cpp: cfire::webui::clipboard_get()
+/// ```cf
+/// t := webui.clipboard_get()
+/// ```
+pub fn clipboard_get() -> str {
+    return ""
+}
+
+/// Writes plaintext to the system clipboard with optional auto-clear timeout.
+/// - cpp: cfire::webui::clipboard_set(text, concealed, clear_after_ms)
+/// ```cf
+/// webui.clipboard_set("secret", true, 10000)
+/// ```
+pub fn clipboard_set(text: str, concealed: bool = false, clear_after_ms: i64 = 0) {
+    _ = text
+    _ = concealed
+    _ = clear_after_ms
+}
+
+/// Writes sensitive secret to the clipboard and schedules automatic clearing.
+/// - cpp: cfire::webui::clipboard_set_secret(text, clear_after_ms)
+/// ```cf
+/// webui.clipboard_set_secret("pass")
+/// ```
+pub fn clipboard_set_secret(text: str, clear_after_ms: i64 = 30000) {
+    _ = text
+    _ = clear_after_ms
+}
+
+/// Returns a list of platform-installed monospaced font family names (or empty slice when none can be enumerated).
+/// - cpp: cfire::webui::monospace_fonts()
+/// ```cf
+/// fonts := webui.monospace_fonts()
+/// ```
+pub fn monospace_fonts() -> []str {
+    return []
+}
+
+/// Returns the version of the host WebView runtime (`WKWebView`, `WebKitGTK`, or `WebView2`), or `none` when unavailable.
+/// - cpp: cfire::webui::runtime_version()
+/// ```cf
+/// ver := webui.runtime_version() or "unknown"
+/// ```
+pub fn runtime_version() -> str? {
+    return none
+}

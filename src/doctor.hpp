@@ -6,6 +6,8 @@
 #include "build/wasm_shell.hpp"
 #include "lsp/ide_setup.hpp"
 #include "../runtime/cfire_prelude.hpp"
+#include "../runtime/detail/cfire_cache_paths.hpp"
+#include "../runtime/detail/cfire_encoding_util.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <format>

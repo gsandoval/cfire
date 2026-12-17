@@ -1,4 +1,5 @@
 CXX      := clang++
+AR       ?= ar
 JOBS     ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 MAKE_J   := $(if $(filter -j% --jobserver%,$(MAKEFLAGS)),,-j$(JOBS))
 MEM_GB       := $(shell sh -c 'b=$$(sysctl -n hw.memsize 2>/dev/null) && [ -n "$$b" ] && { echo $$(( b / 1073741824 )); exit 0; }; kb=$$(awk "/^MemTotal:/ {print \$$2}" /proc/meminfo 2>/dev/null) && [ -n "$$kb" ] && { echo $$(( kb / 1048576 )); exit 0; }; echo 8')
@@ -15,7 +16,7 @@ WIN_CXXFLAGS := $(if $(IS_WIN),-static,)
 EXTRA_CXXFLAGS ?=
 EXTRA_LDFLAGS ?=
 CXXFLAGS := -std=c++2b -O2 -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) $(WIN_CXXFLAGS) -Iruntime -Isrc $(EXTRA_CXXFLAGS)
-LDFLAGS  := $(if $(filter Darwin,$(UNAME_S)),-framework AudioToolbox -framework CoreFoundation -framework Security -lobjc,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid -lgdi32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
+LDFLAGS  := $(if $(filter Darwin,$(UNAME_S)),-framework AudioToolbox -framework CoreFoundation -framework Security -lobjc,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid -lgdi32 -lwinmm -luser32 -ldwmapi -lcomdlg32 -lshlwapi -lopengl32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 CFIRE_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 PREFIX   ?= /usr/local
 
@@ -43,6 +44,8 @@ CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/docgen/stdlib_catalog.cpp \
               src/ir/lower.cpp \
               src/ir/verify.cpp \
+              src/ir/mir_lower.cpp \
+              src/ir/mir_verify.cpp \
               src/main.cpp
 
 CFIRE_OBJS := $(CFIRE_SRCS:.cpp=.o)
@@ -56,11 +59,55 @@ TEST_SRCS := tests/unit/test_frontend.cpp \
 TEST_OBJS := $(TEST_SRCS:.cpp=.o)
 TEST_ASAN_OBJS := $(TEST_SRCS:.cpp=.asan.o)
 
+RT_CORE_SRC      := runtime/src/rt_core.cpp
+RT_MODULE_SRCS   := runtime/src/haptics.cpp \
+                    runtime/src/compress.cpp \
+                    runtime/src/crypto.cpp \
+                    runtime/src/sodium.cpp \
+                    runtime/src/fs.cpp \
+                    runtime/src/platform.cpp \
+                    runtime/src/time.cpp \
+                    runtime/src/regex.cpp \
+                    runtime/src/sync.cpp \
+                    runtime/src/async.cpp \
+                    runtime/src/os.cpp \
+                    runtime/src/keychain.cpp \
+                    runtime/src/sqlite.cpp \
+                    runtime/src/ssh.cpp \
+                    runtime/src/audio.cpp \
+                    runtime/src/net_url.cpp \
+                    runtime/src/net_tcp.cpp \
+                    runtime/src/net_tls.cpp \
+                    runtime/src/net_ipc.cpp \
+                    runtime/src/net_http.cpp \
+                    runtime/src/net_websocket.cpp \
+                    runtime/src/gfx_raster.cpp \
+                    runtime/src/gfx_surface.cpp \
+                    runtime/src/webui.cpp \
+                    runtime/src/ai.cpp \
+                    runtime/src/tako_local.cpp
+RT_ALL_SRCS      := $(RT_CORE_SRC) $(RT_MODULE_SRCS)
+RT_HOST_CORE_OBJ := .cfire_rt_build/host/rt_core.o
+RT_HOST_OBJS     := $(patsubst runtime/src/%.cpp,.cfire_rt_build/host/%.o,$(RT_ALL_SRCS))
+RT_ASAN_OBJS     := $(patsubst runtime/src/%.cpp,.cfire_rt_build/asan/%.o,$(RT_ALL_SRCS))
+RT_TSAN_OBJS     := $(patsubst runtime/src/%.cpp,.cfire_rt_build/tsan/%.o,$(RT_ALL_SRCS))
+RT_HOST_LIB      := .cfire_rt_build/libcfire_rt_host.a
+RT_ASAN_LIB      := .cfire_rt_build/libcfire_rt_asan.a
+RT_TSAN_LIB      := .cfire_rt_build/libcfire_rt_tsan.a
+
 .PHONY: FORCE all build hooks install uninstall doctor setup check check-fast check-warnings check-deep check-platforms check-all vm-setup-linux vm-setup-windows test test-unit test-stdlib test-e2e test-guide test-conformance test-asan test-tsan test-vm-linux test-vm-windows fuzz fuzz-replay fuzz-lib bench docs fmt review-check release clean
 
 all: build
 
-HEADERS := $(wildcard src/*.hpp src/*/*.hpp runtime/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
+HEADERS := runtime/cfire_abi.h runtime/cfire_web_host.h $(wildcard src/*.hpp src/*/*.hpp runtime/*.hpp runtime/abi/*.h runtime/abi/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
+
+.cfire_rt_build/host/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+	@mkdir -p $(@D)
+	@$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
+
+$(RT_HOST_LIB): $(RT_HOST_OBJS)
+	@mkdir -p $(@D)
+	@rm -f $@ && $(AR) rcs $@ $^
 
 # `cfire` is a real file target: it relinks only when sources change or the embedded git SHA does.
 .cfire_gitsha: FORCE
@@ -74,8 +121,8 @@ $(CFIRE_OBJS): %.o: %.cpp .cfire_host.pch .cfire_gitsha
 
 # Each compile keeps its diagnostics in a .log next to its output, so `make check` can prove zero warnings even when
 # nothing needed rebuilding.
-cfire$(EXE): $(CFIRE_OBJS)
-	@$(CXX) $(CXXFLAGS) $(CFIRE_OBJS) $(CFIRE_LDFLAGS) -o cfire$(EXE) 2> .cfire_build.log; rc=$$?; cat .cfire_build.log >&2; echo "$(CXX) ... -o cfire$(EXE) (rc=$$rc)"; exit $$rc
+cfire$(EXE): $(CFIRE_OBJS) $(RT_HOST_CORE_OBJ)
+	@$(CXX) $(CXXFLAGS) $(CFIRE_OBJS) $(RT_HOST_CORE_OBJ) $(CFIRE_LDFLAGS) -o cfire$(EXE) 2> .cfire_build.log; rc=$$?; cat .cfire_build.log >&2; echo "$(CXX) ... -o cfire$(EXE) (rc=$$rc)"; exit $$rc
 
 build: cfire$(EXE)
 
@@ -117,8 +164,8 @@ setup: build
 $(TEST_OBJS): %.o: %.cpp .cfire_test.pch .cfire_gitsha
 	@$(CXX) $(CXXFLAGS) -include-pch .cfire_test.pch -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
 
-.cfire_test_runner$(EXE): $(TEST_OBJS)
-	@$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(LDFLAGS) -o $@ 2> .cfire_test_runner.log; rc=$$?; cat .cfire_test_runner.log >&2; echo "$(CXX) ... -o $@ (rc=$$rc)"; exit $$rc
+.cfire_test_runner$(EXE): $(TEST_OBJS) $(RT_HOST_LIB)
+	@$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(RT_HOST_LIB) $(LDFLAGS) -o $@ 2> .cfire_test_runner.log; rc=$$?; cat .cfire_test_runner.log >&2; echo "$(CXX) ... -o $@ (rc=$$rc)"; exit $$rc
 
 ifneq ($(EXE),)
 .PHONY: .cfire_test_runner
@@ -139,7 +186,7 @@ check-fast:
 	@[ -f .cfire_host.pch.log ] || rm -f .cfire_host.pch
 	@[ -f .cfire_test.pch.log ] || rm -f .cfire_test.pch
 	@[ -f .cfire_test_runner.log ] || rm -f .cfire_test_runner .cfire_test_runner.exe
-	@for o in $(CFIRE_OBJS) $(TEST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
+	@for o in $(CFIRE_OBJS) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
 	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	@$(MAKE) --no-print-directory check-warnings
 	@echo "=== Canonical formatting"
@@ -154,7 +201,7 @@ check:
 	@[ -f .cfire_host.pch.log ] || rm -f .cfire_host.pch
 	@[ -f .cfire_test.pch.log ] || rm -f .cfire_test.pch
 	@[ -f .cfire_test_runner.log ] || rm -f .cfire_test_runner .cfire_test_runner.exe
-	@for o in $(CFIRE_OBJS) $(TEST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
+	@for o in $(CFIRE_OBJS) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
 	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	@$(MAKE) --no-print-directory check-warnings
 	@echo "=== Canonical formatting"
@@ -182,8 +229,8 @@ check:
 	@echo "✓ make check passed"
 
 check-warnings:
-	@n=$$(cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -c 'warning:'); \
-	if [ "$$n" != "0" ]; then cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -A4 'warning:'; echo "✗ $$n C++ compiler warning(s); the gate requires zero"; exit 1; fi; \
+	@n=$$(cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -c 'warning:'); \
+	if [ "$$n" != "0" ]; then cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -A4 'warning:'; echo "✗ $$n C++ compiler warning(s); the gate requires zero"; exit 1; fi; \
 	echo "✓ zero C++ compiler warnings"
 
 check-deep:
@@ -249,11 +296,19 @@ ASAN_LDFLAGS  := -fsanitize=address,undefined -fno-sanitize-recover=undefined $(
 .cfire_test_asan.pch: tests/test_pch.hpp .cfire_gitsha
 	$(CXX) $(ASAN_CXXFLAGS) $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test_asan.pch.d -x c++-header tests/test_pch.hpp -o $@
 
+.cfire_rt_build/asan/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+	@mkdir -p $(@D)
+	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(RT_ASAN_LIB): $(RT_ASAN_OBJS)
+	@mkdir -p $(@D)
+	rm -f $@ && $(AR) rcs $@ $^
+
 $(TEST_ASAN_OBJS): %.asan.o: %.cpp .cfire_test_asan.pch .cfire_gitsha
 	$(CXX) $(ASAN_CXXFLAGS) -include-pch .cfire_test_asan.pch -MMD -MP -c $< -o $@
 
-.cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS)
-	$(CXX) $(ASAN_CXXFLAGS) $(TEST_ASAN_OBJS) $(ASAN_LDFLAGS) -o $@
+.cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS) $(RT_ASAN_LIB)
+	$(CXX) $(ASAN_CXXFLAGS) $(TEST_ASAN_OBJS) $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
 test-asan:
 	@echo "=== Building & Running All C++ Suites under AddressSanitizer & UndefinedBehaviorSanitizer ==="
@@ -265,8 +320,16 @@ test-asan:
 
 TSAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) -Iruntime -Isrc
 
-.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp .cfire_gitsha
-	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -MF .cfire_tsan.d tests/tsan_main.cpp -fsanitize=thread $(LDFLAGS) -o $@
+.cfire_rt_build/tsan/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+	@mkdir -p $(@D)
+	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(RT_TSAN_LIB): $(RT_TSAN_OBJS)
+	@mkdir -p $(@D)
+	rm -f $@ && $(AR) rcs $@ $^
+
+.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp $(RT_TSAN_LIB) .cfire_gitsha
+	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -MF .cfire_tsan.d tests/tsan_main.cpp $(RT_TSAN_LIB) -fsanitize=thread $(LDFLAGS) -o $@
 
 test-tsan:
 	@echo "=== Building & Running Runtime Concurrency Tests under ThreadSanitizer ==="
@@ -289,8 +352,8 @@ FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr
 .fuzz_replay_main.o: tests/fuzz/replay_main.cpp .cfire_gitsha
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d -c tests/fuzz/replay_main.cpp -o $@
 
-.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o .cfire_gitsha
-	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(ASAN_LDFLAGS) -o $@
+.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(RT_ASAN_LIB) .cfire_gitsha
+	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
 # Replays every committed seed through every target under ASan+UBSan; works without libFuzzer.
 fuzz-replay:
@@ -302,11 +365,11 @@ fuzz-replay:
 	done
 
 # Coverage-guided libFuzzer run of each target for FUZZ_SECONDS (needs LLVM clang with libclang_rt.fuzzer).
-fuzz-lib:
+fuzz-lib: $(RT_ASAN_LIB)
 	@set -e; for t in $(FUZZ_TARGETS); do \
 		echo "=== fuzz-lib $$t ($(FUZZ_SECONDS)s)"; \
 		mkdir -p .fuzz_corpus/$$t .fuzz_crashes; \
-		$(FUZZ_CXX) -std=c++2b -O1 -g -fsanitize=fuzzer,address,undefined $(LINUX_CXXFLAGS) -Iruntime -Isrc tests/fuzz/fuzz_$$t.cpp $(LDFLAGS) -o .fuzz_$$t; \
+		$(FUZZ_CXX) -std=c++2b -O1 -g -fsanitize=fuzzer,address,undefined $(LINUX_CXXFLAGS) -Iruntime -Isrc tests/fuzz/fuzz_$$t.cpp $(RT_ASAN_LIB) $(LDFLAGS) -o .fuzz_$$t; \
 		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
 		./.fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=65536 -artifact_prefix=.fuzz_crashes/$$t- .fuzz_corpus/$$t $$seeds; \
 		rm -f .fuzz_$$t; \
@@ -318,8 +381,8 @@ bench: build .cfire_test_runner$(EXE)
 
 # --- Local UTM VM gates: the CI `linux` / `windows` jobs on the working tree. See scripts/vm/README.md.
 # The host-side driver is C++ like everything else; only the guest-side gate scripts are shell.
-.vmtest: tools/vmtest/main.cpp tools/vmtest/vmtest.hpp tests/process_run.hpp
-	@$(CXX) $(CXXFLAGS) tools/vmtest/main.cpp $(LDFLAGS) -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... tools/vmtest/main.cpp (rc=$$rc)"; exit $$rc
+.vmtest: tools/vmtest/main.cpp tools/vmtest/vmtest.hpp tests/process_run.hpp $(RT_HOST_LIB)
+	@$(CXX) $(CXXFLAGS) tools/vmtest/main.cpp $(RT_HOST_LIB) $(LDFLAGS) -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... tools/vmtest/main.cpp (rc=$$rc)"; exit $$rc
 
 test-vm-linux: .vmtest
 	./.vmtest linux
@@ -340,6 +403,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
 
--include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d
+-include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d

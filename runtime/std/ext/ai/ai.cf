@@ -1,0 +1,810 @@
+//! # On-Device & Cloud AI, Agent Orchestration, Document Ingestion & MCP (`ext:ai`)
+//!
+//! HeaderBacked: true
+//! Header: core/ai.hpp
+//! CoreKey: ai
+//! Archive: ai
+//! Defines: #define CFIRE_USE_SIMDJSON 1
+//! LinkTags: -lsimdjson
+//! LinkFlags: (POSIX sockets + TLS + AVX2/NEON SIMD + NaturalLanguage / PDFKit / Vision / Tesseract)
+//! CppNamespace: cfire::ai
+//!
+//! Unified AI SDK built around stateful `Client` and `Agent` objects supporting Cross-Platform
+//! On-Device Intelligence, OpenAI, Anthropic Claude, Google Gemini, Ollama, OpenAI-compatible
+//! servers, and deterministic offline mocks, with multi-turn tool-calling agents, self-correcting
+//! structured outputs, embeddings, OCR, language detection, document extraction, SIMD vector math,
+//! and an MCP JSON-RPC server.
+
+package ai
+
+/// Which model API a `Client` talks to.
+/// ```cf
+/// p := ai.Provider::OpenAI
+/// ```
+pub type Provider enum {
+    OpenAI,
+    Anthropic,
+    Gemini,
+    Ollama,
+    OpenAICompatible,
+    Local,
+    Apple,
+    Mock,
+}
+
+/// A connection to a model provider; send it messages, optionally with tools.
+/// ```cf
+/// client := ai.local()
+/// ```
+pub type Client struct {}
+
+/// A client plus a tool registry that runs the tool-calling loop for you.
+/// ```cf
+/// mut agent := make(ai.Agent, client, "gpt-4o")
+/// ```
+pub type Agent struct {}
+
+/// A Model Context Protocol server exposing your tools over stdio.
+/// ```cf
+/// mut mcp := make(ai.McpServer, "docs", "1.0.0")
+/// ```
+pub type McpServer struct {}
+
+/// One file attached to a message.
+/// ```cf
+/// att := try ai.load_attachment("slides.pptx")
+/// ```
+pub type Attachment struct {
+    /// The file name.
+    filename: str = ""
+    /// Its media type.
+    mime_type: str = ""
+    /// Its text content.
+    extracted_text: str = ""
+}
+
+/// A model's request to run one tool.
+/// ```cf
+/// m := ai.tool_result(tc.id, tc.name, output)
+/// ```
+pub type ToolCall struct {
+    /// The call id, echoed back in the tool result.
+    id: str = ""
+    /// The tool to run.
+    name: str = ""
+    /// Its arguments, as JSON.
+    arguments_json: str = ""
+}
+
+/// One chat message.
+/// ```cf
+/// m := ai.user("Summarize this file.")
+/// ```
+pub type Message struct {
+    /// `system`, `user`, `assistant` or `tool` (default `user`).
+    role: str = "user"
+    /// The message text.
+    content: str = ""
+    /// Files attached to the message.
+    attachments: []Attachment = []
+    /// Tools the assistant asked to call.
+    tool_calls: []ToolCall = []
+    /// For a `tool` message: the call it answers.
+    tool_call_id: str = ""
+    /// For a `tool` message: the tool that ran.
+    tool_name: str = ""
+    /// For a `tool` message: whether the tool failed.
+    is_error: bool = false
+}
+
+/// A tool the model may call; usually built with `ai.tool_def[T]`.
+/// ```cf
+/// t := ai.tool_def[WeatherArgs]("get_weather", "Look up current weather")
+/// ```
+pub type Tool struct {
+    /// The tool's name.
+    name: str = ""
+    /// What it does, for the model.
+    description: str = ""
+    /// The JSON Schema of its arguments.
+    schema_json: str = ""
+    /// An alternative schema field some providers use.
+    parameters_schema: str = ""
+}
+
+/// A model's reply.
+/// ```cf
+/// res := try client.chat(msgs)
+/// ```
+pub type ChatResponse struct {
+    /// The reply text.
+    text: str = ""
+    /// The model that answered.
+    model: str = ""
+    /// Tools it asked to call.
+    tool_calls: []ToolCall = []
+}
+
+/// One section of a document, as `ai.chunk_document` returns them.
+/// ```cf
+/// chunks := ai.chunk_document(doc, 512, 64)
+/// ```
+pub type DocumentSection struct {
+    /// Its position, from `1`.
+    index: i32 = 1
+    /// Its heading, if any.
+    title: str = ""
+    /// Its text.
+    text: str = ""
+}
+
+/// A parsed document (`ai.parse_document`).
+/// ```cf
+/// doc := try ai.load_document("deck.pptx")
+/// ```
+pub type Document struct {
+    /// Where it came from.
+    path: str = ""
+    /// Its media type.
+    mime_type: str = ""
+    /// The detected format.
+    format: str = ""
+    /// The full text.
+    text: str = ""
+    /// The text split into sections.
+    sections: []DocumentSection = []
+}
+
+/// One file from a zip archive.
+/// ```cf
+/// z := ai.create_zip([ai.ZipEntry{name: "a.txt", content: "hello"}])
+/// ```
+pub type ZipEntry struct {
+    /// The path inside the archive.
+    name: str = ""
+    /// The file's contents.
+    content: str = ""
+}
+
+/// Creates a cross-platform on-device `Client` (`default_model: "local"`).
+/// - cpp: cfire::ai::local()
+/// ```cf
+/// client := ai.local()
+/// ```
+pub fn local() -> Client {
+    return Client{}
+}
+
+/// Creates a native Apple Intelligence `Client` (`Provider::Apple`) backed by Apple `FoundationModels` on macOS/iOS 26+.
+/// - cpp: cfire::ai::apple()
+/// ```cf
+/// client := ai.apple()
+/// ```
+pub fn apple() -> Client {
+    return Client{}
+}
+
+/// Returns `true` when Apple Intelligence `FoundationModels` is available on the current macOS/iOS device.
+/// - cpp: cfire::ai::apple_available()
+/// ```cf
+/// if ai.apple_available() { ... }
+/// ```
+pub fn apple_available() -> bool {
+    return false
+}
+
+/// Prewarms an Apple Intelligence `FoundationModels` session asynchronously in the background with optional system instructions.
+/// - cpp: cfire::ai::apple_prewarm(instructions)
+/// ```cf
+/// ai.apple_prewarm(sys_prompt)
+/// ```
+pub fn apple_prewarm(instructions: str = "") {
+    _ = instructions
+}
+
+/// Creates an OpenAI client (reads `OPENAI_API_KEY` if `api_key` is empty).
+/// - cpp: cfire::ai::openai(api_key, model)
+/// ```cf
+/// client := ai.openai()
+/// ```
+pub fn openai(api_key: str = "", model: str = "gpt-4o-mini") -> Client {
+    _ = api_key
+    _ = model
+    return Client{}
+}
+
+/// Creates an Anthropic Claude client (reads `ANTHROPIC_API_KEY` if `api_key` is empty).
+/// - cpp: cfire::ai::anthropic(api_key, model)
+/// ```cf
+/// client := ai.anthropic()
+/// ```
+pub fn anthropic(api_key: str = "", model: str = "claude-3-5-sonnet-latest") -> Client {
+    _ = api_key
+    _ = model
+    return Client{}
+}
+
+/// Creates a Google Gemini client (reads `GEMINI_API_KEY` or `GOOGLE_API_KEY` if `api_key` is empty).
+/// - cpp: cfire::ai::gemini(api_key, model)
+/// ```cf
+/// client := ai.gemini()
+/// ```
+pub fn gemini(api_key: str = "", model: str = "gemini-2.5-flash") -> Client {
+    _ = api_key
+    _ = model
+    return Client{}
+}
+
+/// Creates a local Ollama client (uses `OLLAMA_HOST` if set).
+/// - cpp: cfire::ai::ollama(host, model)
+/// ```cf
+/// client := ai.ollama()
+/// ```
+pub fn ollama(host: str = "http://127.0.0.1:11434", model: str = "llama3.2") -> Client {
+    _ = host
+    _ = model
+    return Client{}
+}
+
+/// Creates a client for any OpenAI-compatible server (`vLLM`, `llama-server`, `LM Studio`, `Groq`, `Together`, `DeepSeek`).
+/// - cpp: cfire::ai::openai_compatible(base_url, api_key, model)
+/// ```cf
+/// client := ai.openai_compatible("http://127.0.0.1:8080/v1")
+/// ```
+pub fn openai_compatible(base_url: str, api_key: str = "", model: str = "default") -> Client {
+    _ = base_url
+    _ = api_key
+    _ = model
+    return Client{}
+}
+
+/// Creates a deterministic offline mock `Client` for unit-testing multi-turn `Agent` tool loops and structured output validation retries.
+/// - cpp: cfire::ai::mock(handler)
+/// ```cf
+/// client := ai.mock(|msgs, tools| -> ai.ChatResponse! { ... })
+/// ```
+pub fn mock(handler: fn([]Message, []Tool) -> ChatResponse!) -> Client {
+    _ = handler
+    return Client{}
+}
+
+/// Creates a deterministic offline `Client` that replays a scripted sequence of `ChatResponse` turns in order.
+/// - cpp: cfire::ai::mock_sequence(responses)
+/// ```cf
+/// client := ai.mock_sequence(turns)
+/// ```
+pub fn mock_sequence(responses: []ChatResponse) -> Client {
+    _ = responses
+    return Client{}
+}
+
+/// Constructs a user role `Message`.
+/// - cpp: cfire::ai::user(content)
+/// ```cf
+/// m := ai.user("Summarize this file.")
+/// ```
+pub fn user(content: str) -> Message {
+    _ = content
+    return Message{}
+}
+
+/// Constructs a multimodal user `Message` with an attached file.
+/// - cpp: cfire::ai::user_with_file(content, file_path)
+/// ```cf
+/// m := try ai.user_with_file("Describe this diagram", "arch.png")
+/// ```
+pub fn user_with_file(content: str, file_path: str) -> Message! {
+    _ = content
+    _ = file_path
+    return Message{}
+}
+
+/// Loads a file from disk into a MIME-typed multimodal `Attachment`.
+/// - cpp: cfire::ai::load_attachment(path)
+/// ```cf
+/// att := try ai.load_attachment("slides.pptx")
+/// ```
+pub fn load_attachment(path: str) -> Attachment! {
+    _ = path
+    return Attachment{}
+}
+
+/// Detects the MIME type of a file from magic bytes and filename extension.
+/// - cpp: cfire::ai::detect_mime_type(path_or_name, data)
+/// ```cf
+/// mime := ai.detect_mime_type("report.pdf")
+/// ```
+pub fn detect_mime_type(path_or_name: str, data: []byte = []) -> str {
+    _ = path_or_name
+    _ = data
+    return ""
+}
+
+/// Extracts structured Markdown and per-page/per-slide `sections` from PDF, Office, OpenDocument, EPUB, HTML, Markdown, CSV, or image files.
+/// - cpp: cfire::ai::load_document(path)
+/// ```cf
+/// doc := try ai.load_document("deck.pptx")
+/// ```
+pub fn load_document(path: str) -> Document! {
+    _ = path
+    return Document{}
+}
+
+/// Parses an in-memory byte slice or string into a structured `Document` with page/slide `sections`.
+/// - cpp: cfire::ai::parse_document(data, filename)
+/// ```cf
+/// doc := try ai.parse_document(raw_bytes, "spec.docx")
+/// ```
+pub fn parse_document(data: []byte, filename: str = "document.txt") -> Document! {
+    _ = data
+    _ = filename
+    return Document{}
+}
+
+/// Splits a `Document` into RAG-ready chunks while preserving each chunk's 1-based page/slide `index` and section `title`.
+/// - cpp: cfire::ai::chunk_document(doc, max_chars, overlap)
+/// ```cf
+/// chunks := ai.chunk_document(doc, 512, 64)
+/// ```
+pub fn chunk_document(doc: Document, max_chars: i32 = 512, overlap: i32 = 64) -> []DocumentSection {
+    _ = doc
+    _ = max_chars
+    _ = overlap
+    return []
+}
+
+/// Constructs a system instruction `Message`.
+/// - cpp: cfire::ai::system(content)
+/// ```cf
+/// m := ai.system("You are a concise coding assistant.")
+/// ```
+pub fn system(content: str) -> Message {
+    _ = content
+    return Message{}
+}
+
+/// Constructs an assistant role `Message`.
+/// - cpp: cfire::ai::assistant(content)
+/// ```cf
+/// m := ai.assistant("Here is the summary:")
+/// ```
+pub fn assistant(content: str) -> Message {
+    _ = content
+    return Message{}
+}
+
+/// Constructs a tool-result `Message` correlated with a model `ToolCall` (`id` and `name`).
+/// - cpp: cfire::ai::tool_result(tool_call_id, tool_name, content, is_error)
+/// ```cf
+/// m := ai.tool_result(tc.id, tc.name, output)
+/// ```
+pub fn tool_result(tool_call_id: str, tool_name: str, content: str, is_error: bool = false) -> Message {
+    _ = tool_call_id
+    _ = tool_name
+    _ = content
+    _ = is_error
+    return Message{}
+}
+
+/// Constructs a typed LLM `Tool` definition whose JSON Schema is derived at compile time from struct `T`.
+/// - cpp: cfire::ai::tool_def<T>(name, description)
+/// ```cf
+/// t := ai.tool_def[WeatherArgs]("get_weather", "Look up current weather")
+/// ```
+pub fn tool_def[T](name: str, description: str) -> Tool {
+    _ = name
+    _ = description
+    return Tool{}
+}
+
+/// Sets the client's stateful `default_model` used by 1-argument `ask`, `embed`, `embed_image`, and `generate_struct[T]` calls.
+/// - cpp: self.set_model(model)
+/// ```cf
+/// client.set_model("gpt-4o")
+/// ```
+fn (mut self: Client) set_model(model: str) {
+    _ = self
+    _ = model
+}
+
+/// Returns the client's active `default_model`.
+/// - cpp: self.model()
+/// ```cf
+/// m := client.model()
+/// ```
+fn (self: Client) model() -> str {
+    _ = self
+    return ""
+}
+
+/// Executes a single-turn prompt using `c.model()` (or pass `(model, prompt, system_prompt)` to override).
+/// - cpp: self.ask(prompt)
+/// ```cf
+/// reply := try client.ask("Hello!")
+/// ```
+fn (self: Client) ask(prompt: str) -> str! {
+    _ = self
+    _ = prompt
+    return ""
+}
+
+/// Executes a multimodal prompt with an attached image, PDF, slide deck, or document.
+/// - cpp: self.ask_with_file(prompt, file_path)
+/// ```cf
+/// ans := try client.ask_with_file("Summarize this PDF", "paper.pdf")
+/// ```
+fn (self: Client) ask_with_file(prompt: str, file_path: str) -> str! {
+    _ = self
+    _ = prompt
+    _ = file_path
+    return ""
+}
+
+/// Executes a multi-turn chat completion returning text, tool calls, and token usage.
+/// - cpp: self.chat(messages)
+/// ```cf
+/// res := try client.chat(msgs)
+/// ```
+fn (self: Client) chat(messages: []Message) -> ChatResponse! {
+    _ = self
+    _ = messages
+    return ChatResponse{}
+}
+
+/// Executes a chat completion with compile-time schema-typed `tools` and returns any requested `ToolCall` invocations.
+/// - cpp: self.chat_with_tools(messages, tools)
+/// ```cf
+/// res := try client.chat_with_tools(msgs, [weather_tool])
+/// ```
+fn (self: Client) chat_with_tools(messages: []Message, tools: []Tool) -> ChatResponse! {
+    _ = self
+    _ = messages
+    _ = tools
+    return ChatResponse{}
+}
+
+/// Streams tokens in real time via SSE across OpenAI, Anthropic, Gemini, or Ollama, invoking `on_delta` for each token chunk.
+/// - cpp: self.stream(messages, on_delta)
+/// ```cf
+/// full := try client.stream(msgs, |tok| { print("{}", tok) })
+/// ```
+fn (self: Client) stream(messages: []Message, on_delta: fn(str)) -> str! {
+    _ = self
+    _ = messages
+    _ = on_delta
+    return ""
+}
+
+/// Enforces `json.schema[T]()` on the model response, parses and validates `T`, and automatically feeds validation errors back to self-correct.
+/// - cpp: self.generate_struct<T>(prompt)
+/// ```cf
+/// inv := try client.generate_struct[Invoice](raw_text)
+/// ```
+fn (self: Client) generate_struct[T](prompt: str) -> T! {
+    _ = self
+    _ = prompt
+    return error("unimplemented")
+}
+
+/// Enforces `json.schema[T]()` with an optional `system_prompt` in a single pass (`max_retries = 0`) for low-latency on-device inference.
+/// - cpp: self.generate_struct_once<T>(prompt, system_prompt)
+/// ```cf
+/// inv := try client.generate_struct_once[Tune](prompt, sys_prompt)
+/// ```
+fn (self: Client) generate_struct_once[T](prompt: str, system_prompt: str = "") -> T! {
+    _ = self
+    _ = prompt
+    _ = system_prompt
+    return error("unimplemented")
+}
+
+/// Extracts a strongly-typed `cfire` struct `T` directly from an image, PDF, slide deck, or document with self-correcting validation retries.
+/// - cpp: self.generate_struct_from_file<T>(prompt, file_path)
+/// ```cf
+/// inv := try client.generate_struct_from_file[Invoice]("Extract fields", "receipt.png")
+/// ```
+fn (self: Client) generate_struct_from_file[T](prompt: str, file_path: str) -> T! {
+    _ = self
+    _ = prompt
+    _ = file_path
+    return error("unimplemented")
+}
+
+/// Generates a normalized `[]f32` embedding vector using `c`'s provider and `default_model`.
+/// - cpp: self.embed(text)
+/// ```cf
+/// vec := try client.embed("compile-time memory safety")
+/// ```
+fn (self: Client) embed(text: str) -> []f32! {
+    _ = self
+    _ = text
+    return []
+}
+
+/// Computes a normalized `[]f32` visual/multimodal embedding vector for an image file.
+/// - cpp: self.embed_image(path)
+/// ```cf
+/// ivec := try client.embed_image("chart.png")
+/// ```
+fn (self: Client) embed_image(path: str) -> []f32! {
+    _ = self
+    _ = path
+    return []
+}
+
+/// Extracts text from an image file using `c`'s provider (`Vision.framework`, `libtesseract`, PNG/JPEG metadata, or cloud vision).
+/// - cpp: self.ocr(path)
+/// ```cf
+/// text := try client.ocr("receipt.png")
+/// ```
+fn (self: Client) ocr(path: str) -> str! {
+    _ = self
+    _ = path
+    return ""
+}
+
+/// Detects the dominant BCP-47 language code (e.g. `"en"`, `"es"`, `"ja"`).
+/// - cpp: self.detect_language(text)
+/// ```cf
+/// lang := client.detect_language("Bonjour tout le monde")
+/// ```
+fn (self: Client) detect_language(text: str) -> str {
+    _ = self
+    _ = text
+    return ""
+}
+
+/// Computes the cosine similarity in `[-1.0, 1.0]` between two `[]f32` embedding vectors.
+/// - cpp: cfire::ai::cosine_similarity(a, b)
+/// ```cf
+/// sim := ai.cosine_similarity(v1, v2)
+/// ```
+pub fn cosine_similarity(a: []f32, b: []f32) -> f32 {
+    _ = a
+    _ = b
+    return 0.0
+}
+
+/// Computes the Euclidean (L2) distance between two `[]f32` vectors.
+/// - cpp: cfire::ai::l2_distance(a, b)
+/// ```cf
+/// dist := ai.l2_distance(v1, v2)
+/// ```
+pub fn l2_distance(a: []f32, b: []f32) -> f32 {
+    _ = a
+    _ = b
+    return 0.0
+}
+
+/// Computes the inner product of two `[]f32` vectors.
+/// - cpp: cfire::ai::dot_product(a, b)
+/// ```cf
+/// dot := ai.dot_product(v1, v2)
+/// ```
+pub fn dot_product(a: []f32, b: []f32) -> f32 {
+    _ = a
+    _ = b
+    return 0.0
+}
+
+/// Returns an L2-normalized unit vector copy of `v`.
+/// - cpp: cfire::ai::normalize(v)
+/// ```cf
+/// unit := ai.normalize(raw_vec)
+/// ```
+pub fn normalize(v: []f32) -> []f32 {
+    _ = v
+    return []
+}
+
+/// Splits a document into overlapping paragraph/sentence-aware chunks for RAG indexing.
+/// - cpp: cfire::ai::chunk_text(text, max_chars, overlap)
+/// ```cf
+/// chunks := ai.chunk_text(markdown, 512, 64)
+/// ```
+pub fn chunk_text(text: str, max_chars: i32 = 512, overlap: i32 = 64) -> []str {
+    _ = text
+    _ = max_chars
+    _ = overlap
+    return []
+}
+
+/// `make(ai.Agent, client, model, system_prompt)` creates a stateful multi-turn `Agent` that runs tool calls through `client`.
+/// - param client: Configured `ai.Client` handle backing completions.
+/// - param model: Optional model override (`""` uses `client`'s active model).
+/// - param system_prompt: System instruction prepended to every agent turn.
+/// - guarantees: Shares `client` configuration; runs bounded tool-calling turns up to `.set_max_steps()`.
+/// - cpp: cfire::ai::make_agent(client, model, system_prompt)
+/// ```cf
+/// mut agent := make(ai.Agent, client, "gpt-4o")
+/// ```
+fn (Agent) make(client: Client, model: str = "", system_prompt: str = "") -> Agent {
+    _ = client
+    _ = model
+    _ = system_prompt
+    return Agent{}
+}
+
+/// Registers a schema-typed tool on the `Agent`; errors are returned to the LLM to self-correct.
+/// - cpp: self.register_tool<Args>(name, description, handler)
+/// ```cf
+/// agent.register_tool[LookupArgs]("lookup", "Lookup item", |args| { return item })
+/// ```
+fn (mut self: Agent) register_tool[Args](name: str, description: str, handler: fn(Args) -> any!) {
+    _ = self
+    _ = name
+    _ = description
+    _ = handler
+}
+
+/// Registers a parameterless tool on the `Agent`.
+/// - cpp: self.register_tool_action(name, description, handler)
+/// ```cf
+/// agent.register_tool_action("ping", "Health check", || { return "pong" })
+/// ```
+fn (mut self: Agent) register_tool_action(name: str, description: str, handler: fn() -> any!) {
+    _ = self
+    _ = name
+    _ = description
+    _ = handler
+}
+
+/// Mounts all tools registered on `mcp` directly into the `Agent`.
+/// - cpp: self.use_mcp(mcp)
+/// ```cf
+/// agent.use_mcp(mcp)
+/// ```
+fn (mut self: Agent) use_mcp(mcp: McpServer) {
+    _ = self
+    _ = mcp
+}
+
+/// Configures the maximum number of tool-calling turns per `run` (default `8`).
+/// - cpp: self.set_max_steps(steps)
+/// ```cf
+/// agent.set_max_steps(10)
+/// ```
+fn (mut self: Agent) set_max_steps(steps: i32) {
+    _ = self
+    _ = steps
+}
+
+/// Configures the maximum number of self-correction retries for tool or output validation failures (default `2`).
+/// - cpp: self.set_max_retries(retries)
+/// ```cf
+/// agent.set_max_retries(3)
+/// ```
+fn (mut self: Agent) set_max_retries(retries: i32) {
+    _ = self
+    _ = retries
+}
+
+/// Runs the multi-turn agent loop until the model produces a final text response.
+/// - cpp: self.run(prompt)
+/// ```cf
+/// reply := try agent.run("Check the deployment status")
+/// ```
+fn (mut self: Agent) run(prompt: str) -> str! {
+    _ = self
+    _ = prompt
+    return ""
+}
+
+/// Appends `messages` to the agent history and runs the multi-turn tool loop, returning the final `ChatResponse`.
+/// - cpp: self.run_messages(messages)
+/// ```cf
+/// res := try agent.run_messages([ai.user("Hello")])
+/// ```
+fn (mut self: Agent) run_messages(messages: []Message) -> ChatResponse! {
+    _ = self
+    _ = messages
+    return ChatResponse{}
+}
+
+/// Runs the multi-turn agent loop and extracts a validated struct `Out`.
+/// - cpp: self.run_struct<Out>(prompt)
+/// ```cf
+/// report := try agent.run_struct[Report]("Generate the status report")
+/// ```
+fn (mut self: Agent) run_struct[Out](prompt: str) -> Out! {
+    _ = self
+    _ = prompt
+    return error("unimplemented")
+}
+
+/// Runs the multi-turn agent loop, parses `Out`, and executes custom cross-field `validator` logic.
+/// - cpp: self.run_struct_validated<Out>(prompt, validator)
+/// ```cf
+/// report := try agent.run_struct_validated[Report]("Summarize", |r: Report| -> void! { ... })
+/// ```
+fn (mut self: Agent) run_struct_validated[Out](prompt: str, validator: fn(Out) -> void!) -> Out! {
+    _ = self
+    _ = prompt
+    _ = validator
+    return error("unimplemented")
+}
+
+/// Returns the accumulated multi-turn conversation and tool-call `[]Message` history.
+/// - cpp: self.history()
+/// ```cf
+/// msgs := agent.history()
+/// ```
+fn (self: Agent) history() -> []Message {
+    _ = self
+    return []
+}
+
+/// Clears the agent's conversation history.
+/// - cpp: self.clear_history()
+/// ```cf
+/// agent.clear_history()
+/// ```
+fn (mut self: Agent) clear_history() {
+    _ = self
+}
+
+/// `make(ai.McpServer, name, version)` creates a Model Context Protocol (MCP) server that serves registered tools over stdio.
+/// - cpp: cfire::ai::make_mcp_server(name, version)
+/// ```cf
+/// mut mcp := make(ai.McpServer, "docs", "1.0.0")
+/// ```
+fn (McpServer) make(name: str, version: str = "1.0.0") -> McpServer {
+    _ = name
+    _ = version
+    return McpServer{}
+}
+
+/// Registers an MCP tool whose input schema is derived from `T` (`json.schema[T]()`).
+/// - cpp: self.register_tool<T>(name, description, handler)
+/// ```cf
+/// mcp.register_tool[Query]("search", "Search docs", |q| { return "ok" })
+/// ```
+fn (mut self: McpServer) register_tool[T](name: str, description: str, handler: fn(T) -> any!) {
+    _ = self
+    _ = name
+    _ = description
+    _ = handler
+}
+
+/// Registers a parameterless MCP tool.
+/// - cpp: self.register_tool_action(name, description, handler)
+/// ```cf
+/// mcp.register_tool_action("status", "Server status", || { return "ready" })
+/// ```
+fn (mut self: McpServer) register_tool_action(name: str, description: str, handler: fn() -> any!) {
+    _ = self
+    _ = name
+    _ = description
+    _ = handler
+}
+
+/// Processes a single MCP JSON-RPC 2.0 request and returns the JSON-RPC response string.
+/// - cpp: self.handle_jsonrpc(req_json)
+/// ```cf
+/// resp := mcp.handle_jsonrpc(line)
+/// ```
+fn (mut self: McpServer) handle_jsonrpc(req_json: str) -> str {
+    _ = self
+    _ = req_json
+    return ""
+}
+
+/// Runs the MCP JSON-RPC 2.0 server loop over `stdin`/`stdout`.
+/// - cpp: self.serve_stdio()
+/// ```cf
+/// mcp.serve_stdio()
+/// ```
+fn (mut self: McpServer) serve_stdio() -> i32 {
+    _ = self
+    return 0
+}
+
+/// Constructs an in-memory zip archive from `ZipEntry{name, content}` entries.
+/// - cpp: cfire::ai::create_zip(entries)
+/// ```cf
+/// z := ai.create_zip([ai.ZipEntry{name: "a.txt", content: "hello"}])
+/// ```
+pub fn create_zip(entries: []ZipEntry) -> []byte {
+    _ = entries
+    return []
+}

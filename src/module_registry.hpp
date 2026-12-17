@@ -175,8 +175,12 @@ struct ResolvedImport {
                 return info;
             }
             info.is_core = true;
-            std::string k = mod.core_key.empty() ? mod.ns_alias : mod.core_key;
-            info.core_keys.push_back(k);
+            if (!mod.is_cf_implemented) {
+                std::string k = mod.core_key.empty() ? mod.ns_alias : mod.core_key;
+                info.core_keys.push_back(k);
+            } else if (!mod.core_key.empty()) {
+                info.core_keys.push_back(mod.core_key);
+            }
             for (const auto& ek : mod.extra_core_keys) {
                 info.core_keys.push_back(ek);
             }
@@ -194,16 +198,20 @@ struct ResolvedImport {
 }
 
 [[nodiscard]] inline auto core_module_header(std::string_view mod) -> std::string {
-    if (mod == "buildsys" || mod == "build" || mod == "core:build" || mod == "core:buildsys") {
+    if (mod == "buildsys" || mod == "build" || mod == "core:build" || mod == "core:buildsys" ||
+        mod == "char" || mod == "core:char" || mod == "str" || mod == "core:str" ||
+        mod == "builtin_methods") {
         return "";
     }
     for (const auto& m : cfire::doc::stdlib_catalog()) {
         std::string k = m.core_key.empty() ? m.ns_alias : m.core_key;
         if (m.ns_alias == mod || k == mod || m.import_path == mod) {
+            if (m.is_cf_implemented) return "";
             if (!m.header_path.empty()) return m.header_path;
         }
         for (const auto& a : m.aliases) {
             if (a == mod) {
+                if (m.is_cf_implemented) return "";
                 if (!m.header_path.empty()) return m.header_path;
             }
         }

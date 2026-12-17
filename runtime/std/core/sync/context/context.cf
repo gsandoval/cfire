@@ -1,0 +1,127 @@
+//! # Cancellation Tokens & Deadline Contexts (`core:sync/context`)
+//!
+//! Archive: sync
+//!
+//! Structured concurrency cancellation token and deadline propagation hierarchy (`core:sync/context`).
+
+package context
+
+extern "C" fn cfire_ctx_create() -> abi.Handle
+extern "C" fn cfire_ctx_release(ctx: abi.Handle)
+extern "C" fn cfire_ctx_is_cancelled(ctx: abi.Handle) -> bool
+extern "C" fn cfire_ctx_reason(ctx: abi.Handle) -> abi.OwnedStr
+extern "C" fn cfire_ctx_remove_cancel_cb(ctx: abi.Handle, cb_id: u64)
+extern "C" fn cfire_ctx_wait(ctx: abi.Handle)
+extern "C" fn cfire_ctx_wait_timeout(ctx: abi.Handle, ms: i64) -> bool
+extern "C" fn cfire_ctx_with_cancel(parent: abi.Handle) -> abi.Handle
+extern "C" fn cfire_ctx_with_timeout(parent: abi.Handle, ms: i64) -> abi.Handle
+extern "C" fn cfire_ctx_cancel(ctx: abi.Handle, reason: abi.StrView)
+
+type _CtxHandle struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _CtxHandle) drop() {
+    if !abi.is_null(self._h) {
+        cfire_ctx_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Thread-safe, copyable cancellation and deadline propagation token.
+pub type Context struct {
+    _inner: shared[_CtxHandle]
+}
+
+fn wrap_ctx(h: abi.Handle) -> Context {
+    mut box := _CtxHandle{_h: move h}
+    return Context{_inner: make(shared[_CtxHandle], move box)}
+}
+
+/// Returns an empty, root non-cancellable Context.
+/// ```cf
+/// ctx := context.background()
+/// ```
+pub fn background() -> Context {
+    return wrap_ctx(cfire_ctx_create())
+}
+
+/// Derives a child Context and a cancellation handle function from a parent Context.
+/// ```cf
+/// (ctx, cancel) := context.with_cancel(parent)
+/// ```
+pub fn with_cancel(parent: Context) -> (Context, fn(str)) {
+    child := wrap_ctx(cfire_ctx_with_cancel(parent._inner._h))
+    return (child, |reason: str| {
+        msg := if reason.length() == 0 { "cancelled" } else { reason }
+        cfire_ctx_cancel(child._inner._h, abi.str_view(msg))
+    })
+}
+
+/// Derives a child Context with an automatic millisecond deadline.
+/// ```cf
+/// (ctx, cancel) := context.with_timeout(parent, 250)
+/// ```
+pub fn with_timeout(parent: Context, ms: i64) -> (Context, fn(str)) {
+    child := wrap_ctx(cfire_ctx_with_timeout(parent._inner._h, ms))
+    return (child, |reason: str| {
+        msg := if reason.length() == 0 { "cancelled" } else { reason }
+        cfire_ctx_cancel(child._inner._h, abi.str_view(msg))
+    })
+}
+
+/// Returns true if the Context has been cancelled or timed out.
+/// ```cf
+/// if ctx.is_cancelled() { return }
+/// ```
+fn (self: Context) is_cancelled() -> bool {
+    return cfire_ctx_is_cancelled(self._inner._h)
+}
+
+/// Synonym for `is_cancelled()`.
+/// ```cf
+/// if ctx.done() { return }
+/// ```
+fn (self: Context) done() -> bool {
+    return self.is_cancelled()
+}
+
+/// Returns the cancellation reason string.
+/// ```cf
+/// msg := ctx.reason()
+/// ```
+fn (self: Context) reason() -> str {
+    return abi.take_str(cfire_ctx_reason(self._inner._h))
+}
+
+/// Registers a callback invoked upon cancellation and returns its registration ID.
+/// ```cf
+/// id := ctx.on_cancel(|| { println("cancelled") })
+/// ```
+fn (self: Context) on_cancel(cb: fn()) -> u64 {
+    return abi.ctx_on_cancel(self._inner._h, cb)
+}
+
+/// Removes a previously registered cancellation callback by ID.
+/// ```cf
+/// ctx.remove_cancel_cb(id)
+/// ```
+fn (self: Context) remove_cancel_cb(cb_id: u64) {
+    cfire_ctx_remove_cancel_cb(self._inner._h, cb_id)
+}
+
+/// Blocks until the Context is cancelled or its deadline expires.
+/// ```cf
+/// ctx.wait()
+/// ```
+fn (self: Context) wait() {
+    cfire_ctx_wait(self._inner._h)
+}
+
+/// Blocks up to `ms` milliseconds or until the Context is cancelled; returns true if cancelled.
+/// ```cf
+/// cancelled := ctx.wait_for(100)
+/// ```
+fn (self: Context) wait_for(ms: i64) -> bool {
+    return cfire_ctx_wait_timeout(self._inner._h, ms)
+}

@@ -1,83 +1,45 @@
 #pragma once
+// runtime/core/haptics.hpp — Thin C++23 Wrapper for ext:haptics (libcfire_haptics.a)
+
 #include "../cfire_prelude.hpp"
+#include "../abi/cfire_haptics_abi.h"
 
 #include <cstdint>
 
 namespace cfire::haptics {
 
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-extern "C" {
-    std::int32_t cfire_apple_haptics_supported(void);
-    void cfire_apple_haptics_init(void);
-    void cfire_apple_haptics_lifecycle(std::int32_t active);
-    void cfire_apple_haptics_impact(std::int32_t style);
-    void cfire_apple_haptics_selection(void);
-    void cfire_apple_haptics_notify(std::int32_t kind);
-    void cfire_apple_haptics_transient(float intensity, float sharpness);
-    void cfire_apple_haptics_set_continuous(std::int32_t active, float intensity, float sharpness);
-}
-#endif
-
 [[nodiscard]] inline auto is_supported() noexcept -> bool {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    return cfire_apple_haptics_supported() != 0;
-#else
-    return false;
-#endif
+    return cfire_haptics_is_supported() != 0;
 }
 
 inline void init() noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_init();
-#endif
+    cfire_haptics_init();
 }
 
 inline void on_lifecycle(bool active) noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_lifecycle(active ? 1 : 0);
-#else
-    (void)active;
-#endif
+    cfire_haptics_on_lifecycle(active ? 1 : 0);
 }
 
 // style: 0=light, 1=medium, 2=heavy, 3=rigid, 4=soft
 inline void impact(std::int32_t style = 1) noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_impact(style);
-#else
-    (void)style;
-#endif
+    cfire_haptics_impact(style);
 }
 
 inline void selection() noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_selection();
-#endif
+    cfire_haptics_selection();
 }
 
 // kind: 0=success, 1=warning, 2=error
 inline void notify(std::int32_t kind = 0) noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_notify(kind);
-#else
-    (void)kind;
-#endif
+    cfire_haptics_notify(kind);
 }
 
 inline void transient(float intensity = 0.7f, float sharpness = 0.5f) noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_transient(intensity, sharpness);
-#else
-    (void)intensity; (void)sharpness;
-#endif
+    cfire_haptics_transient(intensity, sharpness);
 }
 
 inline void set_continuous(bool active, float intensity = 0.4f, float sharpness = 0.4f) noexcept {
-#if defined(__APPLE__) && defined(CFIRE_APPLE_HAPTICS_SWIFT)
-    cfire_apple_haptics_set_continuous(active ? 1 : 0, intensity, sharpness);
-#else
-    (void)active; (void)intensity; (void)sharpness;
-#endif
+    cfire_haptics_set_continuous(active ? 1 : 0, intensity, sharpness);
 }
 
 } // namespace cfire::haptics

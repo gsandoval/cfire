@@ -20,11 +20,26 @@
         const std::size_t n = call.args.size();
         std::string tname = format_type_ref_sema(t);
         for (auto p = tname.find("::"); p != std::string::npos; p = tname.find("::")) tname.replace(p, 2, ".");
-        auto check_ctor_args = [&](const FnDecl& ctor, std::string_view shown) -> std::expected<void, std::string> {
+        auto check_ctor_args = [&](const FnDecl& ctor, std::string_view shown, const TypeRef& target_tref) -> std::expected<void, std::string> {
             cf_.mark_fn_used(ctor.package_name, ctor.name);
             cf_.mark_method_used(ctor.ctor_type, ctor.name);
             if (n != ctor.params.size()) {
                 return emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH", std::format("constructor of '{}' expects {} argument(s), got {}", shown, ctor.params.size(), n)));
+            }
+            if (!target_tref.type_args.empty()) {
+                CallExpr ctor_call = call;
+                ctor_call.type_args = target_tref.type_args;
+                FnDecl instantiated = ctor;
+                if (instantiated.type_params.empty()) {
+                    if (!instantiated.owner_type_params.empty()) {
+                        instantiated.type_params = instantiated.owner_type_params;
+                    } else if (!instantiated.ctor_type.empty()) {
+                        if (auto sdit = cf_.struct_defs.find(instantiated.ctor_type); sdit != cf_.struct_defs.end()) {
+                            instantiated.type_params = sdit->second.type_params;
+                        }
+                    }
+                }
+                return check_call_argument_types(ctor_call, instantiated);
             }
             return check_call_argument_types(call, ctor);
         };
@@ -52,7 +67,7 @@
                     return {};
                 }
             }
-            if (const FnDecl* ctor = find_user_ctor(*t.elem_type)) return check_ctor_args(*ctor, format_type_ref_sema(*t.elem_type));
+            if (const FnDecl* ctor = find_user_ctor(*t.elem_type)) return check_ctor_args(*ctor, format_type_ref_sema(*t.elem_type), *t.elem_type);
             if (n > 1) {
                 return emit_error(diag_at(line, col, "cfire/INVALID-MAKE", std::format("'make({}, ...)' takes one '{}' value, or the arguments of a constructor 'fn ({}) make(...)', which '{}' does not declare", tname, format_type_ref_sema(*t.elem_type), t.elem_type->name, t.elem_type->name)));
             }
@@ -70,7 +85,7 @@
             }
             return {};
         }
-        if (const FnDecl* ctor = find_user_ctor(t)) return check_ctor_args(*ctor, tname);
+        if (const FnDecl* ctor = find_user_ctor(t)) return check_ctor_args(*ctor, tname, t);
         // Foreign C++ / vendor types (`make(cpp.std.pair[i32, str], 1, "x")`) take their C++ constructor's arguments.
         if (auto sep = tname.find('.'); sep != std::string::npos) {
             std::string q = tname.substr(0, sep);
@@ -371,14 +386,22 @@
             if ((id->name == "shared" || id->name == "own") && !is_ident_in_scope_sema(id->name)) {
                 if (auto r = emit_error(diag_at(line, col, "cfire/INVALID-SMART-PTR-CTOR", std::format("cannot call '{}' directly as a constructor; use 'make({}[T], ...)' instead", id->name, id->name))); !r) return r;
             }
-            if (!pkg_name_.empty()) {
-                if (auto pit = cf_.fn_sigs.find(pkg_name_ + "." + id->name); pit != cf_.fn_sigs.end()) {
-                    target_sig = &pit->second;
+            const bool is_builtin_scalar_cast =
+                id->name == "i8" || id->name == "i16" || id->name == "i32" || id->name == "i64" ||
+                id->name == "u8" || id->name == "byte" || id->name == "char" ||
+                id->name == "u16" || id->name == "u32" || id->name == "u64" ||
+                id->name == "usize" || id->name == "isize" ||
+                id->name == "f32" || id->name == "f64" || id->name == "bool" || id->name == "str";
+            if (!is_builtin_scalar_cast) {
+                if (!pkg_name_.empty()) {
+                    if (auto pit = cf_.fn_sigs.find(pkg_name_ + "." + id->name); pit != cf_.fn_sigs.end()) {
+                        target_sig = &pit->second;
+                    }
                 }
-            }
-            if (!target_sig) {
-                if (auto it = cf_.fn_sigs.find(id->name); it != cf_.fn_sigs.end()) {
-                    target_sig = &it->second;
+                if (!target_sig) {
+                    if (auto it = cf_.fn_sigs.find(id->name); it != cf_.fn_sigs.end()) {
+                        target_sig = &it->second;
+                    }
                 }
             }
         } else if (const auto* mem = std::get_if<MemberExpr>(&call.callee->node)) {
@@ -542,6 +565,23 @@
                         if (auto r = emit_error(diag_at(start_ln, start_col, "cfire/UNHANDLED-RESULT",
                                 std::format("fallible call to '{}.parse' returns '{}!' and must be handled with 'try' or 'or'", tname, tname))); !r) return r;
                     }
+                }
+                return {};
+            }
+            if (obj_id && obj_id->name == "abi" && !is_ident_in_scope_sema("abi")) {
+                for (const auto& a : call.args) {
+                    if (auto* cl = a.value ? std::get_if<ClosureExpr>(&a.value->node) : nullptr) {
+                        cl->is_escaping = true;
+                    }
+                    if (auto r = check_expr(a.value); !r) return r;
+                }
+                if (call.block_arg) {
+                    const_cast<ClosureExpr&>(*call.block_arg).is_escaping = true;
+                    if (auto r = check_closure_common(*call.block_arg, TypeId{}, false, line, col, nullptr); !r) return r;
+                }
+                if (!CheckedFile::is_stdlib_source_path(path_)) {
+                    return emit_error(diag_at(line, col, "cfire/STDLIB-ABI-LEAK",
+                        std::format("'abi.{}' is restricted to 'runtime/std/' internals", mem->field)));
                 }
                 return {};
             }
@@ -784,14 +824,36 @@
                 }
             }
             if (target_sig) {
-                if (target_sig->receiver) {
-                    if (const DeclVisInfo* dv = cf_.lookup_type_vis(target_sig->receiver->type.name, pkg_name_)) {
+                if (!CheckedFile::is_stdlib_source_path(path_)) {
+                    auto uses_abi_tr = [](const auto& self, const TypeRef& tr) -> bool {
+                        if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||
+                            tr.name.starts_with("abi.") || tr.name.starts_with("abi::")) return true;
+                        if (tr.elem_type && self(self, *tr.elem_type)) return true;
+                        if (tr.key_type && self(self, *tr.key_type)) return true;
+                        for (const auto& a : tr.type_args) if (self(self, a)) return true;
+                        for (const auto& t : tr.tuple_types) if (self(self, t)) return true;
+                        for (const auto& fp : tr.fn_params) if (self(self, fp)) return true;
+                        if (tr.fn_ret && self(self, *tr.fn_ret)) return true;
+                        return false;
+                    };
+                    bool leaks_abi = uses_abi_tr(uses_abi_tr, target_sig->return_type);
+                    for (const auto& p : target_sig->params) {
+                        if (uses_abi_tr(uses_abi_tr, p.type)) { leaks_abi = true; break; }
+                    }
+                    if (leaks_abi) {
+                        return emit_error(diag_at(line, col, "cfire/STDLIB-ABI-LEAK",
+                            std::format("stdlib ABI helper '{}' is restricted to 'runtime/std/' internals", mem->field)));
+                    }
+                }
+                if (target_sig->receiver || target_sig->is_static_method) {
+                    std::string owner_type = target_sig->receiver ? target_sig->receiver->type.name : target_sig->ctor_type;
+                    if (const DeclVisInfo* dv = cf_.lookup_type_vis(owner_type, pkg_name_)) {
                         cf_.mark_type_used(dv->package_name, dv->name);
                         cf_.mark_package_import_used(path_, pkg_name_, dv->package_name);
                         check_cross_package_decl(dv->package_name, dv->is_pub, dv->kind, dv->name,
                             dv->source_path, dv->line, line, col);
                     }
-                    cf_.mark_method_used(target_sig->receiver->type.name, target_sig->name);
+                    cf_.mark_method_used(owner_type, target_sig->name);
                 } else {
                     cf_.mark_package_import_used(path_, pkg_name_, target_sig->package_name);
                     check_cross_package_decl(target_sig->package_name, target_sig->is_pub, "fn", target_sig->name,
@@ -1120,10 +1182,76 @@
             }
         }
 
+        std::vector<const ParamDecl*> matched_target_params(call.args.size(), nullptr);
         if (target_sig) {
-            std::size_t actual_args = call.args.size() + (call.block_arg ? 1 : 0);
-            if (actual_args != target_sig->params.size()) {
-                if (auto r = emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH", std::format("call to '{}' expects {} argument(s), got {}", target_sig->name, target_sig->params.size(), actual_args))); !r) return r;
+            const bool has_variadic = !target_sig->params.empty() && target_sig->params.back().is_variadic;
+            const std::size_t fixed_count = has_variadic ? (target_sig->params.size() - 1) : target_sig->params.size();
+            std::vector<bool> filled(target_sig->params.size(), false);
+            bool seen_named = false;
+            std::size_t next_pos = 0;
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+                const auto& a = call.args[i];
+                if (!a.label.empty()) {
+                    seen_named = true;
+                    std::size_t found = target_sig->params.size();
+                    for (std::size_t k = 0; k < target_sig->params.size(); ++k) {
+                        if (target_sig->params[k].name == a.label) { found = k; break; }
+                    }
+                    if (found >= target_sig->params.size()) {
+                        std::string names;
+                        for (const auto& pd : target_sig->params) names += (names.empty() ? "" : ", ") + pd.name;
+                        if (auto r = emit_error(diag_at(a.line, a.col, "cfire/UNKNOWN-ARG-LABEL",
+                            std::format("'{}' has no parameter named '{}'; parameters: {}", target_sig->name, a.label, names))); !r) return r;
+                    } else if (target_sig->params[found].is_variadic) {
+                        if (auto r = emit_error(diag_at(a.line, a.col, "cfire/UNKNOWN-ARG-LABEL",
+                            std::format("variadic parameter '{}' of '{}' cannot be passed by name", a.label, target_sig->name))); !r) return r;
+                    } else if (filled[found]) {
+                        if (auto r = emit_error(diag_at(a.line, a.col, "cfire/ARITY-MISMATCH",
+                            std::format("duplicate argument for parameter '{}' in call to '{}'", a.label, target_sig->name))); !r) return r;
+                    } else {
+                        filled[found] = true;
+                        matched_target_params[i] = &target_sig->params[found];
+                    }
+                } else {
+                    while (next_pos < fixed_count && filled[next_pos]) ++next_pos;
+                    if (seen_named && !(has_variadic && next_pos >= fixed_count)) {
+                        if (auto r = emit_error(diag_at(a.line, a.col, "cfire/ARITY-MISMATCH",
+                            std::format("positional argument cannot follow named argument in call to '{}'", target_sig->name))); !r) return r;
+                    } else if (next_pos < fixed_count) {
+                        filled[next_pos] = true;
+                        matched_target_params[i] = &target_sig->params[next_pos++];
+                    } else if (has_variadic) {
+                        filled[fixed_count] = true;
+                        matched_target_params[i] = &target_sig->params.back();
+                    } else {
+                        if (auto r = emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                            std::format("call to '{}' expects at most {} argument(s), got {}", target_sig->name, fixed_count, call.args.size() + (call.block_arg ? 1 : 0)))); !r) return r;
+                        break;
+                    }
+                }
+            }
+            if (call.block_arg) {
+                while (next_pos < fixed_count && filled[next_pos]) ++next_pos;
+                if (next_pos < fixed_count) {
+                    filled[next_pos++] = true;
+                } else if (!has_variadic) {
+                    if (auto r = emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                        std::format("call to '{}' expects at most {} argument(s), got {}", target_sig->name, fixed_count, call.args.size() + 1))); !r) return r;
+                }
+            }
+            for (std::size_t k = 0; k < fixed_count; ++k) {
+                if (!filled[k] && !target_sig->params[k].default_val) {
+                    const std::size_t min_req = static_cast<std::size_t>(std::count_if(
+                        target_sig->params.begin(), target_sig->params.begin() + static_cast<std::ptrdiff_t>(fixed_count),
+                        [](const ParamDecl& pd) { return !pd.default_val; }));
+                    std::string exp_s = (min_req == fixed_count && !has_variadic)
+                        ? std::format("{}", fixed_count)
+                        : (has_variadic ? std::format("at least {}", min_req) : std::format("{}..{}", min_req, fixed_count));
+                    if (auto r = emit_error(diag_at(line, col, "cfire/ARITY-MISMATCH",
+                        std::format("call to '{}' expects {} argument(s), got {} (missing '{}')",
+                            target_sig->name, exp_s, call.args.size() + (call.block_arg ? 1 : 0), target_sig->params[k].name))); !r) return r;
+                    break;
+                }
             }
         } else if (iface_sig) {
             std::size_t actual_args = call.args.size() + (call.block_arg ? 1 : 0);
@@ -1306,11 +1434,13 @@
         std::unordered_map<std::string, TypeId> target_tp_map;
         std::unordered_map<std::string, TypeId> target_sub_map;
         if (target_sig) {
-            for (std::size_t ti = 0; ti < target_sig->type_params.size(); ++ti) {
-                const auto& tp = target_sig->type_params[ti];
+            const auto eff_tps = effective_call_type_params(*target_sig);
+            const auto eff_targs = effective_call_type_args(call);
+            for (std::size_t ti = 0; ti < eff_tps.size(); ++ti) {
+                const auto& tp = eff_tps[ti];
                 target_tp_map[tp.name] = cf_.type_table.make_type_param(tp.name, tp.constraints);
-                if (ti < call.type_args.size()) {
-                    TypeId ta = resolve_typeref(call.type_args[ti]);
+                if (ti < eff_targs.size()) {
+                    TypeId ta = resolve_typeref(eff_targs[ti]);
                     if (ta.is_valid() && !ta.is_unknown()) target_sub_map[tp.name] = ta;
                 }
             }
@@ -1373,15 +1503,18 @@
 
         auto expected_arg_type_for = [&](std::size_t idx, const CallArg& arg, bool is_block_arg = false) -> TypeId {
             if (target_sig) {
-                const ParamDecl* param = nullptr;
-                if (!arg.label.empty()) {
+                const ParamDecl* param = (idx < matched_target_params.size()) ? matched_target_params[idx] : nullptr;
+                if (!param && !arg.label.empty()) {
                     for (const auto& pd : target_sig->params) {
                         if (pd.name == arg.label) { param = &pd; break; }
                     }
-                } else if (idx < target_sig->params.size()) {
+                } else if (!param && idx < target_sig->params.size()) {
                     param = &target_sig->params[idx];
                 }
                 if (param) {
+                    if (param->is_variadic && (param->type.name == "Formattable" || param->type.name == "any")) {
+                        return {};
+                    }
                     TypeId want = !target_tp_map.empty()
                         ? cf_.type_table.substitute(cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(param->type, target_sig->package_name), &target_tp_map), target_sub_map)
                         : resolve_typeref_in_pkg(param->type, target_sig->package_name);
@@ -1475,15 +1608,8 @@
             }
             if (auto r = check_expr(arg.value, expected_arg_types[i]); !r) return r;
             if (target_sig && !target_tp_map.empty() && arg.value) {
-                const ParamDecl* param = nullptr;
-                if (!arg.label.empty()) {
-                    for (const auto& pd : target_sig->params) {
-                        if (pd.name == arg.label) { param = &pd; break; }
-                    }
-                } else if (i < target_sig->params.size()) {
-                    param = &target_sig->params[i];
-                }
-                if (param) {
+                const ParamDecl* param = (i < matched_target_params.size()) ? matched_target_params[i] : nullptr;
+                if (param && !(param->is_variadic && (param->type.name == "Formattable" || param->type.name == "any"))) {
                     TypeId pat = cf_.type_table.from_typeref(canonical_typeref_in_pkg_sema(param->type, target_sig->package_name), &target_tp_map);
                     TypeId got = infer_expr_type_id_sema(arg.value);
                     (void)cf_.type_table.unify(pat, got, target_sub_map);
@@ -1508,18 +1634,19 @@
                 }
             }
             bool expected_is_move = false;
-            if (target_sig && i < target_sig->params.size()) {
-                const auto& expected = target_sig->params[i].intent;
+            if (target_sig && i < matched_target_params.size() && matched_target_params[i]) {
+                const auto& mparam = *matched_target_params[i];
+                const auto& expected = mparam.intent;
                 expected_is_move = (expected == "move");
                 if ((expected == "mut" || expected == "out" || expected == "move") && arg.intent != expected) {
                     std::string_view rule = (expected == "out")
                         ? "cfire/OUT-CALLSITE"
                         : (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
-                    if (auto r = emit_error(diag_at(arg.line, arg.col, rule, std::format("parameter '{}' of {} requires explicit '{}' annotation at call-site", target_sig->params[i].name, target_sig->name, expected), {{"keyword", expected}})); !r) return r;
+                    if (auto r = emit_error(diag_at(arg.line, arg.col, rule, std::format("parameter '{}' of {} requires explicit '{}' annotation at call-site", mparam.name, target_sig->name, expected), {{"keyword", expected}})); !r) return r;
                 } else if (expected == "in" && (arg.intent == "mut" || arg.intent == "out")) {
-                    if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("parameter '{}' of '{}' has 'in' intent; remove redundant '{}' annotation at call-site", target_sig->params[i].name, target_sig->name, arg.intent), {{"keyword", arg.intent}})); !r) return r;
+                    if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("parameter '{}' of '{}' has 'in' intent; remove redundant '{}' annotation at call-site", mparam.name, target_sig->name, arg.intent), {{"keyword", arg.intent}})); !r) return r;
                 }
-                const auto& pt = target_sig->params[i].type;
+                const auto& pt = mparam.type;
                 if ((pt.is_slice || pt.is_array) && pt.name == "byte") {
                     if (const auto* arr_lit = std::get_if<ArrayLitExpr>(&arg.value->node)) {
                         for (const auto& el : arr_lit->elements) {
@@ -1664,6 +1791,10 @@
                      (i < matched_std_params.size() && matched_std_params[i] &&
                       (matched_std_params[i]->name == "path" || matched_std_params[i]->name.ends_with("path") ||
                        matched_std_params[i]->name == "file" || matched_std_params[i]->name == "dir")))) {
+                    continue;
+                }
+                if (cf_.type_table.to_string(want) == "context.Context" &&
+                    cf_.type_table.to_string(got) == "cfire_std_core_sync_context__Context") {
                     continue;
                 }
                 if (std_sig->ns_alias == "ai" && std_sig->name == "Client.stream" &&

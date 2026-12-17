@@ -1,0 +1,285 @@
+//! # RFC 6455 High-Level WebSockets & WSS Client & Server (`core:net/websocket`)
+//!
+//! HeaderBacked: true
+//! Header: core/net.hpp
+//! CoreKey: websocket
+//! Archive: net_http
+//! CppNamespace: cfire::websocket
+//! LinkFlags: (POSIX sockets + TLS)
+//!
+//! RFC 6455 full-duplex `ws://` and `wss://` WebSocket client (`connect`, with
+//! `verify_peer: false` for self-signed certificates), standalone server
+//! (`make(websocket.Server, port)`, `tls: websocket.TlsConfig{...}` for `wss://`),
+//! and connection upgrade handler (`upgrade`) with automated framing, client masking,
+//! and Ping/Pong management.
+
+package websocket
+
+import "core:net"
+import "core:net/http"
+
+/// An open WebSocket connection; messages are `str` (`recv_text`) or `[]byte` (`recv_binary`).
+/// ```cf
+/// mut ws := try websocket.connect("ws://127.0.0.1:8080/ws")
+/// ```
+pub type Conn struct {}
+
+/// A WebSocket server bound to a port (`make(websocket.Server, port)`); each connection runs on its own session thread, so handlers run concurrently.
+/// ```cf
+/// mut srv := try make(websocket.Server, 9001, host: "127.0.0.1")
+/// ```
+pub type Server struct {}
+
+/// Server certificate for `make(websocket.Server, port, tls: ...)`; the same type as `http.TlsConfig`.
+/// ```cf
+/// tls: websocket.TlsConfig{cert_file: "cert.pem", key_file: "key.pem"}
+/// ```
+pub type TlsConfig = http.TlsConfig
+
+/// Limits for `websocket.Server`: open sessions (over `max_websockets` a client gets 503), TLS/upgrade handshake deadline, and max frame size. Omitted or 0 fields keep their defaults.
+/// ```cf
+/// srv.set_limits(websocket.ServerLimits{max_websockets: 64})
+/// ```
+pub type ServerLimits struct {
+    /// Maximum simultaneous open WebSocket sessions (default `1024`).
+    max_websockets: usize = 1024
+    /// Deadline in milliseconds for TLS handshake and upgrade request (default `10000`).
+    header_timeout_ms: i32 = 10000
+    /// Largest accepted frame payload in bytes (default `16777216`).
+    max_frame_size: usize = 16777216
+}
+
+/// Establishes a `ws://` or `wss://` WebSocket connection and completes the RFC 6455 handshake.
+/// - cpp: cfire::websocket::connect(url, verify_peer)
+/// ```cf
+/// mut ws := try websocket.connect("ws://127.0.0.1:8080/ws")
+/// ```
+pub fn connect(url: str, verify_peer: bool = true) -> Conn! {
+    _ = url
+    _ = verify_peer
+    return error("unimplemented")
+}
+
+/// `make(websocket.Server, port)` creates a standalone WebSocket server listening on `host:port` (`0` picks an ephemeral port); add `tls: websocket.TlsConfig{...}` for `wss://`, and `host: "127.0.0.1"` for loopback-only.
+/// - cpp: cfire::websocket::make_server(port, tls, host)
+/// ```cf
+/// mut srv := try make(websocket.Server, 9001, host: "127.0.0.1")
+/// ```
+fn (Server) make(port: u16 = 0, tls: TlsConfig = http.TlsConfig{}, host: str = "0.0.0.0") -> Server! {
+    _ = port
+    _ = tls
+    _ = host
+    return error("unimplemented")
+}
+
+/// Upgrades an incoming HTTP or HTTPS connection to a WebSocket connection.
+/// - cpp: cfire::websocket::upgrade(req, conn)
+/// ```cf
+/// mut ws := try websocket.upgrade(req, mut conn)
+/// ```
+pub fn upgrade(req: http.Request, mut conn: net.TcpConn) -> Conn! {
+    _ = req
+    _ = conn
+    return error("unimplemented")
+}
+
+/// Creates an in-process full-duplex WebSocket client/server loopback pair.
+/// - cpp: cfire::websocket::pair()
+/// ```cf
+/// mut (client, server) := try websocket.pair()
+/// ```
+pub fn pair() -> (Conn, Conn)! {
+    return error("unimplemented")
+}
+
+/// Sends a UTF-8 text frame to the peer (masked if client).
+/// - cpp: self.send_text(msg)
+/// ```cf
+/// try ws.send_text("hello world")
+/// ```
+fn (mut self: Conn) send_text(msg: str) -> void! {
+    _ = self
+    _ = msg
+}
+
+/// Sends a binary data frame to the peer (masked if client).
+/// - cpp: self.send_binary(data)
+/// ```cf
+/// try ws.send_binary(payload)
+/// ```
+fn (mut self: Conn) send_binary(data: []byte) -> void! {
+    _ = self
+    _ = data
+}
+
+/// Receives the next text frame from the peer, automatically responding to Ping frames with Pong.
+/// - cpp: self.recv_text()
+/// ```cf
+/// msg := try ws.recv_text()
+/// ```
+fn (mut self: Conn) recv_text() -> str! {
+    _ = self
+    return ""
+}
+
+/// Receives the next binary frame from the peer.
+/// - cpp: self.recv_binary()
+/// ```cf
+/// bytes := try ws.recv_binary()
+/// ```
+fn (mut self: Conn) recv_binary() -> []byte! {
+    _ = self
+    return []
+}
+
+/// Sends a Ping control frame to check peer liveness.
+/// - cpp: self.ping(payload)
+/// ```cf
+/// try ws.ping("heartbeat")
+/// ```
+fn (mut self: Conn) ping(payload: str = "") -> void! {
+    _ = self
+    _ = payload
+}
+
+/// Sets read/write socket timeout in milliseconds (`0` for blocking).
+/// - cpp: self.set_timeout_ms(ms)
+/// ```cf
+/// ws.set_timeout_ms(10000)
+/// ```
+fn (mut self: Conn) set_timeout_ms(ms: i32) {
+    _ = self
+    _ = ms
+}
+
+/// Initiates a clean RFC 6455 closure handshake and closes the socket.
+/// - cpp: self.close(code, reason)
+/// ```cf
+/// ws.close()
+/// ```
+fn (mut self: Conn) close(code: u16 = 1000, reason: str = "") {
+    _ = self
+    _ = code
+    _ = reason
+}
+
+/// Returns `true` if the WebSocket connection is open.
+/// - cpp: self.is_open()
+/// ```cf
+/// if ws.is_open() { ... }
+/// ```
+fn (self: Conn) is_open() -> bool {
+    _ = self
+    return false
+}
+
+/// Accepts one incoming connection, completes the TLS and RFC 6455 upgrade handshake, and returns a `Conn`.
+/// - cpp: self.accept()
+/// ```cf
+/// mut ws := try srv.accept()
+/// ```
+fn (mut self: Server) accept() -> Conn! {
+    _ = self
+    return error("unimplemented")
+}
+
+/// Replaces the server's limits; call it before serving.
+/// - cpp: self.set_limits(limits)
+/// ```cf
+/// srv.set_limits(websocket.ServerLimits{max_websockets: 64})
+/// ```
+fn (mut self: Server) set_limits(limits: ServerLimits) {
+    _ = self
+    _ = limits
+}
+
+/// Returns the bound TCP port (useful when binding ephemeral port `0`).
+/// - cpp: self.port()
+/// ```cf
+/// port := srv.port()
+/// ```
+fn (self: Server) port() -> u16 {
+    _ = self
+    return 0
+}
+
+/// Returns `true` if TLS is active on the WebSocket server.
+/// - cpp: self.is_tls()
+/// ```cf
+/// if srv.is_tls() { ... }
+/// ```
+fn (self: Server) is_tls() -> bool {
+    _ = self
+    return false
+}
+
+/// Configures TLS on the server from PEM certificate and private key files.
+/// - cpp: self.enable_tls_files(cert_file, key_file)
+/// ```cf
+/// try srv.enable_tls_files("cert.pem", "key.pem")
+/// ```
+fn (mut self: Server) enable_tls_files(cert_file: str, key_file: str) -> void! {
+    _ = self
+    _ = cert_file
+    _ = key_file
+}
+
+/// Configures TLS on the server from in-memory PEM strings.
+/// - cpp: self.enable_tls_pem(cert_pem, key_pem)
+/// ```cf
+/// try srv.enable_tls_pem(pair.cert_pem, pair.key_pem)
+/// ```
+fn (mut self: Server) enable_tls_pem(cert_pem: str, key_pem: str) -> void! {
+    _ = self
+    _ = cert_pem
+    _ = key_pem
+}
+
+/// Returns the count of currently open WebSocket sessions.
+/// - cpp: self.sessions()
+/// ```cf
+/// n := srv.sessions()
+/// ```
+fn (self: Server) sessions() -> usize {
+    _ = self
+    return 0
+}
+
+/// Accepts and serves a single WebSocket connection with `handler`, on the calling thread.
+/// - cpp: self.serve_once(handler)
+/// ```cf
+/// srv.serve_once(|mut ws| { ... })
+/// ```
+fn (mut self: Server) serve_once(handler: fn(mut Conn) -> void) {
+    _ = self
+    _ = handler
+}
+
+/// Runs a blocking accept loop; each connection is upgraded and served on its own session thread.
+/// - cpp: self.listen_and_serve(handler)
+/// ```cf
+/// srv.listen_and_serve(|mut ws| { ... })
+/// ```
+fn (mut self: Server) listen_and_serve(handler: fn(mut Conn) -> void) {
+    _ = self
+    _ = handler
+}
+
+/// Starts the accept loop on a background thread; each connection gets its own session thread.
+/// - cpp: self.serve_in_background(handler)
+/// ```cf
+/// srv.serve_in_background(|mut ws| { ... })
+/// ```
+fn (mut self: Server) serve_in_background(handler: fn(mut Conn) -> void) {
+    _ = self
+    _ = handler
+}
+
+/// Stops the accept loop, shuts the open sessions down and waits for their handlers to return.
+/// - cpp: self.stop()
+/// ```cf
+/// srv.stop()
+/// ```
+fn (mut self: Server) stop() {
+    _ = self
+}

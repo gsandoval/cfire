@@ -4,6 +4,7 @@
 // no timeout) cannot give. Output goes to files rather than pipes, so a chatty child can never block on a full pipe.
 
 #include "../runtime/cfire_core_stdlib.hpp"
+#include "../runtime/detail/cfire_cache_paths.hpp"
 #include <chrono>
 #include <filesystem>
 #include <string>

@@ -1,0 +1,70 @@
+//! # Native Zstandard Frame Compression (`ext:compress/zstd`)
+//!
+//! Archive: compress
+//! CoreKey: compress
+//!
+//! Hardware-accelerated Zstandard frame compression and decompression backed by native `libzstd`
+//! (and Apple Compression `LZFSE`/`ZLIB` fallback on iOS).
+
+package zstd
+
+extern "C" fn cfire_zstd_compress(
+    src: abi.BytesView,
+    level: i32,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_zstd_decompress(
+    src: abi.BytesView,
+    max_output_bytes: usize,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+
+/// Compresses a byte slice (or `str` coerced to `[]byte`) into a Zstandard frame.
+/// ```cf
+/// blob := try zstd.compress(raw, level: 3)
+/// ```
+pub fn compress(input: []byte, level: i32 = 3) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_zstd_compress(abi.bytes_view(input), level, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Compresses a string into a Zstandard frame.
+/// ```cf
+/// blob := try zstd.compress_str(s, 3)
+/// ```
+pub fn compress_str(input: str, level: i32 = 3) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_zstd_compress(abi.bytes_view(input), level, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Decompresses a Zstandard frame using the embedded frame content size.
+/// ```cf
+/// orig := try zstd.decompress(blob)
+/// ```
+pub fn decompress(frame: []byte, max_output_bytes: usize = usize(67108864)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_zstd_decompress(abi.bytes_view(frame), max_output_bytes, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Decompresses a Zstandard frame into a UTF-8 string.
+/// ```cf
+/// orig := try zstd.decompress_str(blob)
+/// ```
+pub fn decompress_str(frame: []byte, max_output_bytes: usize = usize(67108864)) -> str! {
+    raw := try decompress(frame, max_output_bytes)
+    return try str.from_utf8(raw)
+}

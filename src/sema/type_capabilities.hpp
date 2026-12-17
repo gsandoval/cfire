@@ -163,11 +163,18 @@ namespace detail {
     std::string disp = std::string(json_support::strip_pkg_mangle(st.name));
     caps.to_string_fn = detail::find_struct_to_string_method(cf, st);
     caps.has_custom_to_string = (caps.to_string_fn != nullptr);
-    caps.equatable = true;
-    caps.ordered = false;
-    caps.non_ordered_reason = std::format(
-        "struct '{}' has no implicit '<' ordering; pass 'by: |x| ...' or 'less: |a, b| ...'", disp);
-    caps.hashable = true;
+    const bool is_move_only_st = st.has_drop || st.is_move_only || cf.move_only_structs.contains(st.name);
+    caps.equatable = !is_move_only_st || st.has_custom_eq;
+    caps.ordered = st.has_custom_cmp;
+    if (!caps.ordered) {
+        caps.non_ordered_reason = std::format(
+            "struct '{}' has no implicit '<' ordering; pass 'by: |x| ...' or 'less: |a, b| ...'", disp);
+    }
+    caps.hashable = !is_move_only_st;
+    if (is_move_only_st) {
+        caps.non_equatable_reason = std::format("move-only struct '{}' does not support structural '=='", disp);
+        caps.non_hashable_reason = std::format("move-only struct '{}' is not hashable", disp);
+    }
     caps.formattable = true;
     caps.default_constructible = true;
 
@@ -188,7 +195,7 @@ namespace detail {
             cf, fld.type, st.package_name, env.empty() ? nullptr : &env);
         TypeCapabilities fc = compute_type_capabilities(cf, ft, visiting);
         std::string ft_str = ft.is_valid() ? cf.type_table.to_string(ft) : fld.type.name;
-        if (!fc.equatable && caps.equatable) {
+        if (!fc.equatable && caps.equatable && !st.has_custom_eq) {
             caps.equatable = false;
             caps.non_equatable_reason = fc.non_equatable_reason.empty()
                 ? std::format("struct '{}' is not equatable because field '{}' ({}) is not equatable; pass 'eq:' or 'unique_by:'", disp, fld.name, ft_str)
@@ -512,12 +519,36 @@ namespace detail {
         }
 
         case TypeKind::NominalStruct: {
+            if (d.name.starts_with("abi.") || d.name.starts_with("abi::")) {
+                caps.equatable = false;
+                caps.ordered = false;
+                caps.hashable = false;
+                caps.formattable = false;
+                caps.default_constructible = true;
+                caps.non_equatable_reason = std::format("internal ABI type '{}' does not support '=='", tstr);
+                caps.non_ordered_reason = std::format("internal ABI type '{}' cannot be ordered", tstr);
+                caps.non_hashable_reason = std::format("internal ABI type '{}' is not hashable", tstr);
+                caps.non_formattable_reason = std::format("internal ABI type '{}' cannot be formatted directly", tstr);
+                return caps;
+            }
             if (d.name == "auto" || d.name == "unknown") {
                 caps.equatable = true;
                 caps.ordered = true;
                 caps.hashable = true;
                 caps.formattable = true;
                 caps.default_constructible = true;
+                return caps;
+            }
+            if (cf.interface_defs.contains(d.name)) {
+                caps.equatable = false;
+                caps.ordered = false;
+                caps.hashable = false;
+                caps.formattable = false;
+                caps.default_constructible = false;
+                caps.non_equatable_reason = std::format("interface '{}' has no concrete equality", d.name);
+                caps.non_ordered_reason = std::format("interface '{}' has no ordering", d.name);
+                caps.non_hashable_reason = std::format("interface '{}' is not hashable", d.name);
+                caps.non_formattable_reason = std::format("interface '{}' is not formattable", d.name);
                 return caps;
             }
             if (d.name == "Error" || d.name == "cfire::Error") {

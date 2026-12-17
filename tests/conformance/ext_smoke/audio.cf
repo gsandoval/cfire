@@ -71,6 +71,8 @@ fn main() {
 
     assert(audio.rms_level() >= 0.0)
     assert(audio.peak_level() >= 0.0)
+    custom_w.apply_adsr(0.005, 0.01, 0.7, 0.01)
+    audio.step_mixer(64)
 
     println("ext:audio ok")
 }

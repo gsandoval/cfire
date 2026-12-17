@@ -73,6 +73,7 @@ struct CommonCliArgs {
     std::vector<std::pair<std::string, std::string>> test_named_args;
     bool has_explicit_user_args = false;
     std::string test_target_filter;
+    std::string ir_stage = "hir";
 };
 
 [[nodiscard]] inline auto levenshtein_dist(std::string_view s1, std::string_view s2) -> std::size_t {
@@ -518,6 +519,14 @@ struct CommonCliArgs {
         }
         if (arg == "--print-data-dir") {
             out.print_data_dir = true;
+            continue;
+        }
+        if (arg == "--stage" && i + 1 < argc) {
+            out.ir_stage = argv[++i];
+            continue;
+        }
+        if (arg.starts_with("--stage=")) {
+            out.ir_stage = arg.substr(8);
             continue;
         }
         if (arg.starts_with("--web-profile=")) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "../cfire_prelude.hpp"
+#include "../detail/cfire_encoding_util.hpp"
 #include "fs.hpp"
 
 #include <span>

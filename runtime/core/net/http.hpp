@@ -1,142 +1,116 @@
 #pragma once
+// runtime/core/net/http.hpp — Thin C++23 Wrapper for core:net/http (libcfire_net_http.a)
+
+#include "../../cfire_prelude.hpp"
+#include "../../abi/cfire_net_http_abi.h"
+#include "../../abi/cfire_abi_cpp.hpp"
+
+#include "poller.hpp"
 #include "tcp.hpp"
 #include "tls.hpp"
 #include "url.hpp"
-#include "poller.hpp"
 
-#if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
-#include <emscripten.h>
-#elif defined(__APPLE__)
-#include <dlfcn.h>
-#endif
-
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <expected>
 #include <functional>
+#include <memory>
 #include <optional>
-#include <vector>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
-#include <expected>
-#include <unordered_map>
-#include <atomic>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
-#include <deque>
 #include <type_traits>
-#include <concepts>
-#include <cctype>
-#include <algorithm>
-#include <chrono>
-
-namespace cfire::http {
-struct Request;
-}
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace cfire::websocket {
 class Conn;
-[[nodiscard]] inline auto upgrade(const cfire::http::Request& req, cfire::net::TcpConn& tcp) -> std::expected<Conn, cfire::Error>;
-}
+} // namespace cfire::websocket
 
-// --- `core:net/http` (RFC 9112 HTTP/1.1 & HTTPS Client, Wire Protocol Engine, Server & Independent Router) ---
 namespace cfire::http {
 
 inline constexpr std::size_t kMaxHttpHeaders = 128;
-inline constexpr std::size_t kMaxHttpQueryParams = 256;
 
 namespace detail {
-// `x-cfire-*` header names are reserved and never sent. They used to be read as in-band TLS
-// controls (`x-cfire-tls-verify: false` disabled certificate checks), so code that forwarded
-// user-supplied headers could be downgraded. TLS behavior now comes only from typed parameters.
-[[nodiscard]] inline auto is_reserved_cfire_header(std::string_view k) -> bool {
-    if (k.size() < 8) return false;
-    for (std::size_t i = 0; i < 8; ++i) {
-        if (std::tolower(static_cast<unsigned char>(k[i])) != "x-cfire-"[i]) return false;
+
+[[nodiscard]] inline auto pack_headers(const std::unordered_map<std::string, std::string>& m) -> std::vector<std::uint8_t> {
+    std::vector<std::uint8_t> buf;
+    auto push_u32 = [&](std::uint32_t v) {
+        buf.push_back(static_cast<std::uint8_t>(v & 0xFF));
+        buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+        buf.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+        buf.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+    };
+    push_u32(static_cast<std::uint32_t>(m.size()));
+    for (const auto& [k, v] : m) {
+        push_u32(static_cast<std::uint32_t>(k.size()));
+        buf.insert(buf.end(), k.begin(), k.end());
+        push_u32(static_cast<std::uint32_t>(v.size()));
+        buf.insert(buf.end(), v.begin(), v.end());
     }
-    return true;
+    return buf;
 }
 
-[[nodiscard]] inline auto strip_crlf(std::string_view sv) -> std::string {
-    std::string out;
-    out.reserve(sv.size());
-    for (char c : sv) {
-        if (c != '\r' && c != '\n' && c != '\0') {
-            out.push_back(c);
-        }
+[[nodiscard]] inline auto unpack_headers(cfire_owned_bytes& b) -> std::unordered_map<std::string, std::string> {
+    std::unordered_map<std::string, std::string> m;
+    auto bytes = cfire::abi::take_bytes(b);
+    if (bytes.size() < 4) return m;
+    const auto* p = bytes.data();
+    const std::size_t total = bytes.size();
+    auto read_u32 = [&](std::size_t& off) -> std::uint32_t {
+        if (off + 4 > total) return 0;
+        std::uint32_t v = static_cast<std::uint32_t>(p[off]) |
+                          (static_cast<std::uint32_t>(p[off + 1]) << 8) |
+                          (static_cast<std::uint32_t>(p[off + 2]) << 16) |
+                          (static_cast<std::uint32_t>(p[off + 3]) << 24);
+        off += 4;
+        return v;
+    };
+    std::size_t off = 0;
+    std::uint32_t cnt = read_u32(off);
+    for (std::uint32_t i = 0; i < cnt && off < total; ++i) {
+        std::uint32_t klen = read_u32(off);
+        if (off + klen > total) break;
+        std::string k(reinterpret_cast<const char*>(p + off), klen);
+        off += klen;
+        std::uint32_t vlen = read_u32(off);
+        if (off + vlen > total) break;
+        std::string v(reinterpret_cast<const char*>(p + off), vlen);
+        off += vlen;
+        m.emplace(std::move(k), std::move(v));
     }
-    return out;
+    return m;
 }
+
+[[nodiscard]] inline auto is_reserved_cfire_header(std::string_view lower_name) noexcept -> bool {
+    return cfire_http_is_reserved_header(lower_name.data(), lower_name.size()) != 0;
+}
+
+[[nodiscard]] inline auto strip_crlf(std::string_view s) -> std::string {
+    cfire_owned_str out{};
+    cfire_http_strip_crlf(s.data(), s.size(), &out);
+    return cfire::abi::take_str(out);
+}
+
 } // namespace detail
 
 [[nodiscard]] inline auto status_text_for_code(int code) -> std::string {
-    switch (code) {
-        case 101: return "Switching Protocols";
-        case 200: return "OK";
-        case 201: return "Created";
-        case 202: return "Accepted";
-        case 204: return "No Content";
-        case 301: return "Moved Permanently";
-        case 302: return "Found";
-        case 304: return "Not Modified";
-        case 400: return "Bad Request";
-        case 401: return "Unauthorized";
-        case 403: return "Forbidden";
-        case 404: return "Not Found";
-        case 405: return "Method Not Allowed";
-        case 409: return "Conflict";
-        case 422: return "Unprocessable Entity";
-        case 426: return "Upgrade Required";
-        case 500: return "Internal Server Error";
-        case 501: return "Not Implemented";
-        case 502: return "Bad Gateway";
-        case 503: return "Service Unavailable";
-        default: return (code >= 200 && code < 300) ? "OK" : "Error";
-    }
+    cfire_owned_str out{};
+    cfire_http_status_text(code, &out);
+    return cfire::abi::take_str(out);
 }
 
 struct Response {
     int status_code = 200;
     int status = 200;
     std::string status_text{"OK"};
-    std::unordered_map<std::string, std::string> headers{};
     std::string body{};
+    std::unordered_map<std::string, std::string> headers{};
 
-    [[nodiscard]] auto is_ok() const noexcept -> bool { return status_code >= 200 && status_code < 300; }
-
-    auto set_header(std::string_view key, std::string_view val) -> Response& {
-        std::string lower_k;
-        lower_k.reserve(key.size());
-        for (char c : key) {
-            if (c != '\r' && c != '\n' && c != '\0') {
-                lower_k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-            }
-        }
-        headers[lower_k] = detail::strip_crlf(val);
-        return *this;
-    }
-
-    [[nodiscard]] auto header(std::string_view key, std::string_view fallback = "") const -> std::string {
-        std::string lower_k;
-        lower_k.reserve(key.size());
-        for (char c : key) lower_k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        auto it = headers.find(lower_k);
-        return (it != headers.end()) ? it->second : std::string(fallback);
-    }
-
-    // `keep_alive` is the server's choice to read another request on this connection.
-    [[nodiscard]] auto to_http_wire(bool keep_alive = false) const -> std::string {
-        std::string text = status_text.empty() ? status_text_for_code(status_code) : detail::strip_crlf(status_text);
-        std::string out = std::format("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: {}\r\n",
-            status_code, text, body.size(), keep_alive ? "keep-alive" : "close");
-        for (const auto& [k, v] : headers) {
-            if (k == "connection") continue;  // written above; a handler's `connection: close` turns keep-alive off
-            out += std::format("{}: {}\r\n", detail::strip_crlf(k), detail::strip_crlf(v));
-        }
-        out += "\r\n";
-        out += body;
-        return out;
-    }
-
-    static auto text(int code, std::string_view payload) -> Response {
+    [[nodiscard]] static auto text(int code, std::string_view payload) -> Response {
         Response r;
         r.status_code = code;
         r.status = code;
@@ -146,7 +120,7 @@ struct Response {
         return r;
     }
 
-    static auto json(int code, std::string_view json_str) -> Response {
+    [[nodiscard]] static auto json(int code, std::string_view json_str) -> Response {
         Response r;
         r.status_code = code;
         r.status = code;
@@ -156,272 +130,101 @@ struct Response {
         return r;
     }
 
-    static auto html(int code, std::string_view html_content) -> Response {
+    [[nodiscard]] static auto html(int code, std::string_view html_str) -> Response {
         Response r;
         r.status_code = code;
         r.status = code;
         r.status_text = status_text_for_code(code);
         r.headers["content-type"] = "text/html; charset=utf-8";
-        r.body = std::string(html_content);
+        r.body = std::string(html_str);
         return r;
     }
 
-    static auto redirect(std::string_view location, int code = 302) -> Response {
+    [[nodiscard]] static auto redirect(std::string_view location, int code = 302) -> Response {
         Response r;
         r.status_code = code;
         r.status = code;
         r.status_text = status_text_for_code(code);
         r.headers["location"] = detail::strip_crlf(location);
-        r.body = "";
         return r;
     }
 
-    static auto not_found(std::string_view message = "Not Found") -> Response {
-        return text(404, message);
+    [[nodiscard]] static auto bad_request(std::string_view msg) -> Response { return text(400, msg); }
+    [[nodiscard]] static auto not_found(std::string_view msg) -> Response { return text(404, msg); }
+
+    auto set_header(std::string_view key, std::string_view value) -> Response& {
+        std::string lk;
+        for (char c : detail::strip_crlf(key)) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (!lk.empty()) headers[std::move(lk)] = detail::strip_crlf(value);
+        return *this;
     }
 
-    static auto bad_request(std::string_view message = "Bad Request") -> Response {
-        return text(400, message);
+    [[nodiscard]] auto header(std::string_view name) const -> std::string {
+        std::string lk;
+        for (char c : name) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (auto it = headers.find(lk); it != headers.end()) return it->second;
+        for (const auto& [k, v] : headers) {
+            std::string kl;
+            for (char c : k) kl.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            if (kl == lk) return v;
+        }
+        return {};
     }
 
-    static auto internal_error(std::string_view message = "Internal Server Error") -> Response {
-        return text(500, message);
+    [[nodiscard]] auto is_ok() const noexcept -> bool {
+        return status_code >= 200 && status_code < 300;
+    }
+
+    [[nodiscard]] auto to_http_wire(bool keep_alive = false) const -> std::string {
+        int code = (status_code != 200 || status == 200) ? status_code : status;
+        auto packed = detail::pack_headers(headers);
+        cfire_owned_str wire{};
+        cfire_http_response_to_wire(code, status_text.data(), status_text.size(),
+                                    body.data(), body.size(), packed.data(), packed.size(),
+                                    keep_alive ? 1 : 0, &wire);
+        return cfire::abi::take_str(wire);
     }
 };
 
 struct Request {
-    std::string remote_addr{};  // peer IP address of the client connection
-    std::string method{"GET"};
+    std::string method{};
     std::string path{"/"};
     std::string raw_query{};
-    std::unordered_map<std::string, std::string> query_params{};
-    std::unordered_map<std::string, std::string> headers{};
-    std::unordered_map<std::string, std::string> params{};
     std::string body{};
+    std::string remote_addr{};
+    std::unordered_map<std::string, std::string> headers{};
+    std::unordered_map<std::string, std::string> query_params{};
+    std::unordered_map<std::string, std::string> params{};
 
-    [[nodiscard]] auto header(std::string_view key, std::string_view fallback = "") const -> std::string {
-        std::string lower_k;
-        lower_k.reserve(key.size());
-        for (char c : key) lower_k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        auto it = headers.find(lower_k);
-        return (it != headers.end()) ? it->second : std::string(fallback);
+    [[nodiscard]] auto header(std::string_view name) const -> std::string {
+        std::string lk;
+        for (char c : name) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (auto it = headers.find(lk); it != headers.end()) return it->second;
+        for (const auto& [k, v] : headers) {
+            std::string kl;
+            for (char c : k) kl.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            if (kl == lk) return v;
+        }
+        return {};
     }
 
-    [[nodiscard]] auto query(std::string_view key, std::string_view fallback = "") const -> std::string {
-        auto it = query_params.find(std::string(key));
-        return (it != query_params.end()) ? it->second : std::string(fallback);
+    [[nodiscard]] auto query(std::string_view name, std::string_view default_val = "") const -> std::string {
+        auto it = query_params.find(std::string(name));
+        return it != query_params.end() ? it->second : std::string(default_val);
     }
 
-    [[nodiscard]] auto param(std::string_view key, std::string_view fallback = "") const -> std::string {
-        auto it = params.find(std::string(key));
-        return (it != params.end()) ? it->second : std::string(fallback);
+    [[nodiscard]] auto param(std::string_view name) const -> std::string {
+        auto it = params.find(std::string(name));
+        return it != params.end() ? it->second : std::string{};
     }
 };
 
 struct SseEvent {
     std::string event{};
-    std::string data{};
     std::string id{};
+    std::string data{};
 };
 
-[[nodiscard]] inline auto decode_chunked_body(std::string_view raw) -> std::string {
-    std::string out;
-    std::size_t pos = 0;
-    while (pos < raw.size()) {
-        std::size_t crlf = raw.find("\r\n", pos);
-        std::size_t delim_len = 2;
-        if (crlf == std::string_view::npos) {
-            crlf = raw.find('\n', pos);
-            delim_len = 1;
-        }
-        if (crlf == std::string_view::npos) break;
-        std::string_view hex_sv = raw.substr(pos, crlf - pos);
-        if (auto semi = hex_sv.find(';'); semi != std::string_view::npos) {
-            hex_sv = hex_sv.substr(0, semi);
-        }
-        while (!hex_sv.empty() && (hex_sv.front() == ' ' || hex_sv.front() == '\t')) hex_sv.remove_prefix(1);
-        while (!hex_sv.empty() && (hex_sv.back() == ' ' || hex_sv.back() == '\t')) hex_sv.remove_suffix(1);
-        if (hex_sv.empty()) {
-            pos = crlf + delim_len;
-            continue;
-        }
-        std::size_t chunk_len = 0;
-        for (char c : hex_sv) {
-            chunk_len <<= 4;
-            if (c >= '0' && c <= '9') chunk_len |= static_cast<std::size_t>(c - '0');
-            else if (c >= 'a' && c <= 'f') chunk_len |= static_cast<std::size_t>(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') chunk_len |= static_cast<std::size_t>(c - 'A' + 10);
-            else return std::string(raw);
-        }
-        pos = crlf + delim_len;
-        if (chunk_len == 0) break;
-        std::size_t avail = std::min(chunk_len, raw.size() - pos);
-        out.append(raw.substr(pos, avail));
-        pos += avail;
-        if (pos + 2 <= raw.size() && raw[pos] == '\r' && raw[pos + 1] == '\n') pos += 2;
-        else if (pos < raw.size() && raw[pos] == '\n') pos += 1;
-    }
-    return out;
-}
-
-inline auto parse_response(std::string_view raw) -> std::expected<Response, cfire::Error> {
-    Response res;
-    std::size_t header_end = raw.find("\r\n\r\n");
-    std::size_t body_start = header_end + 4;
-    if (header_end == std::string_view::npos) {
-        header_end = raw.find("\n\n");
-        body_start = header_end + 2;
-    }
-    if (header_end == std::string_view::npos) {
-        return cfire::make_error("malformed HTTP response: missing header delimiter");
-    }
-
-    std::string_view header_section = raw.substr(0, header_end);
-    if (body_start <= raw.size()) {
-        res.body = std::string(raw.substr(body_start));
-    }
-
-    std::size_t line_start = 0;
-    bool is_first = true;
-    while (line_start < header_section.size()) {
-        std::size_t line_end = header_section.find('\n', line_start);
-        if (line_end == std::string_view::npos) line_end = header_section.size();
-        std::string_view line = header_section.substr(line_start, line_end - line_start);
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
-
-        if (is_first) {
-            is_first = false;
-            std::size_t sp1 = line.find(' ');
-            if (sp1 != std::string_view::npos) {
-                std::size_t sp2 = line.find(' ', sp1 + 1);
-                std::string_view code_sv = (sp2 != std::string_view::npos)
-                    ? line.substr(sp1 + 1, sp2 - (sp1 + 1))
-                    : line.substr(sp1 + 1);
-                res.status_code = cfire::detail::parse_int<int>(code_sv).value_or(0);
-                res.status = res.status_code;
-                if (sp2 != std::string_view::npos) {
-                    res.status_text = std::string(line.substr(sp2 + 1));
-                }
-            }
-        } else {
-            std::size_t colon = line.find(':');
-            if (colon != std::string_view::npos) {
-                if (res.headers.size() >= kMaxHttpHeaders) {
-                    return cfire::make_error("HTTP response header count exceeds maximum limit (128)");
-                }
-                std::string_view k = line.substr(0, colon);
-                std::string_view v = line.substr(colon + 1);
-                while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
-                std::string lower_k;
-                for (char c : k) lower_k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-                res.headers[lower_k] = std::string(v);
-            }
-        }
-        line_start = line_end + 1;
-    }
-    if (auto it = res.headers.find("transfer-encoding"); it != res.headers.end() && it->second.contains("chunked")) {
-        res.body = decode_chunked_body(res.body);
-    }
-    return res;
-}
-
-inline auto parse_request(std::string_view raw) -> std::expected<Request, cfire::Error> {
-    if (raw.empty()) return cfire::make_error("empty HTTP request");
-
-    std::size_t header_end = raw.find("\r\n\r\n");
-    std::size_t body_start = header_end + 4;
-    if (header_end == std::string_view::npos) {
-        header_end = raw.find("\n\n");
-        body_start = header_end + 2;
-    }
-    if (header_end == std::string_view::npos) {
-        return cfire::make_error("malformed HTTP request: missing header delimiter");
-    }
-
-    std::string_view header_section = raw.substr(0, header_end);
-    Request req;
-    if (body_start <= raw.size()) {
-        req.body = std::string(raw.substr(body_start));
-    }
-
-    std::size_t line_start = 0;
-    bool is_first = true;
-    while (line_start < header_section.size()) {
-        std::size_t line_end = header_section.find('\n', line_start);
-        if (line_end == std::string_view::npos) line_end = header_section.size();
-        std::string_view line = header_section.substr(line_start, line_end - line_start);
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
-        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
-
-        if (is_first) {
-            is_first = false;
-            std::size_t sp1 = line.find(' ');
-            if (sp1 == std::string_view::npos) return cfire::make_error("malformed HTTP request line");
-            req.method = std::string(line.substr(0, sp1));
-            for (char& c : req.method) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-
-            std::size_t sp2 = line.find(' ', sp1 + 1);
-            std::string_view target = (sp2 != std::string_view::npos)
-                ? line.substr(sp1 + 1, sp2 - (sp1 + 1))
-                : line.substr(sp1 + 1);
-
-            std::size_t qm = target.find('?');
-            if (qm != std::string_view::npos) {
-                req.path = cfire::url::decode(target.substr(0, qm));
-                req.raw_query = std::string(target.substr(qm + 1));
-
-                std::string_view qsv = req.raw_query;
-                std::size_t pos = 0;
-                while (pos < qsv.size()) {
-                    std::size_t next_amp = qsv.find('&', pos);
-                    if (next_amp == std::string_view::npos) next_amp = qsv.size();
-                    std::string_view pair = qsv.substr(pos, next_amp - pos);
-                    std::size_t eq = pair.find('=');
-                    if (eq != std::string_view::npos) {
-                        if (req.query_params.size() >= kMaxHttpQueryParams) {
-                            return cfire::make_error("HTTP query parameter count exceeds maximum limit (256)");
-                        }
-                        req.query_params[cfire::url::decode(pair.substr(0, eq))] = cfire::url::decode(pair.substr(eq + 1));
-                    } else if (!pair.empty()) {
-                        if (req.query_params.size() >= kMaxHttpQueryParams) {
-                            return cfire::make_error("HTTP query parameter count exceeds maximum limit (256)");
-                        }
-                        req.query_params[cfire::url::decode(pair)] = "";
-                    }
-                    pos = next_amp + 1;
-                }
-            } else {
-                req.path = cfire::url::decode(target);
-            }
-            if (req.path.empty()) req.path = "/";
-        } else if (!line.empty()) {
-            std::size_t colon = line.find(':');
-            if (colon != std::string_view::npos) {
-                if (req.headers.size() >= kMaxHttpHeaders) {
-                    return cfire::make_error("HTTP request header count exceeds maximum limit (128)");
-                }
-                std::string_view k = line.substr(0, colon);
-                std::string_view v = line.substr(colon + 1);
-                while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
-                std::string lower_k;
-                lower_k.reserve(k.size());
-                for (char c : k) lower_k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-                if ((lower_k == "content-length" || lower_k == "transfer-encoding") && req.headers.contains(lower_k)) {
-                    // duplicate framing headers are a request-smuggling vector.
-                    return cfire::make_error(std::format("duplicate {} header", lower_k), 400);
-                }
-                req.headers[lower_k] = std::string(v);
-            }
-        }
-        line_start = line_end + 1;
-    }
-
-    return req;
-}
-
-// per-connection limits for the built-in server. Errors carry the HTTP status to send
-// (Error::code): 400 malformed / ambiguous framing, 408 deadline exceeded, 413 body too large.
-// the server certificate for `make(http.Server, port, tls: http.TlsConfig{...})`: files or in-memory PEM.
 struct TlsConfig {
     std::string cert_file{};
     std::string key_file{};
@@ -432,428 +235,123 @@ struct TlsConfig {
 struct ServerLimits {
     int header_timeout_ms = 10000;
     int body_timeout_ms = 30000;
-    std::size_t max_body_bytes = 10 * 1024 * 1024;
-    std::size_t workers = std::max<std::size_t>(4, 2 * static_cast<std::size_t>(std::thread::hardware_concurrency()));
-    std::size_t max_pending = 128;
-    // an idle keep-alive connection is closed after this long; 0 turns keep-alive off.
     int keepalive_timeout_ms = 5000;
+    std::size_t max_header_bytes = 65536;
+    std::size_t max_body_bytes = 10485760;
+    std::size_t workers = 4;
+    std::size_t max_connections = 10000;
+    std::size_t max_pending = 256;
     std::size_t max_requests_per_conn = 1000;
     std::size_t max_websockets = 1024;
-    std::size_t max_connections = 10000;
 };
 
 namespace detail {
-enum class ChunkStatus : std::uint8_t { NeedMore, Done, Malformed, TooLarge };
 
-// Strict incremental chunked-body decoder: `raw` is everything received after the header section.
-// Only CRLF line endings, hex sizes (with optional `;ext`), CRLF after each chunk, trailers ignored.
-// `consumed`, when given, is set to the length of the chunked body (trailers included) once it is Done.
-[[nodiscard]] inline auto decode_chunked_strict(std::string_view raw, std::size_t max_bytes, std::string& out,
-                                                std::size_t* consumed = nullptr) -> ChunkStatus {
-    out.clear();
-    std::size_t pos = 0;
-    for (;;) {
-        std::size_t crlf = raw.find("\r\n", pos);
-        if (crlf == std::string_view::npos) return raw.size() - pos > 64 ? ChunkStatus::Malformed : ChunkStatus::NeedMore;
-        std::string_view size_sv = raw.substr(pos, crlf - pos);
-        if (auto semi = size_sv.find(';'); semi != std::string_view::npos) size_sv = size_sv.substr(0, semi);
-        if (size_sv.empty() || size_sv.size() > 15) return ChunkStatus::Malformed;
-        std::size_t len = 0;
-        for (char c : size_sv) {
-            int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
-            if (d < 0) return ChunkStatus::Malformed;
-            len = (len << 4) | static_cast<std::size_t>(d);
-        }
-        pos = crlf + 2;
-        if (len == 0) {
-            // Trailer section: lines until an empty line.
-            for (;;) {
-                std::size_t t = raw.find("\r\n", pos);
-                if (t == std::string_view::npos) return ChunkStatus::NeedMore;
-                if (t == pos) {
-                    if (consumed != nullptr) *consumed = t + 2;
-                    return ChunkStatus::Done;
-                }
-                pos = t + 2;
-            }
-        }
-        if (out.size() + len > max_bytes) return ChunkStatus::TooLarge;
-        if (raw.size() < pos + len + 2) return ChunkStatus::NeedMore;
-        if (raw[pos + len] != '\r' || raw[pos + len + 1] != '\n') return ChunkStatus::Malformed;
-        out.append(raw.substr(pos, len));
-        pos += len + 2;
-    }
+[[nodiscard]] inline auto take_req_wire(cfire_http_req_wire& w) -> Request {
+    Request r;
+    r.method = cfire::abi::take_str(w.method);
+    r.path = cfire::abi::take_str(w.path);
+    r.raw_query = cfire::abi::take_str(w.raw_query);
+    r.body = cfire::abi::take_str(w.body);
+    r.remote_addr = cfire::abi::take_str(w.remote_addr);
+    r.headers = unpack_headers(w.packed_headers);
+    r.query_params = unpack_headers(w.packed_query_params);
+    r.params = unpack_headers(w.packed_params);
+    return r;
 }
 
-enum class ReadMore : std::uint8_t { Data, Eof, Deadline };
-
-// Reads more bytes into `buf` before an absolute deadline. A per-read socket timeout (recv error after
-// waiting) keeps waiting until the deadline; an immediate error (reset) or a zero-length read is EOF.
-[[nodiscard]] inline auto read_more_until(cfire::net::TcpConn& conn, std::string& buf,
-                                          std::chrono::steady_clock::time_point deadline) -> ReadMore {
-    using clock = std::chrono::steady_clock;
-    for (;;) {
-        auto now = clock::now();
-        if (now >= deadline) return ReadMore::Deadline;
-        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-        conn.set_timeout_ms(static_cast<int>(std::clamp<long long>(left, 1, 2000)));
-        auto started = clock::now();
-        auto chunk = conn.read_text(8192);
-        if (chunk) {
-            if (chunk->empty()) return ReadMore::Eof;
-            buf.append(*chunk);
-            return ReadMore::Data;
-        }
-        if (clock::now() - started < std::chrono::milliseconds(1)) return ReadMore::Eof;
-    }
+[[nodiscard]] inline auto fill_req_wire(const Request& r) -> cfire_http_req_wire {
+    cfire_http_req_wire w{};
+    w.method = cfire_owned_str_copy(r.method.data(), r.method.size());
+    w.path = cfire_owned_str_copy(r.path.data(), r.path.size());
+    w.raw_query = cfire_owned_str_copy(r.raw_query.data(), r.raw_query.size());
+    w.body = cfire_owned_str_copy(r.body.data(), r.body.size());
+    w.remote_addr = cfire_owned_str_copy(r.remote_addr.data(), r.remote_addr.size());
+    auto ph = pack_headers(r.headers);
+    w.packed_headers = cfire_owned_bytes_copy(ph.data(), ph.size());
+    auto pq = pack_headers(r.query_params);
+    w.packed_query_params = cfire_owned_bytes_copy(pq.data(), pq.size());
+    auto pp = pack_headers(r.params);
+    w.packed_params = cfire_owned_bytes_copy(pp.data(), pp.size());
+    return w;
 }
 
-// builds requests from bytes as they arrive, so the same rules serve a blocking reader and the
-// event loop. It keeps the bytes after a complete request (pipelining). Errors carry the HTTP status to
-// send: 400 malformed or ambiguous framing, 413 body too large, 431 header section too large.
+[[nodiscard]] inline auto take_resp_wire(cfire_http_resp_wire& w) -> Response {
+    Response r;
+    r.status_code = w.status_code;
+    r.status = w.status_code;
+    r.status_text = cfire::abi::take_str(w.status_text);
+    r.body = cfire::abi::take_str(w.body);
+    r.headers = unpack_headers(w.packed_headers);
+    return r;
+}
+
+[[nodiscard]] inline auto to_c_limits(const ServerLimits& lim) noexcept -> cfire_http_server_limits {
+    return cfire_http_server_limits{
+        lim.header_timeout_ms, lim.body_timeout_ms, lim.keepalive_timeout_ms,
+        lim.max_header_bytes, lim.max_body_bytes, lim.workers,
+        lim.max_connections, lim.max_pending, lim.max_requests_per_conn, lim.max_websockets
+    };
+}
+
 class RequestAssembler {
 public:
-    enum class Status : std::uint8_t { NeedMore, Ready, Error };
+    enum class Status : std::uint8_t { NeedMore = 0, Ready = 1, Error = 2 };
 
-    explicit RequestAssembler(std::size_t max_body_bytes) noexcept : max_body_(max_body_bytes) {}
-
-    [[nodiscard]] auto buffer() noexcept -> std::string& { return buf_; }
-    void feed(std::string_view bytes) { buf_.append(bytes); }
-    // True once some bytes of the next request are buffered.
-    [[nodiscard]] auto started() const noexcept -> bool { return have_head_ || !buf_.empty(); }
-    [[nodiscard]] auto headers_done() const noexcept -> bool { return have_head_; }
-    // Whether the last request allows another on the same connection (HTTP/1.1 unless `Connection: close`;
-    // HTTP/1.0 only with `Connection: keep-alive`).
-    [[nodiscard]] auto keep_alive() const noexcept -> bool { return keep_alive_; }
-    [[nodiscard]] auto error_status() const noexcept -> int { return error_status_; }
-    [[nodiscard]] auto error_message() const noexcept -> const std::string& { return error_message_; }
-
-    [[nodiscard]] auto step() -> Status {
-        if (error_status_ != 0) return Status::Error;
-        if (!have_head_) {
-            const std::size_t header_end = buf_.find("\r\n\r\n");
-            if (header_end == std::string::npos) {
-                if (buf_.size() > 65536) return fail(431, "HTTP header section exceeds maximum size (64KB)");
-                return Status::NeedMore;
-            }
-            if (auto st = parse_head(header_end); st != Status::NeedMore) return st;
+    explicit RequestAssembler(std::size_t max_body_bytes, std::size_t max_header_bytes = 65536) noexcept
+        : handle_(cfire_http_assembler_create(max_body_bytes, max_header_bytes)) {}
+    ~RequestAssembler() {
+        if (handle_) cfire_http_assembler_destroy(std::exchange(handle_, nullptr));
+    }
+    RequestAssembler(const RequestAssembler&) = delete;
+    auto operator=(const RequestAssembler&) -> RequestAssembler& = delete;
+    RequestAssembler(RequestAssembler&& o) noexcept : handle_(std::exchange(o.handle_, nullptr)) {}
+    auto operator=(RequestAssembler&& o) noexcept -> RequestAssembler& {
+        if (this != &o) {
+            if (handle_) cfire_http_assembler_destroy(handle_);
+            handle_ = std::exchange(o.handle_, nullptr);
         }
-        if (chunked_) {
-            std::string body;
-            std::size_t consumed = 0;
-            switch (decode_chunked_strict(buf_, max_body_, body, &consumed)) {
-                case ChunkStatus::NeedMore: return Status::NeedMore;
-                case ChunkStatus::Malformed: return fail(400, "malformed chunked request body");
-                case ChunkStatus::TooLarge: return fail(413, "payload too large");
-                case ChunkStatus::Done: break;
-            }
-            req_.body = std::move(body);
-            req_.headers.erase("transfer-encoding");
-            buf_.erase(0, consumed);
-            return Status::Ready;
-        }
-        if (buf_.size() < content_len_) return Status::NeedMore;
-        req_.body = buf_.substr(0, content_len_);
-        buf_.erase(0, content_len_);
-        return Status::Ready;
+        return *this;
     }
 
-    // The request `step()` reported Ready; the assembler is then ready for the next one.
+    void feed(std::string_view sv) { cfire_http_assembler_feed(handle_, sv.data(), sv.size()); }
+    [[nodiscard]] auto step() -> Status { return static_cast<Status>(cfire_http_assembler_step(handle_)); }
     [[nodiscard]] auto take() -> Request {
-        Request out = std::move(req_);
-        req_ = Request{};
-        have_head_ = false;
-        chunked_ = false;
-        content_len_ = 0;
-        return out;
+        cfire_http_req_wire w{};
+        cfire_http_assembler_take(handle_, &w);
+        return take_req_wire(w);
     }
-
-    // The error for input that ended early: before any byte (code 0, nothing to answer), inside the header
-    // section, or inside the body.
+    [[nodiscard]] auto keep_alive() const noexcept -> bool { return cfire_http_assembler_keep_alive(handle_) != 0; }
+    [[nodiscard]] auto started() const noexcept -> bool { return cfire_http_assembler_started(handle_) != 0; }
+    [[nodiscard]] auto headers_done() const noexcept -> bool { return cfire_http_assembler_headers_done(handle_) != 0; }
+    [[nodiscard]] auto error_status() const noexcept -> int { return cfire_http_assembler_error_status(handle_); }
+    [[nodiscard]] auto error_message() const -> std::string {
+        cfire_owned_str out{};
+        cfire_http_assembler_error_message(handle_, &out);
+        return cfire::abi::take_str(out);
+    }
     [[nodiscard]] auto eof_error() const -> cfire::Error {
-        if (!started()) return cfire::Error("connection closed before request");
-        if (!have_head_) return cfire::Error("malformed HTTP request: missing header delimiter", 400);
-        if (chunked_) return cfire::Error("truncated chunked request body", 400);
-        return cfire::Error(std::format("truncated request body: got {} of {} bytes", buf_.size(), content_len_), 400);
+        int code = 0;
+        cfire_owned_str msg{};
+        cfire_http_assembler_eof_error(handle_, &code, &msg);
+        return cfire::Error(cfire::abi::take_str(msg), code);
     }
+    [[nodiscard]] auto raw_handle() const noexcept -> cfire_http_assembler_t { return handle_; }
 
 private:
-    auto fail(int status, std::string message) -> Status {
-        error_status_ = status;
-        error_message_ = std::move(message);
-        return Status::Error;
-    }
-
-    auto parse_head(std::size_t header_end) -> Status {
-        std::string_view head = std::string_view(buf_).substr(0, header_end);
-        for (std::size_t i = 0; i < head.size(); ++i) {
-            if (head[i] == '\n' && (i == 0 || head[i - 1] != '\r')) return fail(400, "malformed HTTP request: bare LF line ending");
-        }
-        auto req_res = parse_request(std::string_view(buf_).substr(0, header_end + 4));
-        if (!req_res) {
-            int code = req_res.error().code() != 0 ? req_res.error().code() : 400;
-            return fail(code, std::string(req_res.error().message()));
-        }
-        req_ = std::move(*req_res);
-        req_.body.clear();
-
-        std::string_view line = head.substr(0, head.find("\r\n"));
-        const bool http10 = line.ends_with("HTTP/1.0");
-        std::string conn_hdr = req_.header("connection");
-        for (char& c : conn_hdr) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        keep_alive_ = http10 ? conn_hdr.contains("keep-alive") : !conn_hdr.contains("close");
-
-        auto cl_it = req_.headers.find("content-length");
-        auto te_it = req_.headers.find("transfer-encoding");
-        if (cl_it != req_.headers.end() && te_it != req_.headers.end()) {
-            return fail(400, "request has both Content-Length and Transfer-Encoding");
-        }
-        content_len_ = 0;
-        chunked_ = false;
-        if (te_it != req_.headers.end()) {
-            std::string te;
-            for (char c : te_it->second) if (c != ' ' && c != '\t') te.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-            if (te != "chunked") return fail(400, std::format("unsupported Transfer-Encoding '{}'", te_it->second));
-            chunked_ = true;
-        } else if (cl_it != req_.headers.end()) {
-            std::string_view v = cl_it->second;
-            while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.remove_suffix(1);
-            if (v.empty() || v.size() > 19 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-                return fail(400, std::format("invalid Content-Length '{}'", cl_it->second));
-            }
-            content_len_ = cfire::detail::parse_int<std::size_t>(v).value_or(0);
-            if (content_len_ > max_body_) {
-                return fail(413, std::format("payload too large: Content-Length {} exceeds limit {}", content_len_, max_body_));
-            }
-        }
-        buf_.erase(0, header_end + 4);
-        have_head_ = true;
-        return Status::NeedMore;
-    }
-
-    std::size_t max_body_;
-    std::string buf_{};
-    Request req_{};
-    bool have_head_ = false;
-    bool chunked_ = false;
-    bool keep_alive_ = false;
-    std::size_t content_len_ = 0;
-    int error_status_ = 0;
-    std::string error_message_{};
+    cfire_http_assembler_t handle_{nullptr};
 };
 
-// Reads one request on a blocking connection (`serve_once`, `read_http_request`). The header deadline starts
-// now, the body deadline once the header section is complete.
-inline auto read_next_request(cfire::net::TcpConn& conn, RequestAssembler& as, const ServerLimits& lim)
-    -> std::expected<Request, cfire::Error> {
-    using clock = std::chrono::steady_clock;
-    auto deadline = clock::now() + std::chrono::milliseconds(lim.header_timeout_ms);
-    bool in_body = false;
-    for (;;) {
-        switch (as.step()) {
-            case RequestAssembler::Status::Ready: return as.take();
-            case RequestAssembler::Status::Error: return cfire::make_error(as.error_message(), as.error_status());
-            case RequestAssembler::Status::NeedMore: break;
-        }
-        if (!in_body && as.headers_done()) {
-            in_body = true;
-            deadline = clock::now() + std::chrono::milliseconds(lim.body_timeout_ms);
-        }
-        auto st = read_more_until(conn, as.buffer(), deadline);
-        if (st == ReadMore::Deadline) {
-            return cfire::make_error(in_body ? "request body deadline exceeded" : "request header deadline exceeded", 408);
-        }
-        if (st == ReadMore::Eof) return std::unexpected(as.eof_error());
-    }
-}
-} // namespace detail
-
-inline auto read_http_request(cfire::net::TcpConn& conn, const ServerLimits& lim)
+[[nodiscard]] inline auto read_next_request(cfire::net::TcpConn& conn, RequestAssembler& as, const ServerLimits& lim)
     -> std::expected<Request, cfire::Error>
 {
-    detail::RequestAssembler as(lim.max_body_bytes);
-    return detail::read_next_request(conn, as, lim);
-}
-
-inline auto read_http_request(cfire::net::TcpConn& conn, std::size_t max_body_size = 10 * 1024 * 1024)
-    -> std::expected<Request, cfire::Error>
-{
-    ServerLimits lim;
-    lim.max_body_bytes = max_body_size;
-    return read_http_request(conn, lim);
-}
-
-#if defined(__APPLE__)
-namespace detail {
-struct AppleSessionState {
-    std::mutex mtx{};
-    std::condition_variable cv{};
-    bool done{false};
-    bool has_error{false};
-    bool size_exceeded{false};
-    std::string error_msg{};
-    int status_code{0};
-    std::unordered_map<std::string, std::string> headers{};
-    std::string body{};
-    std::size_t max_response_bytes{0};
-};
-
-[[nodiscard]] inline auto ensure_apple_session_delegate_class(void* objc_lib) -> void* {
-    static std::mutex reg_mtx;
-    static void* cls = nullptr;
-    std::lock_guard<std::mutex> lock(reg_mtx);
-    if (cls) return cls;
-
-    using GetClsFn = void*(*)(const char*);
-    using AllocClsFn = void*(*)(void*, const char*, std::size_t);
-    using AddIvarFn = signed char(*)(void*, const char*, std::size_t, std::uint8_t, const char*);
-    using AddMethodFn = signed char(*)(void*, void*, void(*)(void), const char*);
-    using RegClsFn = void(*)(void*);
-    using SelRegFn = void*(*)(const char*);
-    using GetIvarFn = void*(*)(void*, const char*);
-    using IvarOffFn = std::ptrdiff_t(*)(void*);
-    using MsgSendFn = void(*)();
-
-    auto get_cls = reinterpret_cast<GetClsFn>(::dlsym(objc_lib, "objc_getClass"));
-    auto alloc_cls = reinterpret_cast<AllocClsFn>(::dlsym(objc_lib, "objc_allocateClassPair"));
-    auto add_ivar = reinterpret_cast<AddIvarFn>(::dlsym(objc_lib, "class_addIvar"));
-    auto add_method = reinterpret_cast<AddMethodFn>(::dlsym(objc_lib, "class_addMethod"));
-    auto reg_cls = reinterpret_cast<RegClsFn>(::dlsym(objc_lib, "objc_registerClassPair"));
-    auto sel_reg = reinterpret_cast<SelRegFn>(::dlsym(objc_lib, "sel_registerName"));
-    auto get_ivar = reinterpret_cast<GetIvarFn>(::dlsym(objc_lib, "class_getInstanceVariable"));
-    auto ivar_off = reinterpret_cast<IvarOffFn>(::dlsym(objc_lib, "ivar_getOffset"));
-    auto msg_send = reinterpret_cast<MsgSendFn>(::dlsym(objc_lib, "objc_msgSend"));
-
-    if (!get_cls || !alloc_cls || !add_ivar || !add_method || !reg_cls || !sel_reg || !get_ivar || !ivar_off || !msg_send) {
-        return nullptr;
+    auto cl = to_c_limits(lim);
+    cfire_http_req_wire w{};
+    cfire_error err{};
+    if (!cfire_http_read_next_request(conn.raw_handle(), as.raw_handle(), &cl, &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
     }
-
-    if (void* existing = get_cls("CfireURLSessionDelegate")) {
-        cls = existing;
-        return cls;
-    }
-
-    void* nsObject = get_cls("NSObject");
-    if (!nsObject) return nullptr;
-    void* newCls = alloc_cls(nsObject, "CfireURLSessionDelegate", 0);
-    if (!newCls) return get_cls("CfireURLSessionDelegate");
-
-    (void)add_ivar(newCls, "_cfire_state", sizeof(void*), static_cast<std::uint8_t>(alignof(void*) >= 8 ? 3 : 2), "^v");
-
-    struct Helpers {
-        static auto get_state(void* self, void* libc) -> AppleSessionState* {
-            using GetObjClsFn = void*(*)(void*);
-            using GetIvarFn2 = void*(*)(void*, const char*);
-            using IvarOffFn2 = std::ptrdiff_t(*)(void*);
-            auto obj_cls = reinterpret_cast<GetObjClsFn>(::dlsym(libc, "object_getClass"));
-            auto get_ivar2 = reinterpret_cast<GetIvarFn2>(::dlsym(libc, "class_getInstanceVariable"));
-            auto ivar_off2 = reinterpret_cast<IvarOffFn2>(::dlsym(libc, "ivar_getOffset"));
-            if (!self || !obj_cls || !get_ivar2 || !ivar_off2) return nullptr;
-            void* c = obj_cls(self);
-            void* iv = c ? get_ivar2(c, "_cfire_state") : nullptr;
-            if (!iv) return nullptr;
-            std::ptrdiff_t off = ivar_off2(iv);
-            AppleSessionState* ptr = nullptr;
-            std::memcpy(&ptr, reinterpret_cast<const char*>(self) + off, sizeof(ptr));
-            return ptr;
-        }
-        static void did_receive_data(void* self, void* /*_cmd*/, void* /*session*/, void* dataTask, void* data) {
-            void* libc = ::dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_LOCAL);
-            AppleSessionState* st = libc ? get_state(self, libc) : nullptr;
-            if (!st || !data) return;
-            auto msg_send2 = reinterpret_cast<void(*)()>(::dlsym(libc, "objc_msgSend"));
-            auto sel_reg2 = reinterpret_cast<void*(*)(const char*)>(::dlsym(libc, "sel_registerName"));
-            if (!msg_send2 || !sel_reg2) return;
-            const void* bytes = reinterpret_cast<const void*(*)(void*, void*)>(msg_send2)(data, sel_reg2("bytes"));
-            unsigned long len = reinterpret_cast<unsigned long(*)(void*, void*)>(msg_send2)(data, sel_reg2("length"));
-            bool exceeded = false;
-            {
-                std::lock_guard<std::mutex> lk(st->mtx);
-                if (st->max_response_bytes > 0 && st->body.size() + static_cast<std::size_t>(len) > st->max_response_bytes) {
-                    st->size_exceeded = true;
-                    exceeded = true;
-                } else if (bytes && len > 0) {
-                    st->body.append(reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(len));
-                }
-            }
-            if (exceeded && dataTask) {
-                reinterpret_cast<void(*)(void*, void*)>(msg_send2)(dataTask, sel_reg2("cancel"));
-            }
-        }
-        static void did_complete(void* self, void* /*_cmd*/, void* /*session*/, void* task, void* err) {
-            void* libc = ::dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_LOCAL);
-            AppleSessionState* st = libc ? get_state(self, libc) : nullptr;
-            if (!st) return;
-            auto msg_send2 = reinterpret_cast<void(*)()>(::dlsym(libc, "objc_msgSend"));
-            auto sel_reg2 = reinterpret_cast<void*(*)(const char*)>(::dlsym(libc, "sel_registerName"));
-            auto get_cls2 = reinterpret_cast<void*(*)(const char*)>(::dlsym(libc, "objc_getClass"));
-
-            std::lock_guard<std::mutex> lk(st->mtx);
-            if (task && msg_send2 && sel_reg2) {
-                void* resp = reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(task, sel_reg2("response"));
-                void* httpRespCls = get_cls2 ? get_cls2("NSHTTPURLResponse") : nullptr;
-                bool is_http = false;
-                if (resp && httpRespCls) {
-                    is_http = reinterpret_cast<signed char(*)(void*, void*, void*)>(msg_send2)(
-                        resp, sel_reg2("isKindOfClass:"), httpRespCls) != 0;
-                }
-                if (resp && is_http) {
-                    long code = reinterpret_cast<long(*)(void*, void*)>(msg_send2)(resp, sel_reg2("statusCode"));
-                    if (code > 0) st->status_code = static_cast<int>(code);
-                    void* hdrDict = reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(resp, sel_reg2("allHeaderFields"));
-                    if (hdrDict) {
-                        void* keys = reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(hdrDict, sel_reg2("allKeys"));
-                        unsigned long count = keys
-                            ? reinterpret_cast<unsigned long(*)(void*, void*)>(msg_send2)(keys, sel_reg2("count"))
-                            : 0;
-                        void* selObjAtIdx = sel_reg2("objectAtIndex:");
-                        void* selObjForKey = sel_reg2("objectForKey:");
-                        void* selDesc = sel_reg2("description");
-                        void* selUTF8 = sel_reg2("UTF8String");
-                        for (unsigned long i = 0; i < count; ++i) {
-                            void* kObj = reinterpret_cast<void*(*)(void*, void*, unsigned long)>(msg_send2)(keys, selObjAtIdx, i);
-                            void* vObj = kObj ? reinterpret_cast<void*(*)(void*, void*, void*)>(msg_send2)(hdrDict, selObjForKey, kObj) : nullptr;
-                            void* kDesc = kObj ? reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(kObj, selDesc) : nullptr;
-                            void* vDesc = vObj ? reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(vObj, selDesc) : nullptr;
-                            const char* ks = kDesc ? reinterpret_cast<const char*(*)(void*, void*)>(msg_send2)(kDesc, selUTF8) : nullptr;
-                            const char* vs = vDesc ? reinterpret_cast<const char*(*)(void*, void*)>(msg_send2)(vDesc, selUTF8) : nullptr;
-                            if (ks && vs && st->headers.size() < kMaxHttpHeaders) {
-                                std::string lk_key;
-                                for (const char* p = ks; *p != '\0'; ++p) {
-                                    lk_key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(*p))));
-                                }
-                                st->headers[std::move(lk_key)] = strip_crlf(vs);
-                            }
-                        }
-                    }
-                }
-            }
-            if (err && !st->size_exceeded) {
-                st->has_error = true;
-                if (msg_send2 && sel_reg2) {
-                    void* desc = reinterpret_cast<void*(*)(void*, void*)>(msg_send2)(err, sel_reg2("localizedDescription"));
-                    const char* utf8 = desc ? reinterpret_cast<const char*(*)(void*, void*)>(msg_send2)(desc, sel_reg2("UTF8String")) : nullptr;
-                    if (utf8) st->error_msg = utf8;
-                }
-            }
-            st->done = true;
-            st->cv.notify_all();
-        }
-    };
-
-    (void)add_method(
-        newCls,
-        sel_reg("URLSession:dataTask:didReceiveData:"),
-        reinterpret_cast<void(*)(void)>(&Helpers::did_receive_data),
-        "v@:@@@");
-    (void)add_method(
-        newCls,
-        sel_reg("URLSession:task:didCompleteWithError:"),
-        reinterpret_cast<void(*)(void)>(&Helpers::did_complete),
-        "v@:@@@");
-    reg_cls(newCls);
-    cls = newCls;
-    return cls;
+    return take_req_wire(w);
 }
 
 [[nodiscard]] inline auto request_apple_foundation(
@@ -861,452 +359,110 @@ struct AppleSessionState {
     std::string_view url_str,
     std::string_view body,
     std::string_view content_type,
-    const std::unordered_map<std::string, std::string>& extra_headers,
+    const std::unordered_map<std::string, std::string>& headers,
     std::int64_t timeout_ms = 30000,
     std::size_t max_response_bytes = 0
 ) -> std::expected<Response, cfire::Error> {
-    if (timeout_ms < 0) return cfire::make_error("http request timed out", 408);
-    void* objc_lib = ::dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_GLOBAL);
-    (void)::dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_LAZY | RTLD_GLOBAL);
-    (void)::dlopen("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", RTLD_LAZY | RTLD_GLOBAL);
-    void* handle = objc_lib ? objc_lib : RTLD_DEFAULT;
-
-    using ObjcGetClassFn = void*(*)(const char*);
-    using SelRegisterNameFn = void*(*)(const char*);
-    using ObjcMsgSendFn = void(*)();
-
-    auto get_class = reinterpret_cast<ObjcGetClassFn>(::dlsym(handle, "objc_getClass"));
-    auto sel_reg = reinterpret_cast<SelRegisterNameFn>(::dlsym(handle, "sel_registerName"));
-    auto msg_send = reinterpret_cast<ObjcMsgSendFn>(::dlsym(handle, "objc_msgSend"));
-    auto get_ivar = reinterpret_cast<void*(*)(void*, const char*)>(::dlsym(handle, "class_getInstanceVariable"));
-    auto ivar_off = reinterpret_cast<std::ptrdiff_t(*)(void*)>(::dlsym(handle, "ivar_getOffset"));
-    if (!get_class || !sel_reg || !msg_send || !get_ivar || !ivar_off) {
-        return cfire::make_error("Objective-C runtime unavailable for HTTPS request");
+    auto ph = pack_headers(headers);
+    cfire_http_resp_wire w{};
+    cfire_error err{};
+    if (!cfire_http_request_apple_foundation(
+            method.data(), method.size(), url_str.data(), url_str.size(),
+            body.data(), body.size(), content_type.data(), content_type.size(),
+            ph.data(), ph.size(), timeout_ms, max_response_bytes, &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
     }
-
-    void* nsStrCls = get_class("NSString");
-    void* nsUrlCls = get_class("NSURL");
-    void* nsReqCls = get_class("NSMutableURLRequest");
-    void* nsDataCls = get_class("NSData");
-    void* nsSessCls = get_class("NSURLSession");
-    void* nsSessCfgCls = get_class("NSURLSessionConfiguration");
-    void* delCls = ensure_apple_session_delegate_class(handle);
-    if (!nsStrCls || !nsUrlCls || !nsReqCls || !nsDataCls || !nsSessCls || !nsSessCfgCls || !delCls) {
-        return cfire::make_error("Foundation NSURLSession classes unavailable");
-    }
-
-    using FnVoid0 = void*(*)(void*, void*);
-    using FnStrUTF8 = void*(*)(void*, void*, const char*);
-    using FnObj1 = void*(*)(void*, void*, void*);
-    using FnVoid1 = void(*)(void*, void*, void*);
-    using FnVoid0Call = void(*)(void*, void*);
-    using FnVoidDouble = void(*)(void*, void*, double);
-    using FnVoid2 = void(*)(void*, void*, void*, void*);
-    using FnDataBytes = void*(*)(void*, void*, const void*, unsigned long);
-    using FnSessCreate = void*(*)(void*, void*, void*, void*, void*);
-
-    auto fnVoid0 = reinterpret_cast<FnVoid0>(msg_send);
-    auto fnVoid0Call = reinterpret_cast<FnVoid0Call>(msg_send);
-
-    void* poolCls = get_class("NSAutoreleasePool");
-    void* pool = poolCls
-        ? fnVoid0(fnVoid0(poolCls, sel_reg("alloc")), sel_reg("init"))
-        : nullptr;
-    auto pool_guard = cfire::scope_exit([&]() {
-        if (pool) fnVoid0Call(pool, sel_reg("drain"));
-    });
-
-    auto fnStr = reinterpret_cast<FnStrUTF8>(msg_send);
-    void* selUTF8 = sel_reg("stringWithUTF8String:");
-
-    std::string u_s(url_str);
-    void* urlNsStr = fnStr(nsStrCls, selUTF8, u_s.c_str());
-    void* nsUrl = urlNsStr ? reinterpret_cast<FnObj1>(msg_send)(nsUrlCls, sel_reg("URLWithString:"), urlNsStr) : nullptr;
-    if (!nsUrl) return cfire::make_error("invalid URL for Foundation HTTPS request");
-
-    void* req = reinterpret_cast<FnObj1>(msg_send)(nsReqCls, sel_reg("requestWithURL:"), nsUrl);
-    if (!req) return cfire::make_error("failed to allocate NSMutableURLRequest");
-
-    double timeout_sec = (timeout_ms == 0) ? 86400.0 : std::max(0.001, static_cast<double>(timeout_ms) / 1000.0);
-    reinterpret_cast<FnVoidDouble>(msg_send)(req, sel_reg("setTimeoutInterval:"), timeout_sec);
-
-    std::string m_s(method);
-    void* mNsStr = fnStr(nsStrCls, selUTF8, m_s.c_str());
-    reinterpret_cast<FnVoid1>(msg_send)(req, sel_reg("setHTTPMethod:"), mNsStr);
-
-    void* selSetHdr = sel_reg("setValue:forHTTPHeaderField:");
-    if (!content_type.empty()) {
-        std::string ct_s(content_type);
-        void* kStr = fnStr(nsStrCls, selUTF8, "Content-Type");
-        void* vStr = fnStr(nsStrCls, selUTF8, ct_s.c_str());
-        if (kStr && vStr) reinterpret_cast<FnVoid2>(msg_send)(req, selSetHdr, vStr, kStr);
-    }
-    for (const auto& [k, v] : extra_headers) {
-        if (detail::is_reserved_cfire_header(k)) continue;
-        void* kStr = fnStr(nsStrCls, selUTF8, k.c_str());
-        void* vStr = fnStr(nsStrCls, selUTF8, v.c_str());
-        if (kStr && vStr) reinterpret_cast<FnVoid2>(msg_send)(req, selSetHdr, vStr, kStr);
-    }
-    if (!body.empty()) {
-        void* bodyData = reinterpret_cast<FnDataBytes>(msg_send)(
-            nsDataCls, sel_reg("dataWithBytes:length:"), body.data(), static_cast<unsigned long>(body.size()));
-        if (bodyData) {
-            reinterpret_cast<FnVoid1>(msg_send)(req, sel_reg("setHTTPBody:"), bodyData);
-        }
-    }
-
-    auto st = std::make_unique<AppleSessionState>();
-    st->max_response_bytes = max_response_bytes;
-
-    void* delegate = fnVoid0(fnVoid0(delCls, sel_reg("alloc")), sel_reg("init"));
-    if (!delegate) return cfire::make_error("failed to allocate NSURLSession delegate");
-    void* state_ivar = get_ivar(delCls, "_cfire_state");
-    AppleSessionState* raw_st = st.get();
-    std::memcpy(reinterpret_cast<char*>(delegate) + ivar_off(state_ivar), &raw_st, sizeof(raw_st));
-
-    void* cfg = fnVoid0(nsSessCfgCls, sel_reg("ephemeralSessionConfiguration"));
-    if (cfg) {
-        reinterpret_cast<FnVoidDouble>(msg_send)(cfg, sel_reg("setTimeoutIntervalForRequest:"), timeout_sec);
-        reinterpret_cast<FnVoidDouble>(msg_send)(cfg, sel_reg("setTimeoutIntervalForResource:"), timeout_sec);
-    }
-    void* session = reinterpret_cast<FnSessCreate>(msg_send)(
-        nsSessCls, sel_reg("sessionWithConfiguration:delegate:delegateQueue:"), cfg, delegate, nullptr);
-    if (!session) {
-        fnVoid0Call(delegate, sel_reg("release"));
-        return cfire::make_error("failed to create NSURLSession");
-    }
-
-    void* task = reinterpret_cast<FnObj1>(msg_send)(session, sel_reg("dataTaskWithRequest:"), req);
-    if (!task) {
-        fnVoid0Call(session, sel_reg("invalidateAndCancel"));
-        fnVoid0Call(delegate, sel_reg("release"));
-        return cfire::make_error("failed to create NSURLSessionDataTask");
-    }
-
-    fnVoid0Call(task, sel_reg("resume"));
-    {
-        std::unique_lock<std::mutex> lk(st->mtx);
-        if (timeout_ms > 0) {
-            if (!st->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&]() { return st->done; })) {
-                lk.unlock();
-                fnVoid0Call(session, sel_reg("invalidateAndCancel"));
-                fnVoid0Call(delegate, sel_reg("release"));
-                return cfire::make_error("http request timed out", 408);
-            }
-        } else {
-            st->cv.wait(lk, [&]() { return st->done; });
-        }
-    }
-
-    fnVoid0Call(session, sel_reg("finishTasksAndInvalidate"));
-    fnVoid0Call(delegate, sel_reg("release"));
-
-    if (st->size_exceeded) {
-        return cfire::make_error("http response body exceeds max_response_bytes limit", 413);
-    }
-    if (st->has_error) {
-        return cfire::make_error(
-            st->error_msg.empty() ? "Foundation HTTPS request failed" : std::format("Foundation HTTPS request failed: {}", st->error_msg));
-    }
-
-    Response out;
-    if (st->status_code > 0) {
-        out.status_code = st->status_code;
-        out.status = st->status_code;
-    }
-    out.status_text = status_text_for_code(out.status_code);
-    out.headers = std::move(st->headers);
-    out.body = std::move(st->body);
-    return out;
+    return take_resp_wire(w);
 }
+
+class SessionThreads {
+public:
+    SessionThreads() : handle_(cfire_http_sessions_create()) {}
+    ~SessionThreads() {
+        if (handle_) cfire_http_sessions_destroy(std::exchange(handle_, nullptr));
+    }
+    SessionThreads(const SessionThreads&) = delete;
+    auto operator=(const SessionThreads&) -> SessionThreads& = delete;
+
+    template <typename Fn>
+    [[nodiscard]] auto start(std::size_t cap, std::shared_ptr<cfire::net::detail::CloseGuard> guard, Fn& fn) -> bool {
+        auto* fp = new Fn(std::move(fn));
+        cfire_closure_void cl{
+            [](void* ctx) { (*static_cast<Fn*>(ctx))(); },
+            fp,
+            [](void* ctx) { delete static_cast<Fn*>(ctx); }
+        };
+        return cfire_http_sessions_start(handle_, cap, guard ? guard->raw_handle() : nullptr, cl) != 0;
+    }
+
+    void shutdown_all() noexcept { cfire_http_sessions_shutdown_all(handle_); }
+    void join_all() noexcept { cfire_http_sessions_join_all(handle_); }
+    [[nodiscard]] auto live() -> std::size_t { return cfire_http_sessions_live(handle_); }
+
+private:
+    cfire_http_sessions_t handle_{nullptr};
+};
+
 } // namespace detail
-#endif
 
-namespace detail {
-[[nodiscard]] inline auto client_read_chunk(
-    cfire::net::TcpConn& conn,
-    bool has_deadline,
-    std::chrono::steady_clock::time_point deadline
-) -> std::expected<std::string, cfire::Error> {
-    if (!has_deadline) {
-        conn.set_timeout_ms(0);
-        return conn.read_text(4096);
-    }
-    auto rem_fn = [&]() -> std::int64_t {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-    };
-    for (;;) {
-        std::int64_t rem = rem_fn();
-        if (rem <= 0) return cfire::make_error("http request timed out", 408);
-        conn.set_timeout_ms(static_cast<int>(std::clamp<std::int64_t>(rem, 1, 2000000000LL)));
-        auto t0 = std::chrono::steady_clock::now();
-        auto chunk = conn.read_text(4096);
-        if (chunk) return chunk;
-        std::int64_t new_rem = rem_fn();
-        if (new_rem <= 0) return cfire::make_error("http request timed out", 408);
-        auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        // Guard against OS timer waking 1-5ms before `deadline` on SO_RCVTIMEO
-        if (waited >= rem / 2 && waited > 0) {
-            continue;
-        }
-        return std::unexpected(chunk.error());
-    }
+[[nodiscard]] inline auto decode_chunked_body(std::string_view raw) -> std::string {
+    cfire_owned_str out{};
+    cfire_http_decode_chunked_body(raw.data(), raw.size(), &out);
+    return cfire::abi::take_str(out);
 }
 
-[[nodiscard]] inline auto response_complete_on_wire(std::string_view method, std::string_view raw) -> bool {
-    std::size_t hdr_end = raw.find("\r\n\r\n");
-    std::size_t sep_len = 4;
-    if (hdr_end == std::string_view::npos) {
-        hdr_end = raw.find("\n\n");
-        sep_len = 2;
+[[nodiscard]] inline auto parse_response(std::string_view raw) -> std::expected<Response, cfire::Error> {
+    cfire_http_resp_wire w{};
+    cfire_error err{};
+    if (!cfire_http_parse_response(raw.data(), raw.size(), &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
     }
-    if (hdr_end == std::string_view::npos) return false;
-    std::string_view hdr = raw.substr(0, hdr_end);
-    std::string_view body = raw.substr(hdr_end + sep_len);
-    std::string upper_m(method);
-    for (char& c : upper_m) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    if (upper_m == "HEAD") return true;
-
-    std::size_t first_nl = hdr.find('\n');
-    std::string_view first_line = (first_nl == std::string_view::npos) ? hdr : hdr.substr(0, first_nl);
-    if (auto sp1 = first_line.find(' '); sp1 != std::string_view::npos) {
-        auto sp2 = first_line.find(' ', sp1 + 1);
-        int code = cfire::detail::parse_int<int>(first_line.substr(sp1 + 1, sp2 == std::string_view::npos ? sp2 : sp2 - sp1 - 1)).value_or(0);
-        if (code == 204 || code == 304) return true;
-    }
-
-    std::optional<std::size_t> content_len;
-    bool chunked = false;
-    std::size_t pos = (first_nl == std::string_view::npos) ? hdr.size() : first_nl + 1;
-    while (pos < hdr.size()) {
-        std::size_t nl = hdr.find('\n', pos);
-        if (nl == std::string_view::npos) nl = hdr.size();
-        std::string_view line = hdr.substr(pos, nl - pos);
-        pos = nl + 1;
-        while (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        std::size_t col = line.find(':');
-        if (col == std::string_view::npos) continue;
-        std::string_view k = line.substr(0, col);
-        std::string_view v = line.substr(col + 1);
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.remove_suffix(1);
-        std::string lk;
-        lk.reserve(k.size());
-        for (char c : k) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        if (lk == "content-length") {
-            if (auto parsed = cfire::detail::parse_int<std::size_t>(v)) content_len = *parsed;
-        } else if (lk == "transfer-encoding") {
-            std::string lv;
-            for (char c : v) lv.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-            if (lv.contains("chunked")) chunked = true;
-        }
-    }
-    if (chunked) {
-        std::string dummy;
-        std::size_t consumed = 0;
-        return decode_chunked_strict(body, body.size() + 64, dummy, &consumed) == ChunkStatus::Done;
-    }
-    if (content_len.has_value()) {
-        return body.size() >= *content_len;
-    }
-    return false;
+    return detail::take_resp_wire(w);
 }
-} // namespace detail
+
+[[nodiscard]] inline auto parse_request(std::string_view raw) -> std::expected<Request, cfire::Error> {
+    cfire_http_req_wire w{};
+    cfire_error err{};
+    if (!cfire_http_parse_request(raw.data(), raw.size(), &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
+    }
+    return detail::take_req_wire(w);
+}
+
+[[nodiscard]] inline auto read_http_request(cfire::net::TcpConn& conn, const ServerLimits& lim = {})
+    -> std::expected<Request, cfire::Error>
+{
+    auto cl = detail::to_c_limits(lim);
+    cfire_http_req_wire w{};
+    cfire_error err{};
+    if (!cfire_http_read_request(conn.raw_handle(), &cl, &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
+    }
+    return detail::take_req_wire(w);
+}
 
 [[nodiscard]] inline auto request(
     std::string_view method,
     std::string_view url_str,
     std::string_view body = "",
     std::string_view content_type = "",
-    const std::unordered_map<std::string, std::string>& extra_headers = {},
+    const std::unordered_map<std::string, std::string>& headers = {},
     bool verify_peer = true,
     std::string_view ca_file = "",
     std::int64_t timeout_ms = 30000,
     std::size_t max_response_bytes = 0
 ) -> std::expected<Response, cfire::Error> {
-#if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
-    (void)verify_peer;
-    (void)ca_file;
-    if (timeout_ms < 0) return cfire::make_error("http request timed out", 408);
-    std::string m_str(method);
-    std::string u_str(url_str);
-    std::string b_str(body);
-    std::string ct_str(content_type);
-    std::string hdrs_packed;
-    for (const auto& [k, v] : extra_headers) {
-        if (detail::is_reserved_cfire_header(k)) continue;
-        hdrs_packed += detail::strip_crlf(k) + ": " + detail::strip_crlf(v) + "\n";
+    auto ph = detail::pack_headers(headers);
+    cfire_http_resp_wire w{};
+    cfire_error err{};
+    if (!cfire_http_request(
+            method.data(), method.size(), url_str.data(), url_str.size(),
+            body.data(), body.size(), content_type.data(), content_type.size(),
+            ph.data(), ph.size(), verify_peer ? 1 : 0, ca_file.data(), ca_file.size(),
+            timeout_ms, max_response_bytes, &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
     }
-    char* raw_ptr = reinterpret_cast<char*>(EM_ASM_PTR({
-        try {
-            var method = UTF8ToString($0);
-            var url = UTF8ToString($1);
-            var body = UTF8ToString($2);
-            var contentType = UTF8ToString($3);
-            var extraHeaders = UTF8ToString($4);
-            var xhr = new XMLHttpRequest();
-            xhr.open(method, url, false);
-            if (contentType && contentType.length > 0) {
-                xhr.setRequestHeader("Content-Type", contentType);
-            }
-            if (extraHeaders && extraHeaders.length > 0) {
-                var lines = extraHeaders.split("\n");
-                for (var i = 0; i < lines.length; i++) {
-                    var idx = lines[i].indexOf(":");
-                    if (idx > 0) {
-                        var hk = lines[i].substring(0, idx).trim();
-                        var hv = lines[i].substring(idx + 1).trim();
-                        if (hk.length > 0) xhr.setRequestHeader(hk, hv);
-                    }
-                }
-            }
-            if (body && body.length > 0) {
-                xhr.send(body);
-            } else {
-                xhr.send(null);
-            }
-            if (xhr.status === 0) return 0;
-            var combined = String(xhr.status) + "\n" + (xhr.responseText || "");
-            var len = lengthBytesUTF8(combined) + 1;
-            var buf = _malloc(len);
-            stringToUTF8(combined, buf, len);
-            return buf;
-        } catch (e) {
-            return 0;
-        }
-    }, m_str.c_str(), u_str.c_str(), b_str.c_str(), ct_str.c_str(), hdrs_packed.c_str()));
-
-    if (!raw_ptr) {
-        return cfire::make_error("WASM XMLHttpRequest failed or server unreachable");
-    }
-    std::string combined(raw_ptr);
-    std::free(raw_ptr);
-    auto nl = combined.find('\n');
-    int status_code = (nl != std::string::npos)
-        ? cfire::detail::parse_int<int>(combined.substr(0, nl)).value_or(200)
-        : 200;
-    Response res;
-    res.status_code = status_code;
-    res.status = status_code;
-    res.status_text = status_text_for_code(status_code);
-    res.body = (nl != std::string::npos) ? combined.substr(nl + 1) : std::move(combined);
-    if (max_response_bytes > 0 && res.body.size() > max_response_bytes) {
-        return cfire::make_error("http response body exceeds max_response_bytes limit", 413);
-    }
-    return res;
-#else
-    if (timeout_ms < 0) return cfire::make_error("http request timed out", 408);
-    const bool has_deadline = (timeout_ms != 0);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(has_deadline ? timeout_ms : 0);
-    auto rem_ms = [&]() -> std::int64_t {
-        if (!has_deadline) return 0;
-        return std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-    };
-    auto apply_sock_rem = [&](cfire::net::TcpConn& c) -> bool {
-        if (!has_deadline) {
-            c.set_timeout_ms(0);
-            return true;
-        }
-        std::int64_t r = rem_ms();
-        if (r <= 0) return false;
-        c.set_timeout_ms(static_cast<int>(std::clamp<std::int64_t>(r, 1, 2000000000LL)));
-        return true;
-    };
-
-    auto u = cfire::url::parse(url_str);
-    if (!u) return std::unexpected(u.error());
-
-#if CFIRE_TARGET_IOS
-    if (u->scheme == "https") {
-        std::int64_t rem = has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0;
-        return detail::request_apple_foundation(method, url_str, body, content_type, extra_headers, rem, max_response_bytes);
-    }
-#endif
-
-    auto conn_res = cfire::net::connect_tcp_timeout(u->host, u->port, has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0);
-    if (!conn_res) return std::unexpected(conn_res.error());
-    auto& conn = *conn_res;
-
-    if (u->scheme == "https") {
-        if (!apply_sock_rem(conn)) return cfire::make_error("http request timed out", 408);
-        auto tls_res = cfire::tls::wrap_client(conn, u->host, verify_peer, std::string(ca_file));
-        if (!tls_res) {
-#if defined(__APPLE__)
-            if (!cfire::tls::available() && (!has_deadline || rem_ms() > 0)) {
-                std::int64_t rem = has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0;
-                return detail::request_apple_foundation(method, url_str, body, content_type, extra_headers, rem, max_response_bytes);
-            }
-#endif
-            if (has_deadline && rem_ms() <= 0) return cfire::make_error("http request timed out", 408);
-            return std::unexpected(tls_res.error());
-        }
-    }
-
-    std::string req;
-    std::string full_path = u->path;
-    if (!u->query.empty()) full_path += "?" + u->query;
-
-    req += std::format("{} {} HTTP/1.1\r\n", detail::strip_crlf(method), detail::strip_crlf(full_path));
-    req += std::format("Host: {}\r\n", detail::strip_crlf(u->host));
-    req += "Connection: close\r\n";
-    req += "User-Agent: cfire-http/1.0\r\n";
-    if (!content_type.empty()) {
-        req += std::format("Content-Type: {}\r\n", detail::strip_crlf(content_type));
-    }
-    if (!body.empty() || method == "POST" || method == "PUT" || method == "PATCH") {
-        req += std::format("Content-Length: {}\r\n", body.size());
-    }
-    for (const auto& [k, v] : extra_headers) {
-        std::string lk;
-        for (char c : k) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        if (detail::is_reserved_cfire_header(lk)) continue;
-        req += std::format("{}: {}\r\n", detail::strip_crlf(k), detail::strip_crlf(v));
-    }
-    req += "\r\n";
-    if (!body.empty()) {
-        req += body;
-    }
-
-    if (!apply_sock_rem(conn)) return cfire::make_error("http request timed out", 408);
-    auto wr = conn.write_text(req);
-    if (!wr) {
-        if (has_deadline && rem_ms() <= 0) return cfire::make_error("http request timed out", 408);
-        return std::unexpected(wr.error());
-    }
-
-    std::string full_response;
-    for (;;) {
-        auto chunk = detail::client_read_chunk(conn, has_deadline, deadline);
-        if (!chunk) return std::unexpected(chunk.error());
-        if (chunk->empty()) break;
-        full_response.append(*chunk);
-        if (max_response_bytes > 0) {
-            std::size_t h_end = full_response.find("\r\n\r\n");
-            std::size_t sep = 4;
-            if (h_end == std::string::npos) {
-                h_end = full_response.find("\n\n");
-                sep = 2;
-            }
-            if (h_end != std::string::npos) {
-                std::size_t raw_body_len = full_response.size() - (h_end + sep);
-                // Avoid cutting off valid chunked framing overhead up to +16KB before decode check
-                if (raw_body_len > max_response_bytes + 16384) {
-                    return cfire::make_error("http response body exceeds max_response_bytes limit", 413);
-                }
-            } else if (full_response.size() > max_response_bytes + 65536) {
-                return cfire::make_error("http response exceeds max_response_bytes limit", 413);
-            }
-        }
-        if (detail::response_complete_on_wire(method, full_response)) break;
-    }
-
-    auto parsed_resp = parse_response(full_response);
-    if (!parsed_resp) return parsed_resp;
-    if (max_response_bytes > 0 && parsed_resp->body.size() > max_response_bytes) {
-        return cfire::make_error("http response body exceeds max_response_bytes limit", 413);
-    }
-    return parsed_resp;
-#endif
+    return detail::take_resp_wire(w);
 }
 
 [[nodiscard]] inline auto get(
@@ -1360,270 +516,29 @@ requires std::invocable<Callback&, const SseEvent&>
     std::string_view ca_file = "",
     std::int64_t timeout_ms = 30000
 ) -> std::expected<Response, cfire::Error> {
-    auto dispatch_sse_text = [&](std::string_view text, SseEvent& cur_ev, Response& res_acc, bool& stop_flag) {
-        std::size_t pos = 0;
-        while (pos < text.size() && !stop_flag) {
-            std::size_t nl = text.find('\n', pos);
-            if (nl == std::string_view::npos) break;
-            std::string_view line = text.substr(pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-            pos = nl + 1;
-
-            if (line.empty()) {
-                if (!cur_ev.data.empty() || !cur_ev.event.empty()) {
-                    res_acc.body += cur_ev.data + "\n";
-                    if constexpr (std::is_same_v<std::invoke_result_t<Callback&, const SseEvent&>, bool>) {
-                        if (!on_event(cur_ev)) stop_flag = true;
-                    } else {
-                        on_event(cur_ev);
-                    }
-                    cur_ev = SseEvent{};
-                }
-                continue;
-            }
-            if (line.starts_with(':')) continue;
-            if (line.starts_with("event:")) {
-                std::string_view v = line.substr(6);
-                while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
-                cur_ev.event = std::string(v);
-            } else if (line.starts_with("id:")) {
-                std::string_view v = line.substr(3);
-                while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
-                cur_ev.id = std::string(v);
-            } else if (line.starts_with("data:")) {
-                std::string_view v = line.substr(5);
-                if (!v.empty() && v.front() == ' ') v.remove_prefix(1);
-                if (!cur_ev.data.empty()) cur_ev.data += "\n";
-                cur_ev.data.append(v);
-            }
-        }
-        return pos;
-    };
-
-#if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
-    auto hdrs = extra_headers;
-    hdrs["Accept"] = "text/event-stream";
-    auto res = request("POST", url_str, body, "application/json", hdrs, verify_peer, ca_file, timeout_ms);
-    if (!res) return res;
-    std::string raw_sse = std::move(res->body);
-    if (!raw_sse.ends_with("\n\n")) raw_sse += "\n\n";
-    res->body.clear();
-    SseEvent cur_ev;
-    bool stop_flag = false;
-    (void)dispatch_sse_text(raw_sse, cur_ev, *res, stop_flag);
-    return res;
-#else
-    if (timeout_ms < 0) return cfire::make_error("http request timed out", 408);
-    const bool has_deadline = (timeout_ms != 0);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(has_deadline ? timeout_ms : 0);
-    auto rem_ms = [&]() -> std::int64_t {
-        if (!has_deadline) return 0;
-        return std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-    };
-    auto apply_sock_rem = [&](cfire::net::TcpConn& c) -> bool {
-        if (!has_deadline) {
-            c.set_timeout_ms(0);
-            return true;
-        }
-        std::int64_t r = rem_ms();
-        if (r <= 0) return false;
-        c.set_timeout_ms(static_cast<int>(std::clamp<std::int64_t>(r, 1, 2000000000LL)));
-        return true;
-    };
-
-    auto u = cfire::url::parse(url_str);
-    if (!u) return std::unexpected(u.error());
-
-#if CFIRE_TARGET_IOS
-    if (u->scheme == "https") {
-        auto hdrs = extra_headers;
-        hdrs["Accept"] = "text/event-stream";
-        std::int64_t rem = has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0;
-        auto res = detail::request_apple_foundation("POST", url_str, body, "application/json", hdrs, rem);
-        if (!res) return res;
-        std::string raw_sse = std::move(res->body);
-        if (!raw_sse.ends_with("\n\n")) raw_sse += "\n\n";
-        res->body.clear();
-        SseEvent cur_ev;
-        bool stop_flag = false;
-        (void)dispatch_sse_text(raw_sse, cur_ev, *res, stop_flag);
-        return res;
-    }
-#endif
-
-    auto conn_res = cfire::net::connect_tcp_timeout(u->host, u->port, has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0);
-    if (!conn_res) return std::unexpected(conn_res.error());
-    auto& conn = *conn_res;
-
-    if (u->scheme == "https") {
-        if (!apply_sock_rem(conn)) return cfire::make_error("http request timed out", 408);
-        auto tls_res = cfire::tls::wrap_client(conn, u->host, verify_peer, std::string(ca_file));
-        if (!tls_res) {
-#if defined(__APPLE__)
-            if (!cfire::tls::available() && (!has_deadline || rem_ms() > 0)) {
-                auto hdrs = extra_headers;
-                hdrs["Accept"] = "text/event-stream";
-                std::int64_t rem = has_deadline ? std::max<std::int64_t>(1, rem_ms()) : 0;
-                auto res = detail::request_apple_foundation("POST", url_str, body, "application/json", hdrs, rem);
-                if (!res) return res;
-                std::string raw_sse = std::move(res->body);
-                if (!raw_sse.ends_with("\n\n")) raw_sse += "\n\n";
-                res->body.clear();
-                SseEvent cur_ev;
-                bool stop_flag = false;
-                (void)dispatch_sse_text(raw_sse, cur_ev, *res, stop_flag);
-                return res;
-            }
-#endif
-            if (has_deadline && rem_ms() <= 0) return cfire::make_error("http request timed out", 408);
-            return std::unexpected(tls_res.error());
-        }
-    }
-
-    std::string full_path = u->path;
-    if (!u->query.empty()) full_path += "?" + u->query;
-
-    std::string req;
-    req += std::format("POST {} HTTP/1.1\r\n", detail::strip_crlf(full_path));
-    req += std::format("Host: {}\r\n", detail::strip_crlf(u->host));
-    req += "Connection: close\r\n";
-    req += "Accept: text/event-stream\r\n";
-    req += "Content-Type: application/json\r\n";
-    req += std::format("Content-Length: {}\r\n", body.size());
-    for (const auto& [k, v] : extra_headers) {
-        std::string lk;
-        for (char c : k) lk.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        if (detail::is_reserved_cfire_header(lk) || lk == "accept" || lk == "content-type") continue;
-        req += std::format("{}: {}\r\n", detail::strip_crlf(k), detail::strip_crlf(v));
-    }
-    req += "\r\n";
-    req += body;
-
-    if (!apply_sock_rem(conn)) return cfire::make_error("http request timed out", 408);
-    if (auto wr = conn.write_text(req); !wr) {
-        if (has_deadline && rem_ms() <= 0) return cfire::make_error("http request timed out", 408);
-        return std::unexpected(wr.error());
-    }
-
-    std::string raw_buf;
-    std::size_t hdr_end = std::string::npos;
-    std::size_t body_offset = 0;
-    for (;;) {
-        auto chunk = detail::client_read_chunk(conn, has_deadline, deadline);
-        if (!chunk) return std::unexpected(chunk.error());
-        if (chunk->empty()) break;
-        raw_buf.append(*chunk);
-        hdr_end = raw_buf.find("\r\n\r\n");
-        if (hdr_end != std::string::npos) {
-            body_offset = hdr_end + 4;
-            break;
-        }
-        hdr_end = raw_buf.find("\n\n");
-        if (hdr_end != std::string::npos) {
-            body_offset = hdr_end + 2;
-            break;
-        }
-    }
-    if (hdr_end == std::string::npos) {
-        return cfire::make_error("SSE response missing HTTP header delimiter");
-    }
-
-    auto parsed_hdr = parse_response(raw_buf.substr(0, body_offset));
-    if (!parsed_hdr) return parsed_hdr;
-    Response res = std::move(*parsed_hdr);
-    std::string stream_buf = raw_buf.substr(body_offset);
-
-    if (res.status_code >= 400) {
-        for (;;) {
-            auto chunk = detail::client_read_chunk(conn, has_deadline, deadline);
-            if (!chunk) return std::unexpected(chunk.error());
-            if (chunk->empty()) break;
-            stream_buf.append(*chunk);
-        }
-        if (auto it = res.headers.find("transfer-encoding"); it != res.headers.end() && it->second.contains("chunked")) {
-            res.body = decode_chunked_body(stream_buf);
+    auto ph = detail::pack_headers(extra_headers);
+    cfire_http_resp_wire w{};
+    cfire_error err{};
+    auto trampoline = +[](void* ctx, const char* ev_p, size_t ev_l, const char* id_p, size_t id_l, const char* d_p, size_t d_l) -> int {
+        auto& fn = *static_cast<std::remove_reference_t<Callback>*>(ctx);
+        SseEvent ev{
+            std::string(ev_p ? ev_p : "", ev_l),
+            std::string(id_p ? id_p : "", id_l),
+            std::string(d_p ? d_p : "", d_l)
+        };
+        if constexpr (std::is_same_v<std::invoke_result_t<Callback&, const SseEvent&>, bool>) {
+            return fn(ev) ? 1 : 0;
         } else {
-            res.body = std::move(stream_buf);
+            fn(ev);
+            return 1;
         }
-        return res;
-    }
-
-    bool is_chunked = false;
-    if (auto it = res.headers.find("transfer-encoding"); it != res.headers.end() && it->second.contains("chunked")) {
-        is_chunked = true;
-    }
-
-    SseEvent cur_ev;
-    bool stop_flag = false;
-    bool chunked_done = false;
-    std::string sse_pending;
-
-    auto process_raw = [&]() {
-        if (is_chunked) {
-            // Decode complete HTTP chunks from stream_buf into sse_pending
-            std::size_t pos = 0;
-            while (pos < stream_buf.size()) {
-                std::size_t crlf = stream_buf.find("\r\n", pos);
-                std::size_t dlen = 2;
-                if (crlf == std::string::npos) {
-                    crlf = stream_buf.find('\n', pos);
-                    dlen = 1;
-                }
-                if (crlf == std::string::npos) break;
-                std::string_view hex_sv(stream_buf.data() + pos, crlf - pos);
-                if (auto semi = hex_sv.find(';'); semi != std::string_view::npos) hex_sv = hex_sv.substr(0, semi);
-                while (!hex_sv.empty() && (hex_sv.front() == ' ' || hex_sv.front() == '\t')) hex_sv.remove_prefix(1);
-                while (!hex_sv.empty() && (hex_sv.back() == ' ' || hex_sv.back() == '\t')) hex_sv.remove_suffix(1);
-                if (hex_sv.empty()) { pos = crlf + dlen; continue; }
-                std::size_t clen = 0;
-                bool ok_hex = true;
-                for (char c : hex_sv) {
-                    clen <<= 4;
-                    if (c >= '0' && c <= '9') clen |= static_cast<std::size_t>(c - '0');
-                    else if (c >= 'a' && c <= 'f') clen |= static_cast<std::size_t>(c - 'a' + 10);
-                    else if (c >= 'A' && c <= 'F') clen |= static_cast<std::size_t>(c - 'A' + 10);
-                    else { ok_hex = false; break; }
-                }
-                if (!ok_hex) {
-                    sse_pending.append(stream_buf.substr(pos));
-                    pos = stream_buf.size();
-                    break;
-                }
-                if (clen == 0) {
-                    pos = stream_buf.size();
-                    chunked_done = true;
-                    break;
-                }
-                std::size_t data_start = crlf + dlen;
-                if (data_start + clen + dlen > stream_buf.size()) break; // Wait for more bytes
-                sse_pending.append(stream_buf.data() + data_start, clen);
-                pos = data_start + clen;
-                if (pos + 2 <= stream_buf.size() && stream_buf[pos] == '\r' && stream_buf[pos + 1] == '\n') pos += 2;
-                else if (pos < stream_buf.size() && stream_buf[pos] == '\n') pos += 1;
-            }
-            if (pos > 0) stream_buf.erase(0, pos);
-        } else {
-            sse_pending.append(stream_buf);
-            stream_buf.clear();
-        }
-        std::size_t consumed = dispatch_sse_text(sse_pending, cur_ev, res, stop_flag);
-        if (consumed > 0) sse_pending.erase(0, consumed);
     };
-
-    process_raw();
-    while (!stop_flag && !chunked_done) {
-        auto chunk = detail::client_read_chunk(conn, has_deadline, deadline);
-        if (!chunk) return std::unexpected(chunk.error());
-        if (chunk->empty()) break;
-        stream_buf.append(*chunk);
-        process_raw();
+    if (!cfire_http_post_sse(url_str.data(), url_str.size(), body.data(), body.size(),
+                             ph.data(), ph.size(), verify_peer ? 1 : 0, ca_file.data(), ca_file.size(),
+                             timeout_ms, trampoline, std::addressof(on_event), &w, &err)) {
+        return std::unexpected(cfire::abi::take_err(err));
     }
-    if (!stop_flag && (!sse_pending.empty() || !cur_ev.data.empty())) {
-        sse_pending += "\n\n";
-        (void)dispatch_sse_text(sse_pending, cur_ev, res, stop_flag);
-    }
-    return res;
-#endif
+    return detail::take_resp_wire(w);
 }
 
 template <typename Callback>
@@ -1636,7 +551,8 @@ requires std::invocable<Callback&, const SseEvent&>
     std::string_view ca_file = "",
     std::int64_t timeout_ms = 30000
 ) -> std::expected<Response, cfire::Error> {
-    return post_sse(url_str, body, std::unordered_map<std::string, std::string>{}, std::forward<Callback>(on_event), verify_peer, ca_file, timeout_ms);
+    return post_sse(url_str, body, std::unordered_map<std::string, std::string>{},
+                    std::forward<Callback>(on_event), verify_peer, ca_file, timeout_ms);
 }
 
 class Router {
@@ -1670,9 +586,7 @@ public:
     auto use(F&& fn) -> Router& {
         middlewares_.push_back([f = std::forward<F>(fn)](Request& req) -> std::optional<Response> {
             int code = f(req);
-            if (code != 0) {
-                return Response::text(code, status_text_for_code(code));
-            }
+            if (code != 0) return Response::text(code, status_text_for_code(code));
             return std::nullopt;
         });
         return *this;
@@ -1689,29 +603,12 @@ public:
         return *this;
     }
 
-    auto get(std::string_view pattern, Handler handler) -> Router& {
-        return handle("GET", pattern, std::move(handler));
-    }
-
-    auto post(std::string_view pattern, Handler handler) -> Router& {
-        return handle("POST", pattern, std::move(handler));
-    }
-
-    auto put(std::string_view pattern, Handler handler) -> Router& {
-        return handle("PUT", pattern, std::move(handler));
-    }
-
-    auto delete_(std::string_view pattern, Handler handler) -> Router& {
-        return handle("DELETE", pattern, std::move(handler));
-    }
-
-    auto patch(std::string_view pattern, Handler handler) -> Router& {
-        return handle("PATCH", pattern, std::move(handler));
-    }
-
-    auto all(std::string_view pattern, Handler handler) -> Router& {
-        return handle("*", pattern, std::move(handler));
-    }
+    auto get(std::string_view pattern, Handler handler) -> Router& { return handle("GET", pattern, std::move(handler)); }
+    auto post(std::string_view pattern, Handler handler) -> Router& { return handle("POST", pattern, std::move(handler)); }
+    auto put(std::string_view pattern, Handler handler) -> Router& { return handle("PUT", pattern, std::move(handler)); }
+    auto delete_(std::string_view pattern, Handler handler) -> Router& { return handle("DELETE", pattern, std::move(handler)); }
+    auto patch(std::string_view pattern, Handler handler) -> Router& { return handle("PATCH", pattern, std::move(handler)); }
+    auto all(std::string_view pattern, Handler handler) -> Router& { return handle("*", pattern, std::move(handler)); }
 
     auto ws(std::string_view pattern, WsHandler handler) -> Router& {
         WsRoute r;
@@ -1722,47 +619,12 @@ public:
         return *this;
     }
 
-    [[nodiscard]] auto has_ws_routes() const noexcept -> bool {
-        return !ws_routes_.empty();
-    }
-
-    void set_not_found_handler(Handler handler) {
-        not_found_handler_ = std::move(handler);
-    }
+    [[nodiscard]] auto has_ws_routes() const noexcept -> bool { return !ws_routes_.empty(); }
+    void set_not_found_handler(Handler handler) { not_found_handler_ = std::move(handler); }
 
     template <typename TcpConnT = cfire::net::TcpConn>
-    [[nodiscard]] auto try_dispatch_ws(Request& req, TcpConnT& conn) const -> bool {
-        if (ws_routes_.empty()) return false;
-        std::string upg = req.header("upgrade");
-        for (char& c : upg) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (upg != "websocket") return false;
+    [[nodiscard]] auto try_dispatch_ws(Request& req, TcpConnT& conn) const -> bool;
 
-        std::vector<std::string> path_segs = split_path(req.path);
-        for (const auto& ws_route : ws_routes_) {
-            std::unordered_map<std::string, std::string> params;
-            if (match_route(ws_route.segments, path_segs, params)) {
-                req.params = std::move(params);
-                for (const auto& mw : middlewares_) {
-                    auto early = mw(req);
-                    if (early.has_value()) {
-                        (void)conn.write_text(early->to_http_wire());
-                        return true;
-                    }
-                }
-                auto ws_res = cfire::websocket::upgrade(req, conn);
-                if (!ws_res) {
-                    Response err_resp = Response::bad_request(ws_res.error().message());
-                    (void)conn.write_text(err_resp.to_http_wire());
-                    return true;
-                }
-                ws_route.handler(req, *ws_res);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // whether `req` asks for one of the WebSocket routes; the server then serves it on its own thread.
     [[nodiscard]] auto is_ws_upgrade(const Request& req) const -> bool {
         if (ws_routes_.empty()) return false;
         std::string upg = req.header("upgrade");
@@ -1778,9 +640,7 @@ public:
         if (qm != std::string::npos) {
             std::string qstr = req.path.substr(qm + 1);
             req.path = req.path.substr(0, qm);
-            if (req.raw_query.empty()) {
-                req.raw_query = qstr;
-            }
+            if (req.raw_query.empty()) req.raw_query = qstr;
             std::string_view qsv = qstr;
             std::size_t pos = 0;
             while (pos < qsv.size()) {
@@ -1796,32 +656,23 @@ public:
                 pos = next_amp + 1;
             }
         }
-
         for (const auto& mw : middlewares_) {
-            auto early = mw(req);
-            if (early.has_value()) {
-                return *early;
-            }
+            if (auto early = mw(req)) return *early;
         }
-
         std::vector<std::string> path_segs = split_path(req.path);
         bool path_matched_any_method = false;
         std::vector<std::string> allowed_methods;
-
         for (const auto& route : routes_) {
             std::unordered_map<std::string, std::string> params;
             if (match_route(route.segments, path_segs, params)) {
                 path_matched_any_method = true;
-                if (!route.method.empty() && route.method != "*") {
-                    allowed_methods.push_back(route.method);
-                }
+                if (!route.method.empty() && route.method != "*") allowed_methods.push_back(route.method);
                 if (route.method == "*" || route.method == req.method) {
                     req.params = std::move(params);
                     return route.handler(req);
                 }
             }
         }
-
         if (!ws_routes_.empty()) {
             for (const auto& ws_route : ws_routes_) {
                 std::unordered_map<std::string, std::string> params;
@@ -1830,7 +681,6 @@ public:
                 }
             }
         }
-
         if (path_matched_any_method && !allowed_methods.empty()) {
             Response resp = Response::text(405, "405 Method Not Allowed");
             resp.status_code = 405;
@@ -1844,16 +694,11 @@ public:
             resp.headers["allow"] = allow_hdr;
             return resp;
         }
-
-        if (not_found_handler_) {
-            return not_found_handler_(req);
-        }
+        if (not_found_handler_) return not_found_handler_(req);
         return Response::not_found("404 Not Found: " + req.path);
     }
 
-    [[nodiscard]] auto operator()(const Request& req) const -> Response {
-        return dispatch(req);
-    }
+    [[nodiscard]] auto operator()(const Request& req) const -> Response { return dispatch(req); }
 
 private:
     static auto split_path(std::string_view path) -> std::vector<std::string> {
@@ -1875,9 +720,7 @@ private:
         const std::vector<std::string>& req_segs,
         std::unordered_map<std::string, std::string>& out_params
     ) -> bool {
-        std::size_t r_idx = 0;
-        std::size_t p_idx = 0;
-
+        std::size_t r_idx = 0, p_idx = 0;
         while (r_idx < route_segs.size() && p_idx < req_segs.size()) {
             const auto& r_seg = route_segs[r_idx];
             if (r_seg.starts_with('*')) {
@@ -1890,24 +733,19 @@ private:
                 if (!name.empty()) out_params[name] = val;
                 return true;
             } else if (r_seg.starts_with(':')) {
-                std::string name = r_seg.substr(1);
-                out_params[name] = req_segs[p_idx];
-                ++r_idx;
-                ++p_idx;
+                out_params[r_seg.substr(1)] = req_segs[p_idx];
+                ++r_idx; ++p_idx;
             } else if (r_seg == req_segs[p_idx]) {
-                ++r_idx;
-                ++p_idx;
+                ++r_idx; ++p_idx;
             } else {
                 return false;
             }
         }
-
         if (r_idx < route_segs.size() && route_segs[r_idx].starts_with('*')) {
             std::string name = route_segs[r_idx].substr(1);
             if (!name.empty()) out_params[name] = "";
             return true;
         }
-
         return r_idx == route_segs.size() && p_idx == req_segs.size();
     }
 
@@ -1917,487 +755,283 @@ private:
     Handler not_found_handler_{};
 };
 
-[[nodiscard]] inline auto make_router() -> Router {
-    return Router{};
-}
-
-namespace detail {
-// long-lived sessions (WebSockets) run on their own threads, so they never hold a pool worker.
-// `stop()` shuts their sockets down through each session's close guard, then joins them.
-class SessionThreads {
-public:
-    SessionThreads() = default;
-    SessionThreads(const SessionThreads&) = delete;
-    auto operator=(const SessionThreads&) -> SessionThreads& = delete;
-    ~SessionThreads() {
-        shutdown_all();
-        join_all();
-    }
-
-    // Starts `fn` on a new thread unless `cap` sessions are live; `fn` is left untouched when full.
-    template <typename Fn>
-    [[nodiscard]] auto start(std::size_t cap, std::shared_ptr<cfire::net::detail::CloseGuard> guard, Fn& fn) -> bool {
-        std::lock_guard<std::mutex> lk(mu_);
-        reap_locked();
-        if (sessions_.size() >= cap) return false;
-        auto done = std::make_shared<std::atomic<bool>>(false);
-        std::thread t([f = std::move(fn), done]() mutable {
-            f();
-            done->store(true);
-        });
-        sessions_.push_back(Session{std::move(t), std::move(guard), std::move(done)});
-        return true;
-    }
-
-    void shutdown_all() noexcept {
-        std::lock_guard<std::mutex> lk(mu_);
-        for (auto& s : sessions_) {
-            if (s.guard) s.guard->shutdown();
-        }
-    }
-
-    void join_all() noexcept {
-        std::vector<Session> all;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            all.swap(sessions_);
-        }
-        for (auto& s : all) {
-            if (s.thread.joinable()) s.thread.join();
-        }
-    }
-
-    [[nodiscard]] auto live() -> std::size_t {
-        std::lock_guard<std::mutex> lk(mu_);
-        reap_locked();
-        return sessions_.size();
-    }
-
-private:
-    struct Session {
-        std::thread thread;
-        std::shared_ptr<cfire::net::detail::CloseGuard> guard;
-        std::shared_ptr<std::atomic<bool>> done;
-    };
-
-    void reap_locked() {
-        std::erase_if(sessions_, [](Session& s) {
-            if (!s.done->load()) return false;
-            if (s.thread.joinable()) s.thread.join();
-            return true;
-        });
-    }
-
-    std::mutex mu_;
-    std::vector<Session> sessions_;
-};
-// one connection as the event loop sees it. While `Busy` a worker owns it and the loop does not touch it.
-struct LoopConn {
-    enum class Phase : std::uint8_t { Handshake, Reading, Idle, Busy };
-
-    LoopConn(cfire::net::TcpConn c, std::size_t max_body_bytes) : conn(std::move(c)), as(max_body_bytes) {}
-
-    cfire::net::TcpConn conn;
-    RequestAssembler as;
-    std::uint64_t token = 0;
-    Phase phase = Phase::Reading;
-    bool want_write = false;  // the poller waits for writability (a TLS step asked for it)
-    bool in_body = false;
-    std::chrono::steady_clock::time_point deadline{};
-    std::size_t served = 0;
-    Request req{};      // the request handed to the worker
-    bool keep = false;  // the worker's answer: serve another request on this connection
-};
-} // namespace detail
+[[nodiscard]] inline auto make_router() -> Router { return Router{}; }
 
 class HttpServer {
 public:
     HttpServer(cfire::net::TcpListener listener, std::optional<cfire::tls::ServerContext> tls_ctx = std::nullopt)
-        : state_(std::make_unique<State>(std::move(listener), std::move(tls_ctx))) {}
-    ~HttpServer() {
-        stop();
-    }
+        : handle_(cfire_http_server_create(
+              listener.release_handle(),
+              (tls_ctx && tls_ctx->valid()) ? tls_ctx->raw_handle() : nullptr)) {}
 
-    HttpServer(HttpServer&& o) noexcept = default;
+    ~HttpServer() { reset(); }
+
+    HttpServer(const HttpServer&) = delete;
+    auto operator=(const HttpServer&) -> HttpServer& = delete;
+
+    HttpServer(HttpServer&& o) noexcept : handle_(std::exchange(o.handle_, nullptr)) {}
     auto operator=(HttpServer&& o) noexcept -> HttpServer& {
         if (this != &o) {
-            stop();
-            state_ = std::move(o.state_);
+            reset();
+            handle_ = std::exchange(o.handle_, nullptr);
         }
         return *this;
     }
 
-    auto port() const noexcept -> std::uint16_t { return state_ ? state_->listener_.port() : 0; }
-    [[nodiscard]] auto is_tls() const noexcept -> bool { return state_ && state_->tls_ctx_.has_value() && state_->tls_ctx_->valid(); }
+    [[nodiscard]] auto port() const noexcept -> std::uint16_t { return cfire_http_server_port(handle_); }
+    [[nodiscard]] auto is_tls() const noexcept -> bool { return cfire_http_server_is_tls(handle_) != 0; }
 
     auto enable_tls(cfire::tls::ServerContext ctx) -> HttpServer& {
-        if (state_) state_->tls_ctx_ = std::move(ctx);
+        cfire_http_server_enable_tls(handle_, ctx.raw_handle());
         return *this;
     }
 
-    auto enable_tls_files(std::string_view cert_file, std::string_view key_file)
-        -> std::expected<void, cfire::Error>
-    {
-        if (!state_) return cfire::make_error("server is moved-from");
-        auto ctx_res = cfire::tls::ServerContext::from_files(cert_file, key_file);
-        if (!ctx_res) return std::unexpected(ctx_res.error());
-        state_->tls_ctx_ = std::move(*ctx_res);
-        return {};
-    }
-
-    auto enable_tls_pem(std::string_view cert_pem, std::string_view key_pem)
-        -> std::expected<void, cfire::Error>
-    {
-        if (!state_) return cfire::make_error("server is moved-from");
-        auto ctx_res = cfire::tls::ServerContext::from_pem(cert_pem, key_pem);
-        if (!ctx_res) return std::unexpected(ctx_res.error());
-        state_->tls_ctx_ = std::move(*ctx_res);
-        return {};
-    }
-
-    void stop() noexcept {
-        if (!state_) return;
-        state_->running_ = false;
-        if (state_->worker_.joinable()) {
-            state_->worker_.join();
+    auto enable_tls_files(std::string_view cert_file, std::string_view key_file) -> std::expected<void, cfire::Error> {
+        cfire_error err{};
+        if (!cfire_http_server_enable_tls_files(handle_, cert_file.data(), cert_file.size(), key_file.data(), key_file.size(), &err)) {
+            return std::unexpected(cfire::abi::take_err(err));
         }
+        return {};
     }
 
-    // One connection, one request, served on the calling thread (a WebSocket session too).
+    auto enable_tls_pem(std::string_view cert_pem, std::string_view key_pem) -> std::expected<void, cfire::Error> {
+        cfire_error err{};
+        if (!cfire_http_server_enable_tls_pem(handle_, cert_pem.data(), cert_pem.size(), key_pem.data(), key_pem.size(), &err)) {
+            return std::unexpected(cfire::abi::take_err(err));
+        }
+        return {};
+    }
+
+    void stop() noexcept { cfire_http_server_stop(handle_); }
+
+    void set_limits(const ServerLimits& lim) noexcept {
+        auto cl = detail::to_c_limits(lim);
+        cfire_http_server_set_limits(handle_, &cl);
+    }
+
+    [[nodiscard]] auto limits() const noexcept -> const ServerLimits& {
+        thread_local ServerLimits cur{};
+        cfire_http_server_limits cl{};
+        cfire_http_server_get_limits(handle_, &cl);
+        cur.header_timeout_ms = cl.header_timeout_ms;
+        cur.body_timeout_ms = cl.body_timeout_ms;
+        cur.keepalive_timeout_ms = cl.keepalive_timeout_ms;
+        cur.max_header_bytes = cl.max_header_bytes;
+        cur.max_body_bytes = cl.max_body_bytes;
+        cur.workers = cl.workers;
+        cur.max_connections = cl.max_connections;
+        cur.max_pending = cl.max_pending;
+        cur.max_requests_per_conn = cl.max_requests_per_conn;
+        cur.max_websockets = cl.max_websockets;
+        return cur;
+    }
+
+    [[nodiscard]] auto websocket_sessions() const -> std::size_t {
+        return cfire_http_server_websocket_sessions(handle_);
+    }
+
     template <typename Handler>
     void serve_once(Handler&& handler) {
-        if (state_) serve_once_state(*state_, handler);
+        if (handle_) cfire_http_server_serve_once(handle_, make_vtable(std::forward<Handler>(handler)));
     }
 
     template <typename Handler>
     void listen_and_serve(Handler&& handler) {
-        if (state_) listen_and_serve_state(*state_, handler);
+        if (handle_) cfire_http_server_listen_and_serve(handle_, make_vtable(std::forward<Handler>(handler)));
     }
-
-    void set_limits(const ServerLimits& lim) noexcept {
-        if (!state_) return;
-        state_->limits_ = lim;
-        // From `.cf` code `workers = 0` means "keep the default pool size" (also `max_connections`).
-        if (state_->limits_.workers == 0) state_->limits_.workers = ServerLimits{}.workers;
-        if (state_->limits_.max_connections == 0) state_->limits_.max_connections = ServerLimits{}.max_connections;
-    }
-    [[nodiscard]] auto limits() const noexcept -> const ServerLimits& {
-        static const ServerLimits kDefault{};
-        return state_ ? state_->limits_ : kDefault;
-    }
-    // open WebSocket sessions.
-    [[nodiscard]] auto websocket_sessions() const -> std::size_t { return state_ ? state_->ws_->live() : 0; }
 
     template <typename Handler>
     void serve_in_background(Handler handler) {
-        if (!state_) return;
-        stop();
-        State* st = state_.get();
-        st->running_ = true;
-        st->worker_ = std::thread([st, h = std::move(handler)]() mutable {
-            listen_and_serve_state(*st, h);
-        });
+        if (handle_) cfire_http_server_serve_in_background(handle_, make_vtable(std::move(handler)));
     }
 
 private:
-    struct State {
-        State(cfire::net::TcpListener l, std::optional<cfire::tls::ServerContext> ctx)
-            : listener_(std::move(l)), tls_ctx_(std::move(ctx)) {}
-
-        cfire::net::TcpListener listener_;
-        std::optional<cfire::tls::ServerContext> tls_ctx_{std::nullopt};
-        std::atomic<bool> running_{false};
-        std::thread worker_{};
-        ServerLimits limits_{};
-        std::unique_ptr<detail::SessionThreads> ws_ = std::make_unique<detail::SessionThreads>();
-    };
-
-    [[nodiscard]] static auto error_wire(const cfire::Error& err) -> std::string {
-        int status = err.code();
-        if (status != 400 && status != 408 && status != 413 && status != 431) status = 400;
-        std::string_view reason = status == 408 ? "Request Timeout" : status == 413 ? "Payload Too Large"
-                                : status == 431 ? "Request Header Fields Too Large" : "Bad Request";
-        return Response::text(status, std::format("{} {}", status, reason)).to_http_wire();
-    }
-
     template <typename Handler>
-    static void serve_once_state(State& st, Handler& handler) {
-        auto conn_res = st.listener_.accept();
-        if (!conn_res) return;
-        auto& conn = *conn_res;
-        if (st.tls_ctx_.has_value() && st.tls_ctx_->valid()) {
-            auto wr = st.tls_ctx_->wrap_server(conn);
-            if (!wr) return;
-        }
-        auto req_res = read_http_request(conn, st.limits_);
-        if (!req_res) {
-            if (req_res.error().code() != 0) (void)conn.write_text(error_wire(req_res.error()));
-            return;
-        }
-        req_res->remote_addr = conn.endpoint();
-        if constexpr (std::is_same_v<std::decay_t<Handler>, Router>) {
-            if (handler.try_dispatch_ws(*req_res, conn)) return;
-        }
-        Response resp = handler(*req_res);
-        (void)conn.write_text(resp.to_http_wire());
-    }
-
-    // one event-loop thread waits on every connection and reads each request
-    // whole (the TLS handshake too) without blocking, so slow and idle clients hold no worker. A worker gets a
-    // complete Request, runs the handler, writes the response and hands a keep-alive connection back.
-    // The loop answers 503 over `max_connections` open connections or `max_pending` requests waiting for a
-    // worker, and 408 past the header or body deadline; an idle keep-alive connection closes after
-    // `keepalive_timeout_ms`. WebSocket sessions get their own threads, shut down and joined before this returns.
-    template <typename Handler>
-    static void listen_and_serve_state(State& st, Handler& handler) {
-        using clock = std::chrono::steady_clock;
-        using cfire::net::detail::Io;
-        using Conn = detail::LoopConn;
-        st.running_ = true;
-        cfire::net::detail::Poller poller;
-        if (!poller.valid()) {
-            while (st.running_) serve_once_state(st, handler);
-            return;
-        }
-        const bool tls = st.tls_ctx_.has_value() && st.tls_ctx_->valid();
-        std::unordered_map<std::uint64_t, std::unique_ptr<Conn>> conns;
-        std::uint64_t next_token = 1;  // 0 is the listener
-        std::mutex mu;
-        std::condition_variable cv;
-        std::deque<Conn*> jobs;
-        std::vector<std::uint64_t> returned;
-        bool closing = false;
-
-        std::vector<std::uint8_t> buf(16384);  // the loop's read buffer (one thread)
-        auto best_effort = [](Conn& c, std::string_view wire) { (void)c.conn.write_text(wire); };
-        auto close_conn = [&](std::uint64_t token) {
-            auto it = conns.find(token);
-            if (it == conns.end()) return;
-            poller.remove(it->second->conn.fd());
-            conns.erase(it);
-        };
-        auto watch = [&](Conn& c, bool want_write) {
-            if (c.want_write != want_write) poller.modify(c.conn.fd(), c.token, want_write);
-            c.want_write = want_write;
-        };
-        auto dispatch = [&](Conn& c) {
-            c.req = c.as.take();
-            c.req.remote_addr = c.conn.endpoint();
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                if (jobs.size() < st.limits_.max_pending) {
-                    poller.remove(c.conn.fd());
-                    c.phase = Conn::Phase::Busy;
-                    jobs.push_back(&c);
-                    cv.notify_one();
-                    return;
+    static auto make_vtable(Handler&& h) -> cfire_http_handler_vtable {
+        using H = std::decay_t<Handler>;
+        auto* hp = new H(std::forward<Handler>(h));
+        auto copy_req = [](const cfire_http_req_wire* rw) -> Request {
+            Request r;
+            r.method.assign(rw->method.ptr ? rw->method.ptr : "", rw->method.len);
+            r.path.assign(rw->path.ptr ? rw->path.ptr : "", rw->path.len);
+            r.raw_query.assign(rw->raw_query.ptr ? rw->raw_query.ptr : "", rw->raw_query.len);
+            r.body.assign(rw->body.ptr ? rw->body.ptr : "", rw->body.len);
+            r.remote_addr.assign(rw->remote_addr.ptr ? rw->remote_addr.ptr : "", rw->remote_addr.len);
+            auto unpack_ro = [](const cfire_owned_bytes& b) {
+                std::unordered_map<std::string, std::string> m;
+                if (!b.ptr || b.len < 4) return m;
+                auto ru32 = [&](std::size_t& off) -> std::uint32_t {
+                    if (off + 4 > b.len) return 0;
+                    std::uint32_t v = static_cast<std::uint32_t>(b.ptr[off]) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 1]) << 8) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 2]) << 16) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 3]) << 24);
+                    off += 4;
+                    return v;
+                };
+                std::size_t off = 0;
+                std::uint32_t cnt = ru32(off);
+                for (std::uint32_t i = 0; i < cnt && off < b.len; ++i) {
+                    std::uint32_t kl = ru32(off);
+                    if (off + kl > b.len) break;
+                    std::string k(reinterpret_cast<const char*>(b.ptr + off), kl);
+                    off += kl;
+                    std::uint32_t vl = ru32(off);
+                    if (off + vl > b.len) break;
+                    std::string v(reinterpret_cast<const char*>(b.ptr + off), vl);
+                    off += vl;
+                    m.emplace(std::move(k), std::move(v));
                 }
-            }
-            best_effort(c, Response::text(503, "503 Service Unavailable").to_http_wire());
-            close_conn(c.token);
+                return m;
+            };
+            r.headers = unpack_ro(rw->packed_headers);
+            r.query_params = unpack_ro(rw->packed_query_params);
+            r.params = unpack_ro(rw->packed_params);
+            return r;
         };
-        // Steps the assembler over buffered bytes: false once the connection was dispatched or closed.
-        auto advance = [&](Conn& c) -> bool {
-            switch (c.as.step()) {
-                case detail::RequestAssembler::Status::Ready:
-                    dispatch(c);
-                    return false;
-                case detail::RequestAssembler::Status::Error:
-                    best_effort(c, error_wire(cfire::Error(c.as.error_message(), c.as.error_status())));
-                    close_conn(c.token);
-                    return false;
-                case detail::RequestAssembler::Status::NeedMore: break;
-            }
-            if (!c.in_body && c.as.headers_done()) {
-                c.in_body = true;
-                c.deadline = clock::now() + std::chrono::milliseconds(st.limits_.body_timeout_ms);
-            }
-            return true;
+        auto on_req = +[](void* ctx, const cfire_http_req_wire* rw, cfire_http_resp_wire* out_resp) {
+            auto& fn = *static_cast<H*>(ctx);
+            Request r;
+            r.method.assign(rw->method.ptr ? rw->method.ptr : "", rw->method.len);
+            r.path.assign(rw->path.ptr ? rw->path.ptr : "", rw->path.len);
+            r.raw_query.assign(rw->raw_query.ptr ? rw->raw_query.ptr : "", rw->raw_query.len);
+            r.body.assign(rw->body.ptr ? rw->body.ptr : "", rw->body.len);
+            r.remote_addr.assign(rw->remote_addr.ptr ? rw->remote_addr.ptr : "", rw->remote_addr.len);
+            auto unpack_ro = [](const cfire_owned_bytes& b) {
+                std::unordered_map<std::string, std::string> m;
+                if (!b.ptr || b.len < 4) return m;
+                auto ru32 = [&](std::size_t& off) -> std::uint32_t {
+                    if (off + 4 > b.len) return 0;
+                    std::uint32_t v = static_cast<std::uint32_t>(b.ptr[off]) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 1]) << 8) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 2]) << 16) |
+                                      (static_cast<std::uint32_t>(b.ptr[off + 3]) << 24);
+                    off += 4;
+                    return v;
+                };
+                std::size_t off = 0;
+                std::uint32_t cnt = ru32(off);
+                for (std::uint32_t i = 0; i < cnt && off < b.len; ++i) {
+                    std::uint32_t kl = ru32(off);
+                    if (off + kl > b.len) break;
+                    std::string k(reinterpret_cast<const char*>(b.ptr + off), kl);
+                    off += kl;
+                    std::uint32_t vl = ru32(off);
+                    if (off + vl > b.len) break;
+                    std::string v(reinterpret_cast<const char*>(b.ptr + off), vl);
+                    off += vl;
+                    m.emplace(std::move(k), std::move(v));
+                }
+                return m;
+            };
+            r.headers = unpack_ro(rw->packed_headers);
+            r.query_params = unpack_ro(rw->packed_query_params);
+            r.params = unpack_ro(rw->packed_params);
+            Response resp = fn(r);
+            int code = (resp.status_code != 200 || resp.status == 200) ? resp.status_code : resp.status;
+            out_resp->status_code = code;
+            out_resp->status_text = cfire_owned_str_copy(resp.status_text.data(), resp.status_text.size());
+            out_resp->body = cfire_owned_str_copy(resp.body.data(), resp.body.size());
+            auto ph = detail::pack_headers(resp.headers);
+            out_resp->packed_headers = cfire_owned_bytes_copy(ph.data(), ph.size());
         };
-        auto on_ready = [&](Conn& c) {
-            if (c.phase == Conn::Phase::Handshake) {
-                switch (cfire::tls::continue_accept(c.conn)) {
-                    case Io::Ok: c.phase = Conn::Phase::Reading; break;
-                    case Io::WantRead: watch(c, false); return;
-                    case Io::WantWrite: watch(c, true); return;
-                    default: close_conn(c.token); return;
-                }
-            }
-            // A few reads per wake-up keep one busy client from starving the rest (the poll is level-triggered).
-            for (int round = 0; round < 8; ++round) {
-                std::size_t n = 0;
-                const Io io = tls ? cfire::tls::read_some(c.conn, buf, n) : cfire::net::detail::recv_some(c.conn.fd(), buf, n);
-                if (io == Io::WantRead || io == Io::WantWrite) {
-                    watch(c, io == Io::WantWrite);
-                    return;
-                }
-                if (io != Io::Ok) {
-                    auto err = c.as.eof_error();
-                    if (c.phase == Conn::Phase::Reading && err.code() != 0) best_effort(c, error_wire(err));
-                    close_conn(c.token);
-                    return;
-                }
-                if (c.phase == Conn::Phase::Idle) {
-                    c.phase = Conn::Phase::Reading;
-                    c.deadline = clock::now() + std::chrono::milliseconds(st.limits_.header_timeout_ms);
-                }
-                c.as.feed(std::string_view(reinterpret_cast<const char*>(buf.data()), n));
-                if (!advance(c)) return;
-            }
-            watch(c, false);
-        };
-        auto accept_all = [&] {
-            while (auto accepted = st.listener_.try_accept()) {
-                if (conns.size() >= st.limits_.max_connections) {
-                    (void)accepted->write_text(Response::text(503, "503 Service Unavailable").to_http_wire());
-                    continue;
-                }
-                cfire::net::detail::set_nonblocking(accepted->fd(), true);
-                auto c = std::make_unique<Conn>(std::move(*accepted), st.limits_.max_body_bytes);
-                c->token = next_token++;
-                c->deadline = clock::now() + std::chrono::milliseconds(st.limits_.header_timeout_ms);
-                if (tls) {
-                    if (!st.tls_ctx_->begin_accept(c->conn)) continue;
-                    c->phase = Conn::Phase::Handshake;
-                }
-                poller.add(c->conn.fd(), c->token, false);
-                conns.emplace(c->token, std::move(c));
-            }
-        };
-        auto resume = [&](Conn& c) {
-            cfire::net::detail::set_nonblocking(c.conn.fd(), true);
-            c.in_body = false;
-            c.want_write = false;
-            c.phase = c.as.started() ? Conn::Phase::Reading : Conn::Phase::Idle;
-            c.deadline = clock::now() + std::chrono::milliseconds(c.phase == Conn::Phase::Idle ? st.limits_.keepalive_timeout_ms : st.limits_.header_timeout_ms);
-            poller.add(c.conn.fd(), c.token, false);
-            // Pipelined bytes, or decrypted bytes OpenSSL holds, that no socket event will report.
-            if (c.as.started() && !advance(c)) return;
-            if (tls && cfire::tls::pending(c.conn) > 0) on_ready(c);
-        };
-
-        std::vector<std::thread> pool;
-        const std::size_t n_workers = std::max<std::size_t>(1, st.limits_.workers);
-        pool.reserve(n_workers);
-        for (std::size_t i = 0; i < n_workers; ++i) {
-            pool.emplace_back([&] {
-                for (;;) {
-                    Conn* c = nullptr;
-                    {
-                        std::unique_lock<std::mutex> lk(mu);
-                        cv.wait(lk, [&] { return closing || !jobs.empty(); });
-                        if (jobs.empty()) return;
-                        c = jobs.front();
-                        jobs.pop_front();
+        (void)copy_req;
+        cfire_http_srv_is_ws_cb is_ws = nullptr;
+        cfire_http_srv_ws_dispatch_cb dispatch_ws = nullptr;
+        if constexpr (std::is_same_v<H, Router>) {
+            is_ws = +[](void* ctx, const cfire_http_req_wire* rw) -> int {
+                auto& router = *static_cast<Router*>(ctx);
+                cfire_http_req_wire tmp = *rw;
+                // copy request without freeing rw
+                Request r;
+                r.method.assign(tmp.method.ptr ? tmp.method.ptr : "", tmp.method.len);
+                r.path.assign(tmp.path.ptr ? tmp.path.ptr : "", tmp.path.len);
+                auto unpack_ro = [](const cfire_owned_bytes& b) {
+                    std::unordered_map<std::string, std::string> m;
+                    if (!b.ptr || b.len < 4) return m;
+                    auto ru32 = [&](std::size_t& off) -> std::uint32_t {
+                        if (off + 4 > b.len) return 0;
+                        std::uint32_t v = static_cast<std::uint32_t>(b.ptr[off]) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 1]) << 8) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 2]) << 16) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 3]) << 24);
+                        off += 4;
+                        return v;
+                    };
+                    std::size_t off = 0;
+                    std::uint32_t cnt = ru32(off);
+                    for (std::uint32_t i = 0; i < cnt && off < b.len; ++i) {
+                        std::uint32_t kl = ru32(off);
+                        if (off + kl > b.len) break;
+                        std::string k(reinterpret_cast<const char*>(b.ptr + off), kl);
+                        off += kl;
+                        std::uint32_t vl = ru32(off);
+                        if (off + vl > b.len) break;
+                        std::string v(reinterpret_cast<const char*>(b.ptr + off), vl);
+                        off += vl;
+                        m.emplace(std::move(k), std::move(v));
                     }
-                    c->keep = serve_request_state(st, *c, handler);
-                    {
-                        std::lock_guard<std::mutex> lk(mu);
-                        returned.push_back(c->token);
+                    return m;
+                };
+                r.headers = unpack_ro(tmp.packed_headers);
+                return router.is_ws_upgrade(r) ? 1 : 0;
+            };
+            dispatch_ws = +[](void* ctx, const cfire_http_req_wire* rw, cfire_tcp_conn_t raw_conn) -> int {
+                auto& router = *static_cast<Router*>(ctx);
+                Request r;
+                r.method.assign(rw->method.ptr ? rw->method.ptr : "", rw->method.len);
+                r.path.assign(rw->path.ptr ? rw->path.ptr : "", rw->path.len);
+                r.raw_query.assign(rw->raw_query.ptr ? rw->raw_query.ptr : "", rw->raw_query.len);
+                r.body.assign(rw->body.ptr ? rw->body.ptr : "", rw->body.len);
+                r.remote_addr.assign(rw->remote_addr.ptr ? rw->remote_addr.ptr : "", rw->remote_addr.len);
+                auto unpack_ro = [](const cfire_owned_bytes& b) {
+                    std::unordered_map<std::string, std::string> m;
+                    if (!b.ptr || b.len < 4) return m;
+                    auto ru32 = [&](std::size_t& off) -> std::uint32_t {
+                        if (off + 4 > b.len) return 0;
+                        std::uint32_t v = static_cast<std::uint32_t>(b.ptr[off]) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 1]) << 8) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 2]) << 16) |
+                                          (static_cast<std::uint32_t>(b.ptr[off + 3]) << 24);
+                        off += 4;
+                        return v;
+                    };
+                    std::size_t off = 0;
+                    std::uint32_t cnt = ru32(off);
+                    for (std::uint32_t i = 0; i < cnt && off < b.len; ++i) {
+                        std::uint32_t kl = ru32(off);
+                        if (off + kl > b.len) break;
+                        std::string k(reinterpret_cast<const char*>(b.ptr + off), kl);
+                        off += kl;
+                        std::uint32_t vl = ru32(off);
+                        if (off + vl > b.len) break;
+                        std::string v(reinterpret_cast<const char*>(b.ptr + off), vl);
+                        off += vl;
+                        m.emplace(std::move(k), std::move(v));
                     }
-                    poller.wake();
-                }
-            });
+                    return m;
+                };
+                r.headers = unpack_ro(rw->packed_headers);
+                r.query_params = unpack_ro(rw->packed_query_params);
+                r.params = unpack_ro(rw->packed_params);
+                // Construct non-owning view around raw_conn only during try_dispatch_ws, keeping caller ownership intact unless upgraded
+                cfire::net::TcpConn tmp_conn(raw_conn);
+                bool ok = router.try_dispatch_ws(r, tmp_conn);
+                (void)tmp_conn.release_handle();
+                return ok ? 1 : 0;
+            };
         }
-
-        if (st.listener_.fd() >= 0) {
-            cfire::net::detail::set_nonblocking(st.listener_.fd(), true);
-            poller.add(st.listener_.fd(), 0, false);
-        }
-        // Virtual-port connections arrive through the loopback queue, not the listening socket.
-        std::atomic<bool> loopback_queued{true};
-        st.listener_.set_wake_hook([&poller, &loopback_queued] {
-            loopback_queued = true;
-            poller.wake();
-        });
-        constexpr auto kSweep = std::chrono::milliseconds(100);  // deadlines are checked this often
-        auto next_sweep = clock::now() + kSweep;
-        while (st.running_) {
-            const auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(next_sweep - clock::now()).count();
-            const auto& events = poller.wait(static_cast<int>(std::clamp<long long>(wait_ms, 0, 100)));
-            bool accept_now = loopback_queued.exchange(false);
-            for (const auto& ev : events) {
-                if (ev.token == 0) {
-                    accept_now = true;
-                    continue;
-                }
-                auto it = conns.find(ev.token);
-                if (it != conns.end() && it->second->phase != Conn::Phase::Busy) on_ready(*it->second);
-            }
-            if (accept_now) accept_all();
-            std::vector<std::uint64_t> back;
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                back.swap(returned);
-            }
-            for (auto token : back) {
-                auto it = conns.find(token);
-                if (it == conns.end()) continue;
-                if (it->second->keep && st.running_) resume(*it->second);
-                else conns.erase(it);  // already out of the poller
-            }
-            const auto now = clock::now();
-            if (now >= next_sweep) {
-                next_sweep = now + kSweep;
-                std::vector<std::uint64_t> expired;
-                for (auto& [token, c] : conns) {
-                    if (c->phase != Conn::Phase::Busy && now >= c->deadline) expired.push_back(token);
-                }
-                for (auto token : expired) {
-                    auto& c = *conns.at(token);
-                    if (c.phase == Conn::Phase::Reading) {
-                        best_effort(c, error_wire(cfire::Error(c.in_body ? "request body deadline exceeded" : "request header deadline exceeded", 408)));
-                    }
-                    close_conn(token);
-                }
-            }
-        }
-        st.listener_.set_wake_hook({});
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            closing = true;
-        }
-        cv.notify_all();
-        for (auto& t : pool) t.join();
-        conns.clear();
-        if (st.listener_.fd() >= 0) cfire::net::detail::set_nonblocking(st.listener_.fd(), false);
-        st.ws_->shutdown_all();
-        st.ws_->join_all();
+        return cfire_http_handler_vtable{
+            hp, on_req, is_ws, dispatch_ws,
+            [](void* ctx) { delete static_cast<H*>(ctx); }
+        };
     }
 
-    // A worker's part: the handler and the response, on a blocking socket. True when the connection stays
-    // open for another request (it then goes back to the event loop).
-    template <typename Handler>
-    static auto serve_request_state(State& st, detail::LoopConn& c, Handler& handler) -> bool {
-        cfire::net::detail::set_nonblocking(c.conn.fd(), false);
-        c.conn.set_timeout_ms(std::max(2000, st.limits_.body_timeout_ms));
-        if constexpr (std::is_same_v<std::decay_t<Handler>, Router>) {
-            if (handler.is_ws_upgrade(c.req)) {
-                start_ws_session_state(st, c.conn, std::move(c.req), handler);
-                return false;
-            }
-        }
-        ++c.served;
-        Response resp = handler(c.req);
-        c.req = Request{};
-        std::string conn_hdr = resp.header("connection");
-        for (char& ch : conn_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        const bool keep = c.as.keep_alive() && st.limits_.keepalive_timeout_ms > 0 && c.served < st.limits_.max_requests_per_conn &&
-                          st.running_.load() && !conn_hdr.contains("close");
-        return c.conn.write_text(resp.to_http_wire(keep)).has_value() && keep;
+    void reset() noexcept {
+        if (handle_) cfire_http_server_destroy(std::exchange(handle_, nullptr));
     }
 
-    static void start_ws_session_state(State& st, cfire::net::TcpConn& conn, Request req, const Router& router) {
-        auto guard = conn.close_guard();
-        auto shared_conn = std::make_shared<cfire::net::TcpConn>(std::move(conn));
-        auto session = [&router, shared_conn, r = std::move(req)]() mutable { (void)router.try_dispatch_ws(r, *shared_conn); };
-        if (!st.ws_->start(st.limits_.max_websockets, std::move(guard), session)) {
-            Response busy = Response::text(503, "503 Service Unavailable");
-            (void)shared_conn->write_text(busy.to_http_wire());
-        }
-    }
-
-    std::unique_ptr<State> state_;
+    cfire_http_server_t handle_{nullptr};
 };
 
 [[nodiscard]] inline auto make_tls_server(
@@ -2428,7 +1062,6 @@ private:
     return HttpServer(std::move(*l), std::move(*ctx_res));
 }
 
-// `make(http.Server, port, tls: cfg, host: addr)`. An empty config builds a plain HTTP server.
 [[nodiscard]] inline auto make_server(
     std::uint16_t port = 0,
     const TlsConfig& tls = {},

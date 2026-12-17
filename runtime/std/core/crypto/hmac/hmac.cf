@@ -1,0 +1,74 @@
+//! # Keyed Authentication & Key Derivation (`core:crypto/hmac`)
+//!
+//! Archive: crypto
+//! CoreKey: crypto
+//!
+//! Computes RFC 2104 keyed HMAC-SHA256 authentication digests, RFC 5869
+//! HKDF-SHA256 derived keys, and RFC 8018 PBKDF2-HMAC-SHA256 derived keys.
+
+package hmac
+
+import "core:encoding/hex"
+
+extern "C" fn cfire_hmac_sha256_bytes(key: abi.BytesView, data: abi.BytesView) -> abi.OwnedBytes
+extern "C" fn cfire_hmac_sha256_hex(key: abi.BytesView, data: abi.BytesView) -> abi.OwnedStr
+extern "C" fn cfire_hkdf_sha256(ikm: abi.BytesView, salt: abi.BytesView, info: abi.BytesView, length: usize) -> abi.OwnedBytes
+extern "C" fn cfire_pbkdf2_sha256(password: abi.BytesView, salt: abi.BytesView, iterations: u32, key_len: usize) -> abi.OwnedBytes
+extern "C" fn cfire_ct_bytes_eq(a: abi.BytesView, b: abi.BytesView) -> i32
+
+/// Computes raw 32-byte HMAC-SHA256 over byte slices (or strings).
+/// ```cf
+/// mac := hmac.sha256_bytes(key, data)
+/// ```
+pub fn sha256_bytes(key: []byte, data: []byte) -> []byte {
+    return abi.take_bytes(cfire_hmac_sha256_bytes(abi.bytes_view(key), abi.bytes_view(data)))
+}
+
+/// Returns a 64-character lowercase hex HMAC-SHA256 digest (accepts `str` or `[]byte`).
+/// ```cf
+/// sig := hmac.sha256_hex(secret, payload)
+/// ```
+pub fn sha256_hex(key: []byte, data: []byte) -> str {
+    return abi.take_str(cfire_hmac_sha256_hex(abi.bytes_view(key), abi.bytes_view(data)))
+}
+
+/// Constant-time equality comparison on two byte slices or strings to prevent timing attacks.
+/// ```cf
+/// ok := hmac.equal(sig1, sig2)
+/// ```
+pub fn equal(a: []byte, b: []byte) -> bool {
+    return cfire_ct_bytes_eq(abi.bytes_view(a), abi.bytes_view(b)) != 0
+}
+
+/// Verifies in constant time whether `mac` matches the computed HMAC-SHA256 hex digest of `data` under `key`.
+/// ```cf
+/// valid := hmac.verify(secret, payload, mac)
+/// ```
+pub fn verify(key: []byte, data: []byte, mac: []byte) -> bool {
+    expected := sha256_hex(key, data)
+    return equal(expected, mac)
+}
+
+/// Derives cryptographic key material of `length` bytes using RFC 5869 HKDF-SHA256 Extract-and-Expand.
+/// ```cf
+/// key := hmac.hkdf_sha256(ikm, salt, info, 32)
+/// ```
+pub fn hkdf_sha256(ikm: []byte, salt: []byte = [], info: []byte = [], length: usize = 32) -> []byte {
+    return abi.take_bytes(cfire_hkdf_sha256(abi.bytes_view(ikm), abi.bytes_view(salt), abi.bytes_view(info), length))
+}
+
+/// Derives a lowercase hex-encoded key string using RFC 5869 HKDF-SHA256.
+/// ```cf
+/// khex := hmac.hkdf_sha256_hex(secret, "salt", "ctx", 32)
+/// ```
+pub fn hkdf_sha256_hex(ikm: []byte, salt: []byte = [], info: []byte = [], length: usize = 32) -> str {
+    return hex.encode(hkdf_sha256(ikm, salt, info, length))
+}
+
+/// Derives a cryptographic key of `length` bytes from `password` and `salt` using RFC 8018 PBKDF2-HMAC-SHA256.
+/// ```cf
+/// key := hmac.pbkdf2_sha256(password, salt, 600000, 32)
+/// ```
+pub fn pbkdf2_sha256(password: []byte, salt: []byte, iterations: u32 = 600000, length: usize = 32) -> []byte {
+    return abi.take_bytes(cfire_pbkdf2_sha256(abi.bytes_view(password), abi.bytes_view(salt), iterations, length))
+}

@@ -4,6 +4,24 @@
 #define CFIRE_TEST_MODE 1
 #endif
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN 1
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+
 #include "../src/analysis.hpp"
 #include "../src/buildsys.hpp"
 #include "../src/docgen.hpp"
@@ -11,11 +29,15 @@
 #include "../src/lsp.hpp"
 #include "../src/refactor.hpp"
 #include "../runtime/cfire_core_stdlib.hpp"
+#include "../runtime/detail/cfire_cache_paths.hpp"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #if __has_include(<print>)
 #include <print>
+#else
+#include <cstdio>
+#include <format>
 #endif
 #include <sstream>
 #include <string>
@@ -191,16 +213,83 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
         pch_path = cfire::build::ensure_composite_pch(rt_dir, umb, "-O2", pch_cflags);
     }
 
+    cfire::build::BuildPlan rt_plan;
+    std::vector<std::string> req_ars;
+    auto add_ar_if = [&](bool cond, std::string_view id) {
+        if (cond) req_ars.emplace_back(id);
+    };
+    add_ar_if(cpp_source.contains("detail/cfire_async.hpp") || cpp_source.contains("cfire::async::"), "async");
+    add_ar_if(cpp_source.contains("core/haptics.hpp"), "haptics");
+    add_ar_if(cpp_source.contains("core/compress.hpp"), "compress");
+    add_ar_if(cpp_source.contains("core/crypto.hpp"), "crypto");
+    add_ar_if(cpp_source.contains("core/sodium.hpp"), "sodium");
+    add_ar_if(cpp_source.contains("core/fs.hpp") || cpp_source.contains("cfire::fs::"), "fs");
+    add_ar_if(cpp_source.contains("core/platform.hpp"), "platform");
+    add_ar_if(cpp_source.contains("core/time.hpp") || cpp_source.contains("cfire::time::"), "time");
+    add_ar_if(cpp_source.contains("core/regex.hpp") || cpp_source.contains("cfire_regex_"), "regex");
+    add_ar_if(cpp_source.contains("core/sync.hpp") || cpp_source.contains("cfire::sync::"), "sync");
+    add_ar_if(cpp_source.contains("core/os.hpp") || cpp_source.contains("cfire::os::"), "os");
+    add_ar_if(cpp_source.contains("core/keychain.hpp"), "keychain");
+    add_ar_if(cpp_source.contains("core/sqlite.hpp"), "sqlite");
+    add_ar_if(cpp_source.contains("core/ssh.hpp"), "ssh");
+    add_ar_if(cpp_source.contains("core/audio.hpp"), "audio");
+    add_ar_if(cpp_source.contains("core/gfx/raster.hpp"), "gfx_raster");
+    add_ar_if(cpp_source.contains("core/gfx/surface.hpp"), "gfx_surface");
+    if (cpp_source.contains("core/webui.hpp")) {
+        const bool inline_webui =
+            cpp_source.contains("CFIRE_TEST_LINUX_WEBKITGTK_BACKEND") ||
+            cpp_source.contains("CFIRE_TEST_WIN32_BACKEND") ||
+            cpp_source.contains("CFIRE_WEBUI_INLINE_BACKEND");
+        add_ar_if(inline_webui, "fs");
+        add_ar_if(inline_webui, "os");
+        add_ar_if(!inline_webui, "webui");
+    }
+    add_ar_if(cpp_source.contains("core/ai.hpp") || cpp_source.contains("core/ai/"), "ai");
+    add_ar_if((cpp_source.contains("tako.hpp") || cpp_source.contains("core/tako.hpp")) &&
+              !cpp_source.contains("CFIRE_HAS_LIBTAKO"), "tako_local");
+    add_ar_if(cpp_source.contains("core/net/url.hpp"), "net_url");
+    add_ar_if(cpp_source.contains("core/net/tcp.hpp") || cpp_source.contains("core/net/poller.hpp"), "net_tcp");
+    add_ar_if(cpp_source.contains("core/net/tls.hpp"), "net_tls");
+    add_ar_if(cpp_source.contains("core/net/ipc.hpp"), "net_ipc");
+    add_ar_if(cpp_source.contains("core/net/http.hpp") || cpp_source.contains("core/net/websocket.hpp"), "net_http");
+    if (cpp_source.contains("core/net.hpp")) {
+        add_ar_if(true, "net_url");
+        add_ar_if(true, "net_tcp");
+        add_ar_if(true, "net_tls");
+        add_ar_if(true, "net_ipc");
+        add_ar_if(true, "net_http");
+    }
+    std::string extra_rt_links;
+    for (const auto& ar_id : cfire::build::resolve_runtime_archive_order(req_ars, rt_plan)) {
+        if (auto ar_res = cfire::build::ensure_runtime_archive(ar_id, rt_dir, rt_plan)) {
+            const auto* spec = cfire::build::find_runtime_archive_spec(ar_id);
+#if defined(__APPLE__)
+            if (spec && spec->apple_force_load) {
+                extra_rt_links += " -Wl,-force_load," + cfire::bridge::shell_quote(ar_res->string());
+                continue;
+            }
+#else
+            (void)spec;
+#endif
+            extra_rt_links += " " + cfire::bridge::shell_quote(ar_res->string());
+        }
+    }
+    if (cpp_source.contains("core/gfx/raster.hpp") || cpp_source.contains("core/gfx/surface.hpp")) {
+        if (auto stb_res = cfire::build::ensure_vendored_stb_archive(rt_dir, rt_plan)) {
+            extra_rt_links += " " + cfire::bridge::shell_quote(stb_res->string());
+        }
+    }
+
     int rc = -1;
     std::string comp_out;
     if (!pch_path.empty()) {
-        std::string pch_cmd = std::format("{} -std=c++2b{}{} -O2 -I\"{}\" -include-pch \"{}\" \"{}\" -o \"{}\"",
-            cxx_bin, linux_flags, cfire::build::pch_static_flag(), rt_dir.string(), pch_path, cpp_file.string(), bin_file.string());
+        std::string pch_cmd = std::format("{} -std=c++2b{}{} -O2 -I\"{}\" -include-pch \"{}\" \"{}\"{} -o \"{}\"",
+            cxx_bin, linux_flags, cfire::build::pch_static_flag(), rt_dir.string(), pch_path, cpp_file.string(), extra_rt_links, bin_file.string());
         comp_out = cfire::bridge::run_command_capture(pch_cmd, rc);
     }
     if (rc != 0) {
-        std::string cmd = std::format("{} -std=c++2b{}{} -O2 -I\"{}\" \"{}\" -o \"{}\"",
-            cxx_bin, linux_flags, cfire::build::pch_static_flag(), rt_dir.string(), cpp_file.string(), bin_file.string());
+        std::string cmd = std::format("{} -std=c++2b{}{} -O2 -I\"{}\" \"{}\"{} -o \"{}\"",
+            cxx_bin, linux_flags, cfire::build::pch_static_flag(), rt_dir.string(), cpp_file.string(), extra_rt_links, bin_file.string());
         comp_out = cfire::bridge::run_command_capture(cmd, rc);
     }
     if (rc != 0) {
@@ -410,6 +499,11 @@ void test_closed_type_checker();
 void test_closure_callbacks_mut_places_and_void_guards();
 void test_pub_and_unused_diagnostics(const std::filesystem::path& rt_dir);
 void test_typed_hir_lowering_and_verifier();
+void test_mir_stage_3a_and_3b(const std::filesystem::path& rt_dir);
+void test_wave_b1_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir);
+void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir);
+void test_phase4_foundation(const std::filesystem::path& rt_dir);
+void test_self_hosted_stdlib(const std::filesystem::path& rt_dir);
 
 // E2E Suites
 void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir);

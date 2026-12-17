@@ -5,12 +5,6 @@ namespace cfire::frontend {
     CFIRE_CG_INLINE auto Emitter::emit_cpp() -> std::string {
         emit_file();
         std::string out = buf_.str();
-        if ((used_core_.contains("str") || out.contains("cfire::str::")) && !out.contains("#include \"core/str.hpp\"")) {
-            std::string needle = "#include \"cfire_prelude.hpp\"\n";
-            if (auto pos = out.find(needle); pos != std::string::npos) {
-                out.insert(pos + needle.size(), "#include \"core/str.hpp\"\n");
-            }
-        }
         if (out.contains("cfire::bm::") && !out.contains("#include \"core/builtin_methods.hpp\"")) {
             std::string needle = "#include \"cfire_prelude.hpp\"\n";
             if (auto pos = out.find(needle); pos != std::string::npos) {
@@ -24,7 +18,7 @@ namespace cfire::frontend {
     CFIRE_CG_INLINE void Emitter::init_imports() {
         std::unordered_map<std::string, std::size_t> fn_counts;
         for (const auto& fn : cf_.ast.functions) {
-            if (!fn.receiver) fn_counts[fn.name]++;
+            if (!fn.receiver && !fn.is_static_method) fn_counts[fn.name]++;
         }
         for (const auto& [name, count] : fn_counts) {
             if (count > 1) colliding_fn_names_.insert(name);
@@ -41,6 +35,9 @@ namespace cfire::frontend {
             auto resolved = cfire::modules::resolve_import(imp.path);
             for (const auto& ck : resolved.core_keys) {
                 used_core_.insert(ck);
+            }
+            if (imp.path == "core:cli") {
+                used_core_.insert("cli");
             }
             if (resolved.is_core && !imp.alias.empty()) {
                 auto colon = imp.path.rfind(':');
@@ -108,6 +105,9 @@ namespace cfire::frontend {
             auto resolved = cfire::modules::resolve_import(imp.path);
             for (const auto& ck : resolved.core_keys) {
                 em.used_core_.insert(ck);
+            }
+            if (imp.path == "core:cli") {
+                em.used_core_.insert("cli");
             }
             for (const auto& def : resolved.defines) {
                 if (def.contains("IMPLEMENTATION")) {
@@ -191,6 +191,20 @@ namespace cfire::frontend {
         }
         if (!prog.structs.empty() || !prog.enums.empty()) em.writeln();
 
+        // Emit Type Aliases after struct/enum forward declarations
+        for (const auto& ir_ta : prog.type_aliases) {
+            const auto& ta = ir_ta.ast;
+            em.cur_pkg_ = ta.package_name;
+            em.set_source_path(ta.source_path);
+            if (ta.line > 0) em.emit_line_directive(ta.line);
+            if (!ta.type_params.empty()) {
+                em.writeln(em.format_template_clause(ta.type_params));
+            }
+            em.writeln(std::format("using {} = {};", ta.name, em.lower_owning_type(ta.target)));
+            em.cur_pkg_.clear();
+        }
+        if (!prog.type_aliases.empty()) em.writeln();
+
         // Emit Structs & Enums in dependency-resolved topological order (preserving source order when independent)
         struct TypeItem {
             int line;
@@ -213,7 +227,14 @@ namespace cfire::frontend {
         for (std::size_t i = 0; i < items.size(); ++i) {
             name_to_item[items[i].name] = i;
         }
-        auto collect_type_deps = [&](const auto& self, const TypeRef& tr, std::vector<std::size_t>& deps) -> void {
+        std::unordered_map<std::string, const cfire::frontend::TypeRef*> alias_targets;
+        for (const auto& ir_ta : prog.type_aliases) {
+            alias_targets[ir_ta.ast.name] = &ir_ta.ast.target;
+            if (auto p = ir_ta.ast.name.rfind('.'); p != std::string::npos) {
+                alias_targets.try_emplace(ir_ta.ast.name.substr(p + 1), &ir_ta.ast.target);
+            }
+        }
+        auto collect_type_deps = [&](const auto& self, const TypeRef& tr, std::vector<std::size_t>& deps, int depth) -> void {
             if (tr.is_ptr || tr.is_mut_ptr || !tr.smart_wrap.empty()) {
                 return;
             }
@@ -222,11 +243,17 @@ namespace cfire::frontend {
             if (auto col_pos = clean.rfind("::"); col_pos != std::string::npos) clean = clean.substr(col_pos + 2);
             if (auto it = name_to_item.find(clean); it != name_to_item.end()) {
                 deps.push_back(it->second);
+            } else if (depth < 8) {
+                auto ait = alias_targets.find(tr.name);
+                if (ait == alias_targets.end()) ait = alias_targets.find(clean);
+                if (ait != alias_targets.end()) {
+                    self(self, *ait->second, deps, depth + 1);
+                }
             }
-            if (tr.elem_type) self(self, *tr.elem_type, deps);
-            if (tr.key_type) self(self, *tr.key_type, deps);
-            for (const auto& ta : tr.type_args) self(self, ta, deps);
-            for (const auto& tt : tr.tuple_types) self(self, tt, deps);
+            if (tr.elem_type) self(self, *tr.elem_type, deps, depth);
+            if (tr.key_type) self(self, *tr.key_type, deps, depth);
+            for (const auto& ta : tr.type_args) self(self, ta, deps, depth);
+            for (const auto& tt : tr.tuple_types) self(self, tt, deps, depth);
         };
 
         std::vector<int> visit_state(items.size(), 0); // 0 = unvisited, 1 = visiting, 2 = emitted
@@ -236,11 +263,11 @@ namespace cfire::frontend {
             std::vector<std::size_t> deps;
             if (items[k].is_enum) {
                 for (const auto& v : prog.enums[items[k].idx].ast.variants) {
-                    for (const auto& pt : v.payload_types) collect_type_deps(collect_type_deps, pt, deps);
+                    for (const auto& pt : v.payload_types) collect_type_deps(collect_type_deps, pt, deps, 0);
                 }
             } else {
                 for (const auto& fld : prog.structs[items[k].idx].ast.fields) {
-                    collect_type_deps(collect_type_deps, fld.type, deps);
+                    collect_type_deps(collect_type_deps, fld.type, deps, 0);
                 }
             }
             for (std::size_t d : deps) {
@@ -309,9 +336,14 @@ namespace cfire::frontend {
             }
             if (type_str.empty()) type_str = "auto";
             std::string mut_str = gv.is_mut ? "" : "const ";
-            std::string gname = (!gv.package_name.empty() && em.colliding_gv_names_.contains(gv.name))
-                ? std::format("cfire_pkg_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name))
-                : em.sanitize_cpp_ident(gv.name);
+            std::string gname;
+            if (gv.is_stdlib && !gv.package_name.empty()) {
+                gname = std::format("cfire_std_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name));
+            } else if (!gv.package_name.empty() && em.colliding_gv_names_.contains(gv.name)) {
+                gname = std::format("cfire_pkg_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name));
+            } else {
+                gname = em.sanitize_cpp_ident(gv.name);
+            }
             if (ir_val) {
                 em.writeln(std::format("inline {}{} {} = {};", mut_str, type_str, gname, em.emit_expr(*ir_val)));
             } else {
@@ -383,6 +415,23 @@ namespace cfire::frontend {
         }
         if (any_fwd) em.writeln();
 
+        // 2b. Type aliases in this package
+        bool any_ta = false;
+        for (const auto& ir_ta : prog.type_aliases) {
+            const auto& ta = ir_ta.ast;
+            if (item_pkg(ta.package_name) != target_pkg) continue;
+            any_ta = true;
+            em.cur_pkg_ = ta.package_name;
+            em.set_source_path(ta.source_path);
+            if (ta.line > 0) em.emit_line_directive(ta.line);
+            if (!ta.type_params.empty()) {
+                em.writeln(em.format_template_clause(ta.type_params));
+            }
+            em.writeln(std::format("using {} = {};", ta.name, em.lower_owning_type(ta.target)));
+            em.cur_pkg_.clear();
+        }
+        if (any_ta) em.writeln();
+
         // 3. Emit structs & enums in dependency-resolved topological order within this package
         auto norm_decl_src = [&](const std::string& s) -> std::string {
             const std::string& raw = s.empty() ? ast.path : s;
@@ -420,7 +469,14 @@ namespace cfire::frontend {
         for (std::size_t i = 0; i < items.size(); ++i) {
             name_to_item[items[i].name] = i;
         }
-        auto collect_type_deps = [&](const auto& self, const TypeRef& tr, std::vector<std::size_t>& deps) -> void {
+        std::unordered_map<std::string, const cfire::frontend::TypeRef*> alias_targets;
+        for (const auto& ir_ta : prog.type_aliases) {
+            alias_targets[ir_ta.ast.name] = &ir_ta.ast.target;
+            if (auto p = ir_ta.ast.name.rfind('.'); p != std::string::npos) {
+                alias_targets.try_emplace(ir_ta.ast.name.substr(p + 1), &ir_ta.ast.target);
+            }
+        }
+        auto collect_type_deps = [&](const auto& self, const TypeRef& tr, std::vector<std::size_t>& deps, int depth) -> void {
             if (tr.is_ptr || tr.is_mut_ptr || !tr.smart_wrap.empty()) {
                 return;
             }
@@ -429,11 +485,17 @@ namespace cfire::frontend {
             if (auto col_pos = clean.rfind("::"); col_pos != std::string::npos) clean = clean.substr(col_pos + 2);
             if (auto it = name_to_item.find(clean); it != name_to_item.end()) {
                 deps.push_back(it->second);
+            } else if (depth < 8) {
+                auto ait = alias_targets.find(tr.name);
+                if (ait == alias_targets.end()) ait = alias_targets.find(clean);
+                if (ait != alias_targets.end()) {
+                    self(self, *ait->second, deps, depth + 1);
+                }
             }
-            if (tr.elem_type) self(self, *tr.elem_type, deps);
-            if (tr.key_type) self(self, *tr.key_type, deps);
-            for (const auto& ta : tr.type_args) self(self, ta, deps);
-            for (const auto& tt : tr.tuple_types) self(self, tt, deps);
+            if (tr.elem_type) self(self, *tr.elem_type, deps, depth);
+            if (tr.key_type) self(self, *tr.key_type, deps, depth);
+            for (const auto& ta : tr.type_args) self(self, ta, deps, depth);
+            for (const auto& tt : tr.tuple_types) self(self, tt, deps, depth);
         };
 
         std::vector<int> visit_state(items.size(), 0);
@@ -443,11 +505,11 @@ namespace cfire::frontend {
             std::vector<std::size_t> deps;
             if (items[k].is_enum) {
                 for (const auto& v : prog.enums[items[k].idx].ast.variants) {
-                    for (const auto& pt : v.payload_types) collect_type_deps(collect_type_deps, pt, deps);
+                    for (const auto& pt : v.payload_types) collect_type_deps(collect_type_deps, pt, deps, 0);
                 }
             } else {
                 for (const auto& fld : prog.structs[items[k].idx].ast.fields) {
-                    collect_type_deps(collect_type_deps, fld.type, deps);
+                    collect_type_deps(collect_type_deps, fld.type, deps, 0);
                 }
             }
             for (std::size_t d : deps) {
@@ -474,6 +536,7 @@ namespace cfire::frontend {
         for (const auto& ir_fn : prog.functions) {
             const auto& fn = ir_fn.ast;
             if (item_pkg(fn.package_name) != target_pkg) continue;
+            if (fn.is_extern_c && !fn.is_pub) continue;
             any_fn = true;
             if (fn.receiver && !emitted_method_fallbacks.contains(fn.name)) {
                 emitted_method_fallbacks.insert(fn.name);
@@ -530,9 +593,14 @@ namespace cfire::frontend {
             }
             if (type_str.empty()) type_str = "auto";
             std::string mut_str = gv.is_mut ? "" : "const ";
-            std::string gname = (!gv.package_name.empty() && em.colliding_gv_names_.contains(gv.name))
-                ? std::format("cfire_pkg_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name))
-                : em.sanitize_cpp_ident(gv.name);
+            std::string gname;
+            if (gv.is_stdlib && !gv.package_name.empty()) {
+                gname = std::format("cfire_std_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name));
+            } else if (!gv.package_name.empty() && em.colliding_gv_names_.contains(gv.name)) {
+                gname = std::format("cfire_pkg_{}__{}", gv.package_name, em.sanitize_cpp_ident(gv.name));
+            } else {
+                gname = em.sanitize_cpp_ident(gv.name);
+            }
             if (ir_val) {
                 em.writeln(std::format("inline {}{} {} = {};", mut_str, type_str, gname, em.emit_expr(*ir_val)));
             } else {
@@ -636,7 +704,14 @@ namespace cfire::frontend {
         for (const auto& st : prog_->structs) add_pkg_dfs(add_pkg_dfs, item_pkg(st.ast.package_name));
         for (const auto& en : prog_->enums) add_pkg_dfs(add_pkg_dfs, item_pkg(en.ast.package_name));
         for (const auto& ifc : prog_->interfaces) add_pkg_dfs(add_pkg_dfs, item_pkg(ifc.ast.package_name));
+        for (const auto& ta : prog_->type_aliases) add_pkg_dfs(add_pkg_dfs, item_pkg(ta.ast.package_name));
         for (const auto& gv : prog_->globals) add_pkg_dfs(add_pkg_dfs, item_pkg(gv.ast.package_name));
+        std::unordered_set<std::string> stdlib_pkgs;
+        for (const auto& st : prog_->structs) if (st.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(st.ast.package_name));
+        for (const auto& en : prog_->enums) if (en.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(en.ast.package_name));
+        for (const auto& ta : prog_->type_aliases) if (ta.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(ta.ast.package_name));
+        for (const auto& gv : prog_->globals) if (gv.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(gv.ast.package_name));
+        for (const auto& fn : prog_->functions) if (fn.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(fn.ast.package_name));
         for (const auto& fn : prog_->functions) add_pkg_dfs(add_pkg_dfs, item_pkg(fn.ast.package_name));
         for (const auto& td : prog_->tests) add_pkg_dfs(add_pkg_dfs, item_pkg(td.ast.package_name));
         if (test_mode_ || !ast.tests.empty() || has_user_main) add_pkg_dfs(add_pkg_dfs, entry_pkg);
@@ -824,6 +899,7 @@ namespace cfire::frontend {
             }
             ug.body_cpp = buf_.str();
             absorb_implicit_core(ug.pkg, ug.body_cpp);
+            if (ug.body_cpp.contains("cfire::cli::")) pkg_core[ug.pkg].insert("cli");
         }
 
         // Step 3A: Generate `pkg_<id>.hpp` declarations without `#line` directives and with MetaOnly reflection.
@@ -866,7 +942,7 @@ namespace cfire::frontend {
                 std::set<std::string> core_hdrs;
                 for (const auto& mod : pkg_core[pkg]) {
                     if (std::string hdr = cfire::modules::core_module_header(mod);
-                        !hdr.empty() && hdr != "core/str.hpp" && hdr != "core/builtin_methods.hpp") {
+                        !hdr.empty() && hdr != "core/builtin_methods.hpp") {
                         core_hdrs.insert(std::move(hdr));
                     }
                 }
@@ -876,6 +952,25 @@ namespace cfire::frontend {
             }
             for (const auto& ch : pkg_cpp_hdrs[pkg]) {
                 writeln(std::format("#include <{}>", ch));
+            }
+            if (pkg_decl_bodies[pkg].contains("std::variant<")) {
+                writeln("#include <variant>");
+            }
+            if (pkg_decl_bodies[pkg].contains("std::filesystem::")) {
+                writeln("#include <filesystem>");
+            }
+            if (pkg_decl_bodies[pkg].contains("cfire::async::")) {
+                writeln("#include \"detail/cfire_async.hpp\"");
+            }
+            if (pkg_decl_bodies[pkg].contains("cfire::abi::") ||
+                pkg_decl_bodies[pkg].contains("cfire_str_view") ||
+                pkg_decl_bodies[pkg].contains("cfire_bytes_view") ||
+                pkg_decl_bodies[pkg].contains("cfire_owned_") ||
+                pkg_decl_bodies[pkg].contains("cfire_error") ||
+                pkg_decl_bodies[pkg].contains("cfire_status_t") ||
+                pkg_decl_bodies[pkg].contains("cfire_handle_t")) {
+                writeln("#ifndef CFIRE_ABI_NO_SUBSYSTEM_HEADERS\n#define CFIRE_ABI_NO_SUBSYSTEM_HEADERS 1\n#endif");
+                writeln("#include \"abi/cfire_abi_cpp.hpp\"");
             }
             writeln();
             buf_ << pkg_decl_bodies[pkg];
@@ -966,6 +1061,9 @@ namespace cfire::frontend {
             }
             if (rmeta.needs_cli) writeln("#include \"core/cli.hpp\"");
             if (rmeta.needs_sqlite) writeln("#include \"core/sqlite.hpp\"");
+            if (decl_body.contains("cfire::testing_detail::")) {
+                writeln("#include \"cfire_test_runtime.hpp\"");
+            }
             buf_ << decl_body;
 
             reflect_headers.push_back(CppHeader{
@@ -1069,6 +1167,43 @@ namespace cfire::frontend {
                     if (dm.needs_sqlite) u_mods.insert("sqlite");
                 }
             }
+            if (ug.body_cpp.contains("cfire::detail::run_main_guarded")) {
+                hdr_inc << "#include \"detail/cfire_main.hpp\"\n";
+            }
+            if (ug.body_cpp.contains("cfire::async::")) {
+                hdr_inc << "#include \"detail/cfire_async.hpp\"\n";
+            }
+            if (ug.body_cpp.contains("cfire::abi::") ||
+                ug.body_cpp.contains("cfire_str_view") ||
+                ug.body_cpp.contains("cfire_bytes_view") ||
+                ug.body_cpp.contains("cfire_owned_") ||
+                ug.body_cpp.contains("cfire_error") ||
+                ug.body_cpp.contains("cfire_status_t") ||
+                ug.body_cpp.contains("cfire_handle_t")) {
+                hdr_inc << "#ifndef CFIRE_ABI_NO_SUBSYSTEM_HEADERS\n#define CFIRE_ABI_NO_SUBSYSTEM_HEADERS 1\n#endif\n";
+                hdr_inc << "#include \"abi/cfire_abi_cpp.hpp\"\n";
+            }
+            {
+                bool any_priv_ext = false;
+                std::string prev_buf = buf_.str();
+                reset_buffer();
+                for (std::size_t idx : ug.fn_indices) {
+                    const auto& fn_decl = prog_->functions[idx].ast;
+                    if (fn_decl.is_extern_c && !fn_decl.is_pub) {
+                        any_priv_ext = true;
+                        emit_function_forward_decl(prog_->functions[idx]);
+                    }
+                }
+                if (any_priv_ext) hdr_inc << "\n" << buf_.str();
+                buf_.str(prev_buf);
+            }
+            if (ug.body_cpp.contains("cfire::cli::")) {
+                hdr_inc << "#include \"core/cli.hpp\"\n";
+            }
+            if (!ug.test_indices.empty() || ug.body_cpp.contains("cfire::testing_detail::")) {
+                hdr_inc << "#include \"cfire_test_runtime.hpp\"\n";
+            }
+            hdr_inc << "#if defined(_WIN32)\n#include \"detail/win32_clean_macros.hpp\"\n#ifdef interface\n#undef interface\n#endif\n#endif\n";
             hdr_inc << "\n";
             std::sort(u_defs.begin(), u_defs.end());
 
@@ -1082,6 +1217,7 @@ namespace cfire::frontend {
                 .core_modules = std::vector<std::string>(u_mods.begin(), u_mods.end()),
                 .defines = std::move(u_defs),
                 .uses_cpp_headers = u_uses_cpp,
+                .is_stdlib = (stdlib_pkgs.contains(ug.pkg) && ug.test_indices.empty()),
                 .cpp = hdr_inc.str() + ug.body_cpp,
             });
         }
@@ -1094,12 +1230,20 @@ namespace cfire::frontend {
             set_source_path(ast.path);
             writeln("// Generated by cfire sharded test main TU");
             writeln("#include \"decls.hpp\"");
+            writeln("#include \"detail/cfire_main.hpp\"");
+            writeln("#include \"cfire_test_runtime.hpp\"");
             if (used_core_.contains("json")) {
                 writeln("#ifndef CFIRE_USE_SIMDJSON\n#define CFIRE_USE_SIMDJSON 1\n#endif");
                 writeln("#include \"core/json.hpp\"");
             }
             if (used_core_.contains("sqlite")) writeln("#include \"core/sqlite.hpp\"");
             if (used_core_.contains("sodium")) writeln("#include \"core/sodium.hpp\"");
+            writeln("#if defined(_WIN32)");
+            writeln("#include \"detail/win32_clean_macros.hpp\"");
+            writeln("#ifdef interface");
+            writeln("#undef interface");
+            writeln("#endif");
+            writeln("#endif");
             writeln();
             emit_sharded_test_main(*prog_, has_user_main, sharded_test_entries);
 
@@ -1140,7 +1284,7 @@ namespace cfire::frontend {
 
         reset_buffer();
 
-        // Step 4: Build minimal, stable `preamble.hpp` (base runtime + str + builtin_methods only).
+        // Step 4: Build minimal, stable `preamble.hpp` (base runtime + builtin_methods only).
         std::ostringstream pre;
         if (!meta.link_tags.empty()) {
             std::string joined;
@@ -1152,7 +1296,6 @@ namespace cfire::frontend {
         }
         pre << "#pragma once\n";
         pre << "#include \"cfire_prelude.hpp\"\n";
-        pre << "#include \"core/str.hpp\"\n";
         pre << "#include \"core/builtin_methods.hpp\"\n";
         pre << "#if defined(_WIN32)\n#include \"detail/win32_clean_macros.hpp\"\n#ifdef interface\n#undef interface\n#endif\n#endif\n";
 
@@ -1179,6 +1322,39 @@ namespace cfire::frontend {
 
     CFIRE_CG_INLINE void Emitter::emit_file() {
         CollectedImportMeta meta = collect_import_meta(*this);
+        emit_arbitrary_reflection_ = (test_mode_ || !prog_->tests.empty());
+
+        bool has_user_main = false;
+        for (const auto& ir_fn : prog_->functions) {
+            if (ir_fn.ast.name == "main" && !ir_fn.ast.receiver) {
+                has_user_main = true;
+                break;
+            }
+        }
+
+        const std::string saved_prefix = buf_.str();
+        buf_.str("");
+        buf_.clear();
+
+        emit_decls_types_and_globals(*this);
+
+        // 5b. Emit Functions & Receiver Methods
+        for (std::size_t i = 0; i < prog_->functions.size(); ++i) {
+            const auto& ir_fn = prog_->functions[i];
+            if (ir_fn.ast.name == "main" && !ir_fn.ast.receiver && test_mode_) {
+                continue; // Omit user main when compiling in `cfire test` mode
+            }
+            emit_function(ir_fn);
+            if (i + 1 < prog_->functions.size() || !prog_->tests.empty()) writeln();
+        }
+
+        // 5. Emit `test "..."`, `fuzz "..."`, `bench "..."`, and `[auto]` Invariant Blocks & Test Harness Runner
+        emit_test_runner(*prog_, has_user_main);
+
+        const std::string body = buf_.str();
+        buf_.str("");
+        buf_.clear();
+        buf_ << saved_prefix;
 
         if (!meta.link_tags.empty()) {
             std::string joined;
@@ -1190,12 +1366,37 @@ namespace cfire::frontend {
         }
         for (const auto& d : meta.defines) writeln(d);
         writeln("#include \"cfire_prelude.hpp\"");
-        if (!used_core_.empty()) {
+        if (!prog_->enums.empty() || body.contains("std::variant<")) {
+            writeln("#include <variant>");
+        }
+        if (body.contains("cfire::async::")) {
+            writeln("#include \"detail/cfire_async.hpp\"");
+        }
+        if (body.contains("cfire::abi::") ||
+            body.contains("cfire_str_view") ||
+            body.contains("cfire_bytes_view") ||
+            body.contains("cfire_owned_") ||
+            body.contains("cfire_error") ||
+            body.contains("cfire_status_t") ||
+            body.contains("cfire_handle_t")) {
+            writeln("#ifndef CFIRE_ABI_NO_SUBSYSTEM_HEADERS\n#define CFIRE_ABI_NO_SUBSYSTEM_HEADERS 1\n#endif");
+            writeln("#include \"abi/cfire_abi_cpp.hpp\"");
+        }
+        if (body.contains("cfire::detail::run_main_guarded") || body.contains("cfire::detail::set_filtered_process_args")) {
+            writeln("#include \"detail/cfire_main.hpp\"");
+        }
+        if (test_mode_ || !prog_->tests.empty() || body.contains("cfire::testing_detail::")) {
+            writeln("#include \"cfire_test_runtime.hpp\"");
+        }
+        if (!used_core_.empty() || body.contains("cfire::cli::")) {
             std::set<std::string> core_headers;
             for (const auto& mod : used_core_) {
                 if (std::string hdr = cfire::modules::core_module_header(mod); !hdr.empty()) {
                     core_headers.insert(std::move(hdr));
                 }
+            }
+            if (body.contains("cfire::cli::")) {
+                core_headers.insert("core/cli.hpp");
             }
             for (const auto& hdr : core_headers) {
                 writeln(std::format("#include \"{}\"", hdr));
@@ -1215,22 +1416,7 @@ namespace cfire::frontend {
         writeln("#endif");
         writeln();
 
-        emit_decls_types_and_globals(*this);
-
-        // 5b. Emit Functions & Receiver Methods
-        bool has_user_main = false;
-        for (std::size_t i = 0; i < prog_->functions.size(); ++i) {
-            const auto& ir_fn = prog_->functions[i];
-            if (ir_fn.ast.name == "main" && !ir_fn.ast.receiver) {
-                has_user_main = true;
-                if (test_mode_) continue; // Omit user main when compiling in `cfire test` mode
-            }
-            emit_function(ir_fn);
-            if (i + 1 < prog_->functions.size() || !prog_->tests.empty()) writeln();
-        }
-
-        // 5. Emit `test "..."`, `fuzz "..."`, `bench "..."`, and `[auto]` Invariant Blocks & Test Harness Runner
-        emit_test_runner(*prog_, has_user_main);
+        buf_ << body;
     }
 
 
@@ -1439,28 +1625,24 @@ namespace cfire::frontend {
             } else {
                 writeln("template <>");
             }
-            writeln(std::format("struct std::formatter<{}, char> {{", q_full_name));
-            writeln("    constexpr auto parse(std::format_parse_context& ctx) {");
-            writeln("        auto it = ctx.begin();");
-            writeln("        if (it != ctx.end() && *it != '}') throw std::format_error(\"invalid format spec\");");
-            writeln("        return it;");
-            writeln("    }");
-            writeln("    template <typename FormatContext>");
-            writeln(std::format("    auto format(const {}& e, FormatContext& ctx) const {{", q_full_name));
-            writeln(std::format("        return std::format_to(ctx.out(), \"{{}}\", {}(e));", to_str_sym));
+            writeln(std::format("struct cfire::rt_fmt::Writer<{}> {{", q_full_name));
+            writeln("    static constexpr bool enabled = true;");
+            writeln("    static constexpr bool quote_in_range = false;");
+            writeln(std::format("    static void write(cfire::rt_fmt::Buf& b, const {}& e) {{", q_full_name));
+            writeln(std::format("        b.lit({}(e));", to_str_sym));
             writeln("    }");
             writeln("};");
         } else if (!has_payload) {
             if (!en.type_params.empty()) {
                 writeln(std::format("template <{}>", tparams));
-                writeln(std::format("struct std::formatter<{}, char> : std::formatter<std::string_view, char> {{", q_full_name));
             } else {
                 writeln("template <>");
-                writeln(std::format("struct std::formatter<{}, char> : std::formatter<std::string_view, char> {{", q_full_name));
             }
-            writeln("    template <typename FormatContext>");
-            writeln(std::format("    auto format(const {}& e, FormatContext& ctx) const {{", q_full_name));
-            writeln("        return std::formatter<std::string_view, char>::format(e.to_string(), ctx);");
+            writeln(std::format("struct cfire::rt_fmt::Writer<{}> {{", q_full_name));
+            writeln("    static constexpr bool enabled = true;");
+            writeln("    static constexpr bool quote_in_range = true;");
+            writeln(std::format("    static void write(cfire::rt_fmt::Buf& b, const {}& e) {{", q_full_name));
+            writeln("        b.lit(e.to_string());");
             writeln("    }");
             writeln("};");
         } else {
@@ -1470,33 +1652,27 @@ namespace cfire::frontend {
             } else {
                 writeln("template <>");
             }
-            writeln(std::format("struct std::formatter<{}, char> {{", q_full_name));
-            writeln("    constexpr auto parse(std::format_parse_context& ctx) {");
-            writeln("        auto it = ctx.begin();");
-            writeln("        if (it != ctx.end() && *it != '}') throw std::format_error(\"invalid format spec\");");
-            writeln("        return it;");
-            writeln("    }");
-            writeln("    template <typename FormatContext>");
-            writeln(std::format("    auto format(const {}& e, FormatContext& ctx) const {{", q_full_name));
-            writeln("        auto out = ctx.out();");
+            writeln(std::format("struct cfire::rt_fmt::Writer<{}> {{", q_full_name));
+            writeln("    static constexpr bool enabled = true;");
+            writeln("    static constexpr bool quote_in_range = false;");
+            writeln(std::format("    static void write(cfire::rt_fmt::Buf& b, const {}& e) {{", q_full_name));
             for (std::size_t vi = 0; vi < en.variants.size(); ++vi) {
                 const auto& v = en.variants[vi];
                 std::string kw = (vi == 0) ? "if" : "} else if";
                 if (v.payload_types.empty()) {
                     writeln(std::format("        {} (std::holds_alternative<{}{}::_{}>(e._v)) {{", kw, tn, q_full_name, v.name));
-                    writeln(std::format("            return std::format_to(std::move(out), \"{}\");", v.name));
+                    writeln(std::format("            b.lit(\"{}\");", v.name));
                 } else {
                     writeln(std::format("        {} (const auto* _p = std::get_if<{}{}::_{}>(&e._v)) {{", kw, tn, q_full_name, v.name));
-                    writeln(std::format("            out = std::format_to(std::move(out), \"{}(\");", v.name));
+                    writeln(std::format("            b.lit(\"{}(\");", v.name));
                     for (std::size_t pi = 0; pi < v.payload_types.size(); ++pi) {
-                        if (pi > 0) writeln("            out = std::format_to(std::move(out), \", \");");
-                        writeln(std::format("            out = cfire::detail::format_value_to(std::move(out), _p->_{});", pi));
+                        if (pi > 0) writeln("            b.lit(\", \");");
+                        writeln(std::format("            cfire::rt_fmt::write_value(b, _p->_{});", pi));
                     }
-                    writeln("            return std::format_to(std::move(out), \")\");");
+                    writeln("            b.push(')');");
                 }
             }
             if (!en.variants.empty()) writeln("        }");
-            writeln("        return out;");
             writeln("    }");
             writeln("};");
         }
@@ -1509,6 +1685,29 @@ namespace cfire::frontend {
         const auto& st = ir_st.ast;
         set_source_path(st.source_path);
         if (st.line > 0) emit_line_directive(st.line);
+        if (st.has_drop || st.has_custom_eq || st.has_custom_cmp) {
+            const std::string tclause = !st.type_params.empty() ? format_template_clause(st.type_params) : "";
+            const std::string self_ty = st.type_params.empty() ? st.name : st.name + "<" + [&] {
+                std::string a;
+                for (std::size_t i = 0; i < st.type_params.size(); ++i) a += (i ? ", " : "") + st.type_params[i].name;
+                return a;
+            }() + ">";
+            const std::string inline_kw = (sharded_non_inline_ && st.type_params.empty()) ? "" : "inline ";
+            if (!tclause.empty()) writeln(tclause);
+            writeln(std::format("struct {};", st.name));
+            if (st.has_drop) {
+                if (!tclause.empty()) writeln(tclause);
+                writeln(std::format("{}auto cfire_method_drop({}&) -> void;", inline_kw, self_ty));
+            }
+            if (st.has_custom_eq) {
+                if (!tclause.empty()) writeln(tclause);
+                writeln(std::format("[[nodiscard]] {}auto cfire_method__eq(const {}&, const {}&) -> bool;", inline_kw, self_ty, self_ty));
+            }
+            if (st.has_custom_cmp) {
+                if (!tclause.empty()) writeln(tclause);
+                writeln(std::format("[[nodiscard]] {}auto cfire_method__cmp(const {}&, const {}&) -> std::int32_t;", inline_kw, self_ty, self_ty));
+            }
+        }
         if (!st.type_params.empty()) {
             writeln(format_template_clause(st.type_params));
         }
@@ -1531,16 +1730,94 @@ namespace cfire::frontend {
                 writeln(std::format("{} {}{{}};", cpp_type, fname));
             }
         }
-        // Pure value structs derive equality (`==`) and hashing (`cfire_hash()`), but never implicit `<=>` ordering.
-        // Ordering structs in `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` requires explicit `by:` or `less:`.
-        const TypeCapabilities& caps = ir_st.caps;
         const std::string self = st.type_params.empty() ? st.name : st.name + "<" + [&] {
             std::string a;
             for (std::size_t i = 0; i < st.type_params.size(); ++i) a += (i ? ", " : "") + st.type_params[i].name;
             return a;
         }() + ">";
-        if (caps.equatable) {
+        if (st.has_drop || st.is_move_only) {
+            auto is_zeroed_abi_field = [](const TypeRef& tr) -> bool {
+                if (tr.is_ptr || tr.is_mut_ptr) return true;
+                return tr.name.starts_with("abi.") || tr.name.starts_with("abi::") ||
+                       tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::");
+            };
+            auto is_primitive_reset_field = [](const TypeRef& tr) -> bool {
+                if (tr.is_slice || tr.is_optional || tr.is_fallible || tr.is_fn || !tr.smart_wrap.empty()) {
+                    return false;
+                }
+                return tr.name == "bool" || tr.name == "i8" || tr.name == "i16" || tr.name == "i32" || tr.name == "i64" ||
+                       tr.name == "u8" || tr.name == "u16" || tr.name == "u32" || tr.name == "u64" ||
+                       tr.name == "isize" || tr.name == "usize" || tr.name == "byte" ||
+                       tr.name == "f32" || tr.name == "f64" || tr.name == "char";
+            };
+            auto emit_reset_moved_from = [&](std::size_t fi, std::string_view pad) {
+                const auto& fld = st.fields[fi];
+                std::string fname = sanitize_cpp_ident(fld.name);
+                if (is_zeroed_abi_field(fld.type)) {
+                    writeln(std::format("{}o.{} = {{}};", pad, fname));
+                } else if (st.has_drop && is_primitive_reset_field(fld.type)) {
+                    if (fi < ir_st.field_defaults.size() && ir_st.field_defaults[fi]) {
+                        writeln(std::format("{}o.{} = {};", pad, fname, emit_expr(ir_st.field_defaults[fi])));
+                    } else {
+                        writeln(std::format("{}o.{} = {{}};", pad, fname));
+                    }
+                }
+            };
+            writeln(std::format("{}() = default;", st.name));
+            writeln(std::format("{}(const {}&) = delete;", st.name, st.name));
+            writeln(std::format("auto operator=(const {}&) -> {}& = delete;", st.name, st.name));
+            if (st.fields.empty()) {
+                writeln(std::format("{}({}&&) noexcept = default;", st.name, st.name));
+                writeln(std::format("auto operator=({}&& o) noexcept -> {}& {{", st.name, st.name));
+                if (st.has_drop) {
+                    writeln("    if (this != &o) { cfire_method_drop(*this); }");
+                } else {
+                    writeln("    (void)o;");
+                }
+                writeln("    return *this;");
+                writeln("}");
+            } else {
+                std::string init_list;
+                for (std::size_t fi = 0; fi < st.fields.size(); ++fi) {
+                    std::string fname = sanitize_cpp_ident(st.fields[fi].name);
+                    if (fi > 0) init_list += ", ";
+                    init_list += std::format("{}(std::move(o.{}))", fname, fname);
+                }
+                writeln(std::format("{}({}&& o) noexcept : {} {{", st.name, st.name, init_list));
+                for (std::size_t fi = 0; fi < st.fields.size(); ++fi) {
+                    emit_reset_moved_from(fi, "    ");
+                }
+                writeln("}");
+                writeln(std::format("auto operator=({}&& o) noexcept -> {}& {{", st.name, st.name));
+                writeln("    if (this != &o) {");
+                if (st.has_drop) {
+                    writeln("        cfire_method_drop(*this);");
+                }
+                for (std::size_t fi = 0; fi < st.fields.size(); ++fi) {
+                    std::string fname = sanitize_cpp_ident(st.fields[fi].name);
+                    writeln(std::format("        {} = std::move(o.{});", fname, fname));
+                    emit_reset_moved_from(fi, "        ");
+                }
+                writeln("    }");
+                writeln("    return *this;");
+                writeln("}");
+            }
+            if (st.has_drop) {
+                writeln(std::format("~{}() {{ cfire_method_drop(*this); }}", st.name));
+            } else {
+                writeln(std::format("~{}() = default;", st.name));
+            }
+        }
+        // Pure value structs derive equality (`==`) and hashing (`cfire_hash()`), but never implicit `<=>` ordering.
+        // Ordering structs in `SortedSet`/`SortedMap`/`PriorityQueue`/`MinQueue` requires explicit `by:` or `less:`.
+        const TypeCapabilities& caps = ir_st.caps;
+        if (st.has_custom_eq) {
+            writeln(std::format("friend auto operator==(const {0}& a, const {0}& b) -> bool {{ return cfire_method__eq(a, b); }}", self));
+        } else if (caps.equatable) {
             writeln(std::format("friend auto operator==(const {0}&, const {0}&) -> bool = default;", self));
+        }
+        if (st.has_custom_cmp) {
+            writeln(std::format("friend auto operator<=>(const {0}& a, const {0}& b) -> std::strong_ordering {{ const std::int32_t c = cfire_method__cmp(a, b); return c < 0 ? std::strong_ordering::less : (c > 0 ? std::strong_ordering::greater : std::strong_ordering::equal); }}", self));
         }
         if (caps.hashable) {
             std::string reqs = "true";
@@ -1556,7 +1833,7 @@ namespace cfire::frontend {
         --indent_;
         writeln("};");
 
-        // Universal std::formatter for every user struct (honoring custom `to_string() -> str` when defined).
+        // Universal cfire::rt_fmt::Writer for every user struct (honoring custom `to_string() -> str` when defined).
         {
             std::string tparams;
             for (std::size_t i = 0; i < st.type_params.size(); ++i) {
@@ -1587,28 +1864,38 @@ namespace cfire::frontend {
             } else {
                 writeln("template <>");
             }
-            writeln(std::format("struct std::formatter<{}, char> {{", q_self));
-            writeln("    constexpr auto parse(std::format_parse_context& ctx) {");
-            writeln("        auto it = ctx.begin();");
-            writeln("        if (it != ctx.end() && *it != '}') throw std::format_error(\"invalid format spec\");");
-            writeln("        return it;");
-            writeln("    }");
-            writeln("    template <typename FormatContext>");
-            writeln(std::format("    auto format(const {}& s, FormatContext& ctx) const {{", q_self));
+            writeln(std::format("struct cfire::rt_fmt::Writer<{}> {{", q_self));
+            writeln("    static constexpr bool enabled = true;");
+            writeln("    static constexpr bool quote_in_range = false;");
+            writeln(std::format("    static void write(cfire::rt_fmt::Buf& b, const {}& s) {{", q_self));
             if (caps.has_custom_to_string && !to_str_sym.empty()) {
-                writeln(std::format("        return std::format_to(ctx.out(), \"{{}}\", {}(s));", to_str_sym));
+                writeln(std::format("        b.lit({}(s));", to_str_sym));
             } else {
-                writeln("        auto out = ctx.out();");
                 std::string disp = std::string(json_support::strip_pkg_mangle(st.name));
-                writeln("        out = std::format_to(std::move(out), \"" + disp + "{{\");");
-                for (std::size_t fi = 0; fi < st.fields.size(); ++fi) {
-                    const auto& fld = st.fields[fi];
-                    std::string prefix = (fi == 0) ? fld.name + ": " : ", " + fld.name + ": ";
-                    writeln("        out = std::format_to(std::move(out), \"" + prefix + "\");");
-                    writeln(std::format("        out = cfire::detail::format_value_to(std::move(out), s.{});",
-                        sanitize_cpp_ident(fld.name)));
+                if (st.fields.empty()) {
+                    writeln(std::format("        b.lit(\"{}{{}}\");", disp));
+                } else {
+                    auto is_abi_fmt_field = [](const TypeRef& tr) {
+                        return tr.name.starts_with("abi.") || tr.name.starts_with("abi::") ||
+                               tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::");
+                    };
+                    writeln(std::format("        b.lit(\"{}{{{}: \");", disp, st.fields[0].name));
+                    if (is_abi_fmt_field(st.fields[0].type)) {
+                        writeln("        b.lit(\"<abi>\");");
+                    } else {
+                        writeln(std::format("        cfire::rt_fmt::write_value(b, s.{});", sanitize_cpp_ident(st.fields[0].name)));
+                    }
+                    for (std::size_t fi = 1; fi < st.fields.size(); ++fi) {
+                        const auto& fld = st.fields[fi];
+                        writeln(std::format("        b.lit(\", {}: \");", fld.name));
+                        if (is_abi_fmt_field(fld.type)) {
+                            writeln("        b.lit(\"<abi>\");");
+                        } else {
+                            writeln(std::format("        cfire::rt_fmt::write_value(b, s.{});", sanitize_cpp_ident(fld.name)));
+                        }
+                    }
+                    writeln("        b.push('}');");
                 }
-                writeln("        return std::format_to(std::move(out), \"}}\");");
             }
             writeln("    }");
             writeln("};");
@@ -1637,9 +1924,16 @@ namespace cfire::frontend {
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
             if (!param_list.empty()) param_list += ", ";
             std::string pname = (fn.params[i].name == "_") ? std::format("_cf_discard_p{}", i) : sanitize_cpp_ident(fn.params[i].name);
-            param_list += std::format("{} {}", lower_param_type(fn.params[i].intent, fn.params[i].type), pname);
+            const TypeRef eff_tr = effective_param_typeref(fn.params[i]);
+            param_list += std::format("{} {}",
+                fn.is_extern_c ? lower_owning_type(eff_tr) : lower_param_type(fn.params[i].intent, eff_tr),
+                pname);
         }
         std::string ret_str = lower_return_type(fn.return_type);
+        if (fn.is_extern_c) {
+            writeln(std::format("extern \"C\" {} {}({});", ret_str, cur_fn, param_list));
+            return;
+        }
         std::string prefix = (ret_str == "void") ? "" : "[[nodiscard]] ";
         const std::string inline_kw = (sharded_non_inline_ && eff_tparams.empty()) ? "" : "inline ";
         if (fn.receiver) {
@@ -1654,6 +1948,7 @@ namespace cfire::frontend {
 
     CFIRE_CG_INLINE void Emitter::emit_function(const cfire::ir::IrFnDecl& ir_fn) {
         const auto& fn = ir_fn.ast;
+        if (fn.is_extern_c && ir_fn.body.empty()) return;
         set_generic_params(fn);
         set_source_path(fn.source_path);
         if (fn.line > 0) emit_line_directive(fn.line);
@@ -1664,9 +1959,10 @@ namespace cfire::frontend {
         for (const auto& p : fn.params) {
             if (p.name == "_") continue;
             if (p.intent != "mut" && p.intent != "out" && p.intent != "move") {
-                const std::string lowered = lower_param_type(p.intent, p.type);
+                const TypeRef eff_tr = effective_param_typeref(p);
+                const std::string lowered = lower_param_type(p.intent, eff_tr);
                 if (lowered == "cfire::str_ref") view_params_.emplace_back(p.name, "std::string");
-                else if (lowered.starts_with("cfire::slice_ref<")) view_params_.emplace_back(p.name, lower_owning_type(p.type));
+                else if (lowered.starts_with("cfire::slice_ref<")) view_params_.emplace_back(p.name, lower_owning_type(eff_tr));
             }
         }
 
@@ -1722,7 +2018,7 @@ namespace cfire::frontend {
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
             std::string pname = (fn.params[i].name == "_") ? std::format("_cf_discard_p{}", i) : sanitize_cpp_ident(fn.params[i].name);
             if (!param_list.empty()) param_list += ", ";
-            param_list += std::format("{} {}", lower_param_type(fn.params[i].intent, fn.params[i].type), pname);
+            param_list += std::format("{} {}", lower_param_type(fn.params[i].intent, effective_param_typeref(fn.params[i])), pname);
             if (!pass_args.empty()) pass_args += ", ";
             pass_args += (fn.params[i].intent == "move") ? std::format("std::move({})", pname) : pname;
         }
@@ -1781,15 +2077,150 @@ namespace cfire::frontend {
     }
 
 
+    CFIRE_CG_INLINE auto Emitter::stmt_contains_try_or_block_or(const cfire::ir::IrStmtPtr& s) const -> bool {
+        if (!s) return false;
+        return std::visit([&](const auto& st) -> bool {
+            using T = std::decay_t<decltype(st)>;
+            if constexpr (std::is_same_v<T, cfire::ir::IrVarDecl>) return expr_contains_try_or_block_or(st.init);
+            if constexpr (std::is_same_v<T, cfire::ir::IrDestructureDecl>) return expr_contains_try_or_block_or(st.init);
+            if constexpr (std::is_same_v<T, cfire::ir::IrDestructureAssign>) {
+                for (const auto& t : st.targets) if (expr_contains_try_or_block_or(t.expr)) return true;
+                return expr_contains_try_or_block_or(st.value);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrAssign>) {
+                return expr_contains_try_or_block_or(st.target) || expr_contains_try_or_block_or(st.value);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrExprStmt>) return expr_contains_try_or_block_or(st.expr);
+            if constexpr (std::is_same_v<T, cfire::ir::IrReturn>) return expr_contains_try_or_block_or(st.value);
+            if constexpr (std::is_same_v<T, cfire::ir::IrDefer>) {
+                if (expr_contains_try_or_block_or(st.call)) return true;
+                for (const auto& b : st.body) if (stmt_contains_try_or_block_or(b)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrIf>) {
+                if (expr_contains_try_or_block_or(st.unwrap_init) || expr_contains_try_or_block_or(st.cond)) return true;
+                for (const auto& b : st.then_body) if (stmt_contains_try_or_block_or(b)) return true;
+                for (const auto& b : st.else_body) if (stmt_contains_try_or_block_or(b)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrFor>) {
+                if (expr_contains_try_or_block_or(st.iter_expr) || expr_contains_try_or_block_or(st.range_end)) return true;
+                for (const auto& b : st.body) if (stmt_contains_try_or_block_or(b)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrMatch>) {
+                if (expr_contains_try_or_block_or(st.target)) return true;
+                for (const auto& a : st.arms) {
+                    if (expr_contains_try_or_block_or(a.guard)) return true;
+                    for (const auto& b : a.body) if (stmt_contains_try_or_block_or(b)) return true;
+                }
+                return false;
+            }
+            return false;
+        }, s->node);
+    }
+
+    CFIRE_CG_INLINE auto Emitter::expr_contains_try_or_block_or(const cfire::ir::IrExprPtr& e) const -> bool {
+        if (!e) return false;
+        return std::visit([&](const auto& ex) -> bool {
+            using T = std::decay_t<decltype(ex)>;
+            if constexpr (std::is_same_v<T, cfire::ir::IrTry>) return true;
+            if constexpr (std::is_same_v<T, cfire::ir::IrOr>) {
+                if (!ex.handler_body.empty()) return true;
+                return expr_contains_try_or_block_or(ex.inner) || expr_contains_try_or_block_or(ex.fallback_val);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrUnary>) return expr_contains_try_or_block_or(ex.operand);
+            if constexpr (std::is_same_v<T, cfire::ir::IrBinary>) {
+                return expr_contains_try_or_block_or(ex.left) || expr_contains_try_or_block_or(ex.right);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrFieldAccess>) return expr_contains_try_or_block_or(ex.object);
+            if constexpr (std::is_same_v<T, cfire::ir::IrIndex>) {
+                return expr_contains_try_or_block_or(ex.object) || expr_contains_try_or_block_or(ex.index);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrSliceRange>) {
+                return expr_contains_try_or_block_or(ex.object) || expr_contains_try_or_block_or(ex.start) ||
+                       expr_contains_try_or_block_or(ex.end);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrStructLit>) {
+                for (const auto& f : ex.fields) if (expr_contains_try_or_block_or(f.value)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrArrayLit> || std::is_same_v<T, cfire::ir::IrTupleLit>) {
+                for (const auto& el : ex.elements) if (expr_contains_try_or_block_or(el)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrFormatString>) {
+                for (const auto& sn : ex.snippets) if (expr_contains_try_or_block_or(sn.expr)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrOwnCopy> || std::is_same_v<T, cfire::ir::IrDeref> ||
+                          std::is_same_v<T, cfire::ir::IrSeqCollect> || std::is_same_v<T, cfire::ir::IrMove>) {
+                return expr_contains_try_or_block_or(ex.inner);
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrForeignExpr>) return expr_contains_try_or_block_or(ex.object);
+            if constexpr (std::is_same_v<T, cfire::ir::IrMatchExpr>) {
+                if (expr_contains_try_or_block_or(ex.target)) return true;
+                for (const auto& arm : ex.arms) {
+                    if (expr_contains_try_or_block_or(arm.guard)) return true;
+                    for (const auto& b : arm.body) if (stmt_contains_try_or_block_or(b)) return true;
+                }
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrBuiltinCall>) {
+                if (expr_contains_try_or_block_or(ex.receiver)) return true;
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrEnumVariantCtor>) {
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrMake> || std::is_same_v<T, cfire::ir::IrFnCall>) {
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a.value)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrMethodCall>) {
+                if (expr_contains_try_or_block_or(ex.receiver)) return true;
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a.value)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrForeignCall>) {
+                if (expr_contains_try_or_block_or(ex.raw_callee)) return true;
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a.value)) return true;
+                return false;
+            }
+            if constexpr (std::is_same_v<T, cfire::ir::IrClosureCall>) {
+                if (expr_contains_try_or_block_or(ex.callee)) return true;
+                for (const auto& a : ex.args) if (expr_contains_try_or_block_or(a.value)) return true;
+                return false;
+            }
+            return false;
+        }, e->node);
+    }
+
     CFIRE_CG_INLINE void Emitter::hoist_subexpr_tries(const cfire::ir::IrExprPtr& e, bool in_main, int stmt_line, bool is_top_handled) {
-        if (!e) return;
+        if (!e || hoisted_tries_.contains(e.get())) return;
         std::visit([&](const auto& ex) {
             using T = std::decay_t<decltype(ex)>;
             if constexpr (std::is_same_v<T, cfire::ir::IrUnary>) {
                 hoist_subexpr_tries(ex.operand, in_main, stmt_line, false);
             } else if constexpr (std::is_same_v<T, cfire::ir::IrBinary>) {
                 hoist_subexpr_tries(ex.left, in_main, stmt_line, false);
-                hoist_subexpr_tries(ex.right, in_main, stmt_line, false);
+                if ((ex.op == "&&" || ex.op == "||") && expr_contains_try_or_block_or(ex.right)) {
+                    int id = ++try_count_;
+                    std::string sc = std::format("_sc_{}", id);
+                    writeln(std::format("bool {} = static_cast<bool>({});", sc, emit_expr(ex.left)));
+                    writeln(ex.op == "&&" ? std::format("if ({}) {{", sc) : std::format("if (!{}) {{", sc));
+                    ++indent_;
+                    hoist_subexpr_tries(ex.right, in_main, stmt_line, false);
+                    writeln(std::format("{} = static_cast<bool>({});", sc, emit_expr(ex.right)));
+                    --indent_;
+                    writeln("}");
+                    hoisted_tries_[e.get()] = std::move(sc);
+                    last_source_line_ = -1;
+                } else {
+                    hoist_subexpr_tries(ex.right, in_main, stmt_line, false);
+                }
             } else if constexpr (std::is_same_v<T, cfire::ir::IrFieldAccess>) {
                 hoist_subexpr_tries(ex.object, in_main, stmt_line, false);
             } else if constexpr (std::is_same_v<T, cfire::ir::IrIndex>) {
@@ -1820,22 +2251,73 @@ namespace cfire::frontend {
                 hoist_subexpr_tries(ex.object, in_main, stmt_line, false);
             } else if constexpr (std::is_same_v<T, cfire::ir::IrOr>) {
                 hoist_subexpr_tries(ex.inner, in_main, stmt_line, false);
-                hoist_subexpr_tries(ex.fallback_val, in_main, stmt_line, false);
-                if (!ex.handler_body.empty() && !is_top_handled) {
+                if (!ex.handler_body.empty()) {
+                    hoist_subexpr_tries(ex.fallback_val, in_main, stmt_line, false);
+                    if (!is_top_handled) {
+                        int id = ++try_count_;
+                        std::string tmp = std::format("_res_{}", id);
+                        std::string tmp_t = lower_type_id(ex.inner ? ex.inner->type : TypeId::Unknown(), LowerContext::Value).value_or("auto");
+                        writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(ex.inner)));
+                        writeln(std::format("if (!{}.has_value()) {{", tmp));
+                        ++indent_;
+                        emit_or_handler_body(ex, tmp, in_main);
+                        --indent_;
+                        writeln("}");
+                        hoisted_tries_[e.get()] = std::format("cfire::unwrap_val(std::move({}))", tmp);
+                        last_source_line_ = -1;
+                    }
+                } else if (ex.fallback_val && expr_contains_try_or_block_or(ex.fallback_val) && !is_top_handled) {
                     int id = ++try_count_;
-                    std::string tmp = std::format("_res_{}", id);
-                    std::string tmp_t = lower_type_id(ex.inner ? ex.inner->type : TypeId::Unknown(), LowerContext::Value).value_or("auto");
-                    writeln(std::format("{} {} = {};", tmp_t, tmp, emit_expr(ex.inner)));
-                    writeln(std::format("if (!{}.has_value()) {{", tmp));
+                    std::string in_tmp = std::format("_or_in_{}", id);
+                    std::string out_tmp = std::format("_or_val_{}", id);
+                    std::string in_t = lower_type_id(ex.inner ? ex.inner->type : TypeId::Unknown(), LowerContext::Value).value_or("auto");
+                    std::string out_t = lower_type_id(e->type, LowerContext::Return).value_or("auto");
+                    writeln(std::format("{} {} = {};", in_t, in_tmp, emit_expr(ex.inner)));
+                    writeln(std::format("std::optional<{}> {};", out_t, out_tmp));
+                    writeln(std::format("if ({}.has_value()) {{", in_tmp));
                     ++indent_;
-                    emit_or_handler_body(ex, tmp, in_main);
+                    writeln(std::format("{}.emplace(cfire::unwrap_val(std::move({})));", out_tmp, in_tmp));
+                    --indent_;
+                    writeln("} else {");
+                    ++indent_;
+                    hoist_subexpr_tries(ex.fallback_val, in_main, stmt_line, false);
+                    writeln(std::format("{}.emplace({});", out_tmp, emit_expr(ex.fallback_val)));
                     --indent_;
                     writeln("}");
-                    hoisted_tries_[e.get()] = std::format("cfire::unwrap_val(std::move({}))", tmp);
+                    hoisted_tries_[e.get()] = std::format("std::move(*{})", out_tmp);
                     last_source_line_ = -1;
+                } else {
+                    hoist_subexpr_tries(ex.fallback_val, in_main, stmt_line, false);
                 }
             } else if constexpr (std::is_same_v<T, cfire::ir::IrMatchExpr>) {
                 hoist_subexpr_tries(ex.target, in_main, stmt_line, false);
+                bool arms_have_try = false;
+                for (const auto& arm : ex.arms) {
+                    if (expr_contains_try_or_block_or(arm.guard)) { arms_have_try = true; break; }
+                    for (const auto& b : arm.body) {
+                        if (stmt_contains_try_or_block_or(b)) { arms_have_try = true; break; }
+                    }
+                    if (arms_have_try) break;
+                }
+                if (arms_have_try) {
+                    auto ret_opt = lower_type_id(ex.result_type, LowerContext::Return);
+                    const bool is_void_res = (ret_opt && *ret_opt == "void") ||
+                                             ex.result_type.is_void() || ex.result_type.is_never();
+                    int id = ++try_count_;
+                    std::string res_var = std::format("_mres_{}", id);
+                    if (!is_void_res) {
+                        std::string rt = ret_opt.value_or("auto");
+                        writeln(std::format("std::optional<{}> {};", rt, res_var));
+                    }
+                    std::string saved_dest = std::exchange(hoisted_match_dest_, is_void_res ? std::string("__VOID__") : res_var);
+                    TypeId saved_tid = std::exchange(match_expr_result_tid_, ex.result_type);
+                    std::ostringstream dummy;
+                    emit_match_common(ex.target, ex.target_type, ex.kind, ex.enum_name, ex.is_move, ex.arms, false, in_main, dummy);
+                    match_expr_result_tid_ = saved_tid;
+                    hoisted_match_dest_ = std::move(saved_dest);
+                    hoisted_tries_[e.get()] = is_void_res ? std::string("(void)0") : std::format("std::move(*{})", res_var);
+                    last_source_line_ = -1;
+                }
             } else if constexpr (std::is_same_v<T, cfire::ir::IrBuiltinCall>) {
                 hoist_subexpr_tries(ex.receiver, in_main, stmt_line, false);
                 for (const auto& a : ex.args) {
@@ -1883,7 +2365,53 @@ namespace cfire::frontend {
 
     CFIRE_CG_INLINE auto Emitter::lower_named_cpp_type(std::string_view raw_name, bool has_type_args) const -> std::string {
         std::string name(raw_name);
+        if (name.starts_with("abi.") || name.starts_with("abi::")) {
+            std::string_view field = name.starts_with("abi::") ? std::string_view(name).substr(5) : std::string_view(name).substr(4);
+            if (field == "StrView") return "cfire_str_view";
+            if (field == "OwnedStr") return "cfire_owned_str";
+            if (field == "BytesView") return "cfire_bytes_view";
+            if (field == "OwnedBytes") return "cfire_owned_bytes";
+            if (field == "Error") return "cfire_error";
+            if (field == "Status") return "cfire_status_t";
+            if (field == "Handle") return "void*";
+            if (field == "Ptr") return "const void*";
+            if (field == "MutPtr") return "void*";
+            if (field == "OwnedStrPtr") return "cfire_owned_str*";
+            if (field == "ByteMutPtr") return "std::uint8_t*";
+            if (field == "F32Ptr") return "const float*";
+            if (field == "F32MutPtr") return "float*";
+            if (field == "StrViews") return "std::vector<cfire_str_view>";
+            if (field == "StrViewsPtr") return "const cfire_str_view*";
+        }
+        if (!cur_pkg_.empty()) {
+            std::string std_cur = std::format("cfire_std_{}__{}", cur_pkg_, name);
+            if (is_local_type(std_cur)) return std_cur;
+        }
         if (!is_local_type(name)) {
+            if (auto sp = name.find_first_of(".:"); sp != std::string::npos) {
+                const bool is_dc = (name[sp] == ':' && sp + 1 < name.size() && name[sp + 1] == ':');
+                std::string mod = name.substr(0, sp);
+                std::string rest = name.substr(sp + (is_dc ? 2 : 1));
+                auto check_pkg_alias = [&](const std::string& scope_pkg) -> std::optional<std::string> {
+                    if (auto it = cf_.ast.pkg_import_aliases.find(scope_pkg); it != cf_.ast.pkg_import_aliases.end()) {
+                        if (auto ait = it->second.find(mod); ait != it->second.end()) {
+                            std::string s = std::format("cfire_std_{}__{}", ait->second, rest);
+                            if (is_local_type(s)) return s;
+                            std::string p = std::format("cfire_pkg_{}__{}", ait->second, rest);
+                            if (is_local_type(p)) return p;
+                        }
+                    }
+                    return std::nullopt;
+                };
+                if (!cur_pkg_.empty()) {
+                    if (auto res = check_pkg_alias(cur_pkg_)) return *res;
+                }
+                const std::string root_pkg = cf_.ast.package_name.empty() ? std::string("main") : cf_.ast.package_name;
+                if (auto res = check_pkg_alias(root_pkg)) return *res;
+                if (auto res = check_pkg_alias("")) return *res;
+                std::string direct_std = std::format("cfire_std_{}__{}", mod, rest);
+                if (is_local_type(direct_std)) return direct_std;
+            }
             if (name == "Error") return "cfire::Error";
             if (name == "MapEntry") return "cfire::MapEntry";
             if (name == "sqlite::Conn" || name == "sqlite.Conn") return "cfire::sqlite::Conn";
@@ -2243,6 +2771,10 @@ namespace cfire::frontend {
                     return wrap_param("std::filesystem::path", false);
                 }
                 if (d.name == "Error" && !is_local_type("Error")) return wrap_param("cfire::Error", false);
+                if (d.name.starts_with("abi.") || d.name.starts_with("abi::")) {
+                    std::string mapped = lower_named_cpp_type(d.name, false);
+                    return wrap_param(mapped, true);
+                }
                 std::string mapped = lower_named_cpp_type(d.name, false);
                 if (auto sdit = cf_.struct_defs.find(mapped);
                     sdit != cf_.struct_defs.end() && !sdit->second.type_params.empty()) {

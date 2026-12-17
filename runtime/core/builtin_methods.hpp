@@ -139,7 +139,7 @@ template <detail::Num T, detail::Num L, detail::Num H>
     if constexpr (detail::Float<T>) {
         if (std::isnan(lo) || std::isnan(hi)) [[unlikely]] detail::fail("'clamp' bound is NaN", loc);
     }
-    if (lo > hi) [[unlikely]] detail::fail(std::format("'clamp' called with lo > hi ({} > {})", lo, hi), loc);
+    if (lo > hi) [[unlikely]] detail::fail(cfire::rt_fmt::Buf{}.lit("'clamp' called with lo > hi (").val(lo).lit(" > ").val(hi).push(')').str(), loc);
     if constexpr (detail::Float<T>) {
         if (std::isnan(x)) return x;
     }
@@ -657,7 +657,7 @@ template <detail::Int A, detail::Int B>
 inline void replace_range(std::string& s, A start, B end, std::string_view repl,
                           const std::source_location& loc = std::source_location::current()) {
     if (std::cmp_less(start, 0) || std::cmp_less(end, 0) || std::cmp_greater(start, end)) [[unlikely]] {
-        detail::fail(std::format("replace_range bounds {}..{} out of bounds", start, end), loc);
+        detail::fail(cfire::rt_fmt::Buf{}.lit("replace_range bounds ").val(start).lit("..").val(end).lit(" out of bounds").str(), loc);
     }
     const auto s_cp = static_cast<std::int64_t>(start);
     const auto e_cp = static_cast<std::int64_t>(end);
@@ -685,7 +685,7 @@ template <typename T>
             if (low == "true" || low == "1") return true;
             if (low == "false" || low == "0") return false;
         }
-        return cfire::make_error(std::format("invalid bool: '{}'", t));
+        return cfire::make_error(cfire::rt_fmt::Buf{}.lit("invalid bool: '").lit(t).push('\'').str());
     } else if constexpr (std::floating_point<T>) {
         return cfire::detail::parse_float<T>(t, type_name);
     } else {
@@ -1030,33 +1030,23 @@ template <detail::Seq C, typename U>
 }
 template <detail::SeqOrView R>
 [[nodiscard]] inline auto join(const R& items, std::string_view sep = "") -> std::string {
-    using Elem = detail::seq_elem_t<R>;
-    std::string out;
-    if constexpr (std::same_as<Elem, cfire::Char>) {
-        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint + (*hint > 1 ? (*hint - 1) * sep.size() : 0));
-    } else if constexpr (std::convertible_to<const Elem&, std::string_view>) {
-        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint * 8);
-    } else {
-        if (auto hint = detail::seq_size_hint(items)) out.reserve(*hint * (4 + sep.size()));
-    }
+    cfire::rt_fmt::Buf b;
     bool first_part = true;
     detail::seq_for_each(items, [&](const auto& p) -> bool {
-        if (!first_part && !sep.empty()) out.append(sep);
+        if (!first_part && !sep.empty()) b.lit(sep);
         if constexpr (std::same_as<std::remove_cvref_t<decltype(p)>, cfire::Char>) {
             char buf[4];
             const std::size_t n = cfire::utf8::encode(p.value, buf);
-            out.append(buf, n);
+            b.lit(std::string_view(buf, n));
         } else if constexpr (std::convertible_to<const decltype(p)&, std::string_view>) {
-            out.append(std::string_view(p));
-        } else if constexpr (cfire::detail::FormatWritable<decltype(p)>) {
-            out.append(std::format("{}", p));
+            b.lit(std::string_view(p));
         } else {
-            cfire::detail::format_value_to(std::back_inserter(out), p);
+            b.val(p);
         }
         first_part = false;
         return true;
     });
-    return out;
+    return b.str();
 }
 template <typename T, typename A>
 inline auto pop(std::vector<T, A>& v) -> std::optional<T> {
@@ -1075,14 +1065,14 @@ inline auto pop(C& c) -> decltype(c.pop()) {
 template <typename T, typename A, detail::Int I, typename U>
 inline void insert(std::vector<T, A>& v, I i, U&& x, const std::source_location& loc = std::source_location::current()) {
     if (std::cmp_less(i, 0) || std::cmp_greater(i, v.size())) [[unlikely]] {
-        detail::fail(std::format("insert index {} out of bounds for length {}", i, v.size()), loc);
+        detail::fail(cfire::rt_fmt::Buf{}.lit("insert index ").val(i).lit(" out of bounds for length ").val(v.size()).str(), loc);
     }
     v.insert(v.begin() + static_cast<std::ptrdiff_t>(i), static_cast<T>(std::forward<U>(x)));
 }
 template <typename T, typename A, detail::Int I>
 inline auto remove(std::vector<T, A>& v, I i, const std::source_location& loc = std::source_location::current()) -> T {
     if (std::cmp_less(i, 0) || std::cmp_greater_equal(i, v.size())) [[unlikely]] {
-        detail::fail(std::format("remove index {} out of bounds for length {}", i, v.size()), loc);
+        detail::fail(cfire::rt_fmt::Buf{}.lit("remove index ").val(i).lit(" out of bounds for length ").val(v.size()).str(), loc);
     }
     auto it = v.begin() + static_cast<std::ptrdiff_t>(i);
     T x = std::move(*it);
@@ -1092,7 +1082,7 @@ inline auto remove(std::vector<T, A>& v, I i, const std::source_location& loc = 
 template <typename T, typename A, detail::Int I>
 inline auto swap_remove(std::vector<T, A>& v, I i, const std::source_location& loc = std::source_location::current()) -> T {
     if (std::cmp_less(i, 0) || std::cmp_greater_equal(i, v.size())) [[unlikely]] {
-        detail::fail(std::format("swap_remove index {} out of bounds for length {}", i, v.size()), loc);
+        detail::fail(cfire::rt_fmt::Buf{}.lit("swap_remove index ").val(i).lit(" out of bounds for length ").val(v.size()).str(), loc);
     }
     auto idx = static_cast<std::size_t>(i);
     T x = std::move(v[idx]);
@@ -1173,5 +1163,101 @@ template <MapLike M>
 }
 template <MapLike M>
 inline void clear(M& m) noexcept { m.clear(); }
+
+// --- String & Slice Raw Pointer Interop for C FFI ---
+[[nodiscard]] inline auto byte_ptr(const std::string& s) noexcept -> const char* {
+    return s.data();
+}
+[[nodiscard]] inline auto byte_ptr(std::string& s) noexcept -> char* {
+    return s.data();
+}
+[[nodiscard]] inline auto byte_ptr(std::string_view sv) noexcept -> const char* {
+    return sv.data();
+}
+[[nodiscard]] inline auto byte_ptr(const char* s) noexcept -> const char* {
+    return s;
+}
+
+[[nodiscard]] inline auto byte_ptr_at(const std::string& s, std::int64_t offset) noexcept -> const char* {
+    if (offset < 0) return s.data();
+    if (static_cast<std::size_t>(offset) >= s.size()) return s.data() + s.size();
+    return s.data() + offset;
+}
+[[nodiscard]] inline auto byte_ptr_at(std::string& s, std::int64_t offset) noexcept -> char* {
+    if (offset < 0) return s.data();
+    if (static_cast<std::size_t>(offset) >= s.size()) return s.data() + s.size();
+    return s.data() + offset;
+}
+[[nodiscard]] inline auto byte_ptr_at(std::string_view sv, std::int64_t offset) noexcept -> const char* {
+    if (offset < 0) return sv.data();
+    if (static_cast<std::size_t>(offset) >= sv.size()) return sv.data() + sv.size();
+    return sv.data() + offset;
+}
+
+template <typename T>
+[[nodiscard]] inline auto byte_ptr(const std::vector<T>& vec) noexcept -> const T* {
+    return vec.data();
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr(std::vector<T>& vec) noexcept -> T* {
+    return vec.data();
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr(std::span<T> sp) noexcept -> T* {
+    return sp.data();
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr(std::span<const T> sp) noexcept -> const T* {
+    return sp.data();
+}
+
+template <typename T>
+[[nodiscard]] inline auto byte_ptr_at(const std::vector<T>& vec, std::int64_t offset) noexcept -> const T* {
+    if (offset < 0) return vec.data();
+    if (static_cast<std::size_t>(offset) >= vec.size()) return vec.data() + vec.size();
+    return vec.data() + offset;
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr_at(std::vector<T>& vec, std::int64_t offset) noexcept -> T* {
+    if (offset < 0) return vec.data();
+    if (static_cast<std::size_t>(offset) >= vec.size()) return vec.data() + vec.size();
+    return vec.data() + offset;
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr_at(std::span<T> sp, std::int64_t offset) noexcept -> T* {
+    if (offset < 0) return sp.data();
+    if (static_cast<std::size_t>(offset) >= sp.size()) return sp.data() + sp.size();
+    return sp.data() + offset;
+}
+template <typename T>
+[[nodiscard]] inline auto byte_ptr_at(std::span<const T> sp, std::int64_t offset) noexcept -> const T* {
+    if (offset < 0) return sp.data();
+    if (static_cast<std::size_t>(offset) >= sp.size()) return sp.data() + sp.size();
+    return sp.data() + offset;
+}
+
+// --- Safe Numeric & Boolean Parsing ---
+[[nodiscard]] inline auto parse_i64(std::string_view sv) noexcept -> std::optional<std::int64_t> {
+    auto r = cfire::detail::parse_int<std::int64_t>(trim(sv));
+    return r ? std::optional<std::int64_t>(*r) : std::nullopt;
+}
+[[nodiscard]] inline auto parse_i32(std::string_view sv) noexcept -> std::optional<std::int32_t> {
+    auto r = cfire::detail::parse_int<std::int32_t>(trim(sv));
+    return r ? std::optional<std::int32_t>(*r) : std::nullopt;
+}
+[[nodiscard]] inline auto parse_u64(std::string_view sv) noexcept -> std::optional<std::uint64_t> {
+    auto r = cfire::detail::parse_int<std::uint64_t>(trim(sv));
+    return r ? std::optional<std::uint64_t>(*r) : std::nullopt;
+}
+[[nodiscard]] inline auto parse_f64(std::string_view sv) noexcept -> std::optional<double> {
+    auto r = cfire::detail::parse_float<double>(trim(sv));
+    return r ? std::optional<double>(*r) : std::nullopt;
+}
+[[nodiscard]] inline auto parse_bool(std::string_view sv) noexcept -> std::optional<bool> {
+    auto s = to_lower(trim(sv));
+    if (s == "true" || s == "1") return true;
+    if (s == "false" || s == "0") return false;
+    return std::nullopt;
+}
 
 } // namespace cfire::bm

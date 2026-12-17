@@ -1,0 +1,58 @@
+//! # OS Share Sheets & File Reveal Integration (`ext:platform`)
+//!
+//! Archive: platform
+//! CoreKey: platform
+//!
+//! Thin, graceful cross-platform bridge for native OS share sheets
+//! (`UIActivityViewController` on iOS, `NSSharingServicePicker` on macOS,
+//! Web Share/Download on WebAssembly) and file explorer reveal (`Finder`,
+//! `Explorer`, `xdg-open`), returning clean typed errors on headless or
+//! unsupported targets.
+
+package platform
+
+extern "C" fn cfire_platform_is_share_supported() -> i32
+extern "C" fn cfire_platform_share_file(path: abi.StrView, title: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_platform_share_text(text: abi.StrView, title: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_platform_reveal_file(path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+
+/// Returns `true` if native share sheet UI is supported in the current environment (`false` when headless or on Linux/Windows desktop).
+/// ```cf
+/// if platform.is_share_supported() { ... }
+/// ```
+pub fn is_share_supported() -> bool {
+    return cfire_platform_is_share_supported() != 0
+}
+
+/// Opens the OS share sheet (or triggers browser file download on WebAssembly) for the file at `path`.
+/// ```cf
+/// try platform.share_file(card_png, "Daily Result")
+/// ```
+pub fn share_file(path: str, title: str = "") -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_platform_share_file(abi.str_view(path), abi.str_view(title), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Opens the OS share sheet (or Web Share / clipboard on WebAssembly) for plain text.
+/// ```cf
+/// try platform.share_text(summary, "Score")
+/// ```
+pub fn share_text(text: str, title: str = "") -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_platform_share_text(abi.str_view(text), abi.str_view(title), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Reveals a file in Finder (macOS), Windows Explorer (`explorer /select`), or the desktop file manager (`xdg-open`).
+/// ```cf
+/// try platform.reveal_file(export_path)
+/// ```
+pub fn reveal_file(path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_platform_reveal_file(abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}

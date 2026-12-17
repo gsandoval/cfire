@@ -1,11 +1,14 @@
 #pragma once
 #include "../cfire_prelude.hpp"
+#include "../detail/cfire_encoding_util.hpp"
 
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 #include <map>
 #include <expected>
+#include <format>
 #include <sstream>
 #include <cctype>
 #include <charconv>
@@ -417,10 +420,14 @@ inline void stringify_value_to(const Value& val, std::string& out, int indent, i
 } // namespace cfire::json
 
 template <>
-struct std::formatter<cfire::json::Value, char> : std::formatter<std::string, char> {
-    template <typename FormatContext>
-    auto format(const cfire::json::Value& v, FormatContext& ctx) const {
-        return std::formatter<std::string, char>::format(cfire::json::stringify_dynamic(v), ctx);
+struct cfire::rt_fmt::Writer<cfire::json::Value> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = true;
+    static void write(cfire::rt_fmt::Buf& b, const cfire::json::Value& v) {
+        b.lit(cfire::json::stringify_dynamic(v));
+    }
+    static void write_spec(cfire::rt_fmt::Buf& b, const cfire::json::Value& v, const cfire::rt_fmt::Spec& sp) {
+        cfire::rt_fmt::detail::write_str_view_spec(b, cfire::json::stringify_dynamic(v), sp);
     }
 };
 

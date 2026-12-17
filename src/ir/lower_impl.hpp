@@ -1,6 +1,7 @@
 // src/ir/lower_impl.hpp — Implementation of AST + CheckedFile -> Structured Typed HIR Lowerer
 
 #include "../module_registry.hpp"
+#include "../parser.hpp"
 #include "../sema/builtin_methods.hpp"
 #include "../sema/stdlib_index.hpp"
 #include <algorithm>
@@ -100,12 +101,18 @@ public:
             prog.interfaces.push_back(IrInterfaceDecl{ifc});
         }
 
+        for (const auto& ta : ast.type_aliases) {
+            prog.type_aliases.push_back(IrTypeAliasDecl{ta});
+        }
+
         for (const auto& gv : ast.global_vars) {
             cur_pkg_ = gv.package_name;
             cur_source_ = gv.source_path.empty() ? ast.path : gv.source_path;
             IrGlobalVarDecl d;
             d.ast = gv;
-            if (!gv.package_name.empty() && cf_.colliding_gv_names.contains(gv.name)) {
+            if (gv.is_stdlib && !gv.package_name.empty()) {
+                d.cpp_symbol = std::format("cfire_std_{}__{}", gv.package_name, frontend::sanitize_cpp_ident(gv.name));
+            } else if (!gv.package_name.empty() && cf_.colliding_gv_names.contains(gv.name)) {
                 d.cpp_symbol = std::format("cfire_pkg_{}__{}", gv.package_name, frontend::sanitize_cpp_ident(gv.name));
             } else {
                 d.cpp_symbol = frontend::sanitize_cpp_ident(gv.name);
@@ -244,30 +251,8 @@ private:
                     return check_params(it->second.params);
                 }
             }
-            if (mem->object && mem->object->resolved_type_id != 0) {
-                frontend::TypeId tid{mem->object->resolved_type_id};
-                for (int g = 0; g < 4 && tid.is_valid(); ++g) {
-                    const auto& d = cf_.type_table.get(tid);
-                    if (d.kind == frontend::TypeKind::Borrow || d.kind == frontend::TypeKind::MutBorrow ||
-                        d.kind == frontend::TypeKind::Own || d.kind == frontend::TypeKind::Shared ||
-                        d.kind == frontend::TypeKind::Optional) {
-                        tid = d.elem_type;
-                        continue;
-                    }
-                    std::string owner = (d.kind == frontend::TypeKind::GenericInst) ? d.base_name : d.name;
-                    if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
-                    if (!owner.empty()) {
-                        if (auto mit = cf_.methods.find(owner + "::" + mem->field); mit != cf_.methods.end()) {
-                            return check_params(mit->second.params);
-                        }
-                    }
-                    break;
-                }
-            }
-            if (auto oit = cf_.method_owner.find(mem->field); oit != cf_.method_owner.end()) {
-                if (auto mit = cf_.methods.find(oit->second + "::" + mem->field); mit != cf_.methods.end()) {
-                    return check_params(mit->second.params);
-                }
+            if (const auto* msig = find_method_sig(*mem)) {
+                return check_params(msig->params);
             }
         }
         return false;
@@ -280,32 +265,8 @@ private:
             "add", "set", "write", "write_bytes", "write_text", "flush", "close",
         };
         if (kMutBuiltinMethods.contains(mem.field)) return true;
-        if (mem.object && mem.object->resolved_type_id != 0) {
-            frontend::TypeId tid{mem.object->resolved_type_id};
-            for (int g = 0; g < 4 && tid.is_valid(); ++g) {
-                const auto& d = cf_.type_table.get(tid);
-                if (d.kind == frontend::TypeKind::Borrow || d.kind == frontend::TypeKind::MutBorrow ||
-                    d.kind == frontend::TypeKind::Own || d.kind == frontend::TypeKind::Shared ||
-                    d.kind == frontend::TypeKind::RawPtr || d.kind == frontend::TypeKind::MutPtr ||
-                    d.kind == frontend::TypeKind::Optional) {
-                    tid = d.elem_type;
-                    continue;
-                }
-                std::string owner = (d.kind == frontend::TypeKind::GenericInst) ? d.base_name : d.name;
-                if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
-                if (!owner.empty()) {
-                    if (auto mit = cf_.methods.find(owner + "::" + mem.field); mit != cf_.methods.end()) {
-                        return mit->second.receiver && mit->second.receiver->intent == "mut";
-                    }
-                    if (auto mit = cf_.methods.find(owner + "." + mem.field); mit != cf_.methods.end()) {
-                        return mit->second.receiver && mit->second.receiver->intent == "mut";
-                    }
-                }
-                break;
-            }
-        }
-        if (auto mit = cf_.methods.find(mem.field); mit != cf_.methods.end()) {
-            return mit->second.receiver && mit->second.receiver->intent == "mut";
+        if (const auto* sig = find_method_sig(mem)) {
+            return sig->receiver && sig->receiver->intent == "mut";
         }
         return false;
     }
@@ -342,8 +303,128 @@ private:
         }
         return "";
     }
+    [[nodiscard]] static auto effective_param_typeref(const frontend::ParamDecl& p) -> frontend::TypeRef {
+        if (!p.is_variadic) return p.type;
+        frontend::TypeRef elem = p.type;
+        if (elem.name == "Formattable" || elem.name == "any") {
+            elem = frontend::TypeRef{};
+            elem.name = "str";
+            elem.raw_name = "str";
+        }
+        frontend::TypeRef slice_tr;
+        slice_tr.is_slice = true;
+        slice_tr.elem_type = std::make_shared<frontend::TypeRef>(std::move(elem));
+        return slice_tr;
+    }
+
+    [[nodiscard]] auto resolve_local_pkg_alias(std::string_view alias) const -> std::string {
+        auto check_pkg = [&](const std::string& p) -> std::string {
+            if (auto it = cf_.ast.pkg_import_aliases.find(p); it != cf_.ast.pkg_import_aliases.end()) {
+                if (auto ait = it->second.find(std::string(alias)); ait != it->second.end()) {
+                    return ait->second;
+                }
+            }
+            return {};
+        };
+        if (!cur_pkg_.empty()) {
+            if (auto found = check_pkg(cur_pkg_); !found.empty()) return found;
+        }
+        if (auto found = check_pkg(default_pkg_); !found.empty()) return found;
+        if (auto found = check_pkg(""); !found.empty()) return found;
+        return {};
+    }
+
+    [[nodiscard]] auto find_fn_sig(std::string_view pkg, std::string_view name) const -> const frontend::FnDecl* {
+        if (!pkg.empty()) {
+            if (auto it = cf_.fn_sigs.find(std::string(pkg) + "." + std::string(name)); it != cf_.fn_sigs.end()) {
+                return &it->second;
+            }
+        }
+        if (auto it = cf_.fn_sigs.find(std::string(name)); it != cf_.fn_sigs.end()) {
+            return &it->second;
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] auto lookup_method_for_owner(std::string_view owner_in, std::string_view field) const -> const frontend::FnDecl* {
+        std::string owner(owner_in);
+        if (auto lb = owner.find('['); lb != std::string::npos) owner.erase(lb);
+        if (owner.empty()) return nullptr;
+        auto try_key = [&](const std::string& k) -> const frontend::FnDecl* {
+            if (auto mit = cf_.methods.find(k + "::" + std::string(field)); mit != cf_.methods.end()) return &mit->second;
+            if (auto mit = cf_.methods.find(k + "." + std::string(field)); mit != cf_.methods.end()) return &mit->second;
+            return nullptr;
+        };
+        if (const auto* hit = try_key(owner)) return hit;
+        if (auto dot = owner.find('.'); dot != std::string::npos) {
+            std::string pkg = owner.substr(0, dot);
+            std::string leaf = owner.substr(dot + 1);
+            std::string npkg = cf_.normalize_pkg(pkg);
+            if (const auto* hit = try_key(std::format("cfire_pkg_{}__{}", pkg, leaf))) return hit;
+            if (const auto* hit = try_key(std::format("cfire_pkg_{}__{}", npkg, leaf))) return hit;
+            if (const auto* hit = try_key(std::format("cfire_std_{}__{}", pkg, leaf))) return hit;
+            if (const auto* hit = try_key(std::format("cfire_std_{}__{}", npkg, leaf))) return hit;
+            if (const auto* hit = try_key(leaf)) {
+                if (hit->package_name.empty() || cf_.normalize_pkg(hit->package_name) == npkg) return hit;
+            }
+        }
+        if (owner.starts_with("cfire_pkg_") || owner.starts_with("cfire_std_")) {
+            std::string npkg = cf_.normalize_pkg(frontend::CheckedFile::extract_mangled_pkg(owner));
+            std::string leaf = frontend::CheckedFile::strip_pkg_mangle(owner);
+            if (const auto* hit = try_key(leaf)) {
+                if (hit->package_name.empty() || cf_.normalize_pkg(hit->package_name) == npkg) return hit;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] auto find_method_sig(const frontend::MemberExpr& mem) const -> const frontend::FnDecl* {
+        if (mem.resolution && mem.resolution->kind == frontend::SymbolKind::Method &&
+            !mem.resolution->owner_type.empty()) {
+            if (const auto* sig = lookup_method_for_owner(mem.resolution->owner_type, mem.field)) {
+                return sig;
+            }
+        }
+        if (mem.object && mem.object->resolved_type_id != 0) {
+            frontend::TypeId tid{mem.object->resolved_type_id};
+            for (int g = 0; g < 4 && tid.is_valid(); ++g) {
+                const auto& d = cf_.type_table.get(tid);
+                if (d.kind == frontend::TypeKind::Borrow || d.kind == frontend::TypeKind::MutBorrow ||
+                    d.kind == frontend::TypeKind::Own || d.kind == frontend::TypeKind::Shared ||
+                    d.kind == frontend::TypeKind::RawPtr || d.kind == frontend::TypeKind::MutPtr ||
+                    d.kind == frontend::TypeKind::Optional) {
+                    tid = d.elem_type;
+                    continue;
+                }
+                std::string owner = (d.kind == frontend::TypeKind::GenericInst) ? d.base_name : d.name;
+                if (const auto* sig = lookup_method_for_owner(owner, mem.field)) return sig;
+                break;
+            }
+        }
+        auto mowners = cf_.method_owners.find(mem.field);
+        if (mowners == cf_.method_owners.end() || mowners->second.size() <= 1) {
+            if (auto oit = cf_.method_owner.find(mem.field); oit != cf_.method_owner.end()) {
+                if (const auto* sig = lookup_method_for_owner(oit->second, mem.field)) return sig;
+            }
+            if (auto mit = cf_.methods.find(mem.field); mit != cf_.methods.end()) {
+                return &mit->second;
+            }
+        }
+        return nullptr;
+    }
+
     [[nodiscard]] auto emitted_fn_symbol(const frontend::FnDecl& fn) const -> std::string {
+        if (fn.is_extern_c) {
+            return fn.extern_link_name.empty() ? frontend::sanitize_cpp_ident(fn.name) : fn.extern_link_name;
+        }
         if (fn.receiver) return fn.receiver->type.name + "__" + fn.name;
+        if (fn.is_static_method && !fn.ctor_type.empty()) {
+            return std::format("cfire_static_{}__{}",
+                frontend::sanitize_cpp_ident(fn.ctor_type), frontend::sanitize_cpp_ident(fn.name));
+        }
+        if (fn.is_stdlib && !fn.package_name.empty()) {
+            return std::format("cfire_std_{}__{}", fn.package_name, frontend::sanitize_cpp_ident(fn.name));
+        }
         if (!fn.package_name.empty() && cf_.colliding_fn_names.contains(fn.name)) {
             return std::format("cfire_pkg_{}__{}", fn.package_name, frontend::sanitize_cpp_ident(fn.name));
         }
@@ -437,7 +518,8 @@ private:
         }
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
             const auto& p = fn.params[i];
-            d.param_types.push_back(resolve_typeref_in_pkg(p.type, fn.package_name, tp_env.empty() ? nullptr : &tp_env));
+            const frontend::TypeRef eff_tr = effective_param_typeref(p);
+            d.param_types.push_back(resolve_typeref_in_pkg(eff_tr, fn.package_name, tp_env.empty() ? nullptr : &tp_env));
             std::string cname = (p.name == "_")
                 ? std::format("_cf_discard_p{}", i)
                 : frontend::sanitize_cpp_ident(p.name);
@@ -445,8 +527,8 @@ private:
             if (p.name != "_") {
                 scope_stack_.back().insert(p.name);
                 if (p.intent != "mut" && p.intent != "out" && p.intent != "move" &&
-                    p.type.is_slice && p.type.elem_type && !p.type.is_optional && !p.type.is_fallible &&
-                    p.type.smart_wrap.empty() && p.type.elem_type->name != "bool") {
+                    eff_tr.is_slice && eff_tr.elem_type && !eff_tr.is_optional && !eff_tr.is_fallible &&
+                    eff_tr.smart_wrap.empty() && eff_tr.elem_type->name != "bool") {
                     view_slice_params_.insert(p.name);
                 }
             }
@@ -938,6 +1020,24 @@ private:
                         frontend::TypeId st = sub ? sub->type : frontend::TypeId::Unknown();
                         fs.snippets.push_back(IrFormatString::Snippet{st, std::move(sub)});
                     }
+                    const auto placeholders = frontend::scan_interpolation_placeholders(fs.raw_pattern);
+                    if (placeholders.empty() || placeholders.size() != fs.snippets.size()) {
+                        fs.parts.push_back(IrFormatString::Part{true, fs.raw_pattern, 0, {}});
+                    } else {
+                        std::size_t cursor = 0;
+                        for (std::size_t i = 0; i < placeholders.size(); ++i) {
+                            if (placeholders[i].start_pos > cursor) {
+                                fs.parts.push_back(IrFormatString::Part{
+                                    true, fs.raw_pattern.substr(cursor, placeholders[i].start_pos - cursor), 0, {}});
+                            }
+                            fs.parts.push_back(IrFormatString::Part{
+                                false, {}, i, placeholders[i].fmt_spec});
+                            cursor = placeholders[i].end_pos + 1;
+                        }
+                        if (cursor < fs.raw_pattern.size()) {
+                            fs.parts.push_back(IrFormatString::Part{true, fs.raw_pattern.substr(cursor), 0, {}});
+                        }
+                    }
                     if (out->type.is_unknown()) out->type = frontend::TypeId::Str();
                     return fs;
                 }
@@ -992,6 +1092,14 @@ private:
                         std::string en = ex.field.substr(0, dcol);
                         std::string vn = ex.field.substr(dcol + 2);
                         std::string qname = ns_prefix + "." + en;
+                        std::string rpkg = resolve_local_pkg_alias(oid->name);
+                        if (rpkg.empty() && cf_.local_package_names.contains(oid->name)) rpkg = oid->name;
+                        if (!rpkg.empty()) {
+                            std::string std_en = std::format("cfire_std_{}__{}", rpkg, en);
+                            std::string pkg_en = std::format("cfire_pkg_{}__{}", rpkg, en);
+                            if (cf_.enums.contains(std_en)) qname = std_en;
+                            else if (cf_.enums.contains(pkg_en)) qname = pkg_en;
+                        }
                         ensure_enum_variant_type(out->type, qname);
                         return IrEnumVariantRef{qname, vn, false};
                     }
@@ -1004,6 +1112,20 @@ private:
                             return IrForeignExpr{ex.field, false, true, lower_expr(ex.object), ex.field, ex.is_namespace};
                         }
                         std::string qenum = resolve_core_ns(pid->name) + "." + inner_mem->field;
+                        std::string rpkg = resolve_local_pkg_alias(pid->name);
+                        if (rpkg.empty() && cf_.local_package_names.contains(pid->name)) rpkg = pid->name;
+                        if (!rpkg.empty()) {
+                            std::string std_en = std::format("cfire_std_{}__{}", rpkg, inner_mem->field);
+                            std::string pkg_en = std::format("cfire_pkg_{}__{}", rpkg, inner_mem->field);
+                            if (cf_.enums.contains(std_en)) {
+                                ensure_enum_variant_type(out->type, std_en);
+                                return IrEnumVariantRef{std_en, ex.field, false};
+                            }
+                            if (cf_.enums.contains(pkg_en)) {
+                                ensure_enum_variant_type(out->type, pkg_en);
+                                return IrEnumVariantRef{pkg_en, ex.field, false};
+                            }
+                        }
                         if (is_core_ns_ident(pid->name) || cf_.enums.contains(inner_mem->field) || cf_.enums.contains(qenum)) {
                             ensure_enum_variant_type(out->type, qenum);
                             return IrEnumVariantRef{qenum, ex.field, false};
@@ -1266,6 +1388,181 @@ private:
         return args;
     }
 
+    template <typename ArgT>
+    [[nodiscard]] auto build_normalized_call_args(
+        const frontend::FnDecl* sig,
+        const frontend::CallExpr& call,
+        std::optional<IrClosureExpr>& out_block_arg
+    ) -> std::vector<ArgT> {
+        std::vector<ArgT> out;
+        if (!sig) {
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+                const auto& a = call.args[i];
+                auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
+                const bool coll = val && val->type.is_valid() &&
+                    cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
+                    call_param_expects_slice(call, i, a.label);
+                out.push_back({a.label, a.intent, std::move(val), coll, false});
+            }
+            if (call.block_arg) out_block_arg = lower_closure_expr(*call.block_arg);
+            return out;
+        }
+
+        const bool has_variadic = !sig->params.empty() && sig->params.back().is_variadic;
+        const std::size_t fixed_count = has_variadic ? (sig->params.size() - 1) : sig->params.size();
+        std::vector<std::optional<ArgT>> slots(fixed_count);
+        std::vector<IrExprPtr> var_elems;
+
+        auto param_expects_slice = [](const frontend::ParamDecl& p) -> bool {
+            return p.type.is_slice || (p.type.is_optional && p.type.elem_type && p.type.elem_type->is_slice);
+        };
+        auto param_expects_bytes = [](const frontend::ParamDecl& p) -> bool {
+            return p.intent != "mut" && p.intent != "out" && p.intent != "move" &&
+                   p.type.is_slice && p.type.elem_type &&
+                   (p.type.elem_type->name == "byte" || p.type.elem_type->name == "u8");
+        };
+        auto expr_is_str_like = [&](const IrExprPtr& val) -> bool {
+            if (!val || !val->type.is_valid()) return false;
+            const auto& td = cf_.type_table.get(val->type);
+            if (td.kind == frontend::TypeKind::Str) return true;
+            if (td.kind == frontend::TypeKind::Borrow && td.elem_type.is_valid()) {
+                return cf_.type_table.get(td.elem_type).kind == frontend::TypeKind::Str;
+            }
+            return false;
+        };
+        auto make_arg_entry = [&](const frontend::ParamDecl& p, const std::string& label, const std::string& intent, IrExprPtr val) -> ArgT {
+            if (sig->is_stdlib && p.intent != "mut" && p.intent != "out" &&
+                !p.type.is_slice && !p.type.is_optional && p.type.name == "str" &&
+                val && val->type.is_valid() && cf_.type_table.to_string(val->type) == "path" &&
+                (sig->package_name == "core:fs" || sig->package_name == "fs" ||
+                 p.name == "path" || p.name.ends_with("path") ||
+                 p.name == "file" || p.name == "dir")) {
+                auto str_node = std::make_unique<IrExpr>();
+                str_node->span = val->span;
+                str_node->type = frontend::TypeId::Str();
+                IrMethodCall mc;
+                mc.method_name = "string";
+                mc.cpp_symbol = "string";
+                mc.receiver = std::move(val);
+                mc.is_user_method = false;
+                str_node->node = std::move(mc);
+                val = std::move(str_node);
+            }
+            const bool coll = val && val->type.is_valid() &&
+                cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
+                param_expects_slice(p);
+            const bool wbytes = sig->is_stdlib && param_expects_bytes(p) && expr_is_str_like(val);
+            return ArgT{label, intent, std::move(val), coll, wbytes};
+        };
+
+        std::size_t next_pos = 0;
+        for (const auto& a : call.args) {
+            const bool is_mut = (a.intent == "mut" || a.intent == "out");
+            auto val = lower_expr(a.value, is_mut);
+            if (!a.label.empty()) {
+                for (std::size_t k = 0; k < fixed_count; ++k) {
+                    if (sig->params[k].name == a.label) {
+                        slots[k] = make_arg_entry(sig->params[k], a.label, a.intent, std::move(val));
+                        break;
+                    }
+                }
+                continue;
+            }
+            while (next_pos < fixed_count && slots[next_pos].has_value()) ++next_pos;
+            if (next_pos < fixed_count) {
+                std::size_t k = next_pos++;
+                slots[k] = make_arg_entry(sig->params[k], a.label, a.intent, std::move(val));
+            } else if (has_variadic) {
+                var_elems.push_back(std::move(val));
+            }
+        }
+
+        bool consumed_block_into_slot = false;
+        if (call.block_arg) {
+            for (std::size_t k = 0; k < fixed_count; ++k) {
+                if (!slots[k].has_value() && sig->params[k].type.is_fn) {
+                    bool has_default_after = false;
+                    for (std::size_t j = k + 1; j < fixed_count; ++j) {
+                        if (!slots[j].has_value() && sig->params[j].default_val) {
+                            has_default_after = true;
+                            break;
+                        }
+                    }
+                    if (has_default_after) {
+                        auto cl = lower_closure_expr(*call.block_arg);
+                        frontend::TypeId ftid = resolve_typeref_in_pkg(sig->params[k].type, sig->package_name);
+                        auto cl_expr = std::make_unique<IrExpr>();
+                        cl_expr->node = std::move(cl);
+                        cl_expr->type = ftid;
+                        cl_expr->span = make_span(cur_source_, call.callee ? call.callee->line : 1, 1);
+                        slots[k] = ArgT{sig->params[k].name, sig->params[k].intent, std::move(cl_expr), false, false};
+                        consumed_block_into_slot = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        for (std::size_t k = 0; k < fixed_count; ++k) {
+            if (!slots[k].has_value() && sig->params[k].default_val) {
+                std::string saved_pkg = cur_pkg_;
+                cur_pkg_ = sig->package_name;
+                auto dval = lower_expr(sig->params[k].default_val, false);
+                cur_pkg_ = std::move(saved_pkg);
+                slots[k] = make_arg_entry(sig->params[k], sig->params[k].name, sig->params[k].intent, std::move(dval));
+            }
+        }
+
+        for (std::size_t k = 0; k < fixed_count; ++k) {
+            if (slots[k].has_value()) {
+                out.push_back(std::move(*slots[k]));
+            }
+        }
+
+        if (has_variadic) {
+            const auto& vp = sig->params.back();
+            const bool str_fmt = (vp.type.name == "Formattable" || vp.type.name == "any");
+            frontend::TypeRef elem_tr = vp.type;
+            if (str_fmt) {
+                elem_tr = frontend::TypeRef{};
+                elem_tr.name = "str";
+                elem_tr.raw_name = "str";
+            }
+            frontend::TypeId elem_tid = resolve_typeref_in_pkg(elem_tr, sig->package_name);
+            if (!elem_tid.is_valid() || elem_tid.is_unknown()) elem_tid = frontend::TypeId::Str();
+            frontend::TypeId slice_tid = cf_.type_table.make_slice(elem_tid);
+            if (str_fmt) {
+                for (auto& ve : var_elems) {
+                    IrSpan vspan = ve ? ve->span : make_span(cur_source_, call.callee ? call.callee->line : 1, 1);
+                    IrBuiltinCall sc;
+                    sc.op = IrBuiltinOp::StrCast;
+                    sc.op_name = "str";
+                    sc.args.push_back(std::move(ve));
+                    sc.arg_intents.push_back("in");
+                    auto ve_new = std::make_unique<IrExpr>();
+                    ve_new->node = std::move(sc);
+                    ve_new->type = frontend::TypeId::Str();
+                    ve_new->span = vspan;
+                    ve = std::move(ve_new);
+                }
+            }
+            IrArrayLit arr;
+            arr.elements = std::move(var_elems);
+            arr.elem_type = elem_tid;
+            IrSpan arr_span = make_span(cur_source_, call.callee ? call.callee->line : 1, 1);
+            auto arr_expr = std::make_unique<IrExpr>();
+            arr_expr->node = std::move(arr);
+            arr_expr->type = slice_tid;
+            arr_expr->span = arr_span;
+            out.push_back(ArgT{vp.name, vp.intent, std::move(arr_expr), false, false});
+        }
+
+        if (call.block_arg && !consumed_block_into_slot) {
+            out_block_arg = lower_closure_expr(*call.block_arg);
+        }
+        return out;
+    }
+
     [[nodiscard]] auto lower_call_expr(
         const frontend::CallExpr& call,
         uint32_t resolved_tid,
@@ -1357,8 +1654,18 @@ private:
             fc.callee_name = id->name;
             fc.package_name = cur_pkg_;
             fc.type_args = call.type_args;
-            if (id->resolution && id->resolution->kind == frontend::SymbolKind::Function &&
-                !id->resolution->canonical_name.empty()) {
+            const frontend::FnDecl* target_sig = nullptr;
+            if (id->resolution && !id->resolution->package_name.empty()) {
+                target_sig = find_fn_sig(id->resolution->package_name, id->name);
+            }
+            if (!target_sig) {
+                target_sig = find_fn_sig(cur_pkg_, id->name);
+            }
+            if (target_sig && (target_sig->is_extern_c || target_sig->is_stdlib)) {
+                fc.cpp_symbol = emitted_fn_symbol(*target_sig);
+                fc.package_name = target_sig->package_name;
+            } else if (id->resolution && id->resolution->kind == frontend::SymbolKind::Function &&
+                       !id->resolution->canonical_name.empty()) {
                 fc.cpp_symbol = id->resolution->canonical_name;
             } else if (!cur_pkg_.empty() && cf_.colliding_fn_names.contains(id->name) &&
                        cf_.fn_sigs.contains(cur_pkg_ + "." + id->name)) {
@@ -1366,25 +1673,102 @@ private:
             } else {
                 fc.cpp_symbol = frontend::sanitize_cpp_ident(id->name);
             }
-            for (std::size_t i = 0; i < call.args.size(); ++i) {
-                const auto& a = call.args[i];
-                auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                const bool coll = val && val->type.is_valid() &&
-                    cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                    call_param_expects_slice(call, i, a.label);
-                fc.args.push_back({a.label, a.intent, std::move(val), coll});
-            }
-            if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+            fc.args = build_normalized_call_args<IrFnCall::Arg>(target_sig, call, fc.block_arg);
             return fc;
         }
 
         if (const auto* mem = call.callee ? std::get_if<frontend::MemberExpr>(&call.callee->node) : nullptr) {
-            if (const auto* oid = mem->object ? std::get_if<frontend::IdentExpr>(&mem->object->node) : nullptr) {
+            const auto* oid = mem->object ? std::get_if<frontend::IdentExpr>(&mem->object->node) : nullptr;
+            if (oid) {
+                if (!is_local(oid->name) && oid->name == "abi") {
+                    IrFnCall fc;
+                    fc.callee_name = "abi." + mem->field;
+                    fc.package_name = "abi";
+                    if (mem->field == "error" && call.args.empty()) {
+                        fc.cpp_symbol = "cfire::abi::empty_error";
+                        return fc;
+                    }
+                    fc.cpp_symbol = std::format("cfire::abi::{}",
+                        (mem->field == "str_view") ? std::string_view("view") : std::string_view(mem->field));
+                    fc.type_args = call.type_args;
+                    fc.args = build_normalized_call_args<IrFnCall::Arg>(nullptr, call, fc.block_arg);
+                    return fc;
+                }
                 if (!is_local(oid->name) && (is_cpp_qual(oid->name) || is_vendor_alias(oid->name))) {
                     ensure_type(frontend::TypeId::Foreign());
                     const bool is_v = !is_cpp_qual(oid->name) && oid->name != "cpp";
                     return lower_foreign_call(oid->name + "." + mem->field, call, is_v);
                 }
+            }
+            {
+                auto lookup_static_ir = [&](const std::string& owner_in, const std::string& pkg_hint) -> const frontend::FnDecl* {
+                    if (owner_in.empty()) return nullptr;
+                    auto try_k = [&](const std::string& base) -> const frontend::FnDecl* {
+                        if (auto it = cf_.static_methods.find(base + "::" + mem->field); it != cf_.static_methods.end()) {
+                            return &it->second;
+                        }
+                        return nullptr;
+                    };
+                    if (!pkg_hint.empty()) {
+                        for (const std::string& c : {
+                                 pkg_hint + "." + owner_in,
+                                 std::format("cfire_std_{}__{}", pkg_hint, owner_in),
+                                 std::format("cfire_pkg_{}__{}", pkg_hint, owner_in)}) {
+                            if (const auto* r = try_k(c)) return r;
+                        }
+                    }
+                    if (const auto* r = try_k(owner_in)) return r;
+                    if (!cur_pkg_.empty()) {
+                        for (const std::string& c : {
+                                 cur_pkg_ + "." + owner_in,
+                                 std::format("cfire_std_{}__{}", cur_pkg_, owner_in),
+                                 std::format("cfire_pkg_{}__{}", cur_pkg_, owner_in)}) {
+                            if (const auto* r = try_k(c)) return r;
+                        }
+                    }
+                    return nullptr;
+                };
+                const frontend::FnDecl* static_sig = nullptr;
+                std::vector<frontend::TypeRef> extra_targs;
+                if (oid && !is_local(oid->name)) {
+                    static_sig = lookup_static_ir(oid->name, "");
+                } else if (const auto* sm = mem->object ? std::get_if<frontend::MemberExpr>(&mem->object->node) : nullptr) {
+                    if (const auto* pid = sm->object ? std::get_if<frontend::IdentExpr>(&sm->object->node) : nullptr;
+                        pid && !is_local(pid->name)) {
+                        std::string rpkg = resolve_local_pkg_alias(pid->name);
+                        if (rpkg.empty()) rpkg = resolve_core_ns(pid->name);
+                        static_sig = lookup_static_ir(sm->field, rpkg.empty() ? pid->name : rpkg);
+                    }
+                } else if (const auto* ix = mem->object ? std::get_if<frontend::IndexExpr>(&mem->object->node) : nullptr) {
+                    if (const auto* tid = ix->object ? std::get_if<frontend::IdentExpr>(&ix->object->node) : nullptr;
+                        tid && !is_local(tid->name)) {
+                        static_sig = lookup_static_ir(tid->name, "");
+                    } else if (const auto* tmem = ix->object ? std::get_if<frontend::MemberExpr>(&ix->object->node) : nullptr) {
+                        if (const auto* pid = tmem->object ? std::get_if<frontend::IdentExpr>(&tmem->object->node) : nullptr;
+                            pid && !is_local(pid->name)) {
+                            std::string rpkg = resolve_local_pkg_alias(pid->name);
+                            if (rpkg.empty()) rpkg = resolve_core_ns(pid->name);
+                            static_sig = lookup_static_ir(tmem->field, rpkg.empty() ? pid->name : rpkg);
+                        }
+                    }
+                    if (static_sig && ix->index) {
+                        if (const auto* iid = std::get_if<frontend::IdentExpr>(&ix->index->node)) {
+                            extra_targs.push_back(frontend::TypeRef{iid->name, iid->name});
+                        }
+                    }
+                }
+                if (static_sig) {
+                    IrFnCall fc;
+                    fc.callee_name = static_sig->ctor_type + "." + static_sig->name;
+                    fc.package_name = static_sig->package_name;
+                    fc.cpp_symbol = emitted_fn_symbol(*static_sig);
+                    fc.type_args = std::move(extra_targs);
+                    for (const auto& ta : call.type_args) fc.type_args.push_back(ta);
+                    fc.args = build_normalized_call_args<IrFnCall::Arg>(static_sig, call, fc.block_arg);
+                    return fc;
+                }
+            }
+            if (oid) {
                 if (cf_.enums.contains(oid->name)) {
                     IrEnumVariantCtor ev;
                     ev.enum_name = oid->name;
@@ -1393,23 +1777,44 @@ private:
                     ev.args = lower_call_args_generic(call);
                     return ev;
                 }
+                std::string resolved_local_pkg;
                 if (mem->resolution && mem->resolution->kind == frontend::SymbolKind::Function &&
                     !mem->resolution->package_name.empty() &&
                     cf_.local_package_names.contains(mem->resolution->package_name)) {
+                    resolved_local_pkg = mem->resolution->package_name;
+                } else if (!is_local(oid->name)) {
+                    if (auto aliased = resolve_local_pkg_alias(oid->name);
+                        !aliased.empty() && cf_.local_package_names.contains(aliased)) {
+                        resolved_local_pkg = std::move(aliased);
+                    } else if (cf_.local_package_names.contains(oid->name)) {
+                        resolved_local_pkg = oid->name;
+                    }
+                }
+                if (!resolved_local_pkg.empty()) {
+                    if (resolved_local_pkg == "core_cli" && (mem->field == "parse" || mem->field == "try_parse") && call.type_args.size() == 1) {
+                        IrBuiltinCall bc;
+                        bc.op = (mem->field == "parse") ? IrBuiltinOp::CliParse : IrBuiltinOp::CliTryParse;
+                        bc.op_name = mem->field;
+                        bc.type_args = call.type_args;
+                        bc.args = lower_call_args_generic(call);
+                        for (const auto& a : call.args) bc.arg_intents.push_back(a.intent);
+                        return bc;
+                    }
+                    const frontend::FnDecl* target_sig = find_fn_sig(resolved_local_pkg, mem->field);
                     IrFnCall fc;
                     fc.callee_name = mem->field;
-                    fc.package_name = mem->resolution->package_name;
-                    fc.cpp_symbol = mem->resolution->canonical_name;
-                    fc.type_args = call.type_args;
-                    for (std::size_t i = 0; i < call.args.size(); ++i) {
-                        const auto& a = call.args[i];
-                        auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                        const bool coll = val && val->type.is_valid() &&
-                            cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                            call_param_expects_slice(call, i, a.label);
-                        fc.args.push_back({a.label, a.intent, std::move(val), coll});
+                    fc.package_name = resolved_local_pkg;
+                    if (target_sig && (target_sig->is_extern_c || target_sig->is_stdlib)) {
+                        fc.cpp_symbol = emitted_fn_symbol(*target_sig);
+                    } else if (mem->resolution && !mem->resolution->canonical_name.empty()) {
+                        fc.cpp_symbol = mem->resolution->canonical_name;
+                    } else if (target_sig) {
+                        fc.cpp_symbol = emitted_fn_symbol(*target_sig);
+                    } else {
+                        fc.cpp_symbol = std::format("cfire_pkg_{}__{}", resolved_local_pkg, frontend::sanitize_cpp_ident(mem->field));
                     }
-                    if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+                    fc.type_args = call.type_args;
+                    fc.args = build_normalized_call_args<IrFnCall::Arg>(target_sig, call, fc.block_arg);
                     return fc;
                 }
                 if (!is_local(oid->name) && is_core_ns_ident(oid->name)) {
@@ -1432,15 +1837,7 @@ private:
                         ? std::format("cfire::os::{}_file", mem->field)
                         : std::format("cfire::{}::{}", ns, mem->field);
                     fc.type_args = call.type_args;
-                    for (std::size_t i = 0; i < call.args.size(); ++i) {
-                        const auto& a = call.args[i];
-                        auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                        const bool coll = val && val->type.is_valid() &&
-                            cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                            call_param_expects_slice(call, i, a.label);
-                        fc.args.push_back({a.label, a.intent, std::move(val), coll});
-                    }
-                    if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+                    fc.args = build_normalized_call_args<IrFnCall::Arg>(nullptr, call, fc.block_arg);
                     return fc;
                 }
             }
@@ -1467,33 +1864,20 @@ private:
                     fc.cpp_symbol = std::format("cfire::{}::{}::{}", ns, sub_mem->field,
                         frontend::sanitize_cpp_ident(mem->field));
                     fc.type_args = call.type_args;
-                    for (std::size_t i = 0; i < call.args.size(); ++i) {
-                        const auto& a = call.args[i];
-                        auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                        const bool coll = val && val->type.is_valid() &&
-                            cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                            call_param_expects_slice(call, i, a.label);
-                        fc.args.push_back({a.label, a.intent, std::move(val), coll});
-                    }
-                    if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+                    fc.args = build_normalized_call_args<IrFnCall::Arg>(nullptr, call, fc.block_arg);
                     return fc;
                 }
             }
             if (mem->resolution && mem->resolution->kind == frontend::SymbolKind::Function) {
+                const frontend::FnDecl* target_sig = find_fn_sig(mem->resolution->package_name, mem->field);
                 IrFnCall fc;
                 fc.callee_name = mem->field;
                 fc.package_name = mem->resolution->package_name;
-                fc.cpp_symbol = mem->resolution->canonical_name;
+                fc.cpp_symbol = (target_sig && (target_sig->is_extern_c || target_sig->is_stdlib))
+                    ? emitted_fn_symbol(*target_sig)
+                    : mem->resolution->canonical_name;
                 fc.type_args = call.type_args;
-                for (std::size_t i = 0; i < call.args.size(); ++i) {
-                    const auto& a = call.args[i];
-                    auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                    const bool coll = val && val->type.is_valid() &&
-                        cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                        call_param_expects_slice(call, i, a.label);
-                    fc.args.push_back({a.label, a.intent, std::move(val), coll});
-                }
-                if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
+                fc.args = build_normalized_call_args<IrFnCall::Arg>(target_sig, call, fc.block_arg);
                 return fc;
             }
             if (mem->field == "or_error" && (call.args.size() == 1 || call.args.size() == 2)) {
@@ -1655,6 +2039,7 @@ private:
                     if (call.block_arg) bc.block_arg = lower_closure_expr(*call.block_arg);
                     return bc;
                 }
+                const frontend::FnDecl* msig = find_method_sig(*mem);
                 IrMethodCall mc;
                 mc.method_name = mem->field;
                 mc.cpp_symbol = mem->resolution->canonical_name.empty()
@@ -1666,18 +2051,11 @@ private:
                 mc.is_user_method = is_usr_m;
                 mc.deref_depth = mem->resolution->auto_deref_depth;
                 mc.type_args = call.type_args;
-                for (std::size_t i = 0; i < call.args.size(); ++i) {
-                    const auto& a = call.args[i];
-                    auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                    const bool coll = val && val->type.is_valid() &&
-                        cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                        call_param_expects_slice(call, i, a.label);
-                    mc.args.push_back({a.label, a.intent, std::move(val), coll});
-                }
-                if (call.block_arg) mc.block_arg = lower_closure_expr(*call.block_arg);
+                mc.args = build_normalized_call_args<IrMethodCall::Arg>(msig, call, mc.block_arg);
                 return mc;
             }
             // Fallback method call (stdlib container/handle methods, etc.)
+            const frontend::FnDecl* msig = is_usr_m ? find_method_sig(*mem) : nullptr;
             IrMethodCall mc;
             mc.method_name = mem->field;
             mc.cpp_symbol = mem->field;
@@ -1685,15 +2063,7 @@ private:
             mc.mut_receiver = mut_recv;
             mc.is_user_method = is_usr_m;
             mc.type_args = call.type_args;
-            for (std::size_t i = 0; i < call.args.size(); ++i) {
-                const auto& a = call.args[i];
-                auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
-                const bool coll = val && val->type.is_valid() &&
-                    cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
-                    call_param_expects_slice(call, i, a.label);
-                mc.args.push_back({a.label, a.intent, std::move(val), coll});
-            }
-            if (call.block_arg) mc.block_arg = lower_closure_expr(*call.block_arg);
+            mc.args = build_normalized_call_args<IrMethodCall::Arg>(msig, call, mc.block_arg);
             return mc;
         }
 
@@ -1744,11 +2114,35 @@ private:
             else if (leaf == "Deque") mk.kind = IrMakeKind::Deque;
             else if (leaf == "PriorityQueue") mk.kind = IrMakeKind::PriorityQueue;
             else if (leaf == "MinQueue") mk.kind = IrMakeKind::MinQueue;
-            else if (cf_.fn_sigs.contains("cfire_ctor_" + leaf)) {
-                mk.kind = IrMakeKind::UserCtor;
-                mk.cpp_ctor_symbol = "cfire_ctor_" + leaf;
-            } else {
-                mk.kind = IrMakeKind::StdlibCtor;
+            else {
+                std::string full = ta.name;
+                for (auto p = full.find("::"); p != std::string::npos; p = full.find("::")) full.replace(p, 2, ".");
+                std::string pkg;
+                if (auto d = full.rfind('.'); d != std::string::npos) {
+                    std::string q = full.substr(0, d);
+                    pkg = resolve_local_pkg_alias(q);
+                    if (pkg.empty()) pkg = resolve_core_ns(q);
+                }
+                const frontend::FnDecl* ctor_sig = nullptr;
+                for (const auto& k : {
+                         !pkg.empty() ? pkg + ".cfire_ctor_" + leaf : std::string(),
+                         !pkg.empty() ? pkg + ".cfire_ctor_" + std::format("cfire_std_{}__{}", pkg, leaf) : std::string(),
+                         !pkg.empty() ? pkg + ".cfire_ctor_" + std::format("cfire_pkg_{}__{}", pkg, leaf) : std::string(),
+                         !cur_pkg_.empty() ? cur_pkg_ + ".cfire_ctor_" + leaf : std::string(),
+                         std::string("cfire_ctor_") + leaf,
+                         std::string("cfire_ctor_") + full}) {
+                    if (k.empty()) continue;
+                    if (auto it = cf_.fn_sigs.find(k); it != cf_.fn_sigs.end()) {
+                        ctor_sig = &it->second;
+                        break;
+                    }
+                }
+                if (ctor_sig) {
+                    mk.kind = IrMakeKind::UserCtor;
+                    mk.cpp_ctor_symbol = emitted_fn_symbol(*ctor_sig);
+                } else {
+                    mk.kind = IrMakeKind::StdlibCtor;
+                }
             }
             if (!ta.type_args.empty()) {
                 mk.key_type = resolve_typeref_in_pkg(ta.type_args[0], cur_pkg_);

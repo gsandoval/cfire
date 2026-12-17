@@ -1,6 +1,8 @@
 #pragma once
 // src/cli/upgrade_command.hpp — Native `cfire upgrade` (`self-update`) Subcommand
 
+#include "../../runtime/detail/cfire_cache_paths.hpp"
+#include "../../runtime/detail/cfire_fd.hpp"
 #include "../version.hpp"
 #include "../clang_bridge.hpp"
 #include "../build/cache_paths.hpp"

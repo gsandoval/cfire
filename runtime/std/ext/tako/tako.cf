@@ -1,0 +1,1538 @@
+//! # Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge) (`ext:tako`)
+//!
+//! HeaderBacked: true
+//! Header: core/tako.hpp
+//! CoreKey: tako
+//! Archive: tako_local
+//! ExtraCoreKeys: json
+//! Defines: #define CFIRE_USE_SIMDJSON 1
+//! LinkTags: -lsimdjson
+//! LinkFlags: (header-only / libtako)
+//! CppNamespace: cfire::tako
+//!
+//! Tako Cloud runtime primitives, multi-domain/SSR/webhook/OAuth bridge, and S3/SQS storage services (`ext:tako`).
+
+package tako
+
+/// Empty request or response payload.
+pub type Empty struct {}
+
+/// Authenticated user identity.
+pub type User struct {
+    /// User identifier.
+    id: str = ""
+    /// Verified email address.
+    email: str = ""
+    /// Display name.
+    name: str = ""
+    /// Identity provider name.
+    provider: str = ""
+    /// Granted roles.
+    roles: []str
+}
+
+/// Incoming HTTP request envelope.
+pub type HttpReq struct {
+    /// HTTP method.
+    method: str = ""
+    /// Request path.
+    path: str = ""
+    /// Raw query string.
+    raw_query: str = ""
+    /// Request body.
+    body: str = ""
+    /// Opaque runtime context handle.
+    ctx_id: u64 = 0
+}
+
+/// Outgoing HTTP response envelope.
+pub type HttpRes struct {
+    /// HTTP status code.
+    status: i32 = 200
+    /// Response body.
+    body: str = ""
+    /// Response MIME type.
+    content_type: str = ""
+}
+
+/// Binary or text blob response payload.
+pub type Blob struct {
+    /// Payload bytes.
+    data: str = ""
+    /// MIME type.
+    content_type: str = ""
+    /// Optional download filename.
+    filename: str = ""
+}
+
+/// Raw inbound webhook request envelope.
+pub type WebhookReq struct {
+    /// Unparsed raw request body.
+    body: str = ""
+    /// Raw query string.
+    raw_query: str = ""
+    /// Opaque runtime context handle.
+    ctx_id: u64 = 0
+}
+
+/// Request or background execution context.
+pub type Ctx struct {
+    /// Opaque runtime context handle.
+    id: u64 = 0
+    /// Normalized inbound Host header.
+    request_host: str = ""
+}
+
+/// Options for `tako.service(...)`.
+pub type ServiceOpts struct {
+    /// Service profile.
+    profile: str = ""
+    /// Primary custom domain.
+    domain: str = ""
+    /// Domain list (`[]str`).
+    domains: any
+}
+
+/// Options for `tako.api`, `tako.page`, and `tako.webhook`.
+pub type RouteOpts struct {
+    /// Require signed-in session.
+    sign_in: bool = false
+    /// Required role.
+    allow: str = ""
+    /// Restrict to private access.
+    private_route: bool = false
+    /// Cache-Control max age in seconds.
+    max_age: i32 = 0
+    /// Enable idempotency enforcement.
+    idempotent: bool = false
+    /// Expose route as MCP tool.
+    tool: str = ""
+}
+
+/// Provider flags for `tako.auth(...)`.
+pub type AuthOpts struct {
+    /// Enable Google OAuth.
+    google: bool = false
+    /// Enable password auth.
+    password: bool = false
+    /// Enable OAuth 2.1 + PKCE server.
+    oauth: bool = false
+}
+
+/// Options for `tako.cron(...)`.
+pub type CronOpts struct {
+    /// IANA timezone name.
+    timezone: str = ""
+    /// Prevent overlapping runs.
+    singleflight: bool = false
+}
+
+/// Options for `tako.queue(...)`.
+pub type QueueOpts struct {
+    /// Maximum dispatch rate per second.
+    rate_limit: i32 = 0
+}
+
+/// Options for `tako.site(...)`.
+pub type SiteOpts struct {
+    /// SPA fallback file.
+    fallback: str = ""
+}
+
+/// Options for `tako.disk(...)`.
+pub type DiskOpts struct {
+    /// Mount path.
+    mount_path: str = ""
+}
+
+/// Low-level runtime mount options.
+pub type MountOpts struct {
+    /// Require authentication.
+    require_auth: bool = false
+    /// Required role policy.
+    policy: str = ""
+    /// Cache TTL in seconds.
+    cache_sec: i32 = 0
+}
+
+/// Low-level runtime serve options.
+pub type ServeOpts struct {
+    /// Auth enabled flag.
+    has_auth: bool = false
+    /// Comma-separated providers.
+    auth_providers: str = ""
+    /// Bucket enabled flag.
+    has_bucket: bool = false
+    /// Cron enabled flag.
+    has_cron: bool = false
+    /// Static site directory.
+    site_dir: str = ""
+    /// Serialized site options.
+    site_opts_json: str = ""
+}
+
+/// Declared static/template site handle.
+pub type Site struct {}
+
+/// Typed Datastore entity handle.
+pub type Entity[T] struct {}
+
+/// Entity transaction handle.
+pub type Tx[T] struct {}
+
+/// Composable entity query builder.
+pub type Query[T] struct {}
+
+/// Cloud Storage bucket handle.
+pub type Bucket struct {}
+
+/// Mounted persistent disk handle.
+pub type Disk struct {}
+
+/// Async task queue handle.
+pub type Queue[T] struct {}
+
+/// Pub/Sub topic handle.
+pub type Topic[T] struct {}
+
+/// Batch job handle.
+pub type Job[T] struct {}
+
+/// In-memory cache handle.
+pub type Cache[T] struct {}
+
+/// Distributed lease lock handle.
+pub type Lock struct {}
+
+/// Secret Manager value handle.
+pub type Secret struct {}
+
+/// Monotonic metric counter handle.
+pub type Counter struct {}
+
+/// Distribution metric histogram handle.
+pub type Histogram struct {}
+
+/// In-process Tako integration test harness.
+pub type TestApp struct {}
+
+/// Downloaded S3 object.
+pub type S3Object struct {
+    /// Object key.
+    key: str = ""
+    /// Object payload.
+    data: str = ""
+    /// Object ETag.
+    etag: str = ""
+}
+
+/// S3-compatible storage client.
+pub type S3Service struct {}
+
+/// Received SQS queue message.
+pub type SQSMessage struct {
+    /// Message identifier.
+    id: str = ""
+    /// Message body.
+    body: str = ""
+    /// Receipt handle.
+    receipt_handle: str = ""
+}
+
+/// SQS-compatible queue client.
+pub type SQSService struct {}
+
+/// Creates an S3 compatible storage service client.
+/// - cpp: cfire::tako::NewS3Service()
+/// ```cf
+/// s3 := tako.NewS3Service()
+/// ```
+pub fn NewS3Service() -> S3Service {
+    return S3Service{}
+}
+
+/// Creates an SQS compatible message queue service client.
+/// - cpp: cfire::tako::NewSQSService()
+/// ```cf
+/// sqs := tako.NewSQSService()
+/// ```
+pub fn NewSQSService() -> SQSService {
+    return SQSService{}
+}
+
+/// Creates a storage bucket.
+/// - cpp: s.CreateBucket(name)
+/// ```cf
+/// try s3.CreateBucket("b")
+/// ```
+fn (mut s: S3Service) CreateBucket(name: str) -> void! {
+    _ = s
+    _ = name
+}
+
+/// Uploads an object and returns its ETag.
+/// - cpp: s.PutObject(bucket, key, data, content_type)
+/// ```cf
+/// etag := try s3.PutObject("b", "k", "d", "text/plain")
+/// ```
+fn (mut s: S3Service) PutObject(bucket: str, key: str, data: str, content_type: str) -> str! {
+    _ = s
+    _ = bucket
+    _ = key
+    _ = data
+    _ = content_type
+    return ""
+}
+
+/// Downloads an object from storage.
+/// - cpp: s.GetObject(bucket, key)
+/// ```cf
+/// obj := try s3.GetObject("b", "k")
+/// ```
+fn (mut s: S3Service) GetObject(bucket: str, key: str) -> S3Object! {
+    _ = s
+    _ = bucket
+    _ = key
+    return S3Object{}
+}
+
+/// Creates a message queue and returns its URL.
+/// - cpp: s.CreateQueue(name, fifo)
+/// ```cf
+/// q := try sqs.CreateQueue("q", true)
+/// ```
+fn (mut s: SQSService) CreateQueue(name: str, fifo: bool = false) -> str! {
+    _ = s
+    _ = name
+    _ = fifo
+    return ""
+}
+
+/// Publishes a message to the queue.
+/// - cpp: s.SendMessage(queue_url, body, group, dedup)
+/// ```cf
+/// id := try sqs.SendMessage(q, "body")
+/// ```
+fn (mut s: SQSService) SendMessage(queue_url: str, body: str, group: str = "", dedup: str = "") -> str! {
+    _ = s
+    _ = queue_url
+    _ = body
+    _ = group
+    _ = dedup
+    return ""
+}
+
+/// Receives available messages from the queue.
+/// - cpp: s.ReceiveMessages(queue_url, max_messages)
+/// ```cf
+/// msgs := try sqs.ReceiveMessages(q, 1)
+/// ```
+fn (mut s: SQSService) ReceiveMessages(queue_url: str, max_messages: i32 = 1) -> []SQSMessage! {
+    _ = s
+    _ = queue_url
+    _ = max_messages
+    return []
+}
+
+/// Declares a Datastore entity kind.
+/// - cpp: cfire::tako::entity<T>(name)
+/// ```cf
+/// users := tako.entity[User]("User")
+/// ```
+pub fn entity[T](name: str) -> Entity[T] {
+    _ = name
+    return Entity[T]{}
+}
+
+/// Declares a GCS bucket.
+/// - cpp: cfire::tako::bucket(name)
+/// ```cf
+/// uploads := tako.bucket("uploads")
+/// ```
+pub fn bucket(name: str) -> Bucket {
+    _ = name
+    return Bucket{}
+}
+
+/// Declares a disk.
+/// - cpp: cfire::tako::disk(name, opts)
+/// ```cf
+/// d := tako.disk("scratch")
+/// ```
+pub fn disk(name: str, opts: DiskOpts = DiskOpts{}) -> Disk {
+    _ = name
+    _ = opts
+    return Disk{}
+}
+
+/// Declares a queue.
+/// - cpp: cfire::tako::queue<T>(name, opts)
+/// ```cf
+/// q := tako.queue[Job]("jobs")
+/// ```
+pub fn queue[T](name: str, opts: QueueOpts = QueueOpts{}) -> Queue[T] {
+    _ = name
+    _ = opts
+    return Queue[T]{}
+}
+
+/// Declares a topic.
+/// - cpp: cfire::tako::topic<T>(name)
+/// ```cf
+/// t := tako.topic[Event]("events")
+/// ```
+pub fn topic[T](name: str) -> Topic[T] {
+    _ = name
+    return Topic[T]{}
+}
+
+/// Declares a job.
+/// - cpp: cfire::tako::job<T>(name)
+/// ```cf
+/// j := tako.job[Task]("batch")
+/// ```
+pub fn job[T](name: str) -> Job[T] {
+    _ = name
+    return Job[T]{}
+}
+
+/// Declares a cache.
+/// - cpp: cfire::tako::cache<T>(name, ttl_sec)
+/// ```cf
+/// c := tako.cache[str]("c", 60)
+/// ```
+pub fn cache[T](name: str, ttl_sec: i32 = 300) -> Cache[T] {
+    _ = name
+    _ = ttl_sec
+    return Cache[T]{}
+}
+
+/// Declares a lease lock.
+/// - cpp: cfire::tako::lock(name)
+/// ```cf
+/// lk := tako.lock("sync")
+/// ```
+pub fn lock(name: str) -> Lock {
+    _ = name
+    return Lock{}
+}
+
+/// Declares a secret.
+/// - cpp: cfire::tako::secret(name)
+/// ```cf
+/// s := tako.secret("API_KEY")
+/// ```
+pub fn secret(name: str) -> Secret {
+    _ = name
+    return Secret{}
+}
+
+/// Declares a counter.
+/// - cpp: cfire::tako::counter(name)
+/// ```cf
+/// c := tako.counter("reqs")
+/// ```
+pub fn counter(name: str) -> Counter {
+    _ = name
+    return Counter{}
+}
+
+/// Declares a histogram.
+/// - cpp: cfire::tako::histogram(name)
+/// ```cf
+/// h := tako.histogram("dur")
+/// ```
+pub fn histogram(name: str) -> Histogram {
+    _ = name
+    return Histogram{}
+}
+
+/// Declares a static/SSR site.
+/// - cpp: cfire::tako::site(dir, opts)
+/// ```cf
+/// s := tako.site("./web")
+/// ```
+pub fn site(dir: str, opts: SiteOpts = SiteOpts{}) -> Site {
+    _ = dir
+    _ = opts
+    return Site{}
+}
+
+/// Declares service configuration.
+/// - cpp: cfire::tako::service(name_or_opts, opts)
+/// ```cf
+/// _ = tako.service("app", tako.ServiceOpts{})
+/// ```
+pub fn service(name_or_opts: any, opts: ServiceOpts = ServiceOpts{}) -> ServiceOpts {
+    _ = name_or_opts
+    _ = opts
+    return ServiceOpts{}
+}
+
+/// Declares authentication.
+/// - cpp: cfire::tako::auth(providers)
+/// ```cf
+/// _ = tako.auth(tako.AuthOpts{oauth: true})
+/// ```
+pub fn auth(...providers: any) -> str {
+    _ = providers
+    return ""
+}
+
+/// Declares a role.
+/// - cpp: cfire::tako::role(name)
+/// ```cf
+/// _ = tako.role("admin")
+/// ```
+pub fn role(name: str) -> str {
+    _ = name
+    return ""
+}
+
+/// Requires a role.
+/// - cpp: cfire::tako::require_role(name)
+/// ```cf
+/// r := tako.require_role("admin")
+/// ```
+pub fn require_role(name: str) -> str {
+    _ = name
+    return ""
+}
+
+/// Declares an email alert channel.
+/// - cpp: cfire::tako::alert_email(addr)
+/// ```cf
+/// ch := tako.alert_email("ops@example.com")
+/// ```
+pub fn alert_email(addr: str) -> str {
+    _ = addr
+    return ""
+}
+
+/// Declares a webhook alert channel.
+/// - cpp: cfire::tako::alert_webhook(url)
+/// ```cf
+/// ch := tako.alert_webhook("https://hooks.example.com")
+/// ```
+pub fn alert_webhook(url: str) -> str {
+    _ = url
+    return ""
+}
+
+/// Declares a topic alert channel.
+/// - cpp: cfire::tako::alert_topic(topic)
+/// ```cf
+/// ch := tako.alert_topic(alerts)
+/// ```
+pub fn alert_topic(topic: any) -> str {
+    _ = topic
+    return ""
+}
+
+/// Declares a Cloud Monitoring alert.
+/// - cpp: cfire::tako::alert(cond, channels)
+/// ```cf
+/// _ = tako.alert("5xx_rate > 0.01", ch)
+/// ```
+pub fn alert(cond: any, ...channels: any) -> str {
+    _ = cond
+    _ = channels
+    return ""
+}
+
+/// Declares an API endpoint.
+/// - cpp: cfire::tako::api(route, handler, opts)
+/// ```cf
+/// _ = tako.api("GET /health", handler)
+/// ```
+pub fn api(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any {
+    _ = route
+    _ = handler
+    _ = opts
+    return Empty{}
+}
+
+/// Declares a Page endpoint.
+/// - cpp: cfire::tako::page(route, handler, opts)
+/// ```cf
+/// _ = tako.page("GET /", home_page)
+/// ```
+pub fn page(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any {
+    _ = route
+    _ = handler
+    _ = opts
+    return Empty{}
+}
+
+/// Declares a signed webhook endpoint.
+/// - cpp: cfire::tako::webhook(route, handler, opts)
+/// ```cf
+/// _ = tako.webhook("POST /hooks", hook_fn)
+/// ```
+pub fn webhook(route: str, handler: any, opts: RouteOpts = RouteOpts{}) -> any {
+    _ = route
+    _ = handler
+    _ = opts
+    return Empty{}
+}
+
+/// Declares a queue worker.
+/// - cpp: cfire::tako::worker(q, handler)
+/// ```cf
+/// _ = tako.worker(jobs, run_job)
+/// ```
+pub fn worker(q: any, handler: any) -> any {
+    _ = q
+    _ = handler
+    return Empty{}
+}
+
+/// Declares a topic subscriber.
+/// - cpp: cfire::tako::subscribe(t, handler)
+/// ```cf
+/// _ = tako.subscribe(events, on_ev)
+/// ```
+pub fn subscribe(t: any, handler: any) -> any {
+    _ = t
+    _ = handler
+    return Empty{}
+}
+
+/// Declares a bucket event subscriber.
+/// - cpp: cfire::tako::subscribe_bucket(b, handler)
+/// ```cf
+/// _ = tako.subscribe_bucket(uploads, on_put)
+/// ```
+pub fn subscribe_bucket(b: Bucket, handler: any) -> any {
+    _ = b
+    _ = handler
+    return Empty{}
+}
+
+/// Declares a scheduled cron handler.
+/// - cpp: cfire::tako::cron(schedule, handler, opts)
+/// ```cf
+/// _ = tako.cron("every 1h", cleanup)
+/// ```
+pub fn cron(schedule: str, handler: any, opts: CronOpts = CronOpts{}) -> any {
+    _ = schedule
+    _ = handler
+    _ = opts
+    return Empty{}
+}
+
+/// Declares a job runner.
+/// - cpp: cfire::tako::runner(j, handler)
+/// ```cf
+/// _ = tako.runner(batch, run_batch)
+/// ```
+pub fn runner(j: any, handler: any) -> any {
+    _ = j
+    _ = handler
+    return Empty{}
+}
+
+/// Declares a singleton loop.
+/// - cpp: cfire::tako::singleton(handler)
+/// ```cf
+/// _ = tako.singleton(loop_fn)
+/// ```
+pub fn singleton(handler: any) -> any {
+    _ = handler
+    return Empty{}
+}
+
+/// Creates a TestApp.
+/// - cpp: cfire::tako::new_test_app()
+/// ```cf
+/// mut app := tako.new_test_app()
+/// ```
+pub fn new_test_app() -> TestApp {
+    return TestApp{}
+}
+
+/// Extracts Ctx from HttpReq.
+/// - cpp: cfire::tako::ctx_from_req(req)
+/// ```cf
+/// ctx := tako.ctx_from_req(req)
+/// ```
+pub fn ctx_from_req(req: HttpReq) -> Ctx {
+    _ = req
+    return Ctx{}
+}
+
+/// Constructs a JSON HTTP response.
+/// - cpp: cfire::tako::json_res(status, body)
+/// ```cf
+/// res := tako.json_res(200, "{}")
+/// ```
+pub fn json_res(status: i32, body: str) -> HttpRes {
+    _ = status
+    _ = body
+    return HttpRes{}
+}
+
+/// Constructs an HTML/redirect HTTP response.
+/// - cpp: cfire::tako::page_res(status, val)
+/// ```cf
+/// res := tako.page_res(200, "<h1>Hi</h1>")
+/// ```
+pub fn page_res(status: i32, val: any) -> HttpRes {
+    _ = status
+    _ = val
+    return HttpRes{}
+}
+
+/// Constructs a Blob HTTP response.
+/// - cpp: cfire::tako::blob_res(b)
+/// ```cf
+/// res := tako.blob_res(blob)
+/// ```
+pub fn blob_res(b: Blob) -> HttpRes {
+    _ = b
+    return HttpRes{}
+}
+
+/// Constructs a redirect payload.
+/// - cpp: cfire::tako::redirect(status, location)
+/// ```cf
+/// loc := tako.redirect(302, "/")
+/// ```
+pub fn redirect(status: i32, location: str) -> str {
+    _ = status
+    _ = location
+    return ""
+}
+
+/// 400 error helper.
+/// - cpp: cfire::tako::bad_request(msg)
+/// ```cf
+/// return error(tako.bad_request("invalid"))
+/// ```
+pub fn bad_request(msg: str) -> str {
+    _ = msg
+    return ""
+}
+
+/// 401 error helper.
+/// - cpp: cfire::tako::unauthorized(msg)
+/// ```cf
+/// return error(tako.unauthorized("denied"))
+/// ```
+pub fn unauthorized(msg: str) -> str {
+    _ = msg
+    return ""
+}
+
+/// 403 error helper.
+/// - cpp: cfire::tako::forbidden(msg)
+/// ```cf
+/// return error(tako.forbidden("forbidden"))
+/// ```
+pub fn forbidden(msg: str) -> str {
+    _ = msg
+    return ""
+}
+
+/// 404 error helper.
+/// - cpp: cfire::tako::not_found(msg)
+/// ```cf
+/// return error(tako.not_found("missing"))
+/// ```
+pub fn not_found(msg: str) -> str {
+    _ = msg
+    return ""
+}
+
+/// 409 error helper.
+/// - cpp: cfire::tako::conflict(msg)
+/// ```cf
+/// return error(tako.conflict("exists"))
+/// ```
+pub fn conflict(msg: str) -> str {
+    _ = msg
+    return ""
+}
+
+/// Boots libtako runtime.
+/// - cpp: cfire::tako::boot()
+/// ```cf
+/// tako.boot()
+/// ```
+pub fn boot() {
+}
+
+/// Registers an entity schema.
+/// - cpp: cfire::tako::register_entity(name, id_field, indexes, composites)
+/// ```cf
+/// tako.register_entity("User", "id", "", "[]")
+/// ```
+pub fn register_entity(name: str, id_field: str, indexes: str, composites: str) {
+    _ = name
+    _ = id_field
+    _ = indexes
+    _ = composites
+}
+
+/// Registers roles.
+/// - cpp: cfire::tako::register_roles(roles_csv)
+/// ```cf
+/// tako.register_roles("admin")
+/// ```
+pub fn register_roles(roles_csv: str) {
+    _ = roles_csv
+}
+
+/// Mounts JSON route.
+/// - cpp: cfire::tako::mount_json(pattern, handler, opts)
+/// ```cf
+/// tako.mount_json("GET /hi", handler)
+/// ```
+pub fn mount_json(pattern: str, handler: any, opts: MountOpts = MountOpts{}) {
+    _ = pattern
+    _ = handler
+    _ = opts
+}
+
+/// Mounts JSON route with JSON opts.
+/// - cpp: cfire::tako::mount_json_opts(pattern, handler, opts_json)
+/// ```cf
+/// tako.mount_json_opts("GET /hi", handler, "{}")
+/// ```
+pub fn mount_json_opts(pattern: str, handler: any, opts_json: str) {
+    _ = pattern
+    _ = handler
+    _ = opts_json
+}
+
+/// Mounts webhook route.
+/// - cpp: cfire::tako::mount_webhook(pattern, handler, opts_json)
+/// ```cf
+/// tako.mount_webhook("POST /wh", handler, "{}")
+/// ```
+pub fn mount_webhook(pattern: str, handler: any, opts_json: str) {
+    _ = pattern
+    _ = handler
+    _ = opts_json
+}
+
+/// Mounts page route.
+/// - cpp: cfire::tako::mount_page(pattern, handler, opts_json)
+/// ```cf
+/// tako.mount_page("GET /", handler, "{}")
+/// ```
+pub fn mount_page(pattern: str, handler: any, opts_json: str) {
+    _ = pattern
+    _ = handler
+    _ = opts_json
+}
+
+/// Mounts blob route.
+/// - cpp: cfire::tako::mount_blob(pattern, handler, opts_json)
+/// ```cf
+/// tako.mount_blob("GET /file", handler, "{}")
+/// ```
+pub fn mount_blob(pattern: str, handler: any, opts_json: str) {
+    _ = pattern
+    _ = handler
+    _ = opts_json
+}
+
+/// Mounts static/SSR site.
+/// - cpp: cfire::tako::mount_site(dir, opts_json)
+/// ```cf
+/// tako.mount_site("./web")
+/// ```
+pub fn mount_site(dir: str, opts_json: str = "{}") {
+    _ = dir
+    _ = opts_json
+}
+
+/// Mounts OAuth 2.1 endpoints.
+/// - cpp: cfire::tako::mount_oauth(providers_csv)
+/// ```cf
+/// tako.mount_oauth("google")
+/// ```
+pub fn mount_oauth(providers_csv: str) {
+    _ = providers_csv
+}
+
+/// Registers worker.
+/// - cpp: cfire::tako::register_worker(var_name, queue_name, handler)
+/// ```cf
+/// tako.register_worker("w", "jobs", fn_w)
+/// ```
+pub fn register_worker(var_name: str, queue_name: str, handler: any) {
+    _ = var_name
+    _ = queue_name
+    _ = handler
+}
+
+/// Registers cron.
+/// - cpp: cfire::tako::register_cron(var_name, schedule, singleflight, handler)
+/// ```cf
+/// tako.register_cron("c", "every 1h", true, fn_c)
+/// ```
+pub fn register_cron(var_name: str, schedule: str, singleflight: bool, handler: any) {
+    _ = var_name
+    _ = schedule
+    _ = singleflight
+    _ = handler
+}
+
+/// Starts server.
+/// - cpp: cfire::tako::serve(opts)
+/// ```cf
+/// _ = tako.serve()
+/// ```
+pub fn serve(opts: ServeOpts = ServeOpts{}) -> i32 {
+    _ = opts
+    return 0
+}
+
+/// Prepares immutable template set.
+/// - cpp: cfire::tako::prepare_site_set(set_key, base_dir, overlay_json)
+/// ```cf
+/// try tako.prepare_site_set("s1", "./web", "{}")
+/// ```
+pub fn prepare_site_set(set_key: str, base_dir: str, overlay_json: str) -> void! {
+    _ = set_key
+    _ = base_dir
+    _ = overlay_json
+}
+
+/// Renders template set with CSRF.
+/// - cpp: cfire::tako::render_site_set(ctx, set_key, tmpl_name, with_layout, view_model_json)
+/// ```cf
+/// html := try tako.render_site_set(ctx, "s1", "home.html", true, "{}")
+/// ```
+pub fn render_site_set(ctx: Ctx, set_key: str, tmpl_name: str, with_layout: bool, view_model_json: str) -> str! {
+    _ = ctx
+    _ = set_key
+    _ = tmpl_name
+    _ = with_layout
+    _ = view_model_json
+    return ""
+}
+
+/// Returns normalized request hostname.
+/// - cpp: c.host()
+/// ```cf
+/// h := ctx.host()
+/// ```
+fn (c: Ctx) host() -> str {
+    _ = c
+    return ""
+}
+
+/// Returns request header.
+/// - cpp: c.header(name)
+/// ```cf
+/// v := ctx.header("X-Custom")
+/// ```
+fn (c: Ctx) header(name: str) -> str {
+    _ = c
+    _ = name
+    return ""
+}
+
+/// Returns request header.
+/// - cpp: c.req_header(name)
+/// ```cf
+/// v := ctx.req_header("X-Custom")
+/// ```
+fn (c: Ctx) req_header(name: str) -> str {
+    _ = c
+    _ = name
+    return ""
+}
+
+/// Returns authenticated user if present.
+/// - cpp: c.user()
+/// ```cf
+/// u := ctx.user()
+/// ```
+fn (c: Ctx) user() -> User? {
+    _ = c
+    return none
+}
+
+/// Current unix timestamp.
+/// - cpp: c.now_unix()
+/// ```cf
+/// ts := ctx.now_unix()
+/// ```
+fn (c: Ctx) now_unix() -> i64 {
+    _ = c
+    return 0
+}
+
+/// Logs structured info.
+/// - cpp: c.log_info(msg)
+/// ```cf
+/// ctx.log_info("started")
+/// ```
+fn (c: Ctx) log_info(msg: str, ...kvs: any) {
+    _ = c
+    _ = msg
+    _ = kvs
+}
+
+/// Path parameter.
+/// - cpp: r.path_string(name)
+/// ```cf
+/// id := req.path_string("id")
+/// ```
+fn (r: HttpReq) path_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Query parameter.
+/// - cpp: r.query_string(name)
+/// ```cf
+/// q := req.query_string("q")
+/// ```
+fn (r: HttpReq) query_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Query bool.
+/// - cpp: r.query_bool(name)
+/// ```cf
+/// b := req.query_bool("ok")
+/// ```
+fn (r: HttpReq) query_bool(name: str) -> bool {
+    _ = r
+    _ = name
+    return false
+}
+
+/// Query i64.
+/// - cpp: r.query_i64(name)
+/// ```cf
+/// n := req.query_i64("page")
+/// ```
+fn (r: HttpReq) query_i64(name: str) -> i64 {
+    _ = r
+    _ = name
+    return 0
+}
+
+/// Query f64.
+/// - cpp: r.query_f64(name)
+/// ```cf
+/// x := req.query_f64("min")
+/// ```
+fn (r: HttpReq) query_f64(name: str) -> f64 {
+    _ = r
+    _ = name
+    return 0.0
+}
+
+/// Form string.
+/// - cpp: r.form_string(name)
+/// ```cf
+/// v := req.form_string("name")
+/// ```
+fn (r: HttpReq) form_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Header string.
+/// - cpp: r.header_string(name)
+/// ```cf
+/// v := req.header_string("Accept")
+/// ```
+fn (r: HttpReq) header_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Webhook header string.
+/// - cpp: r.header_string(name)
+/// ```cf
+/// sig := req.header_string("X-Sig")
+/// ```
+fn (r: WebhookReq) header_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Webhook path param.
+/// - cpp: r.path_string(name)
+/// ```cf
+/// id := req.path_string("id")
+/// ```
+fn (r: WebhookReq) path_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Webhook query param.
+/// - cpp: r.query_string(name)
+/// ```cf
+/// q := req.query_string("v")
+/// ```
+fn (r: WebhookReq) query_string(name: str) -> str {
+    _ = r
+    _ = name
+    return ""
+}
+
+/// Gets entity by id.
+/// - cpp: e.get(ctx, id)
+/// ```cf
+/// u := try users.get(ctx, "1")
+/// ```
+fn (e: Entity[T]) get(ctx: Ctx, id: str) -> T! {
+    _ = e
+    _ = ctx
+    _ = id
+    return error("unimplemented")
+}
+
+/// Puts entity.
+/// - cpp: e.put(ctx, val)
+/// ```cf
+/// try users.put(ctx, u)
+/// ```
+fn (e: Entity[T]) put(ctx: Ctx, val: T) -> void! {
+    _ = e
+    _ = ctx
+    _ = val
+}
+
+/// Deletes entity by id.
+/// - cpp: e.remove(ctx, id)
+/// ```cf
+/// try users.remove(ctx, "1")
+/// ```
+fn (e: Entity[T]) remove(ctx: Ctx, id: str) -> void! {
+    _ = e
+    _ = ctx
+    _ = id
+}
+
+/// Starts query.
+/// - cpp: e.query()
+/// ```cf
+/// q := users.query()
+/// ```
+fn (e: Entity[T]) query() -> Query[T] {
+    _ = e
+    return Query[T]{}
+}
+
+/// Runs transaction.
+/// - cpp: e.tx(ctx, cb)
+/// ```cf
+/// try users.tx(ctx) |tx| { _ = tx }
+/// ```
+fn (e: Entity[T]) tx(ctx: Ctx, cb: any) -> void! {
+    _ = e
+    _ = ctx
+    _ = cb
+}
+
+/// Tx get.
+/// - cpp: tx.get(id)
+/// ```cf
+/// u := try tx.get("1")
+/// ```
+fn (tx: Tx[T]) get(id: str) -> T! {
+    _ = tx
+    _ = id
+    return error("unimplemented")
+}
+
+/// Tx put.
+/// - cpp: tx.put(val)
+/// ```cf
+/// try tx.put(u)
+/// ```
+fn (tx: Tx[T]) put(val: T) -> void! {
+    _ = tx
+    _ = val
+}
+
+/// Tx remove.
+/// - cpp: tx.remove(id)
+/// ```cf
+/// try tx.remove("1")
+/// ```
+fn (tx: Tx[T]) remove(id: str) -> void! {
+    _ = tx
+    _ = id
+}
+
+/// Adds filter.
+/// - cpp: q.where(field, op, val)
+/// ```cf
+/// q2 := q.where("active", "=", true)
+/// ```
+fn (mut q: Query[T]) where(field: str, op: str, val: any) -> Query[T] {
+    _ = field
+    _ = op
+    _ = val
+    return q
+}
+
+/// Adds order_by.
+/// - cpp: q.order_by(field)
+/// ```cf
+/// q2 := q.order_by("created_at")
+/// ```
+fn (mut q: Query[T]) order_by(field: str) -> Query[T] {
+    _ = field
+    return q
+}
+
+/// Adds limit.
+/// - cpp: q.limit(n)
+/// ```cf
+/// q2 := q.limit(20)
+/// ```
+fn (mut q: Query[T]) limit(n: i32) -> Query[T] {
+    _ = n
+    return q
+}
+
+/// Executes query.
+/// - cpp: q.all(ctx)
+/// ```cf
+/// rows := try q.all(ctx)
+/// ```
+fn (q: Query[T]) all(ctx: Ctx) -> []T! {
+    _ = q
+    _ = ctx
+    return []
+}
+
+/// Writes object.
+/// - cpp: b.put(ctx, key, data, content_type)
+/// ```cf
+/// try uploads.put(ctx, "a.txt", "hi", "text/plain")
+/// ```
+fn (b: Bucket) put(ctx: Ctx, key: str, data: str, content_type: str = "application/octet-stream") -> void! {
+    _ = b
+    _ = ctx
+    _ = key
+    _ = data
+    _ = content_type
+}
+
+/// Reads object.
+/// - cpp: b.get(ctx, key)
+/// ```cf
+/// obj := try uploads.get(ctx, "a.txt")
+/// ```
+fn (b: Bucket) get(ctx: Ctx, key: str) -> Blob! {
+    _ = b
+    _ = ctx
+    _ = key
+    return Blob{}
+}
+
+/// Deletes object.
+/// - cpp: b.remove(ctx, key)
+/// ```cf
+/// try uploads.remove(ctx, "a.txt")
+/// ```
+fn (b: Bucket) remove(ctx: Ctx, key: str) -> void! {
+    _ = b
+    _ = ctx
+    _ = key
+}
+
+/// Generates signed URL.
+/// - cpp: b.signed_url(ctx, key, method, ttl_sec, content_type)
+/// ```cf
+/// url := try uploads.signed_url(ctx, "a.txt", "GET", 600)
+/// ```
+fn (b: Bucket) signed_url(ctx: Ctx, key: str, method: str, ttl_sec: i32 = 900, content_type: str = "") -> str! {
+    _ = b
+    _ = ctx
+    _ = key
+    _ = method
+    _ = ttl_sec
+    _ = content_type
+    return ""
+}
+
+/// Resolves path.
+/// - cpp: d.path(ctx, rel)
+/// ```cf
+/// p := scratch.path(ctx, "out.bin")
+/// ```
+fn (d: Disk) path(ctx: Ctx, rel: str) -> str {
+    _ = d
+    _ = ctx
+    _ = rel
+    return ""
+}
+
+/// Reads file.
+/// - cpp: d.read_file(ctx, rel)
+/// ```cf
+/// s := try scratch.read_file(ctx, "a.txt")
+/// ```
+fn (d: Disk) read_file(ctx: Ctx, rel: str) -> str! {
+    _ = d
+    _ = ctx
+    _ = rel
+    return ""
+}
+
+/// Writes file.
+/// - cpp: d.write_file(ctx, rel, data)
+/// ```cf
+/// try scratch.write_file(ctx, "a.txt", "hi")
+/// ```
+fn (d: Disk) write_file(ctx: Ctx, rel: str, data: str) -> void! {
+    _ = d
+    _ = ctx
+    _ = rel
+    _ = data
+}
+
+/// Removes file.
+/// - cpp: d.remove(ctx, rel)
+/// ```cf
+/// try scratch.remove(ctx, "a.txt")
+/// ```
+fn (d: Disk) remove(ctx: Ctx, rel: str) -> void! {
+    _ = d
+    _ = ctx
+    _ = rel
+}
+
+/// Publishes message.
+/// - cpp: q.publish(ctx, msg, delay_sec)
+/// ```cf
+/// try jobs.publish(ctx, j, 0)
+/// ```
+fn (q: Queue[T]) publish(ctx: Ctx, msg: T, delay_sec: i32 = 0) -> void! {
+    _ = q
+    _ = ctx
+    _ = msg
+    _ = delay_sec
+}
+
+/// Publishes event.
+/// - cpp: t.publish(ctx, msg)
+/// ```cf
+/// try events.publish(ctx, ev)
+/// ```
+fn (t: Topic[T]) publish(ctx: Ctx, msg: T) -> void! {
+    _ = t
+    _ = ctx
+    _ = msg
+}
+
+/// Reads cache.
+/// - cpp: c.get(ctx, key)
+/// ```cf
+/// v := cache.get(ctx, "k")
+/// ```
+fn (c: Cache[T]) get(ctx: Ctx, key: str) -> T? {
+    _ = c
+    _ = ctx
+    _ = key
+    return none
+}
+
+/// Writes cache.
+/// - cpp: c.set(ctx, key, val, ttl_sec)
+/// ```cf
+/// try cache.set(ctx, "k", "v", 60)
+/// ```
+fn (c: Cache[T]) set(ctx: Ctx, key: str, val: T, ttl_sec: i32 = 300) -> void! {
+    _ = c
+    _ = ctx
+    _ = key
+    _ = val
+    _ = ttl_sec
+}
+
+/// Deletes cache key.
+/// - cpp: c.remove(ctx, key)
+/// ```cf
+/// try cache.remove(ctx, "k")
+/// ```
+fn (c: Cache[T]) remove(ctx: Ctx, key: str) -> void! {
+    _ = c
+    _ = ctx
+    _ = key
+}
+
+/// Runs with lease.
+/// - cpp: l.with_lease(ctx, ttl_sec, cb)
+/// ```cf
+/// try lk.with_lease(ctx, 10) || {}
+/// ```
+fn (l: Lock) with_lease(ctx: Ctx, ttl_sec: i32, cb: any) -> void! {
+    _ = l
+    _ = ctx
+    _ = ttl_sec
+    _ = cb
+}
+
+/// Reads secret.
+/// - cpp: s.get(ctx)
+/// ```cf
+/// k := try sec.get(ctx)
+/// ```
+fn (s: Secret) get(ctx: Ctx) -> str! {
+    _ = s
+    _ = ctx
+    return ""
+}
+
+/// Reads secret without ctx.
+/// - cpp: s.value()
+/// ```cf
+/// k := sec.value()
+/// ```
+fn (s: Secret) value() -> str! {
+    _ = s
+    return ""
+}
+
+/// Increments counter.
+/// - cpp: c.inc(ctx, delta)
+/// ```cf
+/// hits.inc(ctx, 1)
+/// ```
+fn (c: Counter) inc(ctx: Ctx, delta: i64 = 1) {
+    _ = c
+    _ = ctx
+    _ = delta
+}
+
+/// Records histogram observation.
+/// - cpp: h.observe(ctx, val)
+/// ```cf
+/// lat.observe(ctx, 12.5)
+/// ```
+fn (h: Histogram) observe(ctx: Ctx, val: f64) {
+    _ = h
+    _ = ctx
+    _ = val
+}
+
+/// Test context.
+/// - cpp: a.ctx()
+/// ```cf
+/// ctx := app.ctx()
+/// ```
+fn (a: TestApp) ctx() -> Ctx {
+    _ = a
+    return Ctx{}
+}
+
+/// Synthetic test user.
+/// - cpp: a.sign_in(name)
+/// ```cf
+/// u := app.sign_in("alice")
+/// ```
+fn (a: TestApp) sign_in(name: str) -> User {
+    _ = a
+    _ = name
+    return User{}
+}
+
+/// Sets test secret.
+/// - cpp: a.set_secret(name, val)
+/// ```cf
+/// app.set_secret("KEY", "val")
+/// ```
+fn (a: TestApp) set_secret(name: str, val: str) {
+    _ = a
+    _ = name
+    _ = val
+}
+
+/// Drains queues.
+/// - cpp: a.drain()
+/// ```cf
+/// try app.drain()
+/// ```
+fn (a: TestApp) drain() -> void! {
+    _ = a
+}
+
+/// Drains queues.
+/// - cpp: a.drain_queues()
+/// ```cf
+/// try app.drain_queues()
+/// ```
+fn (a: TestApp) drain_queues() -> void! {
+    _ = a
+}
+
+/// Sets request host.
+/// - cpp: a.set_host(host)
+/// ```cf
+/// app.set_host("shop.test")
+/// ```
+fn (a: TestApp) set_host(host: str) {
+    _ = a
+    _ = host
+}
+
+/// Advances virtual clock.
+/// - cpp: a.advance(ms)
+/// ```cf
+/// app.advance(1000)
+/// ```
+fn (a: TestApp) advance(ms: i64) {
+    _ = a
+    _ = ms
+}
+
+/// Advances named cron.
+/// - cpp: a.advance_cron(name)
+/// ```cf
+/// try app.advance_cron("tick")
+/// ```
+fn (a: TestApp) advance_cron(name: str) -> void! {
+    _ = a
+    _ = name
+}
+
+/// Injects backend faults.
+/// - cpp: a.fail_next(backend, n)
+/// ```cf
+/// app.fail_next("datastore", 1)
+/// ```
+fn (a: TestApp) fail_next(backend: str, n: i32 = 1) {
+    _ = a
+    _ = backend
+    _ = n
+}
+
+/// Clears injected faults.
+/// - cpp: a.clear_faults()
+/// ```cf
+/// app.clear_faults()
+/// ```
+fn (a: TestApp) clear_faults() {
+}
+
+/// Closes TestApp.
+/// - cpp: a.close()
+/// ```cf
+/// defer app.close()
+/// ```
+fn (mut a: TestApp) close() {
+    _ = a
+}

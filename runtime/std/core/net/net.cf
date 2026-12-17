@@ -1,0 +1,330 @@
+//! # POSIX BSD TCP Sockets & Loopback Networking (`core:net`)
+//!
+//! Archive: net_tcp
+//! CoreKey: net
+//!
+//! RAII TCP client, listener, and connected socketpair handles backed by BSD `AF_INET` / `AF_UNIX`
+//! sockets with non-blocking `poll` timeouts and strict `_bytes` / `_text` I/O symmetry.
+
+package net
+
+extern "C" fn cfire_net_listen_tcp_addr(host: abi.Ptr, host_len: usize, port: u16, out_listener: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_net_connect_tcp_timeout(host: abi.Ptr, host_len: usize, port: u16, timeout_ms: i64, out_conn: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_net_socketpair(out_a: *mut abi.Handle, out_b: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+
+extern "C" fn cfire_tcp_listener_destroy(l: abi.Handle)
+extern "C" fn cfire_tcp_listener_port(l: abi.Handle) -> u16
+extern "C" fn cfire_tcp_listener_fd(l: abi.Handle) -> i32
+extern "C" fn cfire_tcp_listener_is_open(l: abi.Handle) -> i32
+extern "C" fn cfire_tcp_listener_accept(l: abi.Handle, out_conn: *mut abi.Handle, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_listener_close(l: abi.Handle)
+
+extern "C" fn cfire_tcp_conn_destroy(c: abi.Handle)
+extern "C" fn cfire_tcp_conn_fd(c: abi.Handle) -> i32
+extern "C" fn cfire_tcp_conn_is_open(c: abi.Handle) -> i32
+extern "C" fn cfire_tcp_conn_remote_addr(c: abi.Handle, out: *mut abi.OwnedStr)
+extern "C" fn cfire_tcp_conn_set_timeout_ms(c: abi.Handle, ms: i32)
+extern "C" fn cfire_tcp_conn_poll(c: abi.Handle, timeout_ms: i32) -> i32
+extern "C" fn cfire_tcp_conn_read_into(c: abi.Handle, buf: abi.ByteMutPtr, cap: usize, out_n: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_read_bytes(c: abi.Handle, max_bytes: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_read_bytes_until(c: abi.Handle, delim: byte, max_bytes: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_read_exact(c: abi.Handle, n: usize, out: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_read_text(c: abi.Handle, max_bytes: usize, out: *mut abi.OwnedStr, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_read_line(c: abi.Handle, max_bytes: usize, out: *mut abi.OwnedStr, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_write_bytes(c: abi.Handle, data: abi.Ptr, len: usize, out_written: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_write_text(c: abi.Handle, data: abi.Ptr, len: usize, out_written: *mut usize, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tcp_conn_close(c: abi.Handle)
+
+/// Connected move-only RAII TCP stream socket.
+/// ```cf
+/// mut c := try net.connect("127.0.0.1", port)
+/// ```
+pub type TcpConn struct {
+    _h: abi.Handle
+}
+
+fn (mut self: TcpConn) drop() {
+    if !abi.is_null(self._h) {
+        cfire_tcp_conn_destroy(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+fn (self: TcpConn) abi_mut_ptr() -> abi.MutPtr {
+    return abi.borrow_handle(self._h)
+}
+
+fn (TcpConn) from_abi_handle(h: abi.Handle) -> TcpConn {
+    return TcpConn{_h: move h}
+}
+
+/// Move-only RAII TCP server listener socket.
+/// ```cf
+/// mut ln := try net.listen(0)
+/// ```
+pub type TcpListener struct {
+    _h: abi.Handle
+}
+
+fn (mut self: TcpListener) drop() {
+    if !abi.is_null(self._h) {
+        cfire_tcp_listener_destroy(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Binds a TCP listener on `host:port` (`0` picks an ephemeral port; default host `"0.0.0.0"`).
+/// ```cf
+/// mut ln := try net.listen(0)
+/// ```
+pub fn listen(port: u16 = u16(0), host: str = "0.0.0.0") -> TcpListener! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_net_listen_tcp_addr(abi.slice_data(host), usize(host.length()), port, &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return TcpListener{_h: move h}
+}
+
+/// Connects a `TcpConn` to `host:port`.
+/// ```cf
+/// mut c := try net.connect("127.0.0.1", p)
+/// ```
+pub fn connect(host: str, port: u16) -> TcpConn! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_net_connect_tcp_timeout(abi.slice_data(host), usize(host.length()), port, i64(0), &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return TcpConn{_h: move h}
+}
+
+/// Creates a connected pair of full-duplex `TcpConn` stream sockets.
+/// ```cf
+/// (mut a, mut b) := try net.socketpair()
+/// ```
+pub fn socketpair() -> (TcpConn, TcpConn)! {
+    mut ha := abi.null_handle()
+    mut hb := abi.null_handle()
+    mut err := abi.error()
+    if cfire_net_socketpair(&mut ha, &mut hb, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return (TcpConn{_h: move ha}, TcpConn{_h: move hb})
+}
+
+/// Returns the bound TCP port.
+/// ```cf
+/// p := ln.port()
+/// ```
+fn (self: TcpListener) port() -> u16 {
+    return cfire_tcp_listener_port(self._h)
+}
+
+/// Returns the underlying listener socket descriptor (`-1` if closed).
+/// ```cf
+/// fd := ln.fd()
+/// ```
+fn (self: TcpListener) fd() -> i32 {
+    return cfire_tcp_listener_fd(self._h)
+}
+
+/// Returns `true` if the TCP listener socket is open.
+/// ```cf
+/// if ln.is_open() { ... }
+/// ```
+fn (self: TcpListener) is_open() -> bool {
+    return cfire_tcp_listener_is_open(self._h) != 0
+}
+
+/// Accepts an incoming TCP connection with a safe poll timeout.
+/// ```cf
+/// mut conn := try ln.accept()
+/// ```
+fn (mut self: TcpListener) accept() -> TcpConn! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_tcp_listener_accept(self._h, &mut h, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return TcpConn{_h: move h}
+}
+
+/// Closes the TCP listener socket early.
+/// ```cf
+/// ln.close()
+/// ```
+fn (mut self: TcpListener) close() {
+    cfire_tcp_listener_close(self._h)
+}
+
+/// Returns the peer address string of an accepted or connected socket.
+/// ```cf
+/// println("client {}", conn.remote_addr())
+/// ```
+fn (self: TcpConn) remote_addr() -> str {
+    mut out := abi.owned_str_empty()
+    cfire_tcp_conn_remote_addr(self._h, &mut out)
+    return abi.take_str(out)
+}
+
+/// Returns the underlying socket file descriptor (`-1` if closed).
+/// ```cf
+/// fd := conn.fd()
+/// ```
+fn (self: TcpConn) fd() -> i32 {
+    return cfire_tcp_conn_fd(self._h)
+}
+
+/// Returns `true` if the socket connection is open.
+/// ```cf
+/// if conn.is_open() { ... }
+/// ```
+fn (self: TcpConn) is_open() -> bool {
+    return cfire_tcp_conn_is_open(self._h) != 0
+}
+
+/// Polls the socket for readability up to `timeout_ms` milliseconds (`EINTR`-safe).
+/// ```cf
+/// if conn.poll(50) { ... }
+/// ```
+fn (self: TcpConn) poll(timeout_ms: i64 = i64(0)) -> bool {
+    return cfire_tcp_conn_poll(self._h, i32(timeout_ms)) != 0
+}
+
+/// Writes all bytes in `payload` to the TCP/TLS connection, looping across partial sends and `EINTR`.
+/// ```cf
+/// _ = try c.write_bytes(raw)
+/// ```
+fn (mut self: TcpConn) write_bytes(payload: []byte) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if cfire_tcp_conn_write_bytes(self._h, abi.slice_data(payload), usize(payload.length()), &mut written, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Writes a UTF-8 string to the TCP/TLS connection, looping across partial sends and `EINTR`.
+/// ```cf
+/// _ = try c.write_text("PING\n")
+/// ```
+fn (mut self: TcpConn) write_text(text: str) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if cfire_tcp_conn_write_text(self._h, abi.slice_data(text), usize(text.length()), &mut written, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Reads up to `buf.length()` bytes from the socket into `buf` (`EINTR`-safe).
+/// ```cf
+/// n := try conn.read_into(mut buf)
+/// ```
+fn (mut self: TcpConn) read_into(mut buf: []byte) -> usize! {
+    mut n := usize(0)
+    mut err := abi.error()
+    if cfire_tcp_conn_read_into(self._h, abi.bytes_mut_ptr(mut buf), usize(buf.length()), &mut n, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return n
+}
+
+/// Reads up to `max_bytes` from the socket into a new byte slice.
+/// ```cf
+/// pkt := try conn.read_bytes(256)
+/// ```
+fn (mut self: TcpConn) read_bytes(max_bytes: usize = usize(4096)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_bytes(self._h, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads exactly `exact_bytes` from the socket or returns an error on premature EOF.
+/// ```cf
+/// hdr := try conn.read_exact(8)
+/// ```
+fn (mut self: TcpConn) read_exact(exact_bytes: usize) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_exact(self._h, exact_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads up to `max_bytes` from the socket as a UTF-8 string.
+/// ```cf
+/// msg := try conn.read_text(64)
+/// ```
+fn (mut self: TcpConn) read_text(max_bytes: usize = usize(4096)) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_text(self._h, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Reads bytes from the socket up to and including `delim` (or `max_bytes`).
+/// ```cf
+/// frame := try conn.read_bytes_until(byte(0))
+/// ```
+fn (mut self: TcpConn) read_bytes_until(delim: byte, max_bytes: usize = usize(65536)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_bytes_until(self._h, delim, max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads text from the socket up to and including the first byte of `delim` (or `max_bytes`).
+/// ```cf
+/// line := try conn.read_text_until("\n")
+/// ```
+fn (mut self: TcpConn) read_text_until(delim: str, max_bytes: usize = usize(65536)) -> str! {
+    if delim.is_empty() {
+        return error("read_text_until requires non-empty delimiter")
+    }
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_bytes_until(self._h, delim.bytes()[0], max_bytes, &mut out, &mut err) == 0 {
+        return abi.take_err(err)
+    }
+    return try str.from_utf8(abi.take_bytes(out))
+}
+
+/// Reads a newline-delimited line up to `max_bytes` from the socket, or `none` on EOF.
+/// ```cf
+/// line := conn.read_line() or { return }
+/// ```
+fn (mut self: TcpConn) read_line(max_bytes: usize = usize(65536)) -> str? {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if cfire_tcp_conn_read_line(self._h, max_bytes, &mut out, &mut err) == 0 {
+        _ = abi.take_err(err)
+        return none
+    }
+    return abi.take_str(out)
+}
+
+/// Sets socket read/write timeout in milliseconds (`0` for blocking).
+/// ```cf
+/// conn.set_timeout_ms(5000)
+/// ```
+fn (mut self: TcpConn) set_timeout_ms(ms: i32) {
+    cfire_tcp_conn_set_timeout_ms(self._h, ms)
+}
+
+/// Closes the TCP socket connection.
+/// ```cf
+/// conn.close()
+/// ```
+fn (mut self: TcpConn) close() {
+    cfire_tcp_conn_close(self._h)
+}

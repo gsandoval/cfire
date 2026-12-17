@@ -23,6 +23,6 @@ fn main() {
     println("Recorded #{} -> {}", count, audit.entries[0])
 
     cpp {
-        std::println("[native C++23] vector capacity >= {}", audit.entries.capacity() >= 1);
+        std::printf("[native C++23] vector capacity >= %s\n", audit.entries.capacity() >= 1 ? "true" : "false");
     }
 }

@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include "cfire_prelude.hpp"
+#include "../runtime/detail/cfire_encoding_util.hpp"
 #include "ast.hpp"
 #include "docgen/catalog_types.hpp"
 

@@ -1,0 +1,202 @@
+//! # Structured Leveled Logging (`core:log`)
+//!
+//! Archive: time
+//!
+//! Leveled logging (`debug`, `info`, `warn`, `error`) with `Level`
+//! (`Debug`, `Info`, `Warn`, `Error`), `Format` (`Text`, `Json`), and
+//! variadic `Formattable` key-value attributes written to stderr.
+
+package log
+
+import "core:time"
+
+extern "C" fn cfire_log_get_level() -> i32
+extern "C" fn cfire_log_set_level(level: i32)
+extern "C" fn cfire_log_get_format() -> i32
+extern "C" fn cfire_log_set_format(fmt: i32)
+extern "C" fn cfire_log_write_stderr(line: abi.StrView)
+
+/// Minimum severity filter threshold for `core:log`.
+pub type Level enum {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// Output encoding format for `core:log`.
+pub type Format enum {
+    Text,
+    Json,
+}
+
+fn level_to_i32(l: Level) -> i32 {
+    match l {
+        Level::Debug => return 0
+        Level::Info => return 1
+        Level::Warn => return 2
+        Level::Error => return 3
+    }
+}
+
+fn i32_to_level(v: i32) -> Level {
+    if v == 0 {
+        return Level::Debug
+    }
+    if v == 2 {
+        return Level::Warn
+    }
+    if v == 3 {
+        return Level::Error
+    }
+    return Level::Info
+}
+
+fn level_label(l: Level) -> str {
+    match l {
+        Level::Debug => return "DEBUG"
+        Level::Info => return "INFO"
+        Level::Warn => return "WARN"
+        Level::Error => return "ERROR"
+    }
+}
+
+fn level_color_code(l: Level) -> str {
+    esc := str.from_utf8_lossy([byte(27)])
+    match l {
+        Level::Debug => return "{esc}[36m"
+        Level::Info => return "{esc}[32m"
+        Level::Warn => return "{esc}[33m"
+        Level::Error => return "{esc}[31m"
+    }
+}
+
+fn escape_json_str(s: str) -> str {
+    mut out := make([]byte)
+    for b in s.bytes() {
+        if b == byte(34) {
+            out.push(byte(92))
+            out.push(byte(34))
+        } else if b == byte(92) {
+            out.push(byte(92))
+            out.push(byte(92))
+        } else if b == byte(10) {
+            out.push(byte(92))
+            out.push(byte(110))
+        } else if b == byte(13) {
+            out.push(byte(92))
+            out.push(byte(114))
+        } else if b == byte(9) {
+            out.push(byte(92))
+            out.push(byte(116))
+        } else {
+            out.push(b)
+        }
+    }
+    return str.from_utf8_lossy(out)
+}
+
+fn emit_log(lvl: Level, msg: str, attrs: []str) {
+    if level_to_i32(lvl) < cfire_log_get_level() {
+        return
+    }
+    ts := time.now().format_rfc3339()
+    mut line := ""
+    if cfire_log_get_format() == 1 {
+        open_b := "\{"
+        close_b := "\}"
+        mut parts := ["{open_b}\"time\":\"{ts}\",\"level\":\"{level_label(lvl)}\",\"msg\":\"{escape_json_str(msg)}\""]
+        mut i := usize(0)
+        for i + usize(1) < attrs.length() {
+            k := escape_json_str(attrs[i])
+            v := escape_json_str(attrs[i + usize(1)])
+            parts.push(",\"{k}\":\"{v}\"")
+            i = i + usize(2)
+        }
+        parts.push("{close_b}\n")
+        line = str.join(parts, "")
+    } else {
+        esc := str.from_utf8_lossy([byte(27)])
+        mut parts := ["{level_color_code(lvl)}[{level_label(lvl)}]{esc}[0m {ts} - {msg}"]
+        mut i := usize(0)
+        for i + usize(1) < attrs.length() {
+            k := attrs[i]
+            v := attrs[i + usize(1)]
+            parts.push(" {k}={v}")
+            i = i + usize(2)
+        }
+        parts.push("\n")
+        line = str.join(parts, "")
+    }
+    cfire_log_write_stderr(abi.str_view(line))
+}
+
+/// Sets the minimum logging severity threshold (`log.Level::Debug`, `Info`, `Warn`, `Error`).
+/// ```cf
+/// log.set_level(log.Level::Debug)
+/// ```
+pub fn set_level(l: Level) {
+    cfire_log_set_level(level_to_i32(l))
+}
+
+/// Returns the current minimum logging severity threshold.
+/// ```cf
+/// lvl := log.get_level()
+/// ```
+pub fn get_level() -> Level {
+    return i32_to_level(cfire_log_get_level())
+}
+
+/// Sets the log output format (`log.Format::Text` or `log.Format::Json`).
+/// ```cf
+/// log.set_format(log.Format::Json)
+/// ```
+pub fn set_format(f: Format) {
+    match f {
+        Format::Text => cfire_log_set_format(0)
+        Format::Json => cfire_log_set_format(1)
+    }
+}
+
+/// Returns the current log output format.
+/// ```cf
+/// fmt := log.get_format()
+/// ```
+pub fn get_format() -> Format {
+    if cfire_log_get_format() == 1 {
+        return Format::Json
+    }
+    return Format::Text
+}
+
+/// Logs a debug message with optional key-value attribute pairs.
+/// ```cf
+/// log.debug("cache miss", "key", "user:1")
+/// ```
+pub fn debug(msg: str, ...attrs: Formattable) {
+    emit_log(Level::Debug, msg, attrs)
+}
+
+/// Logs an informational message with optional key-value attribute pairs.
+/// ```cf
+/// log.info("server listening", "port", 8080)
+/// ```
+pub fn info(msg: str, ...attrs: Formattable) {
+    emit_log(Level::Info, msg, attrs)
+}
+
+/// Logs a warning message with optional key-value attribute pairs.
+/// ```cf
+/// log.warn("rate limit reached", "client", ip)
+/// ```
+pub fn warn(msg: str, ...attrs: Formattable) {
+    emit_log(Level::Warn, msg, attrs)
+}
+
+/// Logs an error message with optional key-value attribute pairs.
+/// ```cf
+/// log.error("database connection failed", "db", name)
+/// ```
+pub fn error(msg: str, ...attrs: Formattable) {
+    emit_log(Level::Error, msg, attrs)
+}

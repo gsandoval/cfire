@@ -65,6 +65,7 @@ enum class TokenKind : int {
     Dot,
     DotDot,
     DotDotEq,
+    DotDotDot,
     Arrow,
     FatArrow,
     Assign,
@@ -167,6 +168,7 @@ struct Token {
         case TokenKind::Dot: return ".";
         case TokenKind::DotDot: return "..";
         case TokenKind::DotDotEq: return "..=";
+        case TokenKind::DotDotDot: return "...";
         case TokenKind::Arrow: return "->";
         case TokenKind::FatArrow: return "=>";
         case TokenKind::Assign: return "=";

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <string>
@@ -709,13 +710,13 @@ public:
         for (const auto& bound : d.constraints) {
             if (bound == constraint) return true;
             if (constraint == "Comparable" &&
-                (bound == "Ordered" || bound == "Numeric" || bound == "Integer" || bound == "Equatable")) {
+                (bound == "Ordered" || bound == "Numeric" || bound == "Integer" || bound == "Float" || bound == "Equatable")) {
                 return true;
             }
-            if (constraint == "Ordered" && (bound == "Numeric" || bound == "Integer")) {
+            if (constraint == "Ordered" && (bound == "Numeric" || bound == "Integer" || bound == "Float")) {
                 return true;
             }
-            if (constraint == "Numeric" && bound == "Integer") {
+            if (constraint == "Numeric" && (bound == "Integer" || bound == "Float")) {
                 return true;
             }
         }
@@ -744,12 +745,16 @@ public:
     }
 
     [[nodiscard]] auto is_numeric_or_constrained(TypeId id) const -> bool {
-        return is_numeric(id) || has_constraint(id, "Numeric") || has_constraint(id, "Integer");
+        return is_numeric(id) || has_constraint(id, "Numeric") || has_constraint(id, "Integer") || has_constraint(id, "Float");
     }
 
     [[nodiscard]] auto is_float(TypeId id) const -> bool {
         const auto& d = get(id);
         return d.kind == TypeKind::Float32 || d.kind == TypeKind::Float64;
+    }
+
+    [[nodiscard]] auto is_float_or_constrained(TypeId id) const -> bool {
+        return is_float(id) || has_constraint(id, "Float");
     }
 
     [[nodiscard]] auto substitute(TypeId t, const std::unordered_map<std::string, TypeId>& env) const -> TypeId {
@@ -1235,6 +1240,7 @@ struct CheckedFile {
     std::unordered_set<std::string> declared_type_names{};
     std::unordered_map<std::string, FnDecl> fn_sigs{};
     std::unordered_map<std::string, FnDecl> methods{};     // "Type::method" -> FnDecl
+    std::unordered_map<std::string, FnDecl> static_methods{}; // "Type::method" / "pkg.Type::method" -> FnDecl
     std::unordered_map<std::string, std::string> method_owner{}; // "method" -> "Type" (primary owner for single-owner methods)
     std::unordered_map<std::string, std::unordered_set<std::string>> method_owners{}; // "method" -> set of "Type"s
     std::unordered_map<std::string, EnumDecl> enums{};     // "EnumName" -> EnumDecl
@@ -1261,6 +1267,7 @@ struct CheckedFile {
     std::unordered_set<std::string> local_package_names{};
     std::unordered_set<std::string> interfaces{};
     std::unordered_map<std::string, InterfaceDecl> interface_defs{};
+    std::unordered_map<std::string, TypeAliasDecl> type_aliases{};
     std::unordered_set<std::string> move_only_structs{};
     // untyped `mut x:= <text>` declarations; codegen gives them an owned `std::string`
     // so a view initializer (a read-only `str` param, a slice) is copied rather than becoming a mutable view.
@@ -1299,7 +1306,7 @@ struct CheckedFile {
     }
 
     [[nodiscard]] static auto strip_pkg_mangle(std::string_view n) -> std::string {
-        if (n.starts_with("cfire_pkg_")) {
+        if (n.starts_with("cfire_pkg_") || n.starts_with("cfire_std_")) {
             if (auto sep = n.find("__"); sep != std::string_view::npos) {
                 return std::string(n.substr(sep + 2));
             }
@@ -1308,12 +1315,20 @@ struct CheckedFile {
     }
 
     [[nodiscard]] static auto extract_mangled_pkg(std::string_view n) -> std::string {
-        if (n.starts_with("cfire_pkg_")) {
+        if (n.starts_with("cfire_pkg_") || n.starts_with("cfire_std_")) {
             if (auto sep = n.find("__"); sep != std::string_view::npos && sep > 10) {
                 return std::string(n.substr(10, sep - 10));
             }
         }
         return {};
+    }
+
+    [[nodiscard]] static auto is_stdlib_source_path(std::string_view p) noexcept -> bool {
+        if (p.empty()) return false;
+        std::string norm;
+        norm.reserve(p.size());
+        for (char c : p) norm.push_back(c == '\\' ? '/' : c);
+        return norm.starts_with("runtime/std/") || norm.find("/runtime/std/") != std::string::npos;
     }
 
     [[nodiscard]] auto normalize_pkg(std::string_view p) const -> std::string {

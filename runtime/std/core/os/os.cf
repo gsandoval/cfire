@@ -1,0 +1,401 @@
+//! # Environment, App Directories, Terminal, Pipes, URLs & Subprocesses (`core:os`)
+//!
+//! Archive: os
+//! CoreKey: os
+//!
+//! Process environment inspection, working directory and persistent OS app
+//! directory queries (`data_dir`, `cache_dir`, `documents_dir`), safe external
+//! URL launching (`open_url`), standard stream handles, RAII pipes, raw
+//! terminal control, and subprocess execution.
+
+package os
+
+import "core:fs"
+
+extern "C" fn cfire_cli_argc() -> usize
+extern "C" fn cfire_cli_arg(idx: usize) -> abi.OwnedStr
+extern "C" fn cfire_os_getenv(key: abi.StrView, out_val: *mut abi.OwnedStr) -> bool
+extern "C" fn cfire_os_setenv(key: abi.StrView, val: abi.StrView)
+extern "C" fn cfire_os_cwd() -> abi.OwnedStr
+extern "C" fn cfire_os_name() -> abi.StrView
+extern "C" fn cfire_os_arch() -> abi.StrView
+extern "C" fn cfire_os_chdir(path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_preferred_languages_packed() -> abi.OwnedStr
+extern "C" fn cfire_os_getpid() -> i64
+extern "C" fn cfire_os_exec(cmd: abi.StrView, out_str: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_is_tty(fd: i32) -> bool
+extern "C" fn cfire_os_command(
+    binary: abi.StrView,
+    args: abi.StrViewsPtr,
+    argc: usize,
+    cwd: abi.StrView,
+    timeout_ms: i64,
+    out_exit_code: *mut i32,
+    out_stdout: *mut abi.OwnedStr,
+    out_stderr: *mut abi.OwnedStr,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_os_term_size(fd: i32, out_cols: *mut i32, out_rows: *mut i32)
+extern "C" fn cfire_os_make_raw(fd: i32, out_term: *mut abi.Handle, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_raw_term_restore(term: abi.Handle)
+extern "C" fn cfire_raw_term_free(term: abi.Handle)
+extern "C" fn cfire_os_data_dir(app: abi.StrView, out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_cache_dir(app: abi.StrView, out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_documents_dir(out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_resource_dir(out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_os_open_url(url: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+
+/// Terminal dimensions returned by `os.term_size`.
+pub type TermSize struct {
+    cols: i32 = 80
+    rows: i32 = 24
+}
+
+/// Captured exit status and streams returned by `os.command`.
+pub type ExecResult struct {
+    exit_code: i32 = 0
+    stdout: str = ""
+    stderr: str = ""
+}
+
+/// Returns `true` if `exit_code == 0`.
+/// ```cf
+/// if res.success() { println(res.stdout) }
+/// ```
+fn (self: ExecResult) success() -> bool {
+    return self.exit_code == 0
+}
+
+/// RAII raw-terminal guard that restores `termios` when dropped.
+pub type RawTerminal struct {
+    _h: abi.Handle
+}
+
+fn (mut self: RawTerminal) drop() {
+    if !abi.is_null(self._h) {
+        cfire_raw_term_free(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Puts descriptor `fd` (default `0` / stdin) into raw mode and returns an RAII guard.
+/// ```cf
+/// raw := try make(os.RawTerminal)
+/// ```
+fn (RawTerminal) make(fd: i32 = 0) -> RawTerminal! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_make_raw(fd, &mut h, &mut err)) {
+        return abi.take_err(err)
+    }
+    return RawTerminal{_h: move h}
+}
+
+/// Restores saved terminal attributes early while keeping the guard valid.
+/// ```cf
+/// raw.restore()
+/// ```
+fn (mut self: RawTerminal) restore() {
+    if !abi.is_null(self._h) {
+        cfire_raw_term_restore(self._h)
+    }
+}
+
+/// Returns the command-line arguments passed to the current process.
+/// ```cf
+/// argv := os.args()
+/// ```
+pub fn args() -> []str {
+    n := cfire_cli_argc()
+    mut out := make([]str)
+    mut i := usize(0)
+    for i < n {
+        out.push(abi.take_str(cfire_cli_arg(i)))
+        i = i + usize(1)
+    }
+    return out
+}
+
+/// Terminates the current process immediately with status `code`.
+/// ```cf
+/// os.exit(1)
+/// ```
+pub fn exit(code: i32 = 0) {
+    abi.os_exit(code)
+}
+
+/// Reads environment variable `key`, returning `none` if unset.
+/// ```cf
+/// mode := os.getenv("ENV") or "dev"
+/// ```
+pub fn getenv(key: str) -> str? {
+    mut out := abi.owned_str_empty()
+    if !cfire_os_getenv(abi.str_view(key), &mut out) {
+        return none
+    }
+    return abi.take_str(out)
+}
+
+/// Sets environment variable `key` to `value` in the current process.
+/// ```cf
+/// os.setenv("MODE", "prod")
+/// ```
+pub fn setenv(key: str, value: str) {
+    cfire_os_setenv(abi.str_view(key), abi.str_view(value))
+}
+
+/// Returns the current working directory path.
+/// ```cf
+/// dir := os.cwd()
+/// ```
+pub fn cwd() -> str {
+    return abi.take_str(cfire_os_cwd())
+}
+
+/// Changes the process current working directory to `path`.
+/// ```cf
+/// try os.chdir("/tmp")
+/// ```
+pub fn chdir(path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_os_chdir(abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Returns the host operating system name (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`).
+/// ```cf
+/// sys := os.name()
+/// ```
+pub fn name() -> str {
+    return abi.to_str(cfire_os_name())
+}
+
+/// Returns the host CPU architecture (`"arm64"`, `"x86_64"`, `"wasm32"`, etc.).
+/// ```cf
+/// cpu := os.arch()
+/// ```
+pub fn arch() -> str {
+    return abi.to_str(cfire_os_arch())
+}
+
+/// Returns the user's ordered OS preferred UI locale/language tags.
+/// ```cf
+/// langs := os.preferred_languages()
+/// ```
+pub fn preferred_languages() -> []str {
+    packed := abi.take_str(cfire_os_preferred_languages_packed())
+    if packed.is_empty() {
+        return []
+    }
+    mut out := make([]str)
+    for part in packed.split("\n") {
+        if !part.is_empty() {
+            out.push(part)
+        }
+    }
+    return out
+}
+
+/// Returns the OS-standard persistent application data directory (created with `0700` permissions if missing).
+/// ```cf
+/// dir := try os.data_dir("myapp")
+/// ```
+pub fn data_dir(app: str = "") -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_data_dir(abi.str_view(app), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Returns the OS-standard cache directory (created with `0700` permissions if missing).
+/// ```cf
+/// dir := try os.cache_dir("myapp")
+/// ```
+pub fn cache_dir(app: str = "") -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_cache_dir(abi.str_view(app), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Returns the user's OS-standard Documents directory.
+/// ```cf
+/// docs := try os.documents_dir()
+/// ```
+pub fn documents_dir() -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_documents_dir(&mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Returns the directory containing bundled read-only resources.
+/// ```cf
+/// res := try os.resource_dir()
+/// ```
+pub fn resource_dir() -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_resource_dir(&mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Returns the `Version` declared in `build.cf` (or `"0.0.0"` if unset).
+/// ```cf
+/// ver := os.app_version()
+/// ```
+pub fn app_version() -> str {
+    return abi.app_version()
+}
+
+/// Returns the `BuildNumber` declared in `build.cf` (or `"0"` if unset).
+/// ```cf
+/// bld := os.app_build()
+/// ```
+pub fn app_build() -> str {
+    return abi.app_build()
+}
+
+/// Opens a validated external URL via the OS handler without shell interpretation.
+/// ```cf
+/// try os.open_url("https://cfire.memo.engineer")
+/// ```
+pub fn open_url(url: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_os_open_url(abi.str_view(url), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Returns the process ID (PID) of the current process.
+/// ```cf
+/// pid := os.getpid()
+/// ```
+pub fn getpid() -> i64 {
+    return cfire_os_getpid()
+}
+
+/// Returns a non-owning `fs.File` stream handle wrapping standard input (FD 0).
+/// ```cf
+/// line := os.stdin().read_line() or { return }
+/// ```
+pub fn stdin() -> fs.File {
+    return fs.File.from_fd(0, false)
+}
+
+/// Returns a non-owning `fs.File` stream handle wrapping standard output (FD 1).
+/// ```cf
+/// _ = try os.stdout().write_text("ok\n")
+/// ```
+pub fn stdout() -> fs.File {
+    return fs.File.from_fd(1, false)
+}
+
+/// Returns a non-owning `fs.File` stream handle wrapping standard error (FD 2).
+/// ```cf
+/// _ = try os.stderr().write_text("warn\n")
+/// ```
+pub fn stderr() -> fs.File {
+    return fs.File.from_fd(2, false)
+}
+
+/// Creates an OS pipe returning an owning `(reader, writer)` tuple of `fs.File` handles with `FD_CLOEXEC`.
+/// ```cf
+/// (mut r, mut w) := try os.pipe()
+/// ```
+pub fn pipe() -> (fs.File, fs.File)! {
+    mut rd := i32(-1)
+    mut wr := i32(-1)
+    mut err := abi.error()
+    if !abi.ok(abi.pipe_open(&mut rd, &mut wr, &mut err)) {
+        return abi.take_err(err)
+    }
+    return (fs.File.from_fd(rd, true), fs.File.from_fd(wr, true))
+}
+
+/// Returns `true` if descriptor `fd` (default `0` / stdin) refers to an interactive terminal.
+/// ```cf
+/// if os.is_tty() { ... }
+/// ```
+pub fn is_tty(fd: i32 = 0) -> bool {
+    return cfire_os_is_tty(fd)
+}
+
+/// Queries terminal dimensions (`cols`, `rows`) via `TIOCGWINSZ`, defaulting to 80x24 if not a TTY.
+/// ```cf
+/// sz := os.term_size()
+/// ```
+pub fn term_size(fd: i32 = 0) -> TermSize {
+    mut cols := i32(80)
+    mut rows := i32(24)
+    cfire_os_term_size(fd, &mut cols, &mut rows)
+    return TermSize{cols: cols, rows: rows}
+}
+
+/// Registers a callback handler for signal `sig` (dispatched outside signal-handler context).
+/// ```cf
+/// os.on_signal(28, |sig| { println("resized: {}", sig) })
+/// ```
+pub fn on_signal(sig: i32, handler: fn(i32)) {
+    abi.register_signal(sig, handler)
+}
+
+/// Executes a shell command via `popen` and returns its captured stdout.
+/// ```cf
+/// out := try os.exec_output("uname -s")
+/// ```
+pub fn exec_output(cmd: str) -> str! {
+    return try exec(cmd)
+}
+
+/// Executes a shell command via `popen` and returns its captured stdout.
+/// ```cf
+/// out := try os.exec("uname -s")
+/// ```
+pub fn exec(cmd: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_exec(abi.str_view(cmd), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Spawns a subprocess directly without `/bin/sh`, capturing stdout/stderr and enforcing `timeout_ms`.
+/// ```cf
+/// res := try os.command("git", ["status"], timeout_ms: 5000)
+/// ```
+pub fn command(binary: str, args: []str = [], cwd: str = "", timeout_ms: i64 = i64(0)) -> ExecResult! {
+    views := abi.str_views(args)
+    mut code := i32(-1)
+    mut out_s := abi.owned_str_empty()
+    mut err_s := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_os_command(
+        abi.str_view(binary),
+        abi.str_views_ptr(views),
+        usize(args.length()),
+        abi.str_view(cwd),
+        timeout_ms,
+        &mut code,
+        &mut out_s,
+        &mut err_s,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return ExecResult{
+        exit_code: code,
+        stdout: abi.take_str(out_s),
+        stderr: abi.take_str(err_s),
+    }
+}

@@ -1,0 +1,19 @@
+//! # Cryptographic 256-Bit Digest (`core:crypto/blake3`)
+//!
+//! Archive: crypto
+//! CoreKey: crypto
+//!
+//! Computes fast 256-bit cryptographic hex digests over byte slices
+//! (convenience alias backed by FIPS 180-4 SHA-256).
+
+package blake3
+
+extern "C" fn cfire_sha256_hash_hex(data: abi.BytesView) -> abi.OwnedStr
+
+/// Returns a 64-character lowercase hex digest of `data` (accepts `[]byte` or `str`).
+/// ```cf
+/// digest := blake3.hash_hex("cfire")
+/// ```
+pub fn hash_hex(data: []byte) -> str {
+    return abi.take_str(cfire_sha256_hash_hex(abi.bytes_view(data)))
+}

@@ -1187,9 +1187,19 @@
             if (auto r = emit_error(diag_at(rt.line, 0, "cfire/RETURN-IN-DEFER", std::format("cannot use 'return' inside a 'defer {{ ... }}' block"))); !r) return r;
         }
         if (rt.value) {
-            if (auto* cl = std::get_if<ClosureExpr>(&rt.value->node)) {
-                cl->is_escaping = true;
-            }
+            auto mark_escaping_closures = [](const auto& self, Expr* e) -> void {
+                if (!e) return;
+                if (auto* cl = std::get_if<ClosureExpr>(&e->node)) {
+                    cl->is_escaping = true;
+                } else if (auto* tup = std::get_if<TupleExpr>(&e->node)) {
+                    for (Expr* el : tup->elements) self(self, el);
+                } else if (auto* arr = std::get_if<ArrayLitExpr>(&e->node)) {
+                    for (Expr* el : arr->elements) self(self, el);
+                } else if (auto* st = std::get_if<StructLitExpr>(&e->node)) {
+                    for (const auto& fld : st->fields) self(self, fld.value);
+                }
+            };
+            mark_escaping_closures(mark_escaping_closures, rt.value);
         }
         if (rt.value && (fn_is_fallible_ || in_closure_depth_ > 0)) {
             unwrapped_exprs_.insert(rt.value);

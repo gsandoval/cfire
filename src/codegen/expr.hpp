@@ -3,6 +3,162 @@
 
 namespace cfire::frontend {
 
+namespace detail {
+
+[[nodiscard]] inline auto emit_cpp_char_lit(char ch) -> std::string {
+    switch (ch) {
+        case '\'': return "'\\''";
+        case '\\': return "'\\\\'";
+        case '\0': return "'\\0'";
+        case '\n': return "'\\n'";
+        case '\r': return "'\\r'";
+        case '\t': return "'\\t'";
+        default:
+            if (static_cast<unsigned char>(ch) >= 0x20 && static_cast<unsigned char>(ch) <= 0x7E) {
+                return std::string(1, '\'') + ch + '\'';
+            }
+            return std::format("static_cast<char>(0x{:02x})", static_cast<unsigned int>(static_cast<unsigned char>(ch)));
+    }
+}
+
+[[nodiscard]] inline auto emit_spec_cpp(std::string_view spec) -> std::string {
+    char fill = ' ';
+    char align = '\0';
+    char sign = '\0';
+    char type = '\0';
+    bool alt = false;
+    bool zero = false;
+    int width = -1;
+    int prec = -1;
+    std::size_t pos = 0;
+    if (spec.size() >= 2 && (spec[1] == '<' || spec[1] == '>' || spec[1] == '^') &&
+        spec[0] != '{' && spec[0] != '}') {
+        fill = spec[0];
+        align = spec[1];
+        pos += 2;
+    } else if (!spec.empty() && (spec[0] == '<' || spec[0] == '>' || spec[0] == '^')) {
+        align = spec[0];
+        pos += 1;
+    }
+    if (pos < spec.size() && (spec[pos] == '+' || spec[pos] == '-' || spec[pos] == ' ')) {
+        sign = spec[pos];
+        ++pos;
+    }
+    if (pos < spec.size() && spec[pos] == '#') {
+        alt = true;
+        ++pos;
+    }
+    if (pos < spec.size() && spec[pos] == '0') {
+        zero = true;
+        ++pos;
+    }
+    if (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
+        width = 0;
+        while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
+            if (width < 1000000) width = width * 10 + (spec[pos] - '0');
+            ++pos;
+        }
+    }
+    if (pos < spec.size() && spec[pos] == '.') {
+        ++pos;
+        prec = 0;
+        while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
+            if (prec < 1000000) prec = prec * 10 + (spec[pos] - '0');
+            ++pos;
+        }
+    }
+    if (pos < spec.size()) {
+        type = spec[pos];
+    }
+    return std::format("cfire::rt_fmt::Spec{{{}, {}, {}, {}, {}, {}, {}, {}}}",
+        emit_cpp_char_lit(fill), emit_cpp_char_lit(align), emit_cpp_char_lit(sign),
+        emit_cpp_char_lit(type), alt ? "true" : "false", zero ? "true" : "false",
+        width, prec);
+}
+
+struct FmtChunk {
+    bool is_lit = false;
+    std::string raw_text{};
+    bool is_raw_str = false;
+    bool already_decoded = false;
+    std::size_t arg_idx = 0;
+    std::string spec_str{};
+    bool from_snippet = false;
+};
+
+inline void parse_fmt_pattern_chunks(
+    std::string_view raw,
+    bool is_raw_str,
+    std::size_t& next_auto_idx,
+    std::vector<FmtChunk>& out
+) {
+    std::string cur;
+    auto flush_lit = [&]() {
+        if (!cur.empty()) {
+            out.push_back(FmtChunk{true, std::move(cur), is_raw_str, is_raw_str, 0, {}, false});
+            cur.clear();
+        }
+    };
+    for (std::size_t i = 0; i < raw.size();) {
+        if (!is_raw_str && raw[i] == '\\' && i + 1 < raw.size()) {
+            cur.push_back(raw[i]);
+            cur.push_back(raw[i + 1]);
+            if (raw[i + 1] == 'u' && i + 2 < raw.size() && raw[i + 2] == '{') {
+                std::size_t k = i + 2;
+                while (k < raw.size() && raw[k] != '}') cur.push_back(raw[k++]);
+                if (k < raw.size()) cur.push_back(raw[k++]);
+                i = k;
+            } else {
+                i += 2;
+            }
+            continue;
+        }
+        if (raw[i] == '{') {
+            if (i + 1 < raw.size() && raw[i + 1] == '{') {
+                if (is_raw_str) cur.push_back('{');
+                else cur += "\\{";
+                i += 2;
+                continue;
+            }
+            const std::size_t close = raw.find('}', i + 1);
+            if (close == std::string_view::npos) {
+                cur.append(raw.substr(i));
+                break;
+            }
+            flush_lit();
+            const std::string_view inside = raw.substr(i + 1, close - (i + 1));
+            const std::size_t colon = inside.find(':');
+            const std::string_view idx_part = (colon == std::string_view::npos) ? inside : inside.substr(0, colon);
+            const std::string_view spec_part = (colon == std::string_view::npos) ? std::string_view{} : inside.substr(colon + 1);
+            std::size_t arg_idx = 0;
+            if (idx_part.empty()) {
+                arg_idx = next_auto_idx++;
+            } else {
+                std::size_t parsed = 0;
+                bool ok = true;
+                for (char ch : idx_part) {
+                    if (ch < '0' || ch > '9') { ok = false; break; }
+                    parsed = parsed * 10 + static_cast<std::size_t>(ch - '0');
+                }
+                arg_idx = ok ? parsed : next_auto_idx++;
+            }
+            out.push_back(FmtChunk{false, {}, false, false, arg_idx, std::string(spec_part), false});
+            i = close + 1;
+            continue;
+        }
+        if (raw[i] == '}' && i + 1 < raw.size() && raw[i + 1] == '}') {
+            if (is_raw_str) cur.push_back('}');
+            else cur += "\\}";
+            i += 2;
+            continue;
+        }
+        cur.push_back(raw[i++]);
+    }
+    flush_lit();
+}
+
+} // namespace detail
+
 [[nodiscard]] CFIRE_CG_INLINE auto Emitter::emit_format_string_ir(
     const cfire::ir::IrFormatString& fs,
     int line
@@ -109,6 +265,12 @@ namespace cfire::frontend {
     auto materialize_array_lit = [&](const cfire::ir::IrExprPtr& arg, std::string v) -> std::string {
         if (arg) {
             if (const auto* arr_lit = std::get_if<cfire::ir::IrArrayLit>(&arg->node)) {
+                if (arg->type.is_valid() && !arg->type.is_unknown() &&
+                    cf_.type_table.get(arg->type).kind == TypeKind::Slice) {
+                    if (auto lt = lower_type_id(arg->type, LowerContext::Value)) {
+                        return std::format("{}{}", *lt, v);
+                    }
+                }
                 if (!arr_lit->elements.empty()) {
                     if (std::string vt = infer_array_lit_cpp_type(*arr_lit); !vt.empty()) {
                         return std::format("{}{}", vt, v);
@@ -159,14 +321,39 @@ namespace cfire::frontend {
             if (ex.kind == TokenKind::Int) return lower_cpp_int_literal(ex.value);
             return ex.value;
         } else if constexpr (std::is_same_v<T, cfire::ir::IrFormatString>) {
-            auto [fmt_str, fargs] = emit_format_string_ir(ex, expr_line);
-            if (fargs.empty()) return std::format("\"{}\"", fmt_str);
-            std::string args_s;
-            for (std::size_t i = 0; i < fargs.size(); ++i) {
-                if (i > 0) args_s += ", ";
-                args_s += fargs[i];
+            auto emit_lit_arg = [&](std::string_view raw) -> std::string {
+                auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(raw, false);
+                if (decoded.empty()) return {};
+                if (has_nul) return std::format("std::string_view(\"{}\", {})", encode_cpp_octal_bytes(decoded), decoded.size());
+                if (needs_reencode) return std::format("\"{}\"", encode_cpp_octal_bytes(decoded));
+                return std::format("\"{}\"", escape_unescaped_quotes(rewrite_brace_escapes_preserving_escapes(raw, false)));
+            };
+            if (ex.snippets.empty() && ex.parts.size() <= 1) {
+                return lower_string_literal_cpp(ex.parts.empty() ? ex.raw_pattern : ex.parts[0].lit_raw);
             }
-            return std::format("std::format(\"{}\", {})", fmt_str, args_s);
+            std::string chain = "cfire::rt_fmt::Buf{}";
+            bool has_call = false;
+            if (!ex.parts.empty()) {
+                for (const auto& pt : ex.parts) {
+                    if (pt.is_lit) {
+                        std::string la = emit_lit_arg(pt.lit_raw);
+                        if (!la.empty()) { chain += std::format(".lit({})", la); has_call = true; }
+                    } else if (pt.snippet_idx < ex.snippets.size()) {
+                        std::string a = emit_expr(ex.snippets[pt.snippet_idx].expr);
+                        if (pt.fmt_spec.empty()) chain += std::format(".val({})", a);
+                        else chain += std::format(".fmt({}, {})", a, detail::emit_spec_cpp(pt.fmt_spec));
+                        has_call = true;
+                    }
+                }
+            } else {
+                auto [fmt_str, fargs] = emit_format_string_ir(ex, expr_line);
+                if (fargs.empty()) return std::format("\"{}\"", fmt_str);
+                for (const auto& a : fargs) {
+                    chain += std::format(".val({})", a);
+                    has_call = true;
+                }
+            }
+            return has_call ? (chain + ".str()") : std::string("\"\"");
         } else if constexpr (std::is_same_v<T, cfire::ir::IrLocalRef>) {
             if (ex.is_move) return std::format("std::move({})", ex.cpp_name);
             return ex.cpp_name;
@@ -186,11 +373,16 @@ namespace cfire::frontend {
                 if (tname.starts_with(q + ".")) { tname.erase(0, q.size() + 1); break; }
                 if (tname.starts_with(q + "::")) { tname.erase(0, q.size() + 2); break; }
             }
-            if (tname == "http.Request" || tname == "http::Request") tname = "cfire::http::Request";
-            if (tname == "http.Response" || tname == "http::Response") tname = "cfire::http::Response";
-            if (tname == "http.Router" || tname == "http::Router") tname = "cfire::http::Router";
-            if (tname == "http.HttpServer" || tname == "http::HttpServer") tname = "cfire::http::HttpServer";
-            if (tname == "url.Url" || tname == "url::Url") tname = "cfire::url::Url";
+            std::string pre_mapped = lower_named_cpp_type(tname, !ex.type_args.empty());
+            if (pre_mapped.starts_with("cfire_std_") || pre_mapped.starts_with("cfire_pkg_") || is_local_type(pre_mapped)) {
+                tname = std::move(pre_mapped);
+            } else {
+                if (tname == "http.Request" || tname == "http::Request") tname = "cfire::http::Request";
+                if (tname == "http.Response" || tname == "http::Response") tname = "cfire::http::Response";
+                if (tname == "http.Router" || tname == "http::Router") tname = "cfire::http::Router";
+                if (tname == "http.HttpServer" || tname == "http::HttpServer") tname = "cfire::http::HttpServer";
+                if (tname == "url.Url" || tname == "url::Url") tname = "cfire::url::Url";
+            }
             auto sep_pos = tname.find_first_of(".:");
             if (sep_pos != std::string::npos) {
                 bool is_dcolon = (tname[sep_pos] == ':' && sep_pos + 1 < tname.size() && tname[sep_pos + 1] == ':');
@@ -252,6 +444,16 @@ namespace cfire::frontend {
                     for (const auto& f : stdlib_struct_fields(*sst)) decl_order.emplace_back(f.name);
                 }
             }
+            bool is_non_aggr = false;
+            {
+                std::string base_cpp = tname;
+                if (auto ab = base_cpp.find('<'); ab != std::string::npos) base_cpp.resize(ab);
+                if (auto sdit = cf_.struct_defs.find(base_cpp); sdit != cf_.struct_defs.end()) {
+                    is_non_aggr = (sdit->second.has_drop || sdit->second.is_move_only);
+                } else if (const StructDecl* sdef = json_support::find_struct_decl(cf_, ex.type_name, cur_pkg_)) {
+                    is_non_aggr = (sdef->has_drop || sdef->is_move_only);
+                }
+            }
             if (ex.fields.empty()) return tname + "{}";
             std::vector<std::size_t> order(ex.fields.size());
             for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -263,9 +465,9 @@ namespace cfire::frontend {
                 std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank(a) < rank(b); });
             }
             std::string inits;
+            std::string iife_assigns;
             for (std::size_t k = 0; k < order.size(); ++k) {
                 const auto& fld = ex.fields[order[k]];
-                if (k > 0) inits += ", ";
                 std::string fval = emit_expr(fld.value);
                 if (fld.unwrap_seq_to_slice || is_seq_view_expr(fld.value)) {
                     if (fld.unwrap_seq_to_slice && !fval.starts_with("cfire::bm::collect(")) {
@@ -275,7 +477,16 @@ namespace cfire::frontend {
                 if ((fval == "std::nullopt" || fval == "cfire::none") && fld.is_ptr_field) {
                     fval = "nullptr";
                 }
-                inits += std::format(".{} = {}", sanitize_cpp_ident(fld.name), fval);
+                const std::string cname = sanitize_cpp_ident(fld.name);
+                if (is_non_aggr) {
+                    iife_assigns += std::format(" _cf_s.{} = {};", cname, fval);
+                } else {
+                    if (k > 0) inits += ", ";
+                    inits += std::format(".{} = {}", cname, fval);
+                }
+            }
+            if (is_non_aggr) {
+                return std::format("([&]() -> {} {{ {} _cf_s{{}};{} return _cf_s; }}())", tname, tname, iife_assigns);
             }
             return std::format("{}{{{}}}", tname, inits);
         } else if constexpr (std::is_same_v<T, cfire::ir::IrTupleLit>) {
@@ -385,103 +596,162 @@ namespace cfire::frontend {
             auto get_intent = [&](std::size_t i) -> std::string_view {
                 return i < ex.arg_intents.size() ? std::string_view(ex.arg_intents[i]) : std::string_view("in");
             };
+            auto append_chunks_to_chain = [&](std::string& chain, const std::vector<detail::FmtChunk>& chunks,
+                                             const std::vector<std::string>& snippet_args,
+                                             const std::vector<std::string>& trailing_args) -> bool {
+                bool wrote = false;
+                for (const auto& ch : chunks) {
+                    if (ch.is_lit) {
+                        if (ch.is_raw_str) {
+                            if (!ch.raw_text.empty()) {
+                                chain += std::format(".lit(R\"({})\")", ch.raw_text);
+                                wrote = true;
+                            }
+                        } else {
+                            auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(ch.raw_text, false);
+                            if (!decoded.empty()) {
+                                if (has_nul) {
+                                    chain += std::format(".lit(std::string_view(\"{}\", {}))",
+                                        encode_cpp_octal_bytes(decoded), decoded.size());
+                                } else if (needs_reencode) {
+                                    chain += std::format(".lit(\"{}\")", encode_cpp_octal_bytes(decoded));
+                                } else {
+                                    chain += std::format(".lit(\"{}\")",
+                                        escape_unescaped_quotes(rewrite_brace_escapes_preserving_escapes(ch.raw_text, false)));
+                                }
+                                wrote = true;
+                            }
+                        }
+                    } else {
+                        const std::vector<std::string>& src = ch.from_snippet ? snippet_args : trailing_args;
+                        if (ch.arg_idx < src.size()) {
+                            if (ch.spec_str.empty()) chain += std::format(".val({})", src[ch.arg_idx]);
+                            else chain += std::format(".fmt({}, {})", src[ch.arg_idx], detail::emit_spec_cpp(ch.spec_str));
+                            wrote = true;
+                        }
+                    }
+                }
+                return wrote;
+            };
+            auto collect_fs_chunks = [&](const cfire::ir::IrFormatString& fs, bool parse_trailing,
+                                         std::vector<detail::FmtChunk>& chunks,
+                                         std::vector<std::string>& snippet_args) {
+                for (const auto& sn : fs.snippets) snippet_args.push_back(emit_expr(sn.expr));
+                std::size_t next_trailing = 0;
+                if (!fs.parts.empty()) {
+                    for (const auto& pt : fs.parts) {
+                        if (pt.is_lit) {
+                            if (parse_trailing) detail::parse_fmt_pattern_chunks(pt.lit_raw, false, next_trailing, chunks);
+                            else chunks.push_back(detail::FmtChunk{true, pt.lit_raw, false, false, 0, {}, false});
+                        } else {
+                            chunks.push_back(detail::FmtChunk{false, {}, false, false, pt.snippet_idx, pt.fmt_spec, true});
+                        }
+                    }
+                } else {
+                    detail::parse_fmt_pattern_chunks(fs.raw_pattern, false, next_trailing, chunks);
+                }
+            };
+
             if (ex.op == Op::Println || ex.op == Op::Print || ex.op == Op::Eprintln || ex.op == Op::Eprint) {
                 const bool is_err = (ex.op == Op::Eprintln || ex.op == Op::Eprint);
-                std::string fn = (ex.op == Op::Print || ex.op == Op::Eprint) ? "std::print" : "std::println";
-                std::string stream_prefix = is_err ? "stderr, " : "";
+                const bool is_ln = (ex.op == Op::Println || ex.op == Op::Eprintln);
+                std::string stream_arg = is_err ? "stderr" : "";
+                std::string stream_pfx = is_err ? "stderr, " : "";
                 if (ex.args.empty()) {
-                    return is_err ? std::format("{}(stderr)", fn) : std::format("{}()", fn);
+                    if (is_ln) return is_err ? "cfire::rt_fmt::println_empty(stderr)" : "cfire::rt_fmt::println_empty()";
+                    return "(void)0";
                 }
                 if (const auto* fs = ex.args[0] ? std::get_if<cfire::ir::IrFormatString>(&ex.args[0]->node) : nullptr) {
-                    auto [fmt_str, fargs] = emit_format_string_ir(*fs, ex.args[0]->span.line);
-                    std::string all_args;
-                    for (const auto& a : fargs) {
-                        if (!all_args.empty()) all_args += ", ";
-                        all_args += a;
-                    }
-                    for (std::size_t i = 1; i < ex.args.size(); ++i) {
-                        if (!all_args.empty()) all_args += ", ";
-                        all_args += emit_fmt_arg(get_intent(i), ex.args[i]);
-                    }
-                    if (all_args.empty()) return std::format("{}({}\"{}\")", fn, stream_prefix, fmt_str);
-                    return std::format("{}({}\"{}\", {})", fn, stream_prefix, fmt_str, all_args);
+                    std::vector<detail::FmtChunk> chunks;
+                    std::vector<std::string> snippet_args;
+                    std::vector<std::string> trailing_args;
+                    for (std::size_t i = 1; i < ex.args.size(); ++i) trailing_args.push_back(emit_fmt_arg(get_intent(i), ex.args[i]));
+                    collect_fs_chunks(*fs, ex.args.size() > 1, chunks, snippet_args);
+                    std::string chain = "cfire::rt_fmt::Buf{}";
+                    (void)append_chunks_to_chain(chain, chunks, snippet_args, trailing_args);
+                    return std::format("{}.{}({})", chain, is_ln ? "println" : "print", stream_arg);
                 }
                 if (const auto* lit = ex.args[0] ? std::get_if<cfire::ir::IrLiteral>(&ex.args[0]->node) : nullptr;
                     lit && (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString)) {
-                    if (lit->kind == TokenKind::RawString) {
-                        if (ex.args.size() == 1) {
-                            return std::format("{}({}\"{{}}\", R\"({})\")", fn, stream_prefix, lit->value);
-                        }
-                        std::string trailing;
-                        for (std::size_t i = 1; i < ex.args.size(); ++i) {
-                            trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
-                        }
-                        return std::format("{}({}R\"({})\"{})", fn, stream_prefix, lit->value, trailing);
-                    }
+                    const bool is_raw = (lit->kind == TokenKind::RawString);
                     if (ex.args.size() == 1) {
-                        auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(lit->value);
-                        (void)needs_reencode;
-                        if (has_nul) {
-                            return std::format("{}({}\"{{}}\", cfire::str_ref(\"{}\", {}))",
-                                fn, stream_prefix, encode_cpp_octal_bytes(decoded), decoded.size());
+                        std::string lit_fn = is_ln ? "cfire::rt_fmt::println_lit" : "cfire::rt_fmt::print_lit";
+                        if (is_raw) {
+                            return std::format("{}(R\"({})\"{}{})", lit_fn, lit->value, is_err ? ", " : "", stream_arg);
                         }
+                        auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(lit->value, false);
+                        if (decoded.empty()) {
+                            if (is_ln) return is_err ? "cfire::rt_fmt::println_empty(stderr)" : "cfire::rt_fmt::println_empty()";
+                            return "(void)0";
+                        }
+                        if (has_nul) {
+                            return std::format("{}(std::string_view(\"{}\", {}){}{})",
+                                lit_fn, encode_cpp_octal_bytes(decoded), decoded.size(), is_err ? ", " : "", stream_arg);
+                        }
+                        if (needs_reencode) {
+                            return std::format("{}(\"{}\"{}{})", lit_fn, encode_cpp_octal_bytes(decoded), is_err ? ", " : "", stream_arg);
+                        }
+                        std::string lit_cpp = escape_unescaped_quotes(rewrite_brace_escapes_preserving_escapes(lit->value, false));
+                        return std::format("{}(\"{}\"{}{})", lit_fn, lit_cpp, is_err ? ", " : "", stream_arg);
                     }
-                    std::string fmt_str = escape_format_literal_segment(lit->value);
-                    std::string trailing;
-                    for (std::size_t i = 1; i < ex.args.size(); ++i) {
-                        trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
-                    }
-                    return std::format("{}({}\"{}\"{})", fn, stream_prefix, fmt_str, trailing);
+                    std::vector<detail::FmtChunk> chunks;
+                    std::vector<std::string> trailing_args;
+                    for (std::size_t i = 1; i < ex.args.size(); ++i) trailing_args.push_back(emit_fmt_arg(get_intent(i), ex.args[i]));
+                    std::size_t next_auto = 0;
+                    detail::parse_fmt_pattern_chunks(lit->value, is_raw, next_auto, chunks);
+                    std::string chain = "cfire::rt_fmt::Buf{}";
+                    (void)append_chunks_to_chain(chain, chunks, {}, trailing_args);
+                    return std::format("{}.{}({})", chain, is_ln ? "println" : "print", stream_arg);
                 }
                 if (ex.args.size() == 1) {
-                    return std::format("{}({}\"{{}}\", {})", fn, stream_prefix, emit_fmt_arg(get_intent(0), ex.args[0]));
+                    return std::format("cfire::rt_fmt::Buf{{}}.val({}).{}({})",
+                        emit_fmt_arg(get_intent(0), ex.args[0]), is_ln ? "println" : "print", stream_arg);
                 }
-                std::string runtime_fn = (ex.op == Op::Print || ex.op == Op::Eprint) ? "cfire::runtime_print" : "cfire::runtime_println";
+                std::string runtime_fn = is_ln ? "cfire::runtime_println" : "cfire::runtime_print";
                 std::string trailing;
                 for (std::size_t i = 1; i < ex.args.size(); ++i) {
                     trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
                 }
-                return std::format("{}({}{}{})", runtime_fn, stream_prefix, emit_fmt_arg(get_intent(0), ex.args[0]), trailing);
+                return std::format("{}({}{}{})", runtime_fn, stream_pfx, emit_fmt_arg(get_intent(0), ex.args[0]), trailing);
             }
             if (ex.op == Op::Format) {
-                if (ex.args.empty()) return "\"\"";
+                if (ex.args.empty()) return "std::string{}";
                 if (const auto* fs = ex.args[0] ? std::get_if<cfire::ir::IrFormatString>(&ex.args[0]->node) : nullptr) {
-                    auto [fmt_str, fargs] = emit_format_string_ir(*fs, ex.args[0]->span.line);
-                    std::string all_args;
-                    for (const auto& a : fargs) {
-                        if (!all_args.empty()) all_args += ", ";
-                        all_args += a;
-                    }
-                    for (std::size_t i = 1; i < ex.args.size(); ++i) {
-                        if (!all_args.empty()) all_args += ", ";
-                        all_args += emit_fmt_arg(get_intent(i), ex.args[i]);
-                    }
-                    if (all_args.empty()) return std::format("std::format(\"{}\")", fmt_str);
-                    return std::format("std::format(\"{}\", {})", fmt_str, all_args);
+                    std::vector<detail::FmtChunk> chunks;
+                    std::vector<std::string> snippet_args;
+                    std::vector<std::string> trailing_args;
+                    for (std::size_t i = 1; i < ex.args.size(); ++i) trailing_args.push_back(emit_fmt_arg(get_intent(i), ex.args[i]));
+                    collect_fs_chunks(*fs, ex.args.size() > 1, chunks, snippet_args);
+                    std::string chain = "cfire::rt_fmt::Buf{}";
+                    if (!append_chunks_to_chain(chain, chunks, snippet_args, trailing_args)) return "std::string{}";
+                    return chain + ".str()";
                 }
                 if (const auto* lit = ex.args[0] ? std::get_if<cfire::ir::IrLiteral>(&ex.args[0]->node) : nullptr;
                     lit && (lit->kind == TokenKind::String || lit->kind == TokenKind::RawString)) {
-                    if (lit->kind == TokenKind::RawString) {
-                        if (ex.args.size() == 1) return std::format("std::string(R\"({})\")", lit->value);
-                        std::string trailing;
-                        for (std::size_t i = 1; i < ex.args.size(); ++i) trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
-                        return std::format("std::format(R\"({})\"{})", lit->value, trailing);
-                    }
+                    const bool is_raw = (lit->kind == TokenKind::RawString);
                     if (ex.args.size() == 1) {
-                        auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(lit->value);
-                        (void)needs_reencode;
+                        if (is_raw) return std::format("std::string(R\"({})\")", lit->value);
+                        auto [decoded, has_nul, needs_reencode] = decode_cfire_string_escapes(lit->value, false);
                         if (has_nul) {
-                            return std::format("std::format(\"{{}}\", cfire::str_ref(\"{}\", {}))",
-                                encode_cpp_octal_bytes(decoded), decoded.size());
+                            return std::format("std::string(\"{}\", {})", encode_cpp_octal_bytes(decoded), decoded.size());
                         }
+                        if (needs_reencode) {
+                            return std::format("std::string(\"{}\")", encode_cpp_octal_bytes(decoded));
+                        }
+                        return std::format("std::string(\"{}\")",
+                            escape_unescaped_quotes(rewrite_brace_escapes_preserving_escapes(lit->value, false)));
                     }
-                    std::string fmt_str = escape_format_literal_segment(lit->value);
-                    std::string trailing;
-                    for (std::size_t i = 1; i < ex.args.size(); ++i) trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
-                    return std::format("std::format(\"{}\"{})", fmt_str, trailing);
+                    std::vector<detail::FmtChunk> chunks;
+                    std::vector<std::string> trailing_args;
+                    for (std::size_t i = 1; i < ex.args.size(); ++i) trailing_args.push_back(emit_fmt_arg(get_intent(i), ex.args[i]));
+                    std::size_t next_auto = 0;
+                    detail::parse_fmt_pattern_chunks(lit->value, is_raw, next_auto, chunks);
+                    std::string chain = "cfire::rt_fmt::Buf{}";
+                    if (!append_chunks_to_chain(chain, chunks, {}, trailing_args)) return "std::string{}";
+                    return chain + ".str()";
                 }
                 if (ex.args.size() == 1) {
-                    return std::format("std::format(\"{{}}\", {})", emit_fmt_arg(get_intent(0), ex.args[0]));
+                    return std::format("cfire::rt_fmt::to_str({})", emit_fmt_arg(get_intent(0), ex.args[0]));
                 }
                 std::string trailing;
                 for (std::size_t i = 1; i < ex.args.size(); ++i) trailing += ", " + emit_fmt_arg(get_intent(i), ex.args[i]);
@@ -596,6 +866,7 @@ namespace cfire::frontend {
                 return std::format("cfire::{}<{}>({})", ex.op_name, lower_owning_type(ex.type_args[0]), emit_expr(ex.receiver));
             }
             if (ex.op == Op::CliParse || ex.op == Op::CliTryParse) {
+                used_core_.insert("cli");
                 std::string tn = !ex.type_args.empty() ? ex.type_args[0].name : std::string{};
                 if (ex.args.empty()) return std::format("cfire::cli::{}<{}>(argc, argv)", ex.op_name, tn);
                 return std::format("cfire::cli::{}<{}>({})", ex.op_name, tn, emit_expr(ex.args[0]));
@@ -647,12 +918,10 @@ namespace cfire::frontend {
                 }
             }
             if (ex.op == Op::StrBytePtr) {
-                used_core_.insert("str");
-                return std::format("cfire::str::byte_ptr({})", emit_expr(ex.receiver));
+                return std::format("cfire::bm::byte_ptr({})", emit_expr(ex.receiver));
             }
             if (ex.op == Op::StrBytePtrAt) {
-                used_core_.insert("str");
-                return std::format("cfire::str::byte_ptr_at({}, {})", emit_expr(ex.receiver), emit_ir_arg(get_intent(0), ex.args[0]));
+                return std::format("cfire::bm::byte_ptr_at({}, {})", emit_expr(ex.receiver), emit_ir_arg(get_intent(0), ex.args[0]));
             }
             if (ex.op == Op::DataPtr) {
                 return std::format("({}).data()", emit_str_lit_view(ex.receiver));
@@ -754,8 +1023,9 @@ namespace cfire::frontend {
             std::string args;
             for (std::size_t i = 0; i < ex.args.size(); ++i) {
                 if (i > 0) args += ", ";
-                std::string aval = emit_ir_arg(ex.args[i].intent, ex.args[i].value);
+                std::string aval = materialize_array_lit(ex.args[i].value, emit_ir_arg(ex.args[i].intent, ex.args[i].value));
                 if (ex.args[i].collect_seq_view) aval = std::format("cfire::bm::collect({})", aval);
+                if (ex.args[i].wrap_to_bytes) aval = std::format("cfire::to_bytes({})", aval);
                 args += aval;
             }
             if (ex.block_arg) {
@@ -770,8 +1040,9 @@ namespace cfire::frontend {
             }
             auto emit_trailing_args = [&](std::string& out_args) {
                 for (std::size_t i = 0; i < ex.args.size(); ++i) {
-                    std::string aval = emit_ir_arg(ex.args[i].intent, ex.args[i].value);
+                    std::string aval = materialize_array_lit(ex.args[i].value, emit_ir_arg(ex.args[i].intent, ex.args[i].value));
                     if (ex.args[i].collect_seq_view) aval = std::format("cfire::bm::collect({})", aval);
+                    if (ex.args[i].wrap_to_bytes) aval = std::format("cfire::to_bytes({})", aval);
                     out_args += ", " + aval;
                 }
                 if (ex.block_arg) out_args += ", " + emit_closure(*ex.block_arg, expr_line);
@@ -823,10 +1094,9 @@ namespace cfire::frontend {
                 if (ex.method_name == "parse_i64" || ex.method_name == "parse_i32" ||
                     ex.method_name == "parse_u64" || ex.method_name == "parse_f64" ||
                     ex.method_name == "parse_bool") {
-                    used_core_.insert("str");
                     std::string args = recv_cpp;
                     for (const auto& a : ex.args) args += ", " + emit_ir_arg(a.intent, a.value);
-                    return std::format("cfire::str::{}({})", ex.method_name, args);
+                    return std::format("cfire::bm::{}({})", ex.method_name, args);
                 }
                 if (ex.method_name == "push" && ex.args.size() == 1) {
                     return std::format("cfire::vec_push({}, {})", recv_cpp, emit_ir_arg(ex.args[0].intent, ex.args[0].value));
@@ -862,8 +1132,9 @@ namespace cfire::frontend {
             std::string args;
             for (std::size_t i = 0; i < ex.args.size(); ++i) {
                 if (i > 0) args += ", ";
-                std::string aval = emit_ir_arg(ex.args[i].intent, ex.args[i].value);
+                std::string aval = materialize_array_lit(ex.args[i].value, emit_ir_arg(ex.args[i].intent, ex.args[i].value));
                 if (ex.args[i].collect_seq_view) aval = std::format("cfire::bm::collect({})", aval);
+                if (ex.args[i].wrap_to_bytes) aval = std::format("cfire::to_bytes({})", aval);
                 args += aval;
             }
             if (ex.block_arg) {

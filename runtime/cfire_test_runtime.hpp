@@ -4,6 +4,9 @@
 #define CFIRE_TEST_MODE 1
 #endif
 
+#include "cfire_prelude.hpp"
+#include "detail/cfire_main.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -18,7 +21,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <expected>
-#include <filesystem>
 #if defined(_WIN32)
 #include <io.h>
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(
@@ -28,6 +30,7 @@ extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTra
     unsigned long* BackTraceHash
 );
 #else
+#include <dirent.h>
 #include <signal.h>
 #include <unistd.h>
 #if !defined(__EMSCRIPTEN__) && __has_include(<execinfo.h>) && (defined(__APPLE__) || defined(__GLIBC__))
@@ -35,12 +38,8 @@ extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTra
 #define CFIRE_HAS_EXECINFO_BACKTRACE 1
 #endif
 #endif
-#include <format>
 #include <limits>
 #include <optional>
-#if __has_include(<print>)
-#include <print>
-#endif
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -74,7 +73,7 @@ inline void begin_test(std::string_view name, std::string_view file, int line) {
     std::fflush(stdout);
     cfire::detail::set_active_test_name(name);
     std::string collapsed = cfire::detail::collapse_runtime_path(file);
-    std::string msg = std::format("--- FAIL: {} ({}:{}: test crashed: ", name, collapsed, line);
+    std::string msg = cfire::rt_fmt::Buf{}.lit("--- FAIL: ").lit(name).lit(" (").lit(collapsed).push(':').val(line).lit(": test crashed: ").str();
     crash_report_len = std::min(msg.size(), sizeof(crash_report_line) - 1);
     std::memcpy(crash_report_line, msg.data(), crash_report_len);
 }
@@ -203,7 +202,7 @@ inline auto run_test_guarded(Fn&& fn) -> bool {
         return false;
     } catch (const std::exception& ex) {
         current_test_failed = true;
-        if (failure_msg.empty()) failure_msg = std::format("unhandled exception: {}", ex.what());
+        if (failure_msg.empty()) failure_msg = cfire::rt_fmt::Buf{}.lit("unhandled exception: ").lit(ex.what() ? ex.what() : "").str();
         return false;
     } catch (...) {
         current_test_failed = true;
@@ -213,7 +212,7 @@ inline auto run_test_guarded(Fn&& fn) -> bool {
 }
 
 template <typename T>
-concept FormattableVal = std::is_default_constructible_v<std::formatter<std::decay_t<T>, char>>;
+concept FormattableVal = cfire::rt_fmt::is_formattable_v<std::decay_t<T>>;
 
 template <typename T>
 [[nodiscard]] inline auto format_debug_val(const T& v) -> std::string {
@@ -223,11 +222,11 @@ template <typename T>
                   std::is_same_v<Decayed, cfire::str_ref> ||
                   std::is_same_v<Decayed, const char*> ||
                   std::is_same_v<Decayed, char*>) {
-        return std::format("\"{}\"", v);
+        return cfire::rt_fmt::Buf{}.push('"').val(v).push('"').str();
     } else if constexpr (std::is_same_v<Decayed, bool>) {
         return v ? "true" : "false";
     } else if constexpr (FormattableVal<Decayed>) {
-        return std::format("{}", v);
+        return cfire::rt_fmt::to_str(v);
     } else {
         return "<unformattable>";
     }
@@ -477,7 +476,6 @@ template <typename E>
 
 // --- Automatic Resource-Leak Canary (TEST-04) ---
 [[nodiscard]] inline auto count_open_fds() noexcept -> std::size_t {
-    std::error_code ec;
     std::size_t count = 0;
 #if defined(_WIN32)
     // C runtime descriptors (`fopen`, `_open`, cfire's `fs`), lowest first. `_get_osfhandle` on a closed
@@ -489,20 +487,22 @@ template <typename E>
         if (::_get_osfhandle(fd) != -1) ++count;
     }
     ::_set_invalid_parameter_handler(prev);
-    (void)ec;
     return count;
-#endif
+#else
 #if defined(__APPLE__)
     static constexpr const char* kFdDir = "/dev/fd";
 #else
     static constexpr const char* kFdDir = "/proc/self/fd";
 #endif
-    for (auto it = std::filesystem::directory_iterator(kFdDir, ec);
-         !ec && it != std::filesystem::directory_iterator();
-         it.increment(ec)) {
-        ++count;
+    if (DIR* dir = ::opendir(kFdDir)) {
+        while (struct dirent* ent = ::readdir(dir)) {
+            if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+            ++count;
+        }
+        ::closedir(dir);
     }
     return count;
+#endif
 }
 
 // --- Statistical Micro-Benchmarking Harness (TEST-05b) ---
@@ -611,8 +611,13 @@ template <typename Fn>
 }
 
 inline void print_bench_row(const BenchStats& st) {
-    std::println("  [BENCH] {:<36} {:>9} iters | {:>8.1f} ns/op (p50: {:>7.1f} ns, p99: {:>7.1f} ns, ±{:>4.1f}%) | {:>10.0f} ops/s",
-        st.name, st.total_iters, st.mean_ns, st.p50_ns, st.p99_ns, st.stddev_pct, st.ops_per_sec);
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+        "  [BENCH] %-36.*s %9llu iters | %8.1f ns/op (p50: %7.1f ns, p99: %7.1f ns, ±%4.1f%%) | %10.0f ops/s",
+        static_cast<int>(st.name.size()), st.name.data(),
+        static_cast<unsigned long long>(st.total_iters),
+        st.mean_ns, st.p50_ns, st.p99_ns, st.stddev_pct, st.ops_per_sec);
+    cfire::rt_fmt::println_lit(buf);
 }
 
 struct TestResultRecord {
@@ -693,47 +698,47 @@ template <typename T>
     } else if constexpr (std::is_same_v<Decayed, bool>) {
         if (raw == "true" || raw == "1" || raw == "yes") return true;
         if (raw == "false" || raw == "0" || raw == "no") return false;
-        return std::unexpected(std::format("invalid bool '{}' for parameter '{}' (expected true/false)", raw, param_name));
+        return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid bool '").lit(raw).lit("' for parameter '").lit(param_name).lit("' (expected true/false)").str());
     } else if constexpr (CfireCharLike<Decayed>) {
         std::uint32_t cp = 0;
         if (!decode_single_utf8_scalar(raw, cp)) {
-            return std::unexpected(std::format("invalid char '{}' for parameter '{}' (expected single Unicode scalar)", raw, param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid char '").lit(raw).lit("' for parameter '").lit(param_name).lit("' (expected single Unicode scalar)").str());
         }
         return Decayed::from_u32(cp);
     } else if constexpr (std::is_same_v<Decayed, std::byte>) {
         unsigned int v = 0;
         if (raw.empty()) {
-            return std::unexpected(std::format("invalid byte '' for parameter '{}'", param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid byte '' for parameter '").lit(param_name).push('\'').str());
         }
         auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), v);
         if (ec != std::errc{} || ptr != raw.data() + raw.size() || v > 255U) {
-            return std::unexpected(std::format("invalid byte '{}' for parameter '{}' (expected 0..255)", raw, param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid byte '").lit(raw).lit("' for parameter '").lit(param_name).lit("' (expected 0..255)").str());
         }
         return static_cast<std::byte>(v);
     } else if constexpr (std::is_integral_v<Decayed>) {
         if (raw.empty()) {
-            return std::unexpected(std::format("invalid integer '' for parameter '{}'", param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid integer '' for parameter '").lit(param_name).push('\'').str());
         }
         Decayed v{};
         auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), v);
         if (ec != std::errc{} || ptr != raw.data() + raw.size()) {
-            return std::unexpected(std::format("invalid integer '{}' for parameter '{}'", raw, param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid integer '").lit(raw).lit("' for parameter '").lit(param_name).push('\'').str());
         }
         return v;
     } else if constexpr (std::is_floating_point_v<Decayed>) {
         if (raw.empty() || std::isspace(static_cast<unsigned char>(raw.front()))) {
-            return std::unexpected(std::format("invalid number '{}' for parameter '{}'", raw, param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid number '").lit(raw).lit("' for parameter '").lit(param_name).push('\'').str());
         }
         std::string tmp(raw);
         char* end = nullptr;
         errno = 0;
         double v = std::strtod(tmp.c_str(), &end);
         if (errno == ERANGE || end != tmp.c_str() + tmp.size() || std::isnan(v)) {
-            return std::unexpected(std::format("invalid number '{}' for parameter '{}'", raw, param_name));
+            return std::unexpected(cfire::rt_fmt::Buf{}.lit("invalid number '").lit(raw).lit("' for parameter '").lit(param_name).push('\'').str());
         }
         return static_cast<Decayed>(v);
     } else {
-        return std::unexpected(std::format("parameter '{}' type cannot be parsed from CLI string '{}'", param_name, raw));
+        return std::unexpected(cfire::rt_fmt::Buf{}.lit("parameter '").lit(param_name).lit("' type cannot be parsed from CLI string '").lit(raw).push('\'').str());
     }
 }
 
@@ -742,7 +747,7 @@ template <typename T>
     -> std::expected<std::vector<std::decay_t<T>>, std::string> {
     using Decayed = std::decay_t<T>;
     if constexpr (!is_test_cli_parseable_v<Decayed>) {
-        return std::unexpected(std::format("parameter '{}' cannot be supplied from CLI/build.cf arguments", param_name));
+        return std::unexpected(cfire::rt_fmt::Buf{}.lit("parameter '").lit(param_name).lit("' cannot be supplied from CLI/build.cf arguments").str());
     } else if constexpr (is_std_vector_v<Decayed>) {
         using Elem = typename Decayed::value_type;
         Decayed combined;
@@ -814,116 +819,31 @@ template <typename T>
 }
 } // namespace testing_detail
 
-// Compiler optimization barrier for benchmarks (`black_box(val)`) (TEST-05b)
-template <typename T>
-inline auto black_box(T&& val) noexcept -> std::decay_t<T> {
-    std::decay_t<T> copy = std::forward<T>(val);
-#if defined(__GNUC__) || defined(__clang__)
-    asm volatile("" : "+r,m"(copy) : : "memory");
-#endif
-    return copy;
-}
-
-inline void assert_true_at(
-    bool cond,
-    std::string_view msg,
-    std::string_view file,
+namespace testing_detail {
+inline void test_assert_fail_handler(
+    std::string_view collapsed_file,
     int line,
-    std::string_view expr_text
+    std::string_view expr_text,
+    std::string_view msg
 ) {
-    if (!cond) {
-        std::string collapsed_file = cfire::detail::collapse_runtime_path(file);
-        if (testing_detail::in_test_harness) {
-            testing_detail::current_test_failed = true;
-            testing_detail::failure_file = std::move(collapsed_file);
-            testing_detail::failure_line = line;
-            testing_detail::failure_expr = std::string(expr_text);
-            testing_detail::failure_msg = std::string(msg);
-            testing_detail::failure_trace.clear();
-            throw testing_detail::TestAssertionFailure{};
-        } else {
-            if (!collapsed_file.empty() && line > 0) {
-                std::println(stderr, "{}:{}: panic: assertion failed: {} ({})", collapsed_file, line, expr_text, msg);
-            } else {
-                std::println(stderr, "panic: {}", msg);
-            }
-            (void)cfire::detail::detect_repeating_frame_and_dump_bt(2, false, false, nullptr);
-            std::fflush(nullptr);
-            std::abort();
-        }
+    if (in_test_harness) {
+        current_test_failed = true;
+        failure_file = std::string(collapsed_file);
+        failure_line = line;
+        failure_expr = std::string(expr_text);
+        failure_msg = std::string(msg);
+        failure_trace.clear();
+        throw TestAssertionFailure{};
     }
 }
 
-template <typename L, typename R, typename Pred>
-inline void assert_binop_at(
-    const L& lhs,
-    const R& rhs,
-    Pred&& pred,
-    std::string_view op_str,
-    std::string_view msg,
-    std::string_view file,
-    int line,
-    std::string_view expr_text
-) {
-    if (!pred(lhs, rhs)) {
-        std::string detail = std::format(
-            "{} [left: {}, right: {}]",
-            msg,
-            testing_detail::format_fuzz_arg(lhs),
-            testing_detail::format_fuzz_arg(rhs));
-        std::string full_expr = expr_text.empty()
-            ? std::format("left {} right", op_str)
-            : std::string(expr_text);
-        assert_true_at(false, detail, file, line, full_expr);
+struct TestAssertHookRegistrar {
+    TestAssertHookRegistrar() noexcept {
+        cfire::detail::g_test_assert_fail_hook = &test_assert_fail_handler;
     }
-}
-
-template <typename L, typename Elem, typename Pred>
-inline void assert_binop_at(
-    const std::vector<L>& lhs,
-    std::initializer_list<Elem> rhs_init,
-    Pred&& pred,
-    std::string_view op_str,
-    std::string_view msg,
-    std::string_view file,
-    int line,
-    std::string_view expr_text
-) {
-    std::vector<L> rhs;
-    rhs.reserve(rhs_init.size());
-    for (const auto& item : rhs_init) {
-        rhs.push_back(static_cast<L>(item));
-    }
-    assert_binop_at(lhs, rhs, std::forward<Pred>(pred), op_str, msg, file, line, expr_text);
-}
-
-template <typename L, typename Elem, typename Pred>
-inline void assert_binop_at(
-    std::initializer_list<L> lhs_init,
-    std::initializer_list<Elem> rhs_init,
-    Pred&& pred,
-    std::string_view op_str,
-    std::string_view msg,
-    std::string_view file,
-    int line,
-    std::string_view expr_text
-) {
-    using ValT = std::conditional_t<std::is_convertible_v<L, std::string_view>, std::string, L>;
-    std::vector<ValT> lhs;
-    lhs.reserve(lhs_init.size());
-    for (const auto& item : lhs_init) lhs.push_back(static_cast<ValT>(item));
-    assert_binop_at(lhs, rhs_init, std::forward<Pred>(pred), op_str, msg, file, line, expr_text);
-}
-
-[[noreturn]] inline void panic(
-    std::string_view msg,
-    std::string_view file = "",
-    int line = 0
-) {
-    assert_true_at(false, msg, file, line, "panic");
-    std::fflush(nullptr);
-    std::abort();
-}
+};
+inline TestAssertHookRegistrar g_test_assert_hook_registrar{};
+} // namespace testing_detail
 
 inline void fail_from_error(
     const Error& err,
@@ -956,10 +876,6 @@ inline void fail_from_error(
     }
     testing_detail::failure_expr = std::string(expr_text);
     testing_detail::failure_msg = err.message();
-}
-
-inline void assert_true(bool cond, std::string_view msg = "assertion failed") {
-    assert_true_at(cond, msg, "", 0, "");
 }
 
 } // namespace cfire

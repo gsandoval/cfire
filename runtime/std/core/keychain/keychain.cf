@@ -1,0 +1,92 @@
+//! # Native OS Credential Keychain & Apple Biometric Auth (`core:keychain`)
+//!
+//! Archive: keychain
+//! CoreKey: keychain
+//!
+//! Cross-platform OS credential storage backed by `Security.framework`
+//! (`SecItemAdd` / `SecItemCopyMatching` / `SecItemDelete`) on macOS & iOS,
+//! `libsecret` (`secret-tool`) on Linux, and Windows Credential Manager
+//! (`CredWriteW` / `CredReadW`) on Windows, plus Face ID / Touch ID and
+//! device passcode verification via Apple `LocalAuthentication`.
+
+package keychain
+
+extern "C" fn cfire_keychain_set(
+    service: abi.StrView,
+    account: abi.StrView,
+    secret: abi.BytesView,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_keychain_get(
+    service: abi.StrView,
+    account: abi.StrView,
+    out_secret: *mut abi.OwnedStr,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_keychain_delete_password(
+    service: abi.StrView,
+    account: abi.StrView,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_keychain_authenticate_biometric(
+    reason: abi.StrView,
+    allow_passcode: bool,
+    out_ok: *mut bool,
+    out_err: *mut abi.Error,
+) -> abi.Status
+
+/// Stores or updates a generic password for `(service, account)` in the OS keychain.
+/// ```cf
+/// try keychain.set("dev.flint.vault", "master", token)
+/// ```
+pub fn set(service: str, account: str, secret: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_keychain_set(abi.str_view(service), abi.str_view(account), abi.bytes_view(secret), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Retrieves the secret stored for `(service, account)` from the OS keychain.
+/// ```cf
+/// sec := try keychain.get("dev.flint.vault", "master")
+/// ```
+pub fn get(service: str, account: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_keychain_get(abi.str_view(service), abi.str_view(account), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Removes the credential entry for `(service, account)` from the OS keychain.
+/// ```cf
+/// try keychain.delete_password("dev.flint.vault", "master")
+/// ```
+pub fn delete_password(service: str, account: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_keychain_delete_password(abi.str_view(service), abi.str_view(account), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Removes the credential entry for `(service, account)` from the OS keychain (alias of `delete_password`).
+/// ```cf
+/// try keychain.remove("dev.flint.vault", "master")
+/// ```
+pub fn remove(service: str, account: str) -> void! {
+    try delete_password(service, account)
+}
+
+/// Prompts for Face ID / Touch ID (with optional device passcode fallback when `allow_passcode` is `true`).
+/// ```cf
+/// ok := try keychain.authenticate_biometric("Unlock vault", allow_passcode: true)
+/// ```
+pub fn authenticate_biometric(reason: str, allow_passcode: bool = true) -> bool! {
+    mut ok := false
+    mut err := abi.error()
+    if !abi.ok(cfire_keychain_authenticate_biometric(abi.str_view(reason), allow_passcode, &mut ok, &mut err)) {
+        return abi.take_err(err)
+    }
+    return ok
+}

@@ -1,6 +1,8 @@
 // @cfire-link: -lsimdjson
 #define CFIRE_USE_SIMDJSON 1
 #include "cfire_prelude.hpp"
+#include <variant>
+#include "detail/cfire_main.hpp"
 #include "core/cli.hpp"
 #include "core/json.hpp"
 #if defined(_WIN32)
@@ -22,21 +24,15 @@ struct Config {
 };
 
 template <>
-struct std::formatter<::Config, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const ::Config& s, FormatContext& ctx) const {
-        auto out = ctx.out();
-        out = std::format_to(std::move(out), "Config{{");
-        out = std::format_to(std::move(out), "Host: ");
-        out = cfire::detail::format_value_to(std::move(out), s.Host);
-        out = std::format_to(std::move(out), ", Port: ");
-        out = cfire::detail::format_value_to(std::move(out), s.Port);
-        return std::format_to(std::move(out), "}}");
+struct cfire::rt_fmt::Writer<::Config> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const ::Config& s) {
+        b.lit("Config{Host: ");
+        cfire::rt_fmt::write_value(b, s.Host);
+        b.lit(", Port: ");
+        cfire::rt_fmt::write_value(b, s.Port);
+        b.push('}');
     }
 };
 
@@ -52,16 +48,6 @@ struct cfire::reflect_struct<Config> {
         R"tag(cli:"--host,-h" default:"127.0.0.1" json:"host")tag",
         R"tag(cli:"--port,-p" default:"8080"      json:"port")tag",
     };
-};
-
-template <>
-struct cfire::testing_detail::Arbitrary<Config> {
-    static auto generate(cfire::testing_detail::FuzzRng& rng, std::size_t iter) -> Config {
-        Config out{};
-        out.Host = cfire::testing_detail::Arbitrary<std::decay_t<decltype(out.Host)>>::generate(rng, iter + 0);
-        out.Port = cfire::testing_detail::Arbitrary<std::decay_t<decltype(out.Port)>>::generate(rng, iter + 1);
-        return out;
-    }
 };
 
 template <>
@@ -90,24 +76,25 @@ inline auto cfire::json::parse_struct<Config>(simdjson::ondemand::object obj) ->
 template <>
 inline auto cfire::json::stringify_struct<Config>(const Config& val) -> std::string {
     (void)val;
-    std::string out = "{";
-    out += std::format("\"host\":\"{}\"", cfire::json::escape_string(val.Host));
-    out += std::format(",\"port\":{}", val.Port);
-    out += "}";
-    return out;
+    cfire::rt_fmt::Buf _jbuf;
+    _jbuf.push('{');
+    _jbuf.lit("\"host\":\"").lit(cfire::json::escape_string(val.Host)).push('"');
+    _jbuf.lit(",\"port\":").val(val.Port);
+    _jbuf.push('}');
+    return _jbuf.str();
 }
 
 template <>
 inline auto cfire::json::schema_struct<Config>() -> std::string {
     std::string props = "{";
     std::string req = "[";
-    props += std::format("\"host\":{}", cfire::json::schema<std::string>());
+    props += cfire::rt_fmt::Buf{}.lit("\"host\":").lit(cfire::json::schema<std::string>()).str();
     req += "\"host\"";
-    props += std::format(",\"port\":{}", cfire::json::schema<std::uint16_t>());
+    props += cfire::rt_fmt::Buf{}.lit(",\"port\":").lit(cfire::json::schema<std::uint16_t>()).str();
     req += ",\"port\"";
     props += "}";
     req += "]";
-    return std::format(R"({{"type":"object","properties":{},"required":{},"additionalProperties":false}})", props, req);
+    return cfire::rt_fmt::Buf{}.lit("{\"type\":\"object\",\"properties\":").lit(props).lit(",\"required\":").lit(req).lit(",\"additionalProperties\":false}").str();
 }
 
 #line 11 "structs_and_enums.cf"
@@ -166,27 +153,21 @@ struct Shape {
 };
 
 template <>
-struct std::formatter<::Shape, char> {
-    constexpr auto parse(std::format_parse_context& ctx) {
-        auto it = ctx.begin();
-        if (it != ctx.end() && *it != '}') throw std::format_error("invalid format spec");
-        return it;
-    }
-    template <typename FormatContext>
-    auto format(const ::Shape& e, FormatContext& ctx) const {
-        auto out = ctx.out();
+struct cfire::rt_fmt::Writer<::Shape> {
+    static constexpr bool enabled = true;
+    static constexpr bool quote_in_range = false;
+    static void write(cfire::rt_fmt::Buf& b, const ::Shape& e) {
         if (const auto* _p = std::get_if<::Shape::_Circle>(&e._v)) {
-            out = std::format_to(std::move(out), "Circle(");
-            out = cfire::detail::format_value_to(std::move(out), _p->_0);
-            return std::format_to(std::move(out), ")");
+            b.lit("Circle(");
+            cfire::rt_fmt::write_value(b, _p->_0);
+            b.push(')');
         } else if (const auto* _p = std::get_if<::Shape::_Rectangle>(&e._v)) {
-            out = std::format_to(std::move(out), "Rectangle(");
-            out = cfire::detail::format_value_to(std::move(out), _p->_0);
-            out = std::format_to(std::move(out), ", ");
-            out = cfire::detail::format_value_to(std::move(out), _p->_1);
-            return std::format_to(std::move(out), ")");
+            b.lit("Rectangle(");
+            cfire::rt_fmt::write_value(b, _p->_0);
+            b.lit(", ");
+            cfire::rt_fmt::write_value(b, _p->_1);
+            b.push(')');
         }
-        return out;
     }
 };
 
@@ -258,7 +239,7 @@ auto main(int argc, char** argv) -> int {
         #line 33 "structs_and_enums.cf"
         double a = area(s);
         #line 34 "structs_and_enums.cf"
-        (void)(std::println("config: {}, area: {:.2f}", c_json, a));
+        (void)(cfire::rt_fmt::Buf{}.lit("config: ").val(c_json).lit(", area: ").fmt(a, cfire::rt_fmt::Spec{' ', '\0', '\0', 'f', false, false, -1, 2}).println());
         return 0;
     });
 }

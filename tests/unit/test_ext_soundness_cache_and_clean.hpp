@@ -401,7 +401,7 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
             "MCP cfire_stdlib_lookup includes builtin_methods entries");
 
         auto type_insp = call_tool("cfire_inspect", R"({"target":"http.Request"})");
-        require(type_insp.contains("body: str") && type_insp.contains("headers: map[str]str"),
+        require(type_insp.contains("body: str") && type_insp.contains("headers: collections.Map[str, str]"),
             "MCP cfire_inspect resolves StdTypeDoc struct fields for http.Request");
 
         auto var_insp = call_tool("cfire_inspect", R"({"target":"log.Level::Debug"})");

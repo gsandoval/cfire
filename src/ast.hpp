@@ -144,6 +144,7 @@ struct TypeRef {
     std::vector<TypeRef> tuple_types{};
     bool is_fn = false;       // fn(T1, T2) -> R
     std::vector<TypeRef> fn_params{};
+    std::vector<std::string> fn_param_intents{};
     std::shared_ptr<TypeRef> fn_ret = nullptr;
     std::string smart_wrap{}; // "own" or "shared"
 };
@@ -171,6 +172,7 @@ struct StructField {
     std::string raw_tag{};
     std::unordered_map<std::string, std::string> tags{};
     int line = 1;
+    std::string doc{};
 
     [[nodiscard]] auto get_tag(const std::string& key) const -> std::optional<std::string> {
         if (auto it = tags.find(key); it != tags.end()) return it->second;
@@ -259,12 +261,19 @@ struct StructDecl {
     std::string source_path{};
     std::string package_name{};
     bool is_pub = false;
+    std::string doc{};
+    bool is_stdlib = false;
+    bool has_drop = false;
+    bool is_move_only = false;
+    bool has_custom_eq = false;
+    bool has_custom_cmp = false;
 };
 
 struct EnumVariant {
     std::string name{};
     std::vector<TypeRef> payload_types{};
     int line = 1;
+    std::string doc{};
 };
 
 struct EnumDecl {
@@ -275,6 +284,20 @@ struct EnumDecl {
     std::string source_path{};
     std::string package_name{};
     bool is_pub = false;
+    std::string doc{};
+    bool is_stdlib = false;
+};
+
+struct TypeAliasDecl {
+    std::string name{};
+    std::vector<TypeParam> type_params{};
+    TypeRef target{};
+    int line = 1;
+    std::string source_path{};
+    std::string package_name{};
+    bool is_pub = false;
+    std::string doc{};
+    bool is_stdlib = false;
 };
 
 struct InterfaceMethodSig {
@@ -295,6 +318,8 @@ struct InterfaceDecl {
     std::string package_name{};
     std::string source_path{};
     bool is_pub = false;
+    std::string doc{};
+    bool is_stdlib = false;
 };
 
 struct ReceiverDecl {
@@ -316,6 +341,7 @@ struct ParamDecl {
     bool has_explicit_in = false;
     bool has_deprecated_mut_pos = false;
     ExprPtr default_val{};
+    bool is_variadic = false;
 };
 
 // --- Semantic Resolution & Symbol Kinds ---
@@ -872,8 +898,14 @@ struct FnDecl {
     int line = 1;
     std::string package_name{};
     std::string source_path{};
-    std::string ctor_type{};  // set for `fn (T) make(...)`, whose name is rewritten to `cfire_ctor_T`
+    std::string ctor_type{};  // owning type name for `fn (T) make(...)` and static `fn (T) name(...)`
+    bool is_static_method = false;
+    std::vector<TypeParam> owner_type_params{};
     bool is_pub = false;
+    bool is_extern_c = false;
+    std::string extern_link_name{};
+    std::string doc{};
+    bool is_stdlib = false;
 };
 
 struct GlobalVarDecl {
@@ -886,6 +918,8 @@ struct GlobalVarDecl {
     std::string source_path{};
     mutable uint32_t resolved_type_id = 0;
     bool is_pub = false;
+    std::string doc{};
+    bool is_stdlib = false;
 };
 
 struct BenchParamVariation {
@@ -925,12 +959,15 @@ struct FileAST {
     std::shared_ptr<AstArena> arena = nullptr;
     std::vector<std::shared_ptr<AstArena>> child_arenas{};
     std::unordered_map<std::string, std::vector<std::string>> pkg_imports{};
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> pkg_import_aliases{};
     std::unordered_map<std::string, std::vector<std::string>> pkg_nonlocal_imports{};
     std::unordered_map<std::string, std::vector<std::string>> pkg_cpp_imports{};
     std::vector<std::string> resolved_source_files{};
     std::vector<std::string> resolved_build_cfs{};
     std::vector<ImportDecl> file_imports{};
     std::unordered_map<std::string, std::unordered_set<std::string>> sibling_test_idents{};
+    std::vector<TypeAliasDecl> type_aliases{};
+    std::string module_doc{};
 };
 
 } // namespace cfire::frontend

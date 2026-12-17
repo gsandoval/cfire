@@ -27,6 +27,7 @@ enum class IrValueKind : std::uint8_t {
 
 struct IrExpr;
 struct IrStmt;
+struct MirProgram;
 using IrExprPtr = std::unique_ptr<IrExpr>;
 using IrStmtPtr = std::unique_ptr<IrStmt>;
 
@@ -94,7 +95,14 @@ struct IrFormatString {
         frontend::TypeId type{};
         IrExprPtr expr{};
     };
+    struct Part {
+        bool is_lit = false;
+        std::string lit_raw{};
+        std::size_t snippet_idx = 0;
+        std::string fmt_spec{};
+    };
     std::vector<Snippet> snippets{};
+    std::vector<Part> parts{};
 };
 
 struct IrLocalRef {
@@ -284,6 +292,7 @@ struct IrFnCall {
         std::string intent{};
         IrExprPtr value{};
         bool collect_seq_view = false;
+        bool wrap_to_bytes = false;
     };
     std::vector<Arg> args{};
     std::optional<IrClosureExpr> block_arg{};
@@ -303,6 +312,7 @@ struct IrMethodCall {
         std::string intent{};
         IrExprPtr value{};
         bool collect_seq_view = false;
+        bool wrap_to_bytes = false;
     };
     std::vector<Arg> args{};
     std::optional<IrClosureExpr> block_arg{};
@@ -676,6 +686,10 @@ struct IrInterfaceDecl {
     frontend::InterfaceDecl ast{};
 };
 
+struct IrTypeAliasDecl {
+    frontend::TypeAliasDecl ast{};
+};
+
 struct IrGlobalVarDecl {
     frontend::GlobalVarDecl ast{};
     std::string cpp_symbol{};
@@ -722,9 +736,11 @@ struct IrProgram {
     std::vector<IrStructDecl> structs{};
     std::vector<IrEnumDecl> enums{};
     std::vector<IrInterfaceDecl> interfaces{};
+    std::vector<IrTypeAliasDecl> type_aliases{};
     std::vector<IrGlobalVarDecl> globals{};
     std::vector<IrFnDecl> functions{};
     std::vector<IrTestDecl> tests{};
+    std::shared_ptr<MirProgram> mir{};
 };
 
 } // namespace cfire::ir

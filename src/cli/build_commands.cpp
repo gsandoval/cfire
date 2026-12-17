@@ -299,7 +299,8 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             ? cfire::build::analyze_and_emit_ir(
                 args.target, runtime_dir, false, false, args.target_triple, args.sysroot,
                 args.web_profile, args.subsystem, args.sanitize,
-                args.extra_link_libs, args.extra_pkg_configs, args.extra_includes, args.extra_defines
+                args.extra_link_libs, args.extra_pkg_configs, args.extra_includes, args.extra_defines,
+                args.ir_stage
               )
             : cfire::build::analyze_and_emit(
                 args.target, runtime_dir, false, false, args.target_triple, args.sysroot,

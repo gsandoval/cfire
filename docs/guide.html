@@ -5180,7 +5180,6 @@ cfire fix src/main.cf
       <tr><td><code>cfire/INVALID-ASSIGN-TARGET</code></td><td>Types</td><td>An assignment or destructuring assignment target is not an assignable variable, field, or index expression.</td></tr>
       <tr><td><code>cfire/INVALID-ATTRIBUTE</code></td><td>Attributes</td><td>An attribute on a declaration is unknown, misplaced, or has invalid arguments.</td></tr>
       <tr><td><code>cfire/INVALID-BUILD-VALUE</code></td><td>Build manifest</td><td>A field or argument in <code>build.cf</code> cannot be evaluated as a compile-time constant manifest value.</td></tr>
-      <tr><td><code>cfire/INVALID-CONSTRUCTOR</code></td><td>Detailed rule</td><td>Associated Function Other Than <code>make</code></td></tr>
       <tr><td><code>cfire/INVALID-DEFER</code></td><td>Control flow</td><td>A <code>defer</code> statement must defer a function/method call or a <code>{ ... }</code> block.</td></tr>
       <tr><td><code>cfire/INVALID-EXPR</code></td><td>Types</td><td>A non-value identifier (builtin callable, type name, or module namespace) was used where a value expression is required.</td></tr>
       <tr><td><code>cfire/INVALID-IMPORT</code></td><td>Imports</td><td>A module imported under a non-canonical path or wrong tier prefix (<code>core:</code> vs <code>ext:</code>).</td></tr>
@@ -5234,6 +5233,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/SLOT-CAPTURE</code></td><td>Concurrency</td><td>A slot capture <code>|mut xs[i]|</code> used outside <code>scope.spawn</code>, or a task that uses its slice other than <code>xs[i]</code>, or a slice resized while tasks write it.</td></tr>
       <tr><td><code>cfire/SPAWN-SHARED-MUT</code></td><td>Concurrency</td><td>A spawned task writes through a pointer other tasks can reach.</td></tr>
       <tr><td><code>cfire/SQL-INJECTION-RISK</code></td><td>Detailed rule</td><td>Dynamic String Concatenation or Interpolation in SQL Query</td></tr>
+      <tr><td><code>cfire/STDLIB-ABI-LEAK</code></td><td>Stdlib ABI</td><td><code>extern &quot;C&quot;</code>, <code>abi.*</code> types, and variadic <code>...</code> parameters are restricted to <code>runtime/std/</code> internals and cannot appear in user code or exposed <code>pub</code> stdlib APIs.</td></tr>
       <tr><td><code>cfire/SYNTAX</code></td><td>Syntax</td><td>The source does not parse.</td></tr>
       <tr><td><code>cfire/TRY-IN-DEFER</code></td><td>Detailed rule</td><td><code>try</code> Inside <code>defer</code> Block</td></tr>
       <tr><td><code>cfire/TRY-IN-NON-FALLIBLE-FN</code></td><td>Detailed rule</td><td><code>try</code> Inside Non-Fallible Function</td></tr>

@@ -1,22 +1,21 @@
 #pragma once
+// runtime/core/sodium.hpp — Thin C++23 Wrapper for ext:crypto/sodium (libcfire_sodium.a)
+
 #include "../cfire_prelude.hpp"
+#include "../abi/cfire_sodium_abi.h"
+#include "../abi/cfire_abi_cpp.hpp"
 #include "crypto.hpp"
 #include "encoding.hpp"
 
 #include <cstdint>
-#include <cstring>
 #include <expected>
-#include <format>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#if (defined(CFIRE_HAS_LIBSODIUM) || defined(CFIRE_USE_SODIUM)) && __has_include(<sodium.h>)
-#include <sodium.h>
+#if defined(CFIRE_HAS_LIBSODIUM) || defined(CFIRE_USE_SODIUM)
 #define CFIRE_SODIUM_NATIVE 1
-#elif defined(CFIRE_USE_SODIUM)
-#error "ext:crypto/sodium requires libsodium (<sodium.h> not found; install libsodium via 'brew install libsodium' or 'apt install libsodium-dev')"
 #endif
 
 #ifdef CFIRE_SODIUM_NATIVE
@@ -25,24 +24,18 @@ namespace cfire::sodium {
 namespace detail {
 
 inline void ensure_init() noexcept {
-    static const int rc = ::sodium_init();
-    (void)rc;
+    (void)cfire_sodium_warmup();
 }
 
 } // namespace detail
 
-// --- CSPRNG & Secure Memory Wipe ---
-
 [[nodiscard]] inline auto random_bytes(std::size_t n) -> std::vector<std::uint8_t> {
-    detail::ensure_init();
-    std::vector<std::uint8_t> buf(n);
-    if (n > 0) ::randombytes_buf(buf.data(), n);
-    return buf;
+    cfire_owned_bytes b = cfire_sodium_random_bytes(n);
+    return cfire::abi::take_bytes(b);
 }
 
 inline void memzero(std::span<std::uint8_t> buf) noexcept {
-    if (buf.empty()) return;
-    ::sodium_memzero(buf.data(), buf.size());
+    cfire_sodium_memzero(buf.data(), buf.size());
 }
 
 inline void memzero(std::string& s) noexcept {
@@ -50,31 +43,21 @@ inline void memzero(std::string& s) noexcept {
     memzero(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size()));
 }
 
-// --- BLAKE2b Generic Hash & Subkey Derivation ---
-
 [[nodiscard]] inline auto blake2b(
     std::span<const std::uint8_t> data,
     std::size_t out_len = 32,
     std::span<const std::uint8_t> key = {}
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
-    detail::ensure_init();
-    if (out_len < crypto_generichash_BYTES_MIN || out_len > crypto_generichash_BYTES_MAX) {
-        return cfire::make_error("sodium.blake2b out_len must be between 16 and 64 bytes");
-    }
-    if (!key.empty() && (key.size() < crypto_generichash_KEYBYTES_MIN || key.size() > crypto_generichash_KEYBYTES_MAX)) {
-        return cfire::make_error("sodium.blake2b key must be empty or between 16 and 64 bytes");
-    }
-    std::vector<std::uint8_t> out(out_len);
-    if (::crypto_generichash(
-            reinterpret_cast<unsigned char*>(out.data()),
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_sodium_blake2b(
+            cfire::abi::bytes_view(data),
             out_len,
-            reinterpret_cast<const unsigned char*>(data.data()),
-            data.size(),
-            key.empty() ? nullptr : reinterpret_cast<const unsigned char*>(key.data()),
-            key.size()) != 0) {
-        return cfire::make_error("libsodium crypto_generichash (BLAKE2b) failed");
+            cfire::abi::bytes_view(key),
+            &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    return out;
+    return cfire::abi::take_bytes(out);
 }
 
 [[nodiscard]] inline auto blake2b(
@@ -91,74 +74,44 @@ inline void memzero(std::string& s) noexcept {
     std::string_view context,
     std::size_t out_len = 32
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
-    detail::ensure_init();
-    if (master_key.size() != crypto_kdf_KEYBYTES) {
-        return cfire::make_error("sodium.derive_subkey requires a 32-byte master key");
-    }
-    if (out_len < crypto_kdf_BYTES_MIN || out_len > crypto_kdf_BYTES_MAX) {
-        return cfire::make_error("sodium.derive_subkey out_len must be between 16 and 64 bytes");
-    }
-    char ctx_buf[crypto_kdf_CONTEXTBYTES]{};
-    std::memcpy(ctx_buf, context.data(), std::min<std::size_t>(context.size(), crypto_kdf_CONTEXTBYTES));
-    std::vector<std::uint8_t> subkey(out_len);
-    if (::crypto_kdf_derive_from_key(
-            reinterpret_cast<unsigned char*>(subkey.data()),
-            out_len,
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_sodium_derive_subkey(
+            cfire::abi::bytes_view(master_key),
             subkey_id,
-            ctx_buf,
-            reinterpret_cast<const unsigned char*>(master_key.data())) != 0) {
-        return cfire::make_error("libsodium crypto_kdf_derive_from_key failed");
+            cfire::abi::view(context),
+            out_len,
+            &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    return subkey;
+    return cfire::abi::take_bytes(out);
 }
 
-// --- Argon2id Key Derivation & Password Hashing ---
-
+// Defaults match crypto_pwhash_OPSLIMIT_INTERACTIVE (2) and crypto_pwhash_MEMLIMIT_INTERACTIVE (67108864)
 [[nodiscard]] inline auto argon2id(
     std::span<const std::uint8_t> password,
     std::span<const std::uint8_t> salt,
     std::size_t out_len = 32,
-    std::uint64_t opslimit = crypto_pwhash_OPSLIMIT_INTERACTIVE,
-    std::size_t memlimit = crypto_pwhash_MEMLIMIT_INTERACTIVE
+    std::uint64_t opslimit = 2ULL,
+    std::size_t memlimit = 67108864ULL
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
-    detail::ensure_init();
-    if (salt.size() < crypto_pwhash_SALTBYTES) {
-        return cfire::make_error("sodium.argon2id requires at least a 16-byte salt");
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_sodium_argon2id(
+            cfire::abi::bytes_view(password),
+            cfire::abi::bytes_view(salt),
+            out_len, opslimit, memlimit, &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    if (out_len < crypto_pwhash_BYTES_MIN || out_len > 1024 || out_len > crypto_pwhash_BYTES_MAX) {
-        return cfire::make_error("sodium.argon2id out_len must be between 16 and 1024 bytes");
-    }
-    if (opslimit < crypto_pwhash_OPSLIMIT_MIN || opslimit > crypto_pwhash_OPSLIMIT_MAX) {
-        return cfire::make_error(std::format(
-            "sodium.argon2id opslimit {} out of range [{}, {}]",
-            opslimit, crypto_pwhash_OPSLIMIT_MIN, crypto_pwhash_OPSLIMIT_MAX));
-    }
-    if (memlimit < crypto_pwhash_MEMLIMIT_MIN || memlimit > crypto_pwhash_MEMLIMIT_MAX) {
-        return cfire::make_error(std::format(
-            "sodium.argon2id memlimit {} bytes out of range [{}, {}]",
-            memlimit, crypto_pwhash_MEMLIMIT_MIN, crypto_pwhash_MEMLIMIT_MAX));
-    }
-    std::vector<std::uint8_t> out(out_len);
-    if (::crypto_pwhash(
-            reinterpret_cast<unsigned char*>(out.data()),
-            static_cast<unsigned long long>(out_len),
-            reinterpret_cast<const char*>(password.data()),
-            static_cast<unsigned long long>(password.size()),
-            reinterpret_cast<const unsigned char*>(salt.data()),
-            static_cast<unsigned long long>(opslimit),
-            memlimit,
-            crypto_pwhash_ALG_ARGON2ID13) != 0) {
-        return cfire::make_error("libsodium crypto_pwhash (Argon2id) failed");
-    }
-    return out;
+    return cfire::abi::take_bytes(out);
 }
 
 [[nodiscard]] inline auto argon2id(
     std::string_view password,
     std::span<const std::uint8_t> salt,
     std::size_t out_len = 32,
-    std::uint64_t opslimit = crypto_pwhash_OPSLIMIT_INTERACTIVE,
-    std::size_t memlimit = crypto_pwhash_MEMLIMIT_INTERACTIVE
+    std::uint64_t opslimit = 2ULL,
+    std::size_t memlimit = 67108864ULL
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
     return argon2id(cfire::to_bytes(password), salt, out_len, opslimit, memlimit);
 }
@@ -167,71 +120,44 @@ inline void memzero(std::string& s) noexcept {
     std::string_view password,
     std::string_view salt,
     std::size_t out_len = 32,
-    std::uint64_t opslimit = crypto_pwhash_OPSLIMIT_INTERACTIVE,
-    std::size_t memlimit = crypto_pwhash_MEMLIMIT_INTERACTIVE
+    std::uint64_t opslimit = 2ULL,
+    std::size_t memlimit = 67108864ULL
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
     return argon2id(cfire::to_bytes(password), cfire::to_bytes(salt), out_len, opslimit, memlimit);
 }
 
 [[nodiscard]] inline auto argon2id_str(
     std::string_view password,
-    std::uint64_t opslimit = crypto_pwhash_OPSLIMIT_INTERACTIVE,
-    std::size_t memlimit = crypto_pwhash_MEMLIMIT_INTERACTIVE
+    std::uint64_t opslimit = 2ULL,
+    std::size_t memlimit = 67108864ULL
 ) -> std::expected<std::string, cfire::Error> {
-    detail::ensure_init();
-    if (opslimit < crypto_pwhash_OPSLIMIT_MIN || opslimit > crypto_pwhash_OPSLIMIT_MAX) {
-        return cfire::make_error(std::format(
-            "sodium.argon2id_str opslimit {} out of range [{}, {}]",
-            opslimit, crypto_pwhash_OPSLIMIT_MIN, crypto_pwhash_OPSLIMIT_MAX));
+    cfire_owned_str out{};
+    cfire_error err{};
+    if (cfire_sodium_argon2id_str(cfire::abi::view(password), opslimit, memlimit, &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    if (memlimit < crypto_pwhash_MEMLIMIT_MIN || memlimit > crypto_pwhash_MEMLIMIT_MAX) {
-        return cfire::make_error(std::format(
-            "sodium.argon2id_str memlimit {} bytes out of range [{}, {}]",
-            memlimit, crypto_pwhash_MEMLIMIT_MIN, crypto_pwhash_MEMLIMIT_MAX));
-    }
-    char out[crypto_pwhash_STRBYTES]{};
-    if (::crypto_pwhash_str(out, password.data(), password.size(),
-                            static_cast<unsigned long long>(opslimit), memlimit) != 0) {
-        return cfire::make_error("libsodium crypto_pwhash_str failed");
-    }
-    return std::string(out);
+    return cfire::abi::take_str(out);
 }
 
 [[nodiscard]] inline auto argon2id_verify(std::string_view encoded, std::string_view password) -> bool {
-    detail::ensure_init();
-    std::string enc_c(encoded);
-    return ::crypto_pwhash_str_verify(enc_c.c_str(), password.data(), password.size()) == 0;
+    return cfire_sodium_argon2id_verify(cfire::abi::view(encoded), cfire::abi::view(password)) != 0;
 }
-
-// --- XChaCha20-Poly1305 AEAD ---
-// Returns `nonce (24B) || ciphertext || tag (16B)` as a single authenticated packet.
 
 [[nodiscard]] inline auto xchacha20poly1305_encrypt(
     std::span<const std::uint8_t> key,
     std::span<const std::uint8_t> plaintext,
     std::span<const std::uint8_t> aad = {}
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
-    detail::ensure_init();
-    if (key.size() != 32) {
-        return cfire::make_error("xchacha20poly1305 requires a 32-byte key");
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_sodium_xchacha_encrypt(
+            cfire::abi::bytes_view(key),
+            cfire::abi::bytes_view(plaintext),
+            cfire::abi::bytes_view(aad),
+            &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    auto nonce = random_bytes(24);
-    std::vector<std::uint8_t> packet(24 + plaintext.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
-    std::memcpy(packet.data(), nonce.data(), 24);
-    unsigned long long clen = 0;
-    ::crypto_aead_xchacha20poly1305_ietf_encrypt(
-        reinterpret_cast<unsigned char*>(packet.data() + 24),
-        &clen,
-        reinterpret_cast<const unsigned char*>(plaintext.data()),
-        plaintext.size(),
-        aad.empty() ? nullptr : reinterpret_cast<const unsigned char*>(aad.data()),
-        aad.size(),
-        nullptr,
-        reinterpret_cast<const unsigned char*>(nonce.data()),
-        reinterpret_cast<const unsigned char*>(key.data())
-    );
-    packet.resize(24 + static_cast<std::size_t>(clen));
-    return packet;
+    return cfire::abi::take_bytes(out);
 }
 
 [[nodiscard]] inline auto xchacha20poly1305_encrypt(
@@ -247,30 +173,16 @@ inline void memzero(std::string& s) noexcept {
     std::span<const std::uint8_t> packet,
     std::span<const std::uint8_t> aad = {}
 ) -> std::expected<std::vector<std::uint8_t>, cfire::Error> {
-    detail::ensure_init();
-    if (key.size() != 32) {
-        return cfire::make_error("xchacha20poly1305 requires a 32-byte key");
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_sodium_xchacha_decrypt(
+            cfire::abi::bytes_view(key),
+            cfire::abi::bytes_view(packet),
+            cfire::abi::bytes_view(aad),
+            &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    if (packet.size() < 40) {
-        return cfire::make_error("xchacha20poly1305 packet too short (expected >= 40 bytes for 24B nonce + 16B tag)");
-    }
-    std::size_t pt_len = packet.size() - 40;
-    std::vector<std::uint8_t> plaintext(pt_len);
-    unsigned long long mlen = 0;
-    if (::crypto_aead_xchacha20poly1305_ietf_decrypt(
-            reinterpret_cast<unsigned char*>(plaintext.data()),
-            &mlen,
-            nullptr,
-            reinterpret_cast<const unsigned char*>(packet.data() + 24),
-            packet.size() - 24,
-            aad.empty() ? nullptr : reinterpret_cast<const unsigned char*>(aad.data()),
-            aad.size(),
-            reinterpret_cast<const unsigned char*>(packet.data()),
-            reinterpret_cast<const unsigned char*>(key.data())) != 0) {
-        return cfire::make_error("xchacha20poly1305 authentication failed: invalid key or tampered ciphertext");
-    }
-    plaintext.resize(static_cast<std::size_t>(mlen));
-    return plaintext;
+    return cfire::abi::take_bytes(out);
 }
 
 } // namespace cfire::sodium

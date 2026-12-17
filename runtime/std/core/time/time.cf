@@ -1,0 +1,429 @@
+//! # Time, Calendar Dates, Durations & RFC 3339 Formatting (`core:time`)
+//!
+//! Archive: time
+//! CoreKey: time
+//!
+//! High-resolution monotonic timing, duration arithmetic, and RFC 3339 / ISO 8601
+//! formatting backed by `std::chrono`.
+
+package time
+
+import "core:sync/context"
+
+extern "C" fn cfire_time_now_ns() -> i64
+extern "C" fn cfire_time_monotonic_ms() -> i64
+extern "C" fn cfire_time_monotonic_us() -> i64
+extern "C" fn cfire_time_unix_seconds() -> i64
+extern "C" fn cfire_time_sleep_ns(ns: i64)
+extern "C" fn cfire_time_local_offset_sec(unix_sec: i64) -> i32
+extern "C" fn cfire_time_from_ymd(year: i32, month: i32, day: i32, out_ns: *mut i64, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_time_parse_rfc3339(
+    s: abi.StrView,
+    out_ns: *mut i64,
+    out_offset_sec: *mut i32,
+    out_is_local: *mut i32,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_time_format_rfc3339(ns: i64, offset_sec: i32, is_local: i32) -> abi.OwnedStr
+extern "C" fn cfire_time_format_pattern(ns: i64, offset_sec: i32, is_local: i32, pattern: abi.StrView) -> abi.OwnedStr
+
+/// Signed nanosecond duration value type.
+pub type Duration struct {
+    nanos: i64 = 0
+}
+
+fn (self: Duration) _eq(other: Duration) -> bool {
+    return self.nanos == other.nanos
+}
+
+fn (self: Duration) _cmp(other: Duration) -> i32 {
+    if self.nanos < other.nanos {
+        return i32(-1)
+    }
+    if self.nanos > other.nanos {
+        return i32(1)
+    }
+    return i32(0)
+}
+
+/// Constructs a `Duration` from nanoseconds.
+/// ```cf
+/// d := time.Duration.from_nanos(500)
+/// ```
+fn (Duration) from_nanos(n: i64) -> Duration {
+    return Duration{nanos: n}
+}
+
+/// Constructs a `Duration` from microseconds.
+/// ```cf
+/// d := time.Duration.from_micros(500)
+/// ```
+fn (Duration) from_micros(us: i64) -> Duration {
+    return Duration{nanos: us * i64(1000)}
+}
+
+/// Constructs a `Duration` from milliseconds.
+/// ```cf
+/// d := time.Duration.from_millis(50)
+/// ```
+fn (Duration) from_millis(ms: i64) -> Duration {
+    return Duration{nanos: ms * i64(1000000)}
+}
+
+/// Constructs a `Duration` from seconds.
+/// ```cf
+/// d := time.Duration.from_secs(5)
+/// ```
+fn (Duration) from_secs(s: i64) -> Duration {
+    return Duration{nanos: s * i64(1000000000)}
+}
+
+/// Returns total nanoseconds.
+/// ```cf
+/// ns := d.as_nanos()
+/// ```
+fn (self: Duration) as_nanos() -> i64 {
+    return self.nanos
+}
+
+/// Returns whole microseconds.
+/// ```cf
+/// us := d.as_micros()
+/// ```
+fn (self: Duration) as_micros() -> i64 {
+    return self.nanos / i64(1000)
+}
+
+/// Returns whole milliseconds.
+/// ```cf
+/// ms := d.as_millis()
+/// ```
+fn (self: Duration) as_millis() -> i64 {
+    return self.nanos / i64(1000000)
+}
+
+/// Returns duration in seconds as `f64`.
+/// ```cf
+/// sec := d.as_seconds()
+/// ```
+fn (self: Duration) as_seconds() -> f64 {
+    return f64(self.nanos) / 1000000000.0
+}
+
+/// Wall-clock instant (`UTC` or tagged with a timezone offset view).
+pub type Time struct {
+    _ns: i64 = 0
+    _offset_sec: i32 = 0
+    _is_local: bool = false
+}
+
+fn (self: Time) _eq(other: Time) -> bool {
+    return self._ns == other._ns
+}
+
+fn (self: Time) _cmp(other: Time) -> i32 {
+    if self._ns < other._ns {
+        return i32(-1)
+    }
+    if self._ns > other._ns {
+        return i32(1)
+    }
+    return i32(0)
+}
+
+/// Returns the same instant formatted with UTC (`+00:00` / `Z`).
+/// ```cf
+/// u := t.utc()
+/// ```
+fn (self: Time) utc() -> Time {
+    return Time{_ns: self._ns, _offset_sec: 0, _is_local: false}
+}
+
+/// Returns the same instant tagged with the host's local timezone offset for display.
+/// ```cf
+/// loc := t.local()
+/// ```
+fn (self: Time) local() -> Time {
+    off := cfire_time_local_offset_sec(self.unix_seconds())
+    return Time{_ns: self._ns, _offset_sec: off, _is_local: true}
+}
+
+/// Formats `t` as RFC 3339 (`...Z` for UTC, `...+HH:MM`/`-HH:MM` when localized).
+/// ```cf
+/// s := t.local().format_rfc3339()
+/// ```
+fn (self: Time) format_rfc3339() -> str {
+    loc := if self._is_local { i32(1) } else { i32(0) }
+    return abi.take_str(cfire_time_format_rfc3339(self._ns, self._offset_sec, loc))
+}
+
+/// Formats `t` using `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%z`, `%:z`, `%Z`, `%a`/`%A`, `%b`/`%B`, `%%` (CRT-safe).
+/// ```cf
+/// s := t.local().format("%Y-%m-%d %H:%M:%S")
+/// ```
+fn (self: Time) format(pattern: str) -> str {
+    loc := if self._is_local { i32(1) } else { i32(0) }
+    return abi.take_str(cfire_time_format_pattern(self._ns, self._offset_sec, loc, abi.str_view(pattern)))
+}
+
+/// Returns Unix seconds since epoch.
+/// ```cf
+/// sec := t.unix_seconds()
+/// ```
+fn (self: Time) unix_seconds() -> i64 {
+    return self._ns / i64(1000000000)
+}
+
+/// Returns Unix milliseconds since epoch.
+/// ```cf
+/// ms := t.unix_millis()
+/// ```
+fn (self: Time) unix_millis() -> i64 {
+    return self._ns / i64(1000000)
+}
+
+/// Returns Unix nanoseconds since epoch.
+/// ```cf
+/// ns := t.unix_nanos()
+/// ```
+fn (self: Time) unix_nanos() -> i64 {
+    return self._ns
+}
+
+/// Returns calendar year in `t`'s offset (UTC or local).
+/// ```cf
+/// y := t.year()
+/// ```
+fn (self: Time) year() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 0)
+}
+
+/// Returns calendar month (`1..=12`) in `t`'s offset.
+/// ```cf
+/// m := t.month()
+/// ```
+fn (self: Time) month() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 1)
+}
+
+/// Returns day of month (`1..=31`) in `t`'s offset.
+/// ```cf
+/// d := t.day()
+/// ```
+fn (self: Time) day() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 2)
+}
+
+/// Returns hour (`0..=23`) in `t`'s offset.
+/// ```cf
+/// h := t.hour()
+/// ```
+fn (self: Time) hour() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 3)
+}
+
+/// Returns minute (`0..=59`) in `t`'s offset.
+/// ```cf
+/// min := t.minute()
+/// ```
+fn (self: Time) minute() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 4)
+}
+
+/// Returns second (`0..=59`) in `t`'s offset.
+/// ```cf
+/// sec := t.second()
+/// ```
+fn (self: Time) second() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 5)
+}
+
+/// Returns day of week (`0 = Sunday .. 6 = Saturday`) in `t`'s offset.
+/// ```cf
+/// wd := t.weekday()
+/// ```
+fn (self: Time) weekday() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 6)
+}
+
+/// Returns 1-based day of year (`1..=366`) in `t`'s offset.
+/// ```cf
+/// doy := t.day_of_year()
+/// ```
+fn (self: Time) day_of_year() -> i32 {
+    return abi.time_cal_field(self.unix_seconds(), self._offset_sec, 7)
+}
+
+/// Advances `t` by duration `d`, preserving its timezone offset.
+/// ```cf
+/// t2 := t.add(time.duration_seconds(5))
+/// ```
+fn (self: Time) add(d: Duration) -> Time {
+    return Time{_ns: self._ns + d.nanos, _offset_sec: self._offset_sec, _is_local: self._is_local}
+}
+
+/// Returns elapsed `Duration` between `t` and `other`.
+/// ```cf
+/// diff := t2.sub(t1)
+/// ```
+fn (self: Time) sub(other: Time) -> Duration {
+    return Duration{nanos: self._ns - other._ns}
+}
+
+/// Returns monotonic milliseconds from `std::chrono::steady_clock`.
+/// ```cf
+/// t0 := time.now_ms()
+/// ```
+pub fn now_ms() -> i64 {
+    return cfire_time_monotonic_ms()
+}
+
+/// Returns monotonic microseconds from `std::chrono::steady_clock`.
+/// ```cf
+/// us0 := time.now_us()
+/// ```
+pub fn now_us() -> i64 {
+    return cfire_time_monotonic_us()
+}
+
+/// Constructs a UTC midnight `Time` from a validated calendar date `(year, month, day)`.
+/// ```cf
+/// d := try time.from_ymd(2026, 12, 12)
+/// ```
+pub fn from_ymd(year: i32, month: i32, day: i32) -> Time! {
+    mut ns := i64(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_time_from_ymd(year, month, day, &mut ns, &mut err)) {
+        return abi.take_err(err)
+    }
+    return Time{_ns: ns, _offset_sec: 0, _is_local: false}
+}
+
+/// Returns current UTC Unix timestamp in seconds.
+/// ```cf
+/// ts := time.unix_seconds()
+/// ```
+pub fn unix_seconds() -> i64 {
+    return cfire_time_unix_seconds()
+}
+
+/// Sleeps the current thread for `ms` milliseconds.
+/// ```cf
+/// time.sleep_ms(10)
+/// ```
+pub fn sleep_ms(ms: i64) {
+    if ms > i64(0) {
+        cfire_time_sleep_ns(ms * i64(1000000))
+    }
+}
+
+/// Sleeps the current thread for `ms` or until `ctx` is cancelled; returns true if completed without cancellation.
+/// ```cf
+/// ok := time.sleep_ctx(ctx, 50)
+/// ```
+pub fn sleep_ctx(ctx: context.Context, ms: i64) -> bool {
+    if ctx.is_cancelled() {
+        return false
+    }
+    if ms <= i64(0) {
+        return true
+    }
+    return !ctx.wait_for(ms)
+}
+
+/// Returns current wall clock `Time` instant.
+/// ```cf
+/// t := time.now()
+/// ```
+pub fn now() -> Time {
+    return Time{_ns: cfire_time_now_ns(), _offset_sec: 0, _is_local: false}
+}
+
+/// Constructs a `Time` instant from Unix seconds and nanoseconds.
+/// ```cf
+/// t := time.unix(1700000000)
+/// ```
+pub fn unix(sec: i64, nsec: i64 = i64(0)) -> Time {
+    return Time{_ns: sec * i64(1000000000) + nsec, _offset_sec: 0, _is_local: false}
+}
+
+/// Constructs a `Time` instant from Unix epoch seconds.
+/// ```cf
+/// t := time.from_unix_seconds(1700000000)
+/// ```
+pub fn from_unix_seconds(sec: i64) -> Time {
+    return unix(sec, i64(0))
+}
+
+/// Parses an RFC 3339 / ISO 8601 timestamp string into a `Time` instant.
+/// ```cf
+/// t := try time.parse_rfc3339("2026-10-18T12:00:00Z")
+/// ```
+pub fn parse_rfc3339(s: str) -> Time! {
+    mut ns := i64(0)
+    mut off := i32(0)
+    mut loc := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_time_parse_rfc3339(abi.str_view(s), &mut ns, &mut off, &mut loc, &mut err)) {
+        return abi.take_err(err)
+    }
+    return Time{_ns: ns, _offset_sec: off, _is_local: loc != 0}
+}
+
+/// Constructs a typed `Duration` representing `s` seconds.
+/// ```cf
+/// d := time.duration_seconds(5)
+/// ```
+pub fn duration_seconds(s: i64) -> Duration {
+    return Duration{nanos: s * i64(1000000000)}
+}
+
+/// Constructs a typed `Duration` representing `ms` milliseconds.
+/// ```cf
+/// d := time.duration_millis(250)
+/// ```
+pub fn duration_millis(ms: i64) -> Duration {
+    return Duration{nanos: ms * i64(1000000)}
+}
+
+/// Constructs a Duration from nanoseconds.
+/// ```cf
+/// d := time.duration_nanos(1000)
+/// ```
+pub fn duration_nanos(n: i64) -> Duration {
+    return Duration{nanos: n}
+}
+
+/// Constructs a Duration from microseconds.
+/// ```cf
+/// d := time.duration_micros(500)
+/// ```
+pub fn duration_micros(us: i64) -> Duration {
+    return Duration{nanos: us * i64(1000)}
+}
+
+/// Constructs a Duration from minutes.
+/// ```cf
+/// d := time.duration_minutes(5)
+/// ```
+pub fn duration_minutes(m: i64) -> Duration {
+    return Duration{nanos: m * i64(60) * i64(1000000000)}
+}
+
+/// Constructs a Duration from hours.
+/// ```cf
+/// d := time.duration_hours(2)
+/// ```
+pub fn duration_hours(h: i64) -> Duration {
+    return Duration{nanos: h * i64(3600) * i64(1000000000)}
+}
+
+/// Sleeps the current thread for duration `d`.
+/// ```cf
+/// time.sleep(time.duration_millis(50))
+/// ```
+pub fn sleep(d: Duration) {
+    if d.nanos > i64(0) {
+        cfire_time_sleep_ns(d.nanos)
+    }
+}

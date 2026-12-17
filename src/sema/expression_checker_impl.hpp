@@ -144,7 +144,7 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::lookup_builtin_method(const MemberExpr& mem) const -> const BuiltinMethod* {
         if (!mem.object) return nullptr;
         if (const auto* oid = std::get_if<IdentExpr>(&mem.object->node);
-            oid && !is_ident_in_scope_sema(oid->name) && (is_namespace_ident_sema(oid->name) || cf_.enums.contains(oid->name))) {
+            oid && !is_ident_in_scope_sema(oid->name) && (is_namespace_ident_sema(oid->name) || resolve_enum_by_prefix_sema(oid->name) != nullptr)) {
             return nullptr;
         }
         std::uint16_t bits = builtin_recv_bits(mem.object);
@@ -612,7 +612,7 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_builtin_method_surface(const MemberExpr& mem, int line, int col) -> std::expected<void, std::string> {
         if (mem.field == "find" || mem.field == "rfind") return {};  // has its own diagnostic
         if (const auto* oid = mem.object ? std::get_if<IdentExpr>(&mem.object->node) : nullptr;
-            oid && !is_ident_in_scope_sema(oid->name) && (is_namespace_ident_sema(oid->name) || cf_.enums.contains(oid->name))) {
+            oid && !is_ident_in_scope_sema(oid->name) && (is_namespace_ident_sema(oid->name) || resolve_enum_by_prefix_sema(oid->name) != nullptr)) {
             return {};
         }
         const std::uint16_t bits = builtin_recv_bits(mem.object);
@@ -728,6 +728,13 @@
         if (local_decl && (tr.is_borrow || tr.is_mut_borrow)) {
             return emit_error(diag_at(line, col, "cfire/REFERENCE-TYPE", "'&T' is not a cfire type: write 'T'; a binding of a view is already a view"));
         }
+        if (tr.raw_name.starts_with("abi.") || tr.name.starts_with("abi.")) {
+            if (local_decl && !CheckedFile::is_stdlib_source_path(path_)) {
+                return emit_error(diag_at(line, col, "cfire/STDLIB-ABI-LEAK",
+                    std::format("stdlib ABI type '{}' cannot be used outside 'runtime/std/'", tr.raw_name.empty() ? tr.name : tr.raw_name)));
+            }
+            return {};
+        }
         if (!tr.raw_name.empty()) {
             auto dcol = tr.raw_name.find("::");
             auto dot = tr.raw_name.find('.');
@@ -748,7 +755,26 @@
                     std::string rest = tr.raw_name.substr(dot + 1);
                     return emit_error(diag_at(line, col, "cfire/UNDECLARED-IDENT", std::format("module '{}' is imported as '{}'; use '{}.{}'", qual, active_alias, active_alias, rest)));
                 }
-                if (const std::string ns = local_decl ? resolve_stdlib_ns_sema(qual) : std::string(); !ns.empty() && !is_cpp_qualifier_sema(qual) && !is_vendor_alias_sema(qual)) {
+                std::string ns = local_decl ? resolve_stdlib_ns_sema(qual) : std::string();
+                if (local_decl && ns.empty() && !is_cpp_qualifier_sema(qual) && !is_vendor_alias_sema(qual)) {
+                    if (const auto* se = cfire::StdlibRegistry::instance().find_by_pkg_tag(qual)) {
+                        ns = se->ns_alias;
+                    } else {
+                        std::string resolved_pkg = resolve_pkg_for_qualifier_sema(qual);
+                        if (!resolved_pkg.empty()) {
+                            if (const auto* se2 = cfire::StdlibRegistry::instance().find_by_pkg_tag(resolved_pkg)) {
+                                ns = se2->ns_alias;
+                            } else if (resolved_pkg.starts_with("core:") || resolved_pkg.starts_with("ext:")) {
+                                ns = cfire::modules::canonical_ns_for_import(resolved_pkg).first;
+                            } else if (auto cit = cf_.core_aliases.find(qual); cit != cf_.core_aliases.end()) {
+                                ns = cit->second;
+                            } else if (resolved_pkg.starts_with("cfire_std_") && StdlibCatalogIndex::instance().has_namespace(qual)) {
+                                ns = qual;
+                            }
+                        }
+                    }
+                }
+                if (!ns.empty() && !is_cpp_qualifier_sema(qual) && !is_vendor_alias_sema(qual)) {
                     const bool manifest = std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build";
                     if (std::string why = stdlib_type_name_problem(ns, tr.raw_name.substr(dot + 1), manifest); !why.empty()) {
                         return emit_error(diag_at(line, col, "cfire/UNKNOWN-STDLIB-TYPE", why));
@@ -824,7 +850,7 @@
         if (name.empty() || is_builtin_ident_sema(name)) return true;
         if (is_ident_in_scope_sema(name)) return true;
         if (is_namespace_ident_sema(name)) return true;
-        if (cf_.struct_tags.contains(name) || cf_.enums.contains(name) || cf_.variant_to_enum.contains(name)) return true;
+        if (cf_.struct_tags.contains(name) || cf_.enums.contains(name) || cf_.type_aliases.contains(name) || cf_.variant_to_enum.contains(name)) return true;
         for (const auto& st : cf_.ast.structs) {
             if (st.name == name) return true;
         }
@@ -894,12 +920,16 @@
         auto sep = name.find_first_of(".:");
         if (sep == std::string_view::npos) {
             // Bare name declared in the owning (non-main) package is that package's type.
-            if (!owner_pkg.empty() && owner_pkg != "main" && !name.starts_with("cfire_pkg_")) {
+            if (!owner_pkg.empty() && owner_pkg != "main" && !name.starts_with("cfire_pkg_") && !name.starts_with("cfire_std_")) {
                 for (const auto& st : cf_.ast.structs) {
-                    if (st.name == name && st.package_name == owner_pkg) return std::format("{}.{}", owner_pkg, name);
+                    if ((st.name == name || CheckedFile::strip_pkg_mangle(st.name) == name) && st.package_name == owner_pkg) {
+                        return std::format("{}.{}", owner_pkg, name);
+                    }
                 }
                 for (const auto& en : cf_.ast.enums) {
-                    if (en.name == name && en.package_name == owner_pkg) return std::format("{}.{}", owner_pkg, name);
+                    if ((en.name == name || CheckedFile::strip_pkg_mangle(en.name) == name) && en.package_name == owner_pkg) {
+                        return std::format("{}.{}", owner_pkg, name);
+                    }
                 }
             }
             return std::string(name);
@@ -908,6 +938,9 @@
         if (name[sep] == ':' && !is_dcolon) return std::string(name);
         std::string_view head = name.substr(0, sep);
         std::string_view rest = name.substr(sep + (is_dcolon ? 2 : 1));
+        if (std::string resolved_pkg = resolve_pkg_for_qualifier_sema(head); !resolved_pkg.empty()) {
+            return std::format("{}.{}", resolved_pkg, rest);
+        }
         if (is_package_qualifier_sema(head)) return std::format("{}.{}", head, rest);
         return std::string(name);
     }
@@ -1166,8 +1199,14 @@
                 return res;
             }
         }
-        // 5. Enum
+        // 5. Enum (or enum type alias)
         if (cf_.enums.contains(name)) {
+            res.kind = SymbolKind::Struct;
+            res.canonical_name = name;
+            res.type_name = name;
+            return res;
+        }
+        if (cf_.type_aliases.contains(name)) {
             res.kind = SymbolKind::Struct;
             res.canonical_name = name;
             res.type_name = name;
@@ -1274,35 +1313,47 @@
                 res.canonical_name = mem.field;
                 return res;
             }
-            // Enum variant: Shape::Circle or Shape.Circle
-            if (cf_.enums.contains(id->name)) {
-                res.kind = SymbolKind::EnumVariant;
-                res.owner_type = id->name;
-                res.canonical_name = std::format("{}::{}", id->name, mem.field);
-                res.type_name = id->name;
-                return res;
+            // Enum variant: Shape::Circle or Shape.Circle (including through enum type aliases)
+            if (!is_ident_in_scope_sema(id->name)) {
+                if (const auto* en = resolve_enum_by_prefix_sema(id->name)) {
+                    res.kind = SymbolKind::EnumVariant;
+                    res.owner_type = en->name;
+                    res.canonical_name = std::format("{}::{}", id->name, mem.field);
+                    res.type_name = en->name;
+                    return res;
+                }
             }
             // If id is NOT a local/param variable, check core namespace and packages
             if (!param_names_.contains(id->name) && !local_defined_vars_.contains(id->name) &&
                 !mut_vars_.contains(id->name) && !imm_vars_.contains(id->name)) {
-                std::string pkg_qualified = id->name + "." + mem.field;
+                std::string resolved_pkg = resolve_pkg_for_qualifier_sema(id->name);
+                if (resolved_pkg.empty()) resolved_pkg = id->name;
+                std::string pkg_qualified = resolved_pkg + "." + mem.field;
                 if (auto it = cf_.fn_sigs.find(pkg_qualified); it != cf_.fn_sigs.end()) {
                     res.kind = SymbolKind::Function;
-                    res.package_name = id->name;
-                    if (cf_.colliding_fn_names.contains(mem.field)) {
-                        res.canonical_name = std::format("cfire_pkg_{}__{}", id->name, sanitize_cpp_ident(mem.field));
+                    res.package_name = resolved_pkg;
+                    if (it->second.is_extern_c) {
+                        res.canonical_name = it->second.extern_link_name.empty()
+                            ? sanitize_cpp_ident(mem.field)
+                            : it->second.extern_link_name;
+                    } else if (it->second.is_stdlib && !resolved_pkg.empty()) {
+                        res.canonical_name = std::format("cfire_std_{}__{}", resolved_pkg, sanitize_cpp_ident(mem.field));
+                    } else if (cf_.colliding_fn_names.contains(mem.field)) {
+                        res.canonical_name = std::format("cfire_pkg_{}__{}", resolved_pkg, sanitize_cpp_ident(mem.field));
                     } else {
                         res.canonical_name = sanitize_cpp_ident(mem.field);
                     }
                     return res;
                 }
                 for (const auto& gv : cf_.ast.global_vars) {
-                    if (gv.name == mem.field && gv.package_name == id->name) {
+                    if (gv.name == mem.field && gv.package_name == resolved_pkg) {
                         res.kind = SymbolKind::Global;
-                        res.package_name = id->name;
+                        res.package_name = resolved_pkg;
                         res.type_name = gv.type ? gv.type->name : "";
-                        if (cf_.colliding_gv_names.contains(mem.field)) {
-                            res.canonical_name = std::format("cfire_pkg_{}__{}", id->name, sanitize_cpp_ident(mem.field));
+                        if (gv.is_stdlib && !resolved_pkg.empty()) {
+                            res.canonical_name = std::format("cfire_std_{}__{}", resolved_pkg, sanitize_cpp_ident(mem.field));
+                        } else if (cf_.colliding_gv_names.contains(mem.field)) {
+                            res.canonical_name = std::format("cfire_pkg_{}__{}", resolved_pkg, sanitize_cpp_ident(mem.field));
                         } else {
                             res.canonical_name = sanitize_cpp_ident(mem.field);
                         }
@@ -1453,30 +1504,61 @@
 
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_enum_by_prefix_sema(std::string_view prefix) const -> const EnumDecl* {
-        if (prefix.empty()) return nullptr;
-        std::string p_str(prefix);
-        if (auto it = cf_.enums.find(p_str); it != cf_.enums.end()) {
-            return &it->second;
-        }
-        if (auto dot = prefix.find('.'); dot != std::string_view::npos) {
-            std::string_view pkg = prefix.substr(0, dot);
-            std::string_view ename = prefix.substr(dot + 1);
-            std::string mangled = std::format("cfire_pkg_{}__{}", pkg, ename);
-            if (auto it = cf_.enums.find(mangled); it != cf_.enums.end()) {
+        auto resolve_impl = [&](auto& self, std::string_view pfx, int depth) -> const EnumDecl* {
+            if (pfx.empty() || depth > 4) return nullptr;
+            std::string p_str(pfx);
+            if (auto it = cf_.enums.find(p_str); it != cf_.enums.end()) {
                 return &it->second;
             }
-            for (const auto& [k, en] : cf_.enums) {
-                (void)k;
-                std::string orig = en.name;
-                if (orig.starts_with("cfire_pkg_")) {
-                    if (auto sep = orig.find("__"); sep != std::string::npos) orig = orig.substr(sep + 2);
+            if (auto ait = cf_.type_aliases.find(p_str); ait != cf_.type_aliases.end() && ait->second.target.type_args.empty()) {
+                std::string tgt = !ait->second.target.raw_name.empty() ? ait->second.target.raw_name : ait->second.target.name;
+                for (std::size_t i = 0; i + 1 < tgt.size(); ++i) {
+                    if (tgt[i] == ':' && tgt[i + 1] == ':') { tgt.replace(i, 2, "."); }
                 }
-                if (en.package_name == pkg && orig == ename) {
-                    return &en;
+                if (const auto* hit = self(self, tgt, depth + 1)) return hit;
+            }
+            if (auto dot = pfx.find('.'); dot != std::string_view::npos) {
+                std::string_view pkg = pfx.substr(0, dot);
+                std::string_view ename = pfx.substr(dot + 1);
+                std::string rpkg = resolve_pkg_for_qualifier_sema(pkg);
+                if (rpkg.empty()) rpkg = std::string(pkg);
+                if (auto it = cf_.enums.find(std::format("cfire_std_{}__{}", rpkg, ename)); it != cf_.enums.end()) {
+                    return &it->second;
+                }
+                std::string mangled = std::format("cfire_pkg_{}__{}", rpkg, ename);
+                if (auto it = cf_.enums.find(mangled); it != cf_.enums.end()) {
+                    return &it->second;
+                }
+                for (const std::string& ak : {
+                         std::format("cfire_std_{}__{}", rpkg, ename),
+                         std::format("cfire_pkg_{}__{}", rpkg, ename),
+                         std::format("{}.{}", rpkg, ename),
+                         std::format("{}.{}", pkg, ename)}) {
+                    if (auto ait = cf_.type_aliases.find(ak); ait != cf_.type_aliases.end() && ait->second.target.type_args.empty()) {
+                        std::string tgt = !ait->second.target.raw_name.empty() ? ait->second.target.raw_name : ait->second.target.name;
+                        for (std::size_t i = 0; i + 1 < tgt.size(); ++i) {
+                            if (tgt[i] == ':' && tgt[i + 1] == ':') { tgt.replace(i, 2, "."); }
+                        }
+                        if (!tgt.contains('.') && !ait->second.source_path.empty()) {
+                            // Try resolving target relative to alias's package imports if unqualified
+                        }
+                        if (const auto* hit = self(self, tgt, depth + 1)) return hit;
+                    }
+                }
+                for (const auto& [k, en] : cf_.enums) {
+                    (void)k;
+                    std::string orig = en.name;
+                    if (orig.starts_with("cfire_pkg_") || orig.starts_with("cfire_std_")) {
+                        if (auto sep = orig.find("__"); sep != std::string::npos) orig = orig.substr(sep + 2);
+                    }
+                    if ((en.package_name == rpkg || en.package_name == pkg) && orig == ename) {
+                        return &en;
+                    }
                 }
             }
-        }
-        return nullptr;
+            return nullptr;
+        };
+        return resolve_impl(resolve_impl, prefix, 0);
     }
 
 
@@ -1612,6 +1694,13 @@
                     if (obj_id->name == "char" && mem->field == "from_u32") return false;
                 }
                 const auto& idx = StdlibCatalogIndex::instance();
+                if (obj_id && !is_ident_in_scope_sema(obj_id->name) &&
+                    resolve_pkg_for_qualifier_sema(obj_id->name) == "core_cli" &&
+                    (mem->field == "parse" || mem->field == "try_parse")) {
+                    if (out_callee) *out_callee = "cli." + mem->field;
+                    if (out_ret) *out_ret = "T!";
+                    return true;
+                }
                 const std::string resolved_ns = obj_id ? resolve_stdlib_ns_sema(obj_id->name) : std::string{};
                 if (obj_id && !resolved_ns.empty() && !is_ident_in_scope_sema(obj_id->name)) {
                     if (const auto* sfn = idx.find_ns_fn(resolved_ns, mem->field)) {
@@ -1790,8 +1879,14 @@
         }
         if (const auto* tr = std::get_if<TryExpr>(&e->node)) {
             // `try f` on a `T?!` function leaves a `T?` (`try regex.find(p, s) or { ... }`).
+            TypeId unwrapped = infer_expr_type_id_sema(e);
+            if (unwrapped.is_valid() && cf_.type_table.is_optional(unwrapped)) return true;
             if (const auto* call = tr->inner ? std::get_if<CallExpr>(&tr->inner->node) : nullptr) {
                 if (const auto* mem = std::get_if<MemberExpr>(&call->callee->node)) {
+                    if (const auto* sig = resolve_member_call_sig(*mem);
+                        sig && sig->return_type.is_fallible && sig->return_type.is_optional) {
+                        return true;
+                    }
                     const auto* obj_id = mem->object ? std::get_if<IdentExpr>(&mem->object->node) : nullptr;
                     const auto& idx = StdlibCatalogIndex::instance();
                     if (obj_id && !is_ident_in_scope_sema(obj_id->name)) {
@@ -2066,7 +2161,7 @@
                     return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
                         std::format("module namespace '{}' cannot be used as a value; access a member with '{}.<name>'", id->name, id->name))));
                 }
-                if ((cf_.struct_tags.contains(id->name) || cf_.enums.contains(id->name)) &&
+                if ((cf_.struct_tags.contains(id->name) || cf_.enums.contains(id->name) || cf_.type_aliases.contains(id->name)) &&
                     !cf_.variant_to_enum.contains(id->name)) {
                     return finalize(emit_error(diag_at(e->line, e->col, "cfire/INVALID-EXPR",
                         std::format("type '{}' cannot be used as a value", id->name))));
@@ -2083,7 +2178,7 @@
             return finalize(std::move(r));
         }
         if (const auto* un = std::get_if<UnaryExpr>(&e->node)) {
-            if (un->op == "&" || un->op == "&mut") {
+            if ((un->op == "&" || un->op == "&mut") && !CheckedFile::is_stdlib_source_path(path_)) {
                 return finalize(emit_error(diag_at(e->line, e->col, "cfire/RAW-POINTER", std::format(
                     "'{}x' takes a raw pointer, which cfire keeps to C++ interop: pass the value itself (parameters are views by default, "
                     "'mut' when the callee changes it), give each task its slot with 'scope.spawn |mut xs[i]|', hold heap data in "
@@ -3047,14 +3142,60 @@
             return emit_error(diag_at(line, col > 0 ? col + 1 : col, "cfire/UNKNOWN-FIELD",
                 std::format("type parameter '{}' has no field or method '{}' allowed by its constraints", owner_d.name, mem.field)));
         }
+        auto typeref_uses_abi = [&](auto& self, const TypeRef& tr) -> bool {
+            if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||
+                tr.name.starts_with("abi.") || tr.name.starts_with("abi::")) {
+                return true;
+            }
+            if (tr.elem_type && self(self, *tr.elem_type)) return true;
+            if (tr.key_type && self(self, *tr.key_type)) return true;
+            for (const auto& ta : tr.type_args) if (self(self, ta)) return true;
+            for (const auto& tt : tr.tuple_types) if (self(self, tt)) return true;
+            for (const auto& fp : tr.fn_params) if (self(self, fp)) return true;
+            if (tr.fn_ret && self(self, *tr.fn_ret)) return true;
+            return false;
+        };
+        auto check_field_privacy = [&](const StructDecl& sdef) -> std::expected<void, std::string> {
+            if (cf_.normalize_pkg(pkg_name_) == cf_.normalize_pkg(sdef.package_name)) return {};
+            for (const auto& sf : sdef.fields) {
+                if (sf.name == mem.field) {
+                    if (typeref_uses_abi(typeref_uses_abi, sf.type)) {
+                        return emit_error(diag_at(line, col > 0 ? col + 1 : col, "cfire/STDLIB-ABI-LEAK",
+                            std::format("private ABI field '{}.{}' is restricted to package '{}'", sdef.name, sf.name, cf_.normalize_pkg(sdef.package_name))));
+                    }
+                    if (sf.name.starts_with('_')) {
+                        check_cross_package_decl(sdef.package_name, false, "struct field",
+                            std::format("{}.{}", sdef.name, sf.name), sdef.source_path, sf.line,
+                            line, col > 0 ? col + 1 : col);
+                    }
+                    break;
+                }
+            }
+            return {};
+        };
         auto sit = cf_.struct_tags.find(owner);
-        if (sit == cf_.struct_tags.end()) return {};
+        if (sit == cf_.struct_tags.end()) {
+            if (auto sdit = cf_.struct_defs.find(owner); sdit != cf_.struct_defs.end()) {
+                if (auto r = check_field_privacy(sdit->second); !r) return r;
+            }
+            return {};
+        }
         for (const auto& f : sit->second) {
-            if (f.field_name == mem.field) return {};
+            if (f.field_name == mem.field) {
+                if (auto sdit = cf_.struct_defs.find(owner); sdit != cf_.struct_defs.end()) {
+                    if (auto r = check_field_privacy(sdit->second); !r) return r;
+                }
+                return {};
+            }
         }
         if (cf_.methods.contains(owner + "::" + mem.field) || cf_.methods.contains(owner + "." + mem.field)) return {};
         if (auto oit = cf_.method_owners.find(mem.field); oit != cf_.method_owners.end() && oit->second.contains(owner)) return {};
         if (resolve_member_call_sig(mem) != nullptr) return {};
+        if (callee_members_.contains(&mem)) {
+            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                std::format("unknown {} method '{}'", owner, mem.field),
+                {{"method", mem.field}, {"replacement", ""}}));
+        }
         std::string known;
         for (const auto& f : sit->second) known += (known.empty() ? "" : ", ") + f.field_name;
         return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD", std::format("struct '{}' has no field or method '{}' (fields: {})", owner, mem.field, known.empty() ? "none" : known)));
@@ -3116,7 +3257,11 @@
                 case TypeKind::Own:
                     return true;
                 case TypeKind::NominalStruct:
+                    if (d.name == "abi.Handle" || d.name == "abi::Handle") return true;
                     if (cf_.move_only_structs.contains(d.name)) return true;
+                    if (const StructDecl* mst = json_support::find_struct_decl(cf_, d.name, d.package_name.empty() ? pkg_name_ : d.package_name)) {
+                        if (mst->is_move_only || mst->has_drop || cf_.move_only_structs.contains(mst->name)) return true;
+                    }
                     if (d.name.size() >= 2 && d.name.front() == '(' && d.name.back() == ')') {
                         std::string_view inner(d.name.data() + 1, d.name.size() - 2);
                         int depth = 0;
@@ -3184,11 +3329,44 @@
         if (const StdlibStruct* sst = lookup_stdlib_struct(st.type_name)) {
             return check_stdlib_struct_fields(*sst, st, line, col);
         }
+        auto typeref_uses_abi = [&](auto& self, const TypeRef& tr) -> bool {
+            if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||
+                tr.name.starts_with("abi.") || tr.name.starts_with("abi::")) {
+                return true;
+            }
+            if (tr.elem_type && self(self, *tr.elem_type)) return true;
+            if (tr.key_type && self(self, *tr.key_type)) return true;
+            for (const auto& ta : tr.type_args) if (self(self, ta)) return true;
+            for (const auto& tt : tr.tuple_types) if (self(self, tt)) return true;
+            for (const auto& fp : tr.fn_params) if (self(self, fp)) return true;
+            if (tr.fn_ret && self(self, *tr.fn_ret)) return true;
+            return false;
+        };
+        auto check_struct_lit_field_privacy = [&](const StructDecl& sdef) -> std::expected<void, std::string> {
+            if (cf_.normalize_pkg(pkg_name_) == cf_.normalize_pkg(sdef.package_name)) return {};
+            const StructField* priv_field = nullptr;
+            const StructField* abi_field = nullptr;
+            for (const auto& sf : sdef.fields) {
+                if (!abi_field && typeref_uses_abi(typeref_uses_abi, sf.type)) abi_field = &sf;
+                if (!priv_field && sf.name.starts_with('_')) priv_field = &sf;
+            }
+            if (abi_field) {
+                return emit_error(diag_at(line, col, "cfire/STDLIB-ABI-LEAK",
+                    std::format("struct '{}' contains internal ABI field '{}' and cannot be constructed outside package '{}'",
+                        st.type_name, abi_field->name, cf_.normalize_pkg(sdef.package_name))));
+            }
+            if (priv_field) {
+                check_cross_package_decl(sdef.package_name, false, "private struct field",
+                    std::format("{}.{}", sdef.name, priv_field->name), sdef.source_path, priv_field->line, line, col);
+            }
+            return {};
+        };
         if (!st.type_args.empty()) {
             auto sdit = cf_.struct_defs.find(st.type_name);
             if (sdit == cf_.struct_defs.end()) sdit = cf_.struct_defs.find(canonical_nominal_path_sema(st.type_name));
             if (sdit == cf_.struct_defs.end()) return {};
             const auto& sdef = sdit->second;
+            if (auto r = check_struct_lit_field_privacy(sdef); !r) return r;
             std::unordered_map<std::string, TypeId> env;
             for (std::size_t i = 0; i < sdef.type_params.size() && i < st.type_args.size(); ++i) {
                 env[sdef.type_params[i].name] = resolve_typeref(st.type_args[i]);
@@ -3218,6 +3396,7 @@
         if (sdit == cf_.struct_defs.end()) sdit = cf_.struct_defs.find(canonical_nominal_path_sema(st.type_name));
         if (sdit != cf_.struct_defs.end()) {
             const auto& sdef = sdit->second;
+            if (auto r = check_struct_lit_field_privacy(sdef); !r) return r;
             for (const auto& f : st.fields) {
                 auto fit = std::find_if(sdef.fields.begin(), sdef.fields.end(), [&](const StructField& sf) { return sf.name == f.name; });
                 if (fit == sdef.fields.end()) {
@@ -3354,6 +3533,11 @@
                     return {};
                 }
             }
+            if (callee_members_.contains(&mem)) {
+                if (const auto* st_sig = resolve_member_call_sig(mem); st_sig && st_sig->is_static_method) {
+                    return {};
+                }
+            }
         }
         if (mem.object) non_value_ctx_exprs_.insert(mem.object);
         if (auto r = check_expr(mem.object); !r) return r;
@@ -3362,8 +3546,8 @@
             std::string eprefix;
             if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node);
                 obj_id && !is_ident_in_scope_sema(obj_id->name)) {
-                if (auto eit = cf_.enums.find(obj_id->name); eit != cf_.enums.end()) {
-                    en = &eit->second;
+                if (const auto* hit = resolve_enum_by_prefix_sema(obj_id->name)) {
+                    en = hit;
                     eprefix = obj_id->name;
                 }
             } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
@@ -3395,18 +3579,22 @@
         if (!mem.is_namespace && mem.object) {
             if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node)) {
                 if (cf_.enums.contains(obj_id->name)) {
-                    if (mem.field != "from_i32" && mem.field != "from_i64" && mem.field != "from_string") {
+                    const FnDecl* static_hit = callee_members_.contains(&mem) ? resolve_member_call_sig(mem) : nullptr;
+                    if (!(static_hit && static_hit->is_static_method) &&
+                        mem.field != "from_i32" && mem.field != "from_i64" && mem.field != "from_string") {
                         return emit_error(diag_at(line, col, "cfire/DEPRECATED-SEPARATOR", std::format("'.' is not a valid separator for enum variant '{}'; use '::' (e.g. '{}::{}')", mem.field, obj_id->name, mem.field), {{"kind", "enum-variant"}}));
                     }
                 }
             } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
-                if (cf_.enums.contains(sub_mem->field) ||
-                    sub_mem->field == "Level" || sub_mem->field == "OpenMode" || sub_mem->field == "Waveform" ||
-                    sub_mem->field == "SfxPreset" || sub_mem->field == "SessionMode" ||
-                    sub_mem->field == "Align" || sub_mem->field == "Icon" ||
-                    sub_mem->field == "FrameMode" || sub_mem->field == "TouchKind" ||
-                    sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
-                    sub_mem->field == "Format") {
+                const FnDecl* static_hit = callee_members_.contains(&mem) ? resolve_member_call_sig(mem) : nullptr;
+                if (!(static_hit && static_hit->is_static_method) &&
+                    (cf_.enums.contains(sub_mem->field) ||
+                     sub_mem->field == "Level" || sub_mem->field == "OpenMode" || sub_mem->field == "Waveform" ||
+                     sub_mem->field == "SfxPreset" || sub_mem->field == "SessionMode" ||
+                     sub_mem->field == "Align" || sub_mem->field == "Icon" ||
+                     sub_mem->field == "FrameMode" || sub_mem->field == "TouchKind" ||
+                     sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
+                     sub_mem->field == "Format")) {
                     std::string pkg = std::holds_alternative<IdentExpr>(sub_mem->object->node) ? std::get<IdentExpr>(sub_mem->object->node).name : "";
                     return emit_error(diag_at(line, col, "cfire/DEPRECATED-SEPARATOR", std::format("'.' is not a valid separator for enum variant '{}'; use '::' (e.g. '{}.{}::{}')", mem.field, pkg, sub_mem->field, mem.field), {{"kind", "enum-variant"}}));
                 }
@@ -4027,22 +4215,33 @@
 
     // the declared constructor `fn (T) make(...)` of a local type, lowered as `cfire_ctor_T`.
     CFIRE_SEMA_INLINE auto SemaFnChecker::find_user_ctor(const TypeRef& t) const -> const FnDecl* {
-        std::string name = t.name;
-        for (auto p = name.find("::"); p != std::string::npos; p = name.find("::")) name.replace(p, 2, ".");
+        std::string full = canonical_nominal_path_sema(t.name);
+        for (auto p = full.find("::"); p != std::string::npos; p = full.find("::")) full.replace(p, 2, ".");
+        if (auto br = full.find('['); br != std::string::npos) full = full.substr(0, br);
+        std::string leaf = full;
         std::string ns;
-        if (auto dot = name.rfind('.'); dot != std::string::npos) {
-            ns = name.substr(0, dot);
-            name = name.substr(dot + 1);
+        if (auto dot = full.rfind('.'); dot != std::string::npos) {
+            ns = full.substr(0, dot);
+            leaf = full.substr(dot + 1);
         }
-        if (auto br = name.find('['); br != std::string::npos) name = name.substr(0, br);
-        const std::string fn_name = "cfire_ctor_" + name;
+        std::vector<std::string> candidates;
         if (!ns.empty()) {
-            if (auto it = cf_.fn_sigs.find(ns + "." + fn_name); it != cf_.fn_sigs.end()) return &it->second;
+            candidates.push_back(ns + ".cfire_ctor_" + leaf);
+            candidates.push_back(std::format("cfire_std_{}__cfire_ctor_{}", ns, leaf));
+            candidates.push_back(std::format("cfire_pkg_{}__cfire_ctor_{}", ns, leaf));
+            candidates.push_back(ns + ".cfire_ctor_" + std::format("cfire_std_{}__{}", ns, leaf));
+            candidates.push_back(ns + ".cfire_ctor_" + std::format("cfire_pkg_{}__{}", ns, leaf));
         }
         if (!pkg_name_.empty()) {
-            if (auto it = cf_.fn_sigs.find(pkg_name_ + "." + fn_name); it != cf_.fn_sigs.end()) return &it->second;
+            candidates.push_back(pkg_name_ + ".cfire_ctor_" + leaf);
+            candidates.push_back(pkg_name_ + ".cfire_ctor_" + std::format("cfire_std_{}__{}", pkg_name_, leaf));
+            candidates.push_back(pkg_name_ + ".cfire_ctor_" + std::format("cfire_pkg_{}__{}", pkg_name_, leaf));
         }
-        if (auto it = cf_.fn_sigs.find(fn_name); it != cf_.fn_sigs.end()) return &it->second;
+        candidates.push_back("cfire_ctor_" + leaf);
+        candidates.push_back("cfire_ctor_" + full);
+        for (const auto& k : candidates) {
+            if (auto it = cf_.fn_sigs.find(k); it != cf_.fn_sigs.end()) return &it->second;
+        }
         return nullptr;
     }
 

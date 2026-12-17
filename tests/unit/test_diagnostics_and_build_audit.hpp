@@ -168,10 +168,10 @@ void test_sync_context_parent_lifetime([[maybe_unused]] const std::filesystem::p
     auto bg = ctx::background();
 
     // 1. A cancelled, out-of-scope child is freed (previously kept alive by the parent's callback).
-    std::weak_ptr<ctx::ContextState> weak_child;
+    ctx::detail::WeakContext weak_child;
     {
         auto [c, cancel] = ctx::with_cancel(bg);
-        weak_child = c.raw_state();
+        weak_child = c.weak_for_test();
         cancel("done");
     }
     require(weak_child.expired(), "cancelled child context is freed once out of scope");
@@ -183,11 +183,7 @@ void test_sync_context_parent_lifetime([[maybe_unused]] const std::filesystem::p
         (void)t;
         (void)tcancel;
     }
-    std::size_t pending = 0;
-    {
-        std::lock_guard<std::mutex> lk(bg.raw_state()->mu);
-        pending = bg.raw_state()->callbacks.size();
-    }
+    std::size_t pending = bg.pending_callbacks_for_test();
     require(pending == 0, std::format("background() holds {} stale child callbacks after 1000 dropped children", pending));
 
     // 3. Deriving from an already-cancelled parent completes (previously self-deadlocked on the parent mutex).
@@ -267,29 +263,27 @@ void test_secure_temp_storage(const std::filesystem::path& rt_dir) {
     }
     require(hits == 0, std::format("{} source file(s) create predictable temp paths; use cfire::detail::SecureTempDir", hits));
 
-    // Regression gate: every cfire runtime type & container specialization must satisfy std::formattable<T, char>
-    // (C++23 range formatting requires FormatContext-templated formatters, not hardcoded std::format_context&).
-#if defined(__cpp_lib_format_ranges)
-    static_assert(std::formattable<cfire::Char, char>);
-    static_assert(std::formattable<cfire::str_ref, char>);
-    static_assert(std::formattable<cfire::slice_ref<int>, char>);
-    static_assert(std::formattable<cfire::slice_ref<cfire::Char>, char>);
-    static_assert(std::formattable<cfire::Error, char>);
-    static_assert(std::formattable<cfire::json::Value, char>);
-    static_assert(std::formattable<std::vector<cfire::Char>, char>);
-    static_assert(std::formattable<std::vector<std::vector<cfire::Char>>, char>);
-    static_assert(std::formattable<std::vector<cfire::json::Value>, char>);
-    static_assert(std::formattable<std::tuple<cfire::Char, cfire::str_ref>, char>);
-    static_assert(std::formattable<cfire::MapEntry<std::string, cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::Deque<cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::Set<cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::Map<std::string, cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::SortedSet<cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::SortedMap<std::string, cfire::Char>, char>);
-    static_assert(std::formattable<cfire::collections::PriorityQueue<cfire::Char>, char>);
-#endif
+    // Regression gate: every cfire runtime type & container specialization must satisfy cfire::rt_fmt::is_formattable_v<T>
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::Char>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::str_ref>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::slice_ref<int>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::slice_ref<cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::Error>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::json::Value>);
+    static_assert(cfire::rt_fmt::is_formattable_v<std::vector<cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<std::vector<std::vector<cfire::Char>>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<std::vector<cfire::json::Value>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<std::tuple<cfire::Char, cfire::str_ref>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::MapEntry<std::string, cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::Deque<cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::Set<cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::Map<std::string, cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::SortedSet<cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::SortedMap<std::string, cfire::Char>>);
+    static_assert(cfire::rt_fmt::is_formattable_v<cfire::collections::PriorityQueue<cfire::Char>>);
+
     int hardcoded_fmt_ctx = 0;
-    const std::regex hardcoded_fmt_ctx_re(R"(auto\s+format\s*\([^)]*std::format_context)");
+    const std::regex hardcoded_fmt_ctx_re(R"(auto\s+format\s*\([^)]*std::format_context|struct\s+std::formatter<)");
     for (std::string_view sub : {"runtime", "src/codegen"}) {
         auto dir = cfire_test_diag_audit::find_repo_dir(rt_dir, sub);
         if (!std::filesystem::exists(dir)) continue;
@@ -303,11 +297,11 @@ void test_secure_temp_storage(const std::filesystem::path& rt_dir) {
             if (!text) continue;
             if (std::regex_search(*text, hardcoded_fmt_ctx_re)) {
                 ++hardcoded_fmt_ctx;
-                std::println(stderr, "  hardcoded std::format_context& in std::formatter::format in {}", pstr);
+                std::println(stderr, "  unexpected std::formatter / std::format_context in {}", pstr);
             }
         }
     }
     require(hardcoded_fmt_ctx == 0,
-        std::format("{} file(s) hardcode std::format_context& in std::formatter::format; template FormatContext instead",
+        std::format("{} file(s) still reference std::formatter / std::format_context; use cfire::rt_fmt::Writer instead",
             hardcoded_fmt_ctx));
 }

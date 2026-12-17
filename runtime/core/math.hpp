@@ -1,6 +1,7 @@
 #pragma once
 #include "../cfire_prelude.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <random>

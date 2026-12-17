@@ -19,6 +19,7 @@ rsync -a --delete --no-owner --no-group \
   --filter='P *.o.log' \
   --filter='P *.d' \
   --filter='P .cfire/' \
+  --filter='P .cfire_rt_build/' \
   /mnt/vm-shared/cfire/ /root/cfire-vm/
 cd /root/cfire-vm
 find . -maxdepth 3 \( -name '*.o' -o -name '*.pch' \) -size 0 -delete 2>/dev/null || true

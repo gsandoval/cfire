@@ -13,7 +13,17 @@ namespace {
     for (const auto& imp : ast.imports) {
         if (imp.is_cpp || imp.path == "ext:gfx/surface") return false;
     }
+    for (const auto& imp : ast.file_imports) {
+        if (imp.is_cpp || imp.path == "ext:gfx/surface") return false;
+    }
     if (!ir_td) return true;
+    if (prog && prog->mir) {
+        for (const auto& md : prog->mir->tests) {
+            if (md.test_name == ir_td->ast.name && !md.check_fd_leak) {
+                return false;
+            }
+        }
+    }
     if (Emitter::stmts_reference_ident(ir_td->body, "InitWindow") ||
         Emitter::stmts_reference_ident(ir_td->body, "run_webview_test") ||
         Emitter::stmts_reference_ident(ir_td->body, "keychain")) {
@@ -40,7 +50,7 @@ inline void emit_fd_canary_check(Emitter& em, const std::string& td_file, int td
     em.writeln(std::format("    cfire::testing_detail::failure_file = \"{}\";", td_file));
     em.writeln(std::format("    cfire::testing_detail::failure_line = {};", td_line));
     em.writeln("    cfire::testing_detail::failure_expr = \"resource leak canary\";");
-    em.writeln("    cfire::testing_detail::failure_msg = std::format(\"test leaked {} open file descriptor(s) (missing 'defer file.close()' or 'defer db.close()'?)\", fds_after - fds_before);");
+    em.writeln("    cfire::testing_detail::failure_msg = cfire::rt_fmt::Buf{}.lit(\"test leaked \").val(fds_after - fds_before).lit(\" open file descriptor(s) (missing 'defer file.close()' or 'defer db.close()'?)\").str();");
     em.writeln("}");
 }
 
@@ -49,7 +59,7 @@ inline void emit_test_record_outcome(Emitter& em, std::string_view label_cpp_exp
     em.writeln("bool test_pass = !cfire::testing_detail::current_test_failed;");
     em.writeln("if (test_pass) {");
     em.writeln("    passed_count++;");
-    em.writeln(std::format("    if (!json_mode) std::println(\"--- PASS: {{}}\", {});", label_cpp_expr));
+    em.writeln(std::format("    if (!json_mode) cfire::rt_fmt::Buf{{}}.lit(\"--- PASS: \").val({}).println();", label_cpp_expr));
     em.writeln(std::format("    records.push_back({{{}, true, dur_ms, \"\", 0, \"\"}});", label_cpp_expr));
     em.writeln("} else {");
     em.writeln("    failed_count++;");
@@ -61,7 +71,7 @@ inline void emit_test_record_outcome(Emitter& em, std::string_view label_cpp_exp
     em.writeln("    } else {");
     em.writeln("        fail_detail = cfire::testing_detail::failure_msg;");
     em.writeln("    }");
-    em.writeln(std::format("    if (!json_mode) {{ std::println(\"--- FAIL: {{}} ({{}}:{{}}: {{}})\", {}, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail); if (!cfire::testing_detail::failure_trace.empty()) {{ std::string_view _tr = cfire::testing_detail::failure_trace; if (_tr.starts_with('\\n')) _tr.remove_prefix(1); std::println(\"{{}}\", _tr); }} }}", label_cpp_expr));
+    em.writeln(std::format("    if (!json_mode) {{ cfire::rt_fmt::Buf{{}}.lit(\"--- FAIL: \").val({}).lit(\" (\").lit(cfire::testing_detail::failure_file).push(':').val(cfire::testing_detail::failure_line).lit(\": \").lit(fail_detail).push(')').println(); if (!cfire::testing_detail::failure_trace.empty()) {{ std::string_view _tr = cfire::testing_detail::failure_trace; if (_tr.starts_with('\\n')) _tr.remove_prefix(1); cfire::rt_fmt::println_lit(_tr); }} }}", label_cpp_expr));
     em.writeln(std::format("    records.push_back({{{}, false, dur_ms, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail + cfire::testing_detail::failure_trace}});", label_cpp_expr));
     em.writeln("}");
 }
@@ -87,7 +97,7 @@ inline void emit_prep_failure_record(
     if (has_records_out) {
         em.writeln("failed_count++;");
         em.writeln(std::format("std::string _prep_err = {};", msg_cpp_expr));
-        em.writeln(std::format("if (!json_mode) std::println(\"--- FAIL: {} ({}:{}: {{}})\", _prep_err);",
+        em.writeln(std::format("if (!json_mode) cfire::rt_fmt::Buf{{}}.lit(\"--- FAIL: {} ({}:{}: \").lit(_prep_err).push(')').println();",
             base_name, td_file, td_line));
         em.writeln(std::format("records.push_back({{\"{}\", false, 0.0, \"{}\", {}, _prep_err}});",
             base_name, td_file, td_line));
@@ -203,7 +213,7 @@ inline void emit_variation_setup(
     } else {
         em.writeln("failed_count++;");
         em.writeln("std::string fail_detail = cfire::testing_detail::failure_msg.empty() ? cfire::testing_detail::failure_expr : (cfire::testing_detail::failure_expr + \" (\" + cfire::testing_detail::failure_msg + \")\") ;");
-        em.writeln(std::format("if (!json_mode) std::println(\"--- FAIL: {} ({{}}:{{}}: {{}})\", cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail);", base_name));
+        em.writeln(std::format("if (!json_mode) cfire::rt_fmt::Buf{{}}.lit(\"--- FAIL: {} (\").lit(cfire::testing_detail::failure_file).push(':').val(cfire::testing_detail::failure_line).lit(\": \").lit(fail_detail).push(')').println();", base_name));
         em.writeln(std::format("records.push_back({{\"{}\", false, 0.0, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail}});", base_name));
         em.writeln("return;");
     }
@@ -282,7 +292,7 @@ inline void emit_typed_param_setup(
         } else {
             em.writeln("failed_count++;");
             em.writeln("std::string fail_detail = cfire::testing_detail::failure_msg.empty() ? cfire::testing_detail::failure_expr : (cfire::testing_detail::failure_expr + \" (\" + cfire::testing_detail::failure_msg + \")\") ;");
-            em.writeln(std::format("if (!json_mode) std::println(\"--- FAIL: {} ({{}}:{{}}: {{}})\", cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail);", base_name));
+            em.writeln(std::format("if (!json_mode) cfire::rt_fmt::Buf{{}}.lit(\"--- FAIL: {} (\").lit(cfire::testing_detail::failure_file).push(':').val(cfire::testing_detail::failure_line).lit(\": \").lit(fail_detail).push(')').println();", base_name));
             em.writeln(std::format("records.push_back({{\"{}\", false, 0.0, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail}});", base_name));
             em.writeln("return;");
         }
@@ -348,6 +358,14 @@ inline void emit_auto_json_and_main_harness(
 
     em.writeln("auto main(int argc, char** argv) -> int {");
     ++em.indent_;
+    em.writeln("cfire_rt_init();");
+    em.writeln("cfire_rt_set_test_mode(1);");
+    em.writeln("#ifdef CFIRE_RELEASE_BUILD");
+    em.writeln("cfire_rt_set_release_build(1);");
+    em.writeln("#endif");
+    em.writeln("#ifdef CFIRE_APP_ICON_PATH");
+    em.writeln("cfire_rt_set_app_icon_path(CFIRE_APP_ICON_PATH);");
+    em.writeln("#endif");
     em.writeln("std::setvbuf(stdout, nullptr, _IONBF, 0);");
     em.writeln("cfire::testing_detail::TestCliState cli_state;");
     em.writeln("bool json_mode = false;");
@@ -392,12 +410,10 @@ inline void emit_auto_json_and_main_harness(
     em.writeln("cfire::testing_detail::in_test_harness = true;");
     em.writeln("cfire::testing_detail::install_crash_handlers();");
     if (em.used_core_.contains("sqlite")) {
-        em.writeln("#if defined(CFIRE_USE_SQLITE)");
-        em.writeln("{ unsigned char _sq_warm = 0; sqlite3_randomness(1, &_sq_warm); }");
-        em.writeln("#endif");
+        em.writeln("(void)cfire_sqlite_warmup();");
     }
     if (em.used_core_.contains("sodium")) {
-        em.writeln("(void)cfire::sodium::detail::ensure_init();");
+        em.writeln("(void)cfire_sodium_warmup();");
     }
     if (em.used_core_.contains("tako")) {
         em.writeln("#if defined(CFIRE_HAS_LIBTAKO)");
@@ -434,7 +450,7 @@ inline void emit_auto_json_and_main_harness(
         ++em.indent_;
         em.writeln(std::format("if (filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos) {{", t_name));
         ++em.indent_;
-        em.writeln(std::format("if (!json_mode) std::println(\"=== RUN   {}\");", t_name));
+        em.writeln(std::format("if (!json_mode) cfire::rt_fmt::println_lit(\"=== RUN   {}\");", t_name));
         em.writeln(std::format("cfire::testing_detail::begin_test(\"{}\", \"{}\", {});", t_name,
             Emitter::escape_line_path(em.display_source_path(td.source_path)), td.line));
         em.writeln("cfire::testing_detail::current_test_failed = false;");
@@ -468,7 +484,7 @@ inline void emit_auto_json_and_main_harness(
         ++em.indent_;
         em.writeln(std::format("if (filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos) {{", auto_name));
         ++em.indent_;
-        em.writeln(std::format("if (!json_mode) std::println(\"=== RUN   {}\");", auto_name));
+        em.writeln(std::format("if (!json_mode) cfire::rt_fmt::println_lit(\"=== RUN   {}\");", auto_name));
         em.writeln(std::format("cfire::testing_detail::begin_test(\"{}\", \"{}\", {});", auto_name,
             Emitter::escape_line_path(em.display_source_path()), sline));
         em.writeln("cfire::testing_detail::current_test_failed = false;");
@@ -484,12 +500,12 @@ inline void emit_auto_json_and_main_harness(
         em.writeln("double dur_ms = std::chrono::duration<double, std::milli>(end_t - start_t).count();");
         em.writeln("if (!cfire::testing_detail::current_test_failed) {");
         em.writeln("    passed_count++;");
-        em.writeln(std::format("    if (!json_mode) std::println(\"--- PASS: {}\");", auto_name));
+        em.writeln(std::format("    if (!json_mode) cfire::rt_fmt::println_lit(\"--- PASS: {}\");", auto_name));
         em.writeln(std::format("    records.push_back({{\"{}\", true, dur_ms, \"\", 0, \"\"}});", auto_name));
         em.writeln("} else {");
         em.writeln("    failed_count++;");
         em.writeln("    std::string fail_detail = cfire::testing_detail::failure_expr + \" (\" + cfire::testing_detail::failure_msg + \")\";");
-        em.writeln("    if (!json_mode) std::println(\"--- FAIL: " + auto_name + " ({}:{}: {})\", cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail);");
+        em.writeln("    if (!json_mode) cfire::rt_fmt::Buf{}.lit(\"--- FAIL: " + auto_name + " (\").lit(cfire::testing_detail::failure_file).push(':').val(cfire::testing_detail::failure_line).lit(\": \").lit(fail_detail).push(')').println();");
         em.writeln(std::format("    records.push_back({{\"{}\", false, dur_ms, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail}});", auto_name));
         em.writeln("}");
         --em.indent_;
@@ -508,24 +524,27 @@ inline void emit_auto_json_and_main_harness(
     em.writeln("        }");
     em.writeln("        return out;");
     em.writeln("    };");
-    em.writeln("    std::print(\"{{\\\"success\\\": {}, \\\"passed\\\": {}, \\\"failed\\\": {}, \\\"tests\\\": [\", (failed_count == 0 ? \"true\" : \"false\"), passed_count, failed_count);");
+    em.writeln("    constexpr cfire::rt_fmt::Spec _sp_f2{' ', '\\0', '\\0', 'f', false, false, -1, 2};");
+    em.writeln("    constexpr cfire::rt_fmt::Spec _sp_f1{' ', '\\0', '\\0', 'f', false, false, -1, 1};");
+    em.writeln("    cfire::rt_fmt::Buf _jout;");
+    em.writeln("    _jout.lit(\"{\\\"success\\\": \").lit(failed_count == 0 ? \"true\" : \"false\").lit(\", \\\"passed\\\": \").val(passed_count).lit(\", \\\"failed\\\": \").val(failed_count).lit(\", \\\"tests\\\": [\");");
     em.writeln("    for (std::size_t r = 0; r < records.size(); ++r) {");
-    em.writeln("        if (r > 0) std::print(\", \");");
+    em.writeln("        if (r > 0) _jout.lit(\", \");");
     em.writeln("        const auto& rec = records[r];");
-    em.writeln("        std::print(\"{{\\\"name\\\": \\\"{}\\\", \\\"status\\\": \\\"{}\\\", \\\"duration_ms\\\": {:.2f}, \\\"file\\\": \\\"{}\\\", \\\"line\\\": {}, \\\"error\\\": \\\"{}\\\"}}\", escape_json(rec.name), (rec.passed ? \"pass\" : \"fail\"), rec.duration_ms, escape_json(rec.file), rec.line, escape_json(rec.error));");
+    em.writeln("        _jout.lit(\"{\\\"name\\\": \\\"\").lit(escape_json(rec.name)).lit(\"\\\", \\\"status\\\": \\\"\").lit(rec.passed ? \"pass\" : \"fail\").lit(\"\\\", \\\"duration_ms\\\": \").fmt(rec.duration_ms, _sp_f2).lit(\", \\\"file\\\": \\\"\").lit(escape_json(rec.file)).lit(\"\\\", \\\"line\\\": \").val(rec.line).lit(\", \\\"error\\\": \\\"\").lit(escape_json(rec.error)).lit(\"\\\"}\");");
     em.writeln("    }");
-    em.writeln("    std::print(\"], \\\"benchmarks\\\": [\");");
+    em.writeln("    _jout.lit(\"], \\\"benchmarks\\\": [\");");
     em.writeln("    for (std::size_t b = 0; b < bench_records.size(); ++b) {");
-    em.writeln("        if (b > 0) std::print(\", \");");
+    em.writeln("        if (b > 0) _jout.lit(\", \");");
     em.writeln("        const auto& br = bench_records[b];");
-    em.writeln("        std::print(\"{{\\\"name\\\": \\\"{}\\\", \\\"iters\\\": {}, \\\"min_ns\\\": {:.2f}, \\\"p50_ns\\\": {:.2f}, \\\"mean_ns\\\": {:.2f}, \\\"p99_ns\\\": {:.2f}, \\\"stddev_pct\\\": {:.2f}, \\\"ops_per_sec\\\": {:.1f}}}\", escape_json(br.name), br.total_iters, br.min_ns, br.p50_ns, br.mean_ns, br.p99_ns, br.stddev_pct, br.ops_per_sec);");
+    em.writeln("        _jout.lit(\"{\\\"name\\\": \\\"\").lit(escape_json(br.name)).lit(\"\\\", \\\"iters\\\": \").val(br.total_iters).lit(\", \\\"min_ns\\\": \").fmt(br.min_ns, _sp_f2).lit(\", \\\"p50_ns\\\": \").fmt(br.p50_ns, _sp_f2).lit(\", \\\"mean_ns\\\": \").fmt(br.mean_ns, _sp_f2).lit(\", \\\"p99_ns\\\": \").fmt(br.p99_ns, _sp_f2).lit(\", \\\"stddev_pct\\\": \").fmt(br.stddev_pct, _sp_f2).lit(\", \\\"ops_per_sec\\\": \").fmt(br.ops_per_sec, _sp_f1).push('}');");
     em.writeln("    }");
-    em.writeln("    std::println(\"]}}\");");
+    em.writeln("    _jout.lit(\"]}\").println();");
     em.writeln("} else {");
     em.writeln("    if (failed_count == 0) {");
-    em.writeln("        std::println(\"PASS ({} cfire tests succeeded)\", passed_count);");
+    em.writeln("        cfire::rt_fmt::Buf{}.lit(\"PASS (\").val(passed_count).lit(\" cfire tests succeeded)\").println();");
     em.writeln("    } else {");
-    em.writeln("        std::println(\"FAIL ({} of {} cfire tests failed)\", failed_count, (passed_count + failed_count));");
+    em.writeln("        cfire::rt_fmt::Buf{}.lit(\"FAIL (\").val(failed_count).lit(\" of \").val(passed_count + failed_count).lit(\" cfire tests failed)\").println();");
     em.writeln("    }");
     em.writeln("}");
     em.writeln("return failed_count > 0 ? 1 : 0;");
@@ -689,12 +708,12 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
             writeln("bool _bench_header_printed = false;");
             writeln("bool _bench_any_matched = false;");
             writeln(std::format("if (filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos) {{", base_name));
-            writeln(std::format("    if (!json_mode) std::println(\"=== BENCH {}\");", base_name));
+            writeln(std::format("    if (!json_mode) cfire::rt_fmt::println_lit(\"=== BENCH {}\");", base_name));
             writeln("    _bench_header_printed = true;");
             writeln("}");
         }
         if (td.bench_variations.empty() && td.params.empty()) {
-            writeln(std::format("if (!json_mode) std::println(\"=== BENCH {}\");", base_name));
+            writeln(std::format("if (!json_mode) cfire::rt_fmt::println_lit(\"=== BENCH {}\");", base_name));
         }
         writeln(std::format("cfire::testing_detail::begin_test(\"{}\", \"{}\", {});", base_name, td_file, td.line));
         writeln("cfire::testing_detail::current_test_failed = false;");
@@ -732,27 +751,22 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
         // For fuzz blocks, omit unbound Arbitrary<T> params from the outer sub-case label so plain `fuzz "name" |x: i64|` keeps label `"name"`.
         writeln(std::format("std::string _label = \"{}\";", base_name));
         for (std::size_t v = 0; v < td.bench_variations.size(); ++v) {
-            writeln(std::format("_label += std::format(\"/{}={{}}\", cfire::testing_detail::format_fuzz_arg(_bv_val_{}));",
+            writeln(std::format("_label += cfire::rt_fmt::Buf{{}}.lit(\"/{}=\").val(cfire::testing_detail::format_fuzz_arg(_bv_val_{})).str();",
                 td.bench_variations[v].name, v));
         }
         for (std::size_t p = 0; p < td.params.size(); ++p) {
-            writeln(std::format("if (!_bp_fuzz_{}) _label += std::format(\"/{}={{}}\", cfire::testing_detail::format_fuzz_arg(_bp_val_{}));",
+            writeln(std::format("if (!_bp_fuzz_{}) _label += cfire::rt_fmt::Buf{{}}.lit(\"/{}=\").val(cfire::testing_detail::format_fuzz_arg(_bp_val_{})).str();",
                 p, td.params[p].name, p));
         }
     } else if (has_loop_dims) {
-        std::string label_fmt = base_name;
-        std::string label_args;
+        writeln(std::format("std::string _label = cfire::rt_fmt::Buf{{}}.lit(\"{}\")", base_name));
         for (std::size_t v = 0; v < td.bench_variations.size(); ++v) {
-            label_fmt += std::format("/{}={{}}", td.bench_variations[v].name);
-            if (!label_args.empty()) label_args += ", ";
-            label_args += std::format("cfire::testing_detail::format_fuzz_arg(_bv_val_{})", v);
+            writeln(std::format("    .lit(\"/{}=\").val(cfire::testing_detail::format_fuzz_arg(_bv_val_{}))", td.bench_variations[v].name, v));
         }
         for (std::size_t p = 0; p < td.params.size(); ++p) {
-            label_fmt += std::format("/{}={{}}", td.params[p].name);
-            if (!label_args.empty()) label_args += ", ";
-            label_args += std::format("cfire::testing_detail::format_fuzz_arg(_bp_val_{})", p);
+            writeln(std::format("    .lit(\"/{}=\").val(cfire::testing_detail::format_fuzz_arg(_bp_val_{}))", td.params[p].name, p));
         }
-        writeln(std::format("std::string _label = std::format(\"{}\", {});", label_fmt, label_args));
+        writeln("    .str();");
     } else {
         writeln(std::format("std::string _label = \"{}\";", base_name));
     }
@@ -771,7 +785,7 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
             writeln(std::format("if (!filter.empty() && std::string_view(\"{}\").find(filter) == std::string_view::npos && _label.find(filter) == std::string_view::npos) continue;", base_name));
             writeln("_bench_any_matched = true;");
             writeln("if (!_bench_header_printed) {");
-            writeln(std::format("    if (!json_mode) std::println(\"=== BENCH {}\");", base_name));
+            writeln(std::format("    if (!json_mode) cfire::rt_fmt::println_lit(\"=== BENCH {}\");", base_name));
             writeln("    _bench_header_printed = true;");
             writeln("}");
         }
@@ -782,7 +796,7 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
     } else if (td.is_fuzz) {
         writeln(std::format("if (filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos || _label.find(filter) != std::string_view::npos) {{", base_name));
         ++indent_;
-        writeln("if (!json_mode) std::println(\"=== RUN   {}\", _label);");
+        writeln("if (!json_mode) cfire::rt_fmt::Buf{}.lit(\"=== RUN   \").lit(_label).println();");
         writeln(std::format("cfire::testing_detail::begin_test(_label, \"{}\", {});", td_file, td.line));
         writeln("cfire::testing_detail::current_test_failed = false;");
         writeln("cfire::testing_detail::failure_file.clear();");
@@ -857,22 +871,19 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
             --indent_;
             writeln("}");
         }
-        std::string ce_fmt;
-        std::string ce_args;
-        for (std::size_t p = 0; p < td.params.size(); ++p) {
-            if (p > 0) { ce_fmt += ", "; ce_args += ", "; }
-            ce_fmt += std::format("{}={{}}", td.params[p].name);
-            ce_args += std::format("cfire::testing_detail::format_fuzz_arg(arg_{})", p);
-        }
         writeln("cfire::testing_detail::current_test_failed = true;");
         writeln("cfire::testing_detail::failure_file = orig_file;");
         writeln("cfire::testing_detail::failure_line = orig_line;");
         writeln("cfire::testing_detail::failure_expr = orig_expr;");
         if (!td.params.empty()) {
-            writeln(std::format("std::string ce_str = std::format(\"{}\", {});", ce_fmt, ce_args));
-            writeln("cfire::testing_detail::failure_msg = std::format(\"{} [shrunk counterexample after {} run(s): ({}) | reproduce: --seed {}]\", orig_msg, iter + 1, ce_str, seed);");
+            writeln("cfire::rt_fmt::Buf _ce_buf;");
+            for (std::size_t p = 0; p < td.params.size(); ++p) {
+                writeln(std::format("_ce_buf.lit(\"{}{}=\").val(cfire::testing_detail::format_fuzz_arg(arg_{}));",
+                    p > 0 ? ", " : "", td.params[p].name, p));
+            }
+            writeln("cfire::testing_detail::failure_msg = cfire::rt_fmt::Buf{}.lit(orig_msg).lit(\" [shrunk counterexample after \").val(iter + 1).lit(\" run(s): (\").lit(_ce_buf.view()).lit(\") | reproduce: --seed \").val(seed).push(']').str();");
         } else {
-            writeln("cfire::testing_detail::failure_msg = std::format(\"{} [failed at run {} | reproduce: --seed {}]\", orig_msg, iter + 1, seed);");
+            writeln("cfire::testing_detail::failure_msg = cfire::rt_fmt::Buf{}.lit(orig_msg).lit(\" [failed at run \").val(iter + 1).lit(\" | reproduce: --seed \").val(seed).push(']').str();");
         }
         writeln("break;");
         --indent_;
@@ -900,7 +911,7 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
         }
         writeln(std::format("if (filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos || _label.find(filter) != std::string_view::npos) {{", base_name));
         ++indent_;
-        writeln("if (!json_mode) std::println(\"=== RUN   {}\", _label);");
+        writeln("if (!json_mode) cfire::rt_fmt::Buf{}.lit(\"=== RUN   \").lit(_label).println();");
         writeln(std::format("cfire::testing_detail::begin_test(_label, \"{}\", {});", td_file, td.line));
         writeln("cfire::testing_detail::current_test_failed = false;");
         writeln("cfire::testing_detail::failure_file.clear();");
@@ -944,19 +955,19 @@ CFIRE_CG_INLINE void Emitter::emit_test_decl(const cfire::ir::IrTestDecl& ir_td,
         } else {
             writeln(std::format("bool _should_record = _bench_any_matched || filter.empty() || std::string_view(\"{}\").find(filter) != std::string_view::npos || cfire::testing_detail::current_test_failed;", base_name));
             writeln("if (cfire::testing_detail::current_test_failed && !_bench_header_printed && !json_mode) {");
-            writeln(std::format("    std::println(\"=== BENCH {}\");", base_name));
+            writeln(std::format("    cfire::rt_fmt::println_lit(\"=== BENCH {}\");", base_name));
             writeln("}");
         }
         writeln("if (_should_record) {");
         ++indent_;
         writeln("if (!cfire::testing_detail::current_test_failed) {");
         writeln("    passed_count++;");
-        writeln(std::format("    if (!json_mode && smoke_only) std::println(\"--- PASS: {}\");", base_name));
+        writeln(std::format("    if (!json_mode && smoke_only) cfire::rt_fmt::println_lit(\"--- PASS: {}\");", base_name));
         writeln(std::format("    records.push_back({{\"{}\", true, dur_ms, \"\", 0, \"\"}});", base_name));
         writeln("} else {");
         writeln("    failed_count++;");
         writeln("    std::string fail_detail = cfire::testing_detail::failure_msg.empty() ? cfire::testing_detail::failure_expr : cfire::testing_detail::failure_msg;");
-        writeln(std::format("    if (!json_mode) {{ std::println(\"--- FAIL: {} ({{}}:{{}}: {{}})\", cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail); if (!cfire::testing_detail::failure_trace.empty()) {{ std::string_view _tr = cfire::testing_detail::failure_trace; if (_tr.starts_with('\\n')) _tr.remove_prefix(1); std::println(\"{{}}\", _tr); }} }}", base_name));
+        writeln(std::format("    if (!json_mode) {{ cfire::rt_fmt::Buf{{}}.lit(\"--- FAIL: {} (\").lit(cfire::testing_detail::failure_file).push(':').val(cfire::testing_detail::failure_line).lit(\": \").lit(fail_detail).push(')').println(); if (!cfire::testing_detail::failure_trace.empty()) {{ std::string_view _tr = cfire::testing_detail::failure_trace; if (_tr.starts_with('\\n')) _tr.remove_prefix(1); cfire::rt_fmt::println_lit(_tr); }} }}", base_name));
         writeln(std::format("    records.push_back({{\"{}\", false, dur_ms, cfire::testing_detail::failure_file, cfire::testing_detail::failure_line, fail_detail + cfire::testing_detail::failure_trace}});", base_name));
         writeln("}");
         --indent_;

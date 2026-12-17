@@ -1,0 +1,207 @@
+//! # TLS 1.2 / 1.3 & X.509 Certificate Engine (`core:net/tls`)
+//!
+//! Archive: net_tls
+//! CoreKey: tls
+//!
+//! Zero-build-flag TLS 1.2/1.3 client/server encryption, SNI hostname negotiation, X.509 peer
+//! certificate verification, PEM certificate loading, and in-memory self-signed certificate generation.
+
+package tls
+
+import "core:net"
+
+extern "C" fn cfire_tls_available() -> i32
+extern "C" fn cfire_tls_generate_self_signed_pem(
+    common_name: abi.Ptr,
+    common_name_len: usize,
+    days: i32,
+    out_cert_pem: *mut abi.OwnedStr,
+    out_key_pem: *mut abi.OwnedStr,
+    out_err: *mut abi.Error,
+) -> i32
+extern "C" fn cfire_tls_ctx_from_files(
+    cert_file: abi.Ptr,
+    cert_len: usize,
+    key_file: abi.Ptr,
+    key_len: usize,
+    out_ctx: *mut abi.Handle,
+    out_err: *mut abi.Error,
+) -> i32
+extern "C" fn cfire_tls_ctx_from_pem(
+    cert_pem: abi.Ptr,
+    cert_len: usize,
+    key_pem: abi.Ptr,
+    key_len: usize,
+    out_ctx: *mut abi.Handle,
+    out_err: *mut abi.Error,
+) -> i32
+extern "C" fn cfire_tls_ctx_release(ctx: abi.Handle)
+extern "C" fn cfire_tls_ctx_valid(ctx: abi.Handle) -> i32
+extern "C" fn cfire_tls_ctx_wrap_server(ctx: abi.Handle, conn: abi.MutPtr, out_err: *mut abi.Error) -> i32
+extern "C" fn cfire_tls_wrap_client(
+    conn: abi.MutPtr,
+    server_name: abi.Ptr,
+    server_name_len: usize,
+    verify_peer: i32,
+    ca_file: abi.Ptr,
+    ca_file_len: usize,
+    out_err: *mut abi.Error,
+) -> i32
+
+/// In-memory X.509 certificate and private key PEM pair.
+/// ```cf
+/// pair := try tls.generate_self_signed_pem("localhost")
+/// ```
+pub type CertKeyPair struct {
+    /// PEM-encoded X.509 certificate chain.
+    cert_pem: str = ""
+    /// PEM-encoded private key.
+    key_pem: str = ""
+}
+
+type _TlsCtxInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _TlsCtxInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_tls_ctx_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Shareable server TLS configuration and certificate store.
+/// ```cf
+/// ctx := try tls.ServerContext.from_files("cert.pem", "key.pem")
+/// ```
+pub type ServerContext struct {
+    _inner: shared[_TlsCtxInner]
+}
+
+fn wrap_tls_ctx(h: abi.Handle) -> ServerContext {
+    mut box := _TlsCtxInner{_h: move h}
+    return ServerContext{_inner: make(shared[_TlsCtxInner], move box)}
+}
+
+/// Returns `true` if the OpenSSL (`libssl` / `libcrypto`) runtime bridge is available.
+/// ```cf
+/// if tls.available() { ... }
+/// ```
+pub fn available() -> bool {
+    return cfire_tls_available() != 0
+}
+
+/// Generates an in-memory RSA-2048 X.509v3 self-signed certificate and private key in PEM format.
+/// ```cf
+/// pair := try tls.generate_self_signed_pem("localhost")
+/// ```
+pub fn generate_self_signed_pem(common_name: str = "localhost", days: i32 = i32(365)) -> CertKeyPair! {
+    mut cert := abi.owned_str_empty()
+    mut key := abi.owned_str_empty()
+    mut err := abi.error()
+    if cfire_tls_generate_self_signed_pem(
+        abi.slice_data(common_name),
+        usize(common_name.length()),
+        days,
+        &mut cert,
+        &mut key,
+        &mut err,
+    ) == 0 {
+        return abi.take_err(err)
+    }
+    return CertKeyPair{cert_pem: abi.take_str(cert), key_pem: abi.take_str(key)}
+}
+
+/// Upgrades an open `net.TcpConn` to a client TLS session with SNI and optional X.509 verification.
+/// ```cf
+/// try tls.wrap_client(mut conn, "example.com", true)
+/// ```
+pub fn wrap_client(mut conn: net.TcpConn, server_name: str = "", verify_peer: bool = true, ca_file: str = "") -> void! {
+    mut err := abi.error()
+    vp := if verify_peer { i32(1) } else { i32(0) }
+    if cfire_tls_wrap_client(
+        conn.abi_mut_ptr(),
+        abi.slice_data(server_name),
+        usize(server_name.length()),
+        vp,
+        abi.slice_data(ca_file),
+        usize(ca_file.length()),
+        &mut err,
+    ) == 0 {
+        return abi.take_err(err)
+    }
+}
+
+/// Connects a TCP socket to `host:port` and completes a TLS client handshake.
+/// - param host: Remote hostname (used for TCP resolution, SNI, and hostname verification).
+/// - param port: Destination TLS TCP port.
+/// - param verify_peer: Enforces peer X.509 trust chain + hostname verification.
+/// - param ca_file: Optional path to a PEM CA bundle overriding the OS trust store.
+/// - guarantees: Uses SNI matching `host`; validates certificate chain and SAN/CN unless `verify_peer: false`.
+/// ```cf
+/// mut c := try tls.connect("example.com", 443)
+/// ```
+pub fn connect(host: str, port: u16 = u16(443), verify_peer: bool = true, ca_file: str = "") -> net.TcpConn! {
+    mut conn := try net.connect(host, port)
+    try wrap_client(mut conn, host, verify_peer, ca_file)
+    return move conn
+}
+
+/// Creates a TLS server context from X.509 certificate chain and private key PEM files on disk.
+/// ```cf
+/// ctx := try tls.ServerContext.from_files("cert.pem", "key.pem")
+/// ```
+fn (ServerContext) from_files(cert_file: str, key_file: str) -> ServerContext! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_tls_ctx_from_files(
+        abi.slice_data(cert_file),
+        usize(cert_file.length()),
+        abi.slice_data(key_file),
+        usize(key_file.length()),
+        &mut h,
+        &mut err,
+    ) == 0 {
+        return abi.take_err(err)
+    }
+    return wrap_tls_ctx(move h)
+}
+
+/// Creates a TLS server context directly from in-memory certificate and private key PEM strings.
+/// ```cf
+/// ctx := try tls.ServerContext.from_pem(pair.cert_pem, pair.key_pem)
+/// ```
+fn (ServerContext) from_pem(cert_pem: str, key_pem: str) -> ServerContext! {
+    mut h := abi.null_handle()
+    mut err := abi.error()
+    if cfire_tls_ctx_from_pem(
+        abi.slice_data(cert_pem),
+        usize(cert_pem.length()),
+        abi.slice_data(key_pem),
+        usize(key_pem.length()),
+        &mut h,
+        &mut err,
+    ) == 0 {
+        return abi.take_err(err)
+    }
+    return wrap_tls_ctx(move h)
+}
+
+/// Performs a server-side TLS handshake (`SSL_accept`) on an accepted `net.TcpConn`.
+/// ```cf
+/// try ctx.wrap_server(mut conn)
+/// ```
+fn (self: ServerContext) wrap_server(mut conn: net.TcpConn) -> void! {
+    mut err := abi.error()
+    if cfire_tls_ctx_wrap_server(self._inner._h, conn.abi_mut_ptr(), &mut err) == 0 {
+        return abi.take_err(err)
+    }
+}
+
+/// Returns `true` if the server context holds a valid SSL_CTX handle.
+/// ```cf
+/// if ctx.valid() { ... }
+/// ```
+fn (self: ServerContext) valid() -> bool {
+    return cfire_tls_ctx_valid(self._inner._h) != 0
+}

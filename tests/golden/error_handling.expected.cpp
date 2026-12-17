@@ -1,4 +1,5 @@
 #include "cfire_prelude.hpp"
+#include "detail/cfire_main.hpp"
 #if defined(_WIN32)
 #include "detail/win32_clean_macros.hpp"
 #ifdef interface
@@ -57,7 +58,7 @@ auto main(int argc, char** argv) -> int {
         }
         std::string user = std::move(*_res_2);
         #line 24 "error_handling.cf"
-        (void)(std::println("user {} with num {}", user, num));
+        (void)(cfire::rt_fmt::Buf{}.lit("user ").val(user).lit(" with num ").val(num).println());
         return 0;
     });
 }

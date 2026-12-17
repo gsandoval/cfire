@@ -1,0 +1,987 @@
+//! # CPU 2D SDF Drawing, Typography & PNG/JPEG Image Codecs (`ext:gfx/raster`)
+//!
+//! Archive: gfx_raster
+//! CoreKey: raster
+//! LinkFlags: (vendored stb_image / stb_truetype, zero external DLLs)
+//!
+//! Portable RGBA8 offscreen raster images with cached `stb_image`/`stb_image_write` PNG/JPEG codecs,
+//! `stb_truetype` UTF-8 typography with semantic `FontRole` OS defaults + embedded fallback font,
+//! 25 crisp vector icons, CPU SDF shape primitives matching the GPU surface renderer, and automated
+//! pixel/luma QA helpers.
+
+package raster
+
+extern "C" fn cfire_raster_font_id(role: i32) -> i32
+extern "C" fn cfire_raster_load_font(path: abi.StrView, out_id: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_raster_load_font_bytes(data: abi.BytesView, out_id: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_raster_set_font(role: i32, path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_raster_set_font_bytes(role: i32, data: abi.BytesView, out_err: *mut abi.Error) -> abi.Status
+
+extern "C" fn cfire_raster_measure_text_out(
+    text: abi.StrView,
+    size_pt: f32,
+    font_id: i32,
+    out_w: *mut f32,
+    out_h: *mut f32,
+    out_ascent: *mut f32,
+    out_descent: *mut f32,
+)
+extern "C" fn cfire_raster_wrap_text_packed(
+    text: abi.StrView,
+    max_width: f32,
+    size_pt: f32,
+    font_id: i32,
+    out_packed: *mut abi.OwnedBytes,
+)
+
+extern "C" fn cfire_raster_draw_rect(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+)
+extern "C" fn cfire_raster_draw_rounded_rect(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    border_w: f32,
+    fr: f32,
+    fg: f32,
+    fb: f32,
+    fa: f32,
+    br: f32,
+    bg: f32,
+    bb: f32,
+    ba: f32,
+)
+extern "C" fn cfire_raster_draw_dashed_rect(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    border_w: f32,
+    dash_len: f32,
+    fr: f32,
+    fg: f32,
+    fb: f32,
+    fa: f32,
+    br: f32,
+    bg: f32,
+    bb: f32,
+    ba: f32,
+)
+extern "C" fn cfire_raster_draw_circle(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    border_w: f32,
+    fr: f32,
+    fg: f32,
+    fb: f32,
+    fa: f32,
+    br: f32,
+    bg: f32,
+    bb: f32,
+    ba: f32,
+)
+extern "C" fn cfire_raster_draw_line(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    thickness: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    dashed: bool,
+)
+extern "C" fn cfire_raster_draw_tri(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+)
+extern "C" fn cfire_raster_draw_arc(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x0: f32,
+    y0: f32,
+    cx: f32,
+    cy: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    dashed: bool,
+    arrowhead: bool,
+)
+extern "C" fn cfire_raster_draw_icon(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    cx: f32,
+    cy: f32,
+    size_pt: f32,
+    icon_id: i32,
+    thickness: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+)
+extern "C" fn cfire_raster_draw_text(
+    pixels_rgba8: abi.ByteMutPtr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    x: f32,
+    y: f32,
+    size_pt: f32,
+    align: i32,
+    font_id: i32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    text: abi.StrView,
+)
+
+extern "C" fn cfire_raster_encode_png(
+    pixels_rgba8: abi.Ptr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_raster_encode_jpeg(
+    pixels_rgba8: abi.Ptr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    quality: i32,
+    out_bytes: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_raster_decode_image(
+    data: abi.BytesView,
+    out_w: *mut i32,
+    out_h: *mut i32,
+    out_pixels: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_raster_save_png(
+    pixels_rgba8: abi.Ptr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    path: abi.StrView,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_raster_save_jpeg(
+    pixels_rgba8: abi.Ptr,
+    pixels_len: usize,
+    width: i32,
+    height: i32,
+    quality: i32,
+    path: abi.StrView,
+    out_err: *mut abi.Error,
+) -> abi.Status
+extern "C" fn cfire_raster_load_image(
+    path: abi.StrView,
+    out_w: *mut i32,
+    out_h: *mut i32,
+    out_pixels: *mut abi.OwnedBytes,
+    out_err: *mut abi.Error,
+) -> abi.Status
+
+/// Straight-alpha normalized RGBA color (`0.0..1.0` per channel, EDR/Display-P3 safe).
+/// ```cf
+/// c := raster.rgba(1.0, 0.5, 0.1, 0.9)
+/// ```
+pub type Color struct {
+    /// Red channel component.
+    r: f32 = 0.0
+    /// Green channel component.
+    g: f32 = 0.0
+    /// Blue channel component.
+    b: f32 = 0.0
+    /// Alpha channel component (default `1.0`).
+    a: f32 = 1.0
+}
+
+/// Measured dimensions of a UTF-8 string at a given point size.
+/// ```cf
+/// tm := raster.measure_text("KEYR — 4×4", 18.0, 0)
+/// ```
+pub type TextMetrics struct {
+    /// Total horizontal advance in logical points.
+    width: f32 = 0.0
+    /// Recommended line height in logical points.
+    height: f32 = 0.0
+    /// Distance from top of em-box to baseline.
+    ascent: f32 = 0.0
+    /// Distance below baseline.
+    descent: f32 = 0.0
+}
+
+/// Horizontal text alignment anchor relative to `x`.
+/// ```cf
+/// img.draw_text(160.0, 24.0, 18.0, raster.Align::Center, 0, fg, "HELLO")
+/// ```
+pub type Align enum {
+    Left,
+    Center,
+    Right,
+}
+
+/// Semantic font role ID (`0=Sans`, `1=Mono`, `2=Bold`, `3=MonoBold`) with automatic OS defaults and override support.
+/// ```cf
+/// fid := raster.font_id(raster.FontRole::Mono)
+/// ```
+pub type FontRole enum {
+    Sans,
+    Mono,
+    Bold,
+    MonoBold,
+}
+
+/// Built-in vector UI icons rendered consistently across CPU and GPU backends.
+/// ```cf
+/// img.draw_icon(48.0, 48.0, 22.0, raster.Icon::Star, 2.0, accent)
+/// ```
+pub type Icon enum {
+    ArrowRight,
+    ArrowLeft,
+    ArrowDown,
+    ArrowUp,
+    Check,
+    Lock,
+    Undo,
+    Close,
+    Star,
+    Grid,
+    Reset,
+    Hint,
+    Play,
+    Calendar,
+    Sliders,
+    ChevronRight,
+    ChevronLeft,
+    Book,
+    SoundOn,
+    SoundOff,
+    Layers,
+    Split,
+    Pinch,
+    ChevronUp,
+    ChevronDown,
+}
+
+/// Offscreen RGBA8 pixel image buffer with CPU SDF drawing and PNG/JPEG encoding.
+/// ```cf
+/// mut img := raster.create(320, 240, raster.from_hex(0x0B162B))
+/// ```
+pub type Image struct {
+    /// Image width in pixels.
+    width: i32 = 0
+    /// Image height in pixels.
+    height: i32 = 0
+    /// Tightly packed RGBA8 pixel data (`width * height * 4` bytes).
+    pixels: []byte = []
+}
+
+fn align_to_i32(al: Align) -> i32 {
+    match al {
+        Align::Left => return i32(0)
+        Align::Center => return i32(1)
+        Align::Right => return i32(2)
+    }
+}
+
+fn font_role_to_i32(role: FontRole) -> i32 {
+    match role {
+        FontRole::Sans => return i32(0)
+        FontRole::Mono => return i32(1)
+        FontRole::Bold => return i32(2)
+        FontRole::MonoBold => return i32(3)
+    }
+}
+
+fn icon_to_i32(ic: Icon) -> i32 {
+    match ic {
+        Icon::ArrowRight => return i32(0)
+        Icon::ArrowLeft => return i32(1)
+        Icon::ArrowDown => return i32(2)
+        Icon::ArrowUp => return i32(3)
+        Icon::Check => return i32(4)
+        Icon::Lock => return i32(5)
+        Icon::Undo => return i32(6)
+        Icon::Close => return i32(7)
+        Icon::Star => return i32(8)
+        Icon::Grid => return i32(9)
+        Icon::Reset => return i32(10)
+        Icon::Hint => return i32(11)
+        Icon::Play => return i32(12)
+        Icon::Calendar => return i32(13)
+        Icon::Sliders => return i32(14)
+        Icon::ChevronRight => return i32(15)
+        Icon::ChevronLeft => return i32(16)
+        Icon::Book => return i32(17)
+        Icon::SoundOn => return i32(18)
+        Icon::SoundOff => return i32(19)
+        Icon::Layers => return i32(20)
+        Icon::Split => return i32(21)
+        Icon::Pinch => return i32(22)
+        Icon::ChevronUp => return i32(23)
+        Icon::ChevronDown => return i32(24)
+    }
+}
+
+fn f32_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo {
+        return lo
+    }
+    if x > hi {
+        return hi
+    }
+    return x
+}
+
+fn f32_to_u8(v: f32) -> byte {
+    c := f32_clamp(v, f32(0.0), f32(1.0))
+    return byte(i32(c * f32(255.0) + f32(0.5)))
+}
+
+fn over_straight(dst: Color, src: Color) -> Color {
+    if src.a <= f32(0.0005) {
+        return dst
+    }
+    out_a := src.a + dst.a * (f32(1.0) - src.a)
+    if out_a <= f32(0.00001) {
+        return Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}
+    }
+    inv_a := f32(1.0) / out_a
+    da := dst.a * (f32(1.0) - src.a)
+    return Color{
+        r: (src.r * src.a + dst.r * da) * inv_a,
+        g: (src.g * src.a + dst.g * da) * inv_a,
+        b: (src.b * src.a + dst.b * da) * inv_a,
+        a: out_a,
+    }
+}
+
+/// Constructs a straight-alpha normalized `Color` (`0.0..1.0` per channel).
+/// ```cf
+/// c := raster.rgba(1.0, 0.5, 0.1, 0.9)
+/// ```
+pub fn rgba(r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color {
+    return Color{r: r, g: g, b: b, a: a}
+}
+
+/// Constructs an opaque straight-alpha `Color` (`a = 1.0`).
+/// ```cf
+/// c := raster.rgb(0.2, 0.6, 1.0)
+/// ```
+pub fn rgb(r: f32, g: f32, b: f32) -> Color {
+    return Color{r: r, g: g, b: b, a: 1.0}
+}
+
+/// Converts a 24-bit `0xRRGGBB` hex literal and optional alpha into a `Color`.
+/// ```cf
+/// c := raster.from_hex(0xFFB000, 1.0)
+/// ```
+pub fn from_hex(hex: u32, a: f32 = 1.0) -> Color {
+    r := f32((hex >> u32(16)) & u32(0xFF)) / f32(255.0)
+    g := f32((hex >> u32(8)) & u32(0xFF)) / f32(255.0)
+    b := f32(hex & u32(0xFF)) / f32(255.0)
+    return Color{r: r, g: g, b: b, a: a}
+}
+
+/// Allocates an in-memory `width x height` RGBA8 image filled with `fill`.
+/// ```cf
+/// mut img := raster.create(320, 240, raster.from_hex(0x0B162B))
+/// ```
+pub fn create(width: i32, height: i32, fill: Color = Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}) -> Image {
+    mut img := Image{width: width, height: height, pixels: []}
+    if width <= i32(0) || height <= i32(0) {
+        return Image{}
+    }
+    img.clear(fill)
+    return img
+}
+
+/// Encodes an `Image` into compressed PNG bytes in memory.
+/// ```cf
+/// png := try raster.encode_png(img)
+/// ```
+pub fn encode_png(img: Image) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_encode_png(
+        abi.slice_data(img.pixels),
+        usize(img.pixels.length()),
+        img.width,
+        img.height,
+        &mut out,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Encodes an `Image` into baseline JPEG bytes at `quality` (`1..100`).
+/// ```cf
+/// jpg := try raster.encode_jpeg(img, 88)
+/// ```
+pub fn encode_jpeg(img: Image, quality: i32 = 90) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_encode_jpeg(
+        abi.slice_data(img.pixels),
+        usize(img.pixels.length()),
+        img.width,
+        img.height,
+        quality,
+        &mut out,
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Decodes PNG, JPEG, BMP, GIF, or TGA bytes into an RGBA8 `Image`.
+/// ```cf
+/// decoded := try raster.decode_image(png)
+/// ```
+pub fn decode_image(data: []byte) -> Image! {
+    mut w := i32(0)
+    mut h := i32(0)
+    mut px := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_decode_image(abi.bytes_view(data), &mut w, &mut h, &mut px, &mut err)) {
+        return abi.take_err(err)
+    }
+    return Image{width: w, height: h, pixels: abi.take_bytes(px)}
+}
+
+/// Encodes an `Image` as PNG and writes it to disk.
+/// ```cf
+/// try raster.save_png(img, "card.png")
+/// ```
+pub fn save_png(img: Image, path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_save_png(
+        abi.slice_data(img.pixels),
+        usize(img.pixels.length()),
+        img.width,
+        img.height,
+        abi.str_view(path),
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+}
+
+/// Encodes an `Image` as JPEG and writes it to disk.
+/// ```cf
+/// try raster.save_jpeg(img, "preview.jpg", 85)
+/// ```
+pub fn save_jpeg(img: Image, path: str, quality: i32 = 90) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_save_jpeg(
+        abi.slice_data(img.pixels),
+        usize(img.pixels.length()),
+        img.width,
+        img.height,
+        quality,
+        abi.str_view(path),
+        &mut err,
+    )) {
+        return abi.take_err(err)
+    }
+}
+
+/// Loads and decodes an image file from disk or app bundle into RGBA8.
+/// ```cf
+/// loaded := try raster.load_image("card.png")
+/// ```
+pub fn load_image(path: str) -> Image! {
+    mut w := i32(0)
+    mut h := i32(0)
+    mut px := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_load_image(abi.str_view(path), &mut w, &mut h, &mut px, &mut err)) {
+        return abi.take_err(err)
+    }
+    return Image{width: w, height: h, pixels: abi.take_bytes(px)}
+}
+
+/// Returns the reserved `font_id` (`0..3`) corresponding to a semantic `FontRole`.
+/// ```cf
+/// fid := raster.font_id(raster.FontRole::Mono)
+/// ```
+pub fn font_id(role: FontRole) -> i32 {
+    return cfire_raster_font_id(font_role_to_i32(role))
+}
+
+/// Loads a `.ttf`/`.ttc`/`.otf` font file into a new slot (`>= 4`) and returns its `font_id`.
+/// ```cf
+/// fid := try raster.load_font("assets/font.ttf")
+/// ```
+pub fn load_font(path: str) -> i32! {
+    mut id := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_load_font(abi.str_view(path), &mut id, &mut err)) {
+        return abi.take_err(err)
+    }
+    return id
+}
+
+/// Loads TrueType/OpenType font bytes into a new slot (`>= 4`) and returns its `font_id`.
+/// ```cf
+/// fid := try raster.load_font_bytes(ttf_bytes)
+/// ```
+pub fn load_font_bytes(data: []byte) -> i32! {
+    mut id := i32(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_load_font_bytes(abi.bytes_view(data), &mut id, &mut err)) {
+        return abi.take_err(err)
+    }
+    return id
+}
+
+/// Overrides a semantic `FontRole` (`Sans`, `Mono`, `Bold`, `MonoBold`) with a `.ttf`/`.ttc`/`.otf` file.
+/// ```cf
+/// try raster.set_font(raster.FontRole::Mono, "assets/fonts/JetBrainsMono-Regular.ttf")
+/// ```
+pub fn set_font(role: FontRole, path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_set_font(font_role_to_i32(role), abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Overrides a semantic `FontRole` with in-memory TrueType/OpenType bytes and resets cached glyphs.
+/// ```cf
+/// try raster.set_font_bytes(raster.FontRole::Bold, bold_ttf)
+/// ```
+pub fn set_font_bytes(role: FontRole, data: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_raster_set_font_bytes(font_role_to_i32(role), abi.bytes_view(data), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Measures UTF-8 string width, line height, ascent, and descent in points.
+/// ```cf
+/// tm := raster.measure_text("KEYR — 4×4", 18.0, 0)
+/// ```
+pub fn measure_text(text: str, size_pt: f32, font_id: i32 = 0) -> TextMetrics {
+    mut w := f32(0.0)
+    mut h := f32(0.0)
+    mut asc := f32(0.0)
+    mut desc := f32(0.0)
+    cfire_raster_measure_text_out(abi.str_view(text), size_pt, font_id, &mut w, &mut h, &mut asc, &mut desc)
+    return TextMetrics{width: w, height: h, ascent: asc, descent: desc}
+}
+
+/// Word-wraps UTF-8 text into lines fitting within `max_width` points.
+/// ```cf
+/// lines := raster.wrap_text("Clean cross-platform cards", 160.0, 14.0, 0)
+/// ```
+pub fn wrap_text(text: str, max_width: f32, size_pt: f32, font_id: i32 = 0) -> []str {
+    mut packed := abi.owned_bytes_empty()
+    cfire_raster_wrap_text_packed(abi.str_view(text), max_width, size_pt, font_id, &mut packed)
+    return abi.unpack_str_list(packed)
+}
+
+/// Fills the entire image with `col`.
+/// ```cf
+/// img.clear(raster.from_hex(0x0B162B))
+/// ```
+fn (mut self: Image) clear(col: Color) {
+    if self.width <= i32(0) || self.height <= i32(0) {
+        return
+    }
+    need := usize(i64(self.width) * i64(self.height) * i64(4))
+    if usize(self.pixels.length()) != need {
+        self.pixels = make([]byte, need)
+    }
+    r := f32_to_u8(col.r)
+    g := f32_to_u8(col.g)
+    b := f32_to_u8(col.b)
+    a := f32_to_u8(col.a)
+    mut i := usize(0)
+    for i + usize(3) < need {
+        self.pixels[i] = r
+        self.pixels[i + usize(1)] = g
+        self.pixels[i + usize(2)] = b
+        self.pixels[i + usize(3)] = a
+        i += usize(4)
+    }
+}
+
+/// Sets the RGBA8 pixel at `(x, y)` (out-of-bounds writes are safely ignored).
+/// ```cf
+/// img.set_pixel(10, 10, raster.rgb(1.0, 1.0, 1.0))
+/// ```
+fn (mut self: Image) set_pixel(x: i32, y: i32, col: Color) {
+    if x < i32(0) || y < i32(0) || x >= self.width || y >= self.height {
+        return
+    }
+    off := usize((i64(y) * i64(self.width) + i64(x)) * i64(4))
+    if off + usize(3) >= usize(self.pixels.length()) {
+        return
+    }
+    self.pixels[off] = f32_to_u8(col.r)
+    self.pixels[off + usize(1)] = f32_to_u8(col.g)
+    self.pixels[off + usize(2)] = f32_to_u8(col.b)
+    self.pixels[off + usize(3)] = f32_to_u8(col.a)
+}
+
+/// Reads the normalized straight-alpha `Color` at `(x, y)`.
+/// ```cf
+/// px := img.get_pixel(10, 10)
+/// ```
+fn (self: Image) get_pixel(x: i32, y: i32) -> Color {
+    if x < i32(0) || y < i32(0) || x >= self.width || y >= self.height {
+        return Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}
+    }
+    off := usize((i64(y) * i64(self.width) + i64(x)) * i64(4))
+    if off + usize(3) >= usize(self.pixels.length()) {
+        return Color{r: 0.0, g: 0.0, b: 0.0, a: 0.0}
+    }
+    return Color{
+        r: f32(self.pixels[off]) / f32(255.0),
+        g: f32(self.pixels[off + usize(1)]) / f32(255.0),
+        b: f32(self.pixels[off + usize(2)]) / f32(255.0),
+        a: f32(self.pixels[off + usize(3)]) / f32(255.0),
+    }
+}
+
+/// Alpha-composites `src` onto `img` at `(dst_x, dst_y)`.
+/// ```cf
+/// img.blit(badge, 16, 16)
+/// ```
+fn (mut self: Image) blit(src: Image, dst_x: i32, dst_y: i32) {
+    if self.width <= i32(0) || self.height <= i32(0) || src.width <= i32(0) || src.height <= i32(0) {
+        return
+    }
+    if usize(self.pixels.length()) < usize(i64(self.width) * i64(self.height) * i64(4)) {
+        return
+    }
+    if usize(src.pixels.length()) < usize(i64(src.width) * i64(src.height) * i64(4)) {
+        return
+    }
+    mut sy := i32(0)
+    for sy < src.height {
+        dy := dst_y + sy
+        if dy >= i32(0) && dy < self.height {
+            mut sx := i32(0)
+            for sx < src.width {
+                dx := dst_x + sx
+                if dx >= i32(0) && dx < self.width {
+                    soff := usize((i64(sy) * i64(src.width) + i64(sx)) * i64(4))
+                    doff := usize((i64(dy) * i64(self.width) + i64(dx)) * i64(4))
+                    s := Color{
+                        r: f32(src.pixels[soff]) / f32(255.0),
+                        g: f32(src.pixels[soff + usize(1)]) / f32(255.0),
+                        b: f32(src.pixels[soff + usize(2)]) / f32(255.0),
+                        a: f32(src.pixels[soff + usize(3)]) / f32(255.0),
+                    }
+                    if s.a > f32(0.0005) {
+                        d := Color{
+                            r: f32(self.pixels[doff]) / f32(255.0),
+                            g: f32(self.pixels[doff + usize(1)]) / f32(255.0),
+                            b: f32(self.pixels[doff + usize(2)]) / f32(255.0),
+                            a: f32(self.pixels[doff + usize(3)]) / f32(255.0),
+                        }
+                        o := over_straight(d, s)
+                        self.pixels[doff] = f32_to_u8(o.r)
+                        self.pixels[doff + usize(1)] = f32_to_u8(o.g)
+                        self.pixels[doff + usize(2)] = f32_to_u8(o.b)
+                        self.pixels[doff + usize(3)] = f32_to_u8(o.a)
+                    }
+                }
+                sx += i32(1)
+            }
+        }
+        sy += i32(1)
+    }
+}
+
+/// Draws a filled axis-aligned rectangle using straight-alpha compositing.
+/// ```cf
+/// img.draw_rect(12.0, 12.0, 80.0, 32.0, raster.from_hex(0x1E293B))
+/// ```
+fn (mut self: Image) draw_rect(x: f32, y: f32, w: f32, h: f32, fill: Color) {
+    cfire_raster_draw_rect(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x, y, w, h,
+        fill.r, fill.g, fill.b, fill.a,
+    )
+}
+
+/// Draws an antialiased rounded rectangle with optional border stroke.
+/// ```cf
+/// img.draw_rounded_rect(16.0, 16.0, 120.0, 48.0, 10.0, 1.5, fill, border)
+/// ```
+fn (mut self: Image) draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, fill: Color, border: Color) {
+    cfire_raster_draw_rounded_rect(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x, y, w, h, radius, border_w,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Draws an antialiased rounded rectangle with a dashed border.
+/// ```cf
+/// img.draw_dashed_rect(20.0, 20.0, 100.0, 40.0, 8.0, 1.5, 8.0, fill, border)
+/// ```
+fn (mut self: Image) draw_dashed_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, border_w: f32, dash_len: f32, fill: Color, border: Color) {
+    cfire_raster_draw_dashed_rect(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x, y, w, h, radius, border_w, dash_len,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Draws an antialiased filled/stroked circle centered at `(cx, cy)`.
+/// ```cf
+/// img.draw_circle(80.0, 80.0, 24.0, 2.0, fill, border)
+/// ```
+fn (mut self: Image) draw_circle(cx: f32, cy: f32, radius: f32, border_w: f32, fill: Color, border: Color) {
+    cfire_raster_draw_circle(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        cx, cy, radius, border_w,
+        fill.r, fill.g, fill.b, fill.a,
+        border.r, border.g, border.b, border.a,
+    )
+}
+
+/// Draws an antialiased solid or dashed capsule line segment.
+/// ```cf
+/// img.draw_line(10.0, 10.0, 90.0, 50.0, 2.5, accent, false)
+/// ```
+fn (mut self: Image) draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, col: Color, dashed: bool = false) {
+    cfire_raster_draw_line(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x1, y1, x2, y2, thickness,
+        col.r, col.g, col.b, col.a,
+        dashed,
+    )
+}
+
+/// Draws an antialiased filled triangle.
+/// ```cf
+/// img.draw_tri(40.0, 10.0, 70.0, 60.0, 10.0, 60.0, accent)
+/// ```
+fn (mut self: Image) draw_tri(x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, col: Color) {
+    cfire_raster_draw_tri(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x0, y0, x1, y1, x2, y2,
+        col.r, col.g, col.b, col.a,
+    )
+}
+
+/// Draws a quadratic Bezier curve with optional dashing and terminal arrowhead.
+/// ```cf
+/// img.draw_arc(20.0, 80.0, 60.0, 20.0, 100.0, 80.0, 2.0, accent, true, true)
+/// ```
+fn (mut self: Image) draw_arc(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thickness: f32, col: Color, dashed: bool = false, arrowhead: bool = false) {
+    cfire_raster_draw_arc(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x0, y0, cx, cy, x1, y1, thickness,
+        col.r, col.g, col.b, col.a,
+        dashed, arrowhead,
+    )
+}
+
+/// Renders one of the 25 built-in vector UI icons using CPU SDF geometry.
+/// ```cf
+/// img.draw_icon(48.0, 48.0, 22.0, raster.Icon::Star, 2.0, accent)
+/// ```
+fn (mut self: Image) draw_icon(cx: f32, cy: f32, size_pt: f32, icon: Icon, thickness: f32, col: Color) {
+    cfire_raster_draw_icon(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        cx, cy, size_pt, icon_to_i32(icon), thickness,
+        col.r, col.g, col.b, col.a,
+    )
+}
+
+/// Renders antialiased UTF-8 text from the dynamic glyph atlas onto the image.
+/// ```cf
+/// img.draw_text(160.0, 24.0, 18.0, raster.Align::Center, 0, fg, "SCORE · 100")
+/// ```
+fn (mut self: Image) draw_text(x: f32, y: f32, size_pt: f32, align: Align, font_id: i32, col: Color, text: str) {
+    cfire_raster_draw_text(
+        abi.bytes_mut_ptr(mut self.pixels),
+        usize(self.pixels.length()),
+        self.width,
+        self.height,
+        x, y, size_pt, align_to_i32(align), font_id,
+        col.r, col.g, col.b, col.a,
+        abi.str_view(text),
+    )
+}
+
+/// Counts pixels whose RGB channels fall within the inclusive byte bounds (useful for automated visual QA).
+/// ```cf
+/// gold := img.count_pixels_in_rgb_range(200, 255, 140, 220, 0, 60)
+/// ```
+fn (self: Image) count_pixels_in_rgb_range(min_r: i32, max_r: i32, min_g: i32, max_g: i32, min_b: i32, max_b: i32) -> i64 {
+    if self.width <= i32(0) || self.height <= i32(0) {
+        return 0
+    }
+    px_cap := usize(self.pixels.length()) / usize(4)
+    wh := usize(i64(self.width) * i64(self.height))
+    n := if px_cap < wh { px_cap } else { wh }
+    mut count := i64(0)
+    mut i := usize(0)
+    for i < n {
+        off := i * usize(4)
+        r := i32(self.pixels[off])
+        g := i32(self.pixels[off + usize(1)])
+        b := i32(self.pixels[off + usize(2)])
+        if r >= min_r && r <= max_r && g >= min_g && g <= max_g && b >= min_b && b <= max_b {
+            count += 1
+        }
+        i += usize(1)
+    }
+    return count
+}
+
+/// Returns `max_luma - min_luma` (`0.0..1.0`) across the image to detect blank/flat renders.
+/// ```cf
+/// assert(img.luma_spread() > 0.1)
+/// ```
+fn (self: Image) luma_spread() -> f32 {
+    if self.width <= i32(0) || self.height <= i32(0) || self.pixels.length() < 4 {
+        return f32(0.0)
+    }
+    px_cap := usize(self.pixels.length()) / usize(4)
+    wh := usize(i64(self.width) * i64(self.height))
+    n := if px_cap < wh { px_cap } else { wh }
+    if n == usize(0) {
+        return f32(0.0)
+    }
+    mut lo := f32(1.0)
+    mut hi := f32(0.0)
+    mut i := usize(0)
+    for i < n {
+        off := i * usize(4)
+        luma := (f32(0.2126) * f32(self.pixels[off]) + f32(0.7152) * f32(self.pixels[off + usize(1)]) + f32(0.0722) * f32(self.pixels[off + usize(2)])) / f32(255.0)
+        if luma < lo {
+            lo = luma
+        }
+        if luma > hi {
+            hi = luma
+        }
+        i += usize(1)
+    }
+    return hi - lo
+}
+
+/// Computes average normalized RGBA channel difference against another same-sized image (GPU-vs-CPU parity gate).
+/// ```cf
+/// assert(img.mean_abs_diff(ref_img) < 0.01)
+/// ```
+fn (self: Image) mean_abs_diff(other: Image) -> f32 {
+    if self.width <= i32(0) || self.height <= i32(0) || self.width != other.width || self.height != other.height {
+        return f32(1.0)
+    }
+    mut n := usize(self.pixels.length())
+    if usize(other.pixels.length()) < n {
+        n = usize(other.pixels.length())
+    }
+    wh4 := usize(i64(self.width) * i64(self.height) * i64(4))
+    if wh4 < n {
+        n = wh4
+    }
+    if n == usize(0) {
+        return f32(0.0)
+    }
+    mut acc := f64(0.0)
+    mut i := usize(0)
+    for i < n {
+        a := f64(self.pixels[i])
+        b := f64(other.pixels[i])
+        diff := if a > b { a - b } else { b - a }
+        acc += diff / 255.0
+        i += usize(1)
+    }
+    return f32(acc / f64(n))
+}

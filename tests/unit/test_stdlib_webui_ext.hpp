@@ -820,13 +820,13 @@ int main() {
         require(kc_val.has_value() && *kc_val == "s3cr3t", "keychain::get");
         require(cfire::keychain::delete_password("dev.flint.test", "acct1").has_value(), "keychain::delete_password");
 
-        // byte == u8 comparisons and str::parse_*
+        // byte == u8 comparisons and bm::parse_*
         std::uint8_t b{0x0A};
         require(b == 0x0A && b == static_cast<std::uint8_t>(10), "std::uint8_t == integral comparison");
-        require(cfire::str::parse_i64(" -98765 ").value_or(0) == -98765, "str::parse_i64");
-        require(cfire::str::parse_f64("3.5").value_or(0.0) == 3.5, "str::parse_f64");
-        require(cfire::str::parse_bool("true").value_or(false) == true, "str::parse_bool");
-        require(!cfire::str::parse_bool("yes").has_value(), "str::parse_bool strictly rejects YAML slang");
+        require(cfire::bm::parse_i64(" -98765 ").value_or(0) == -98765, "bm::parse_i64");
+        require(cfire::bm::parse_f64("3.5").value_or(0.0) == 3.5, "bm::parse_f64");
+        require(cfire::bm::parse_bool("true").value_or(false) == true, "bm::parse_bool");
+        require(!cfire::bm::parse_bool("yes").has_value(), "bm::parse_bool strictly rejects YAML slang");
 
         // sync::Mutex, try_recv, recv_timeout
         cfire::sync::Mutex mtx;

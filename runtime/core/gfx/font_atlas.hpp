@@ -18,25 +18,6 @@
 
 namespace cfire::gfx {
 
-enum class FontRole : std::int32_t {
-    Sans = 0,
-    Mono = 1,
-    Bold = 2,
-    MonoBold = 3
-};
-
-[[nodiscard]] constexpr inline auto font_role_id(FontRole role) noexcept -> std::int32_t {
-    const auto r = static_cast<std::int32_t>(role);
-    return (r >= 0 && r <= 3) ? r : 0;
-}
-
-struct TextMetrics {
-    float width = 0.0f;
-    float height = 0.0f;
-    float ascent = 0.0f;
-    float descent = 0.0f;
-};
-
 namespace detail {
 
 [[nodiscard]] inline auto decode_utf8_next(std::string_view s, std::size_t& pos) noexcept -> std::uint32_t {

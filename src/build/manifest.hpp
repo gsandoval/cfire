@@ -217,6 +217,8 @@ struct BuildPlan {
     bool use_vendored_sqlite3{false};
     bool use_vendored_simdjson{false};
     bool use_vendored_stb{false};
+    bool uses_async{false};
+    std::vector<std::string> runtime_archives{};
     std::vector<std::string> portable_notes{};
 };
 

@@ -233,6 +233,11 @@ private:
                     verify_expr(sn.expr, false);
                     check_formattable_expr(sn.expr);
                 }
+                for (const auto& pt : ex.parts) {
+                    if (!pt.is_lit && pt.snippet_idx >= ex.snippets.size()) {
+                        report(e->span, "IrFormatString part snippet_idx out of bounds");
+                    }
+                }
             } else if constexpr (std::is_same_v<T, IrStructLit>) {
                 for (const auto& f : ex.fields) verify_expr(f.value, false);
             } else if constexpr (std::is_same_v<T, IrTupleLit>) {

@@ -5,6 +5,9 @@
 #include "../conformance_runner.hpp"
 #include "../process_run.hpp"
 #include "../test_harness.hpp"
+#if defined(_WIN32)
+#include "../../runtime/core/webui/windows_webview2.hpp"
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -1261,6 +1264,7 @@ int main() {
 inline void verify_macos_cocoa_and_webkit(const std::filesystem::path& rt_dir) {
     std::string_view macos_mm = R"MM(
 #define CFIRE_RELEASE_BUILD 1
+#define CFIRE_WEBUI_INLINE_BACKEND 1
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #include <cstdio>
@@ -1578,9 +1582,16 @@ int main(int argc, char** argv) {
     auto drop_file = tmp.file("cocoa_drop.key", "secret");
     auto mm_file = tmp.file("macos_webui_test.mm", macos_mm);
     auto bin_file = tmp.path / "macos_webui_test";
+    cfire::build::BuildPlan mm_plan;
+    std::string mm_links;
+    for (const auto& ar_id : cfire::build::resolve_runtime_archive_order({"os", "fs"}, mm_plan)) {
+        if (auto ar_res = cfire::build::ensure_runtime_archive(ar_id, rt_dir, mm_plan)) {
+            mm_links += " " + cfire::bridge::shell_quote(ar_res->string());
+        }
+    }
     std::string comp_cmd = std::format(
-        "clang++ -std=c++2b -O2 -Wall -Wextra -fobjc-arc -x objective-c++ -I\"{}\" \"{}\" -framework Cocoa -framework WebKit -o \"{}\"",
-        rt_dir.string(), mm_file.string(), bin_file.string());
+        "clang++ -std=c++2b -O2 -Wall -Wextra -fobjc-arc -x objective-c++ -I\"{}\" \"{}\" -x none{} -framework Cocoa -framework WebKit -o \"{}\"",
+        rt_dir.string(), mm_file.string(), mm_links, bin_file.string());
     int rc = 0;
     std::string comp_out = cfire::bridge::run_command_capture(comp_cmd, rc);
     require(rc == 0, std::format("macOS Objective-C++ Cocoa/WKWebView test failed to compile (rc={}):\n{}", rc, comp_out));

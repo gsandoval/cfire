@@ -3,6 +3,7 @@
 
 #include "catalog_types.hpp"
 #include "catalog_examples.hpp"
+#include "../stdlib_registry.hpp"
 #include "../lexer.hpp"
 #include "../parser.hpp"
 #include "../sema/builtin_methods.hpp"
@@ -214,12 +215,33 @@ struct DiscoveredModule {
         }
     }
 
-    return discovered;
+    cfire::StdlibRegistry::instance().init(runtime_dir);
+    std::vector<DiscoveredModule> filtered;
+    filtered.reserve(discovered.size());
+    for (auto& d : discovered) {
+        if (!d.is_vendor && cfire::StdlibRegistry::instance().find(d.import_path) != nullptr) {
+            continue;
+        }
+        filtered.push_back(std::move(d));
+    }
+    for (const auto& entry : cfire::StdlibRegistry::instance().all_entries()) {
+        filtered.push_back({entry.import_path, std::format("std/{}", entry.std_dir.filename().string()), false});
+    }
+    return filtered;
 }
 
 [[nodiscard]] inline auto audit_documentation_catalog(const std::filesystem::path& runtime_dir) -> std::expected<void, std::string> {
     auto discovered = discover_runtime_modules(runtime_dir);
     const auto& catalog = stdlib_catalog();
+
+    // Dual-catalog conflict check: a module cannot live in BOTH manual catalog_entries and runtime/std/
+    for (const auto& mp : manual_stdlib_import_paths()) {
+        if (cfire::StdlibRegistry::instance().find(mp) != nullptr) {
+            return std::unexpected(std::format(
+                "Documentation audit failure: dual-catalog conflict for '{}' (exists in both src/docgen/stdlib_catalog_entries.hpp and runtime/std/). Remove the manual entry.",
+                mp));
+        }
+    }
 
     // 0. Verify stdlib_catalog is strictly sorted alphabetically by import_path
     for (size_t i = 1; i < catalog.size(); ++i) {

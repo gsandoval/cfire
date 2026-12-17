@@ -1,0 +1,257 @@
+//! # Thread-Safe Typed Channels & Mutexes (`core:sync`)
+//!
+//! HeaderBacked: true
+//! Header: core/sync.hpp
+//! CoreKey: sync
+//! Archive: sync
+//! CppNamespace: cfire::sync
+//! LinkFlags: (header-only)
+//!
+//! Go-style typed MPSC/MPMC channels (`Channel[T]`) with non-blocking and timeout receives,
+//! plus movable mutual exclusion locks (`Mutex[T]`) and lock-free `Atomic[T]` variables.
+
+package sync
+
+import "core:sync/context"
+
+/// Thread-safe MPMC bounded or unbuffered channel of element type `T`.
+/// - guarantees: Thread-safe MPMC shared handle. FIFO delivery; once `close()`d, buffered items drain first before `.recv()` returns `none`.
+/// ```cf
+/// ch := make(sync.Channel[i32], 8)
+/// ```
+pub type Channel[T] struct {}
+
+/// Mutual exclusion container protecting a value of type `T` (or `Mutex[void]` as a pure lock).
+/// - guarantees: Reference-shared handle: copying passes a handle to the SAME mutex. Guards release automatically at scope exit (RAII), preventing leaked locks on early returns or `try`.
+/// ```cf
+/// mu := make(sync.Mutex[i64], 0)
+/// ```
+pub type Mutex[T] struct {}
+
+/// RAII lock guard returned by `Mutex.lock()` and `Mutex.try_lock()`, releasing on scope exit.
+/// - guarantees: Non-copyable RAII lock guard; unlocks deterministically when dropped.
+/// ```cf
+/// mut g := mu.lock()
+/// ```
+pub type MutexGuard[T] struct {}
+
+/// Lock-free atomic variable shared across copies.
+/// - guarantees: Sequential-consistency lock-free atomic handle shared across copies.
+/// ```cf
+/// hits := make(sync.Atomic[i64], 0)
+/// ```
+pub type Atomic[T] struct {}
+
+/// Carries cancellation and a deadline across tasks; see `core:sync/context`.
+/// - guarantees: Thread-safe cancellation token handle shared across child contexts; cancelling a parent propagates immediately to all descendants.
+/// ```cf
+/// fn takes_context(ctx: sync.Context) {}
+/// ```
+pub type Context struct {}
+
+/// `make(sync.Channel[T], capacity)` creates a shared, thread-safe channel of element type `T` (`0` = unbuffered).
+/// - param capacity: Bounded ring buffer size (`0` = unbuffered/unbounded MPMC rendezvous channel capacity semantics).
+/// - guarantees: Reference-counted shared handle safe across threads and async tasks.
+/// - cpp: cfire::sync::make_channel<T>(capacity)
+/// ```cf
+/// ch := make(sync.Channel[i32], 8)
+/// ```
+fn (Channel[T]) make(capacity: usize = 0) -> Channel[T] {
+    _ = capacity
+    return Channel[T]{}
+}
+
+/// `make(sync.Mutex[T], initial)` creates a mutex protecting a value of type `T`; `make(sync.Mutex[void])` is a pure lock.
+/// - cpp: cfire::sync::make_mutex<T>(initial)
+/// ```cf
+/// mu := make(sync.Mutex[i64], 0)
+/// ```
+fn (Mutex[T]) make(initial: T) -> Mutex[T] {
+    _ = initial
+    return Mutex[T]{}
+}
+
+/// `make(sync.Atomic[T], initial)` creates an atomic variable holding `initial`.
+/// - cpp: cfire::sync::make_atomic<T>(initial)
+/// ```cf
+/// hits := make(sync.Atomic[i64], 0)
+/// ```
+fn (Atomic[T]) make(initial: T) -> Atomic[T] {
+    _ = initial
+    return Atomic[T]{}
+}
+
+/// Sends a value into the channel and wakes one waiting receiver.
+/// - guarantees: Thread-safe FIFO send; blocks on unbuffered/full bounded channels until space opens or channel closes.
+/// - cpp: self.send(val)
+/// ```cf
+/// ch.send(42)
+/// ```
+fn (self: Channel[T]) send(val: T) {
+    _ = self
+    _ = val
+}
+
+/// Blocks until a value is available or returns `none` if the channel is closed and empty.
+/// - guarantees: Thread-safe FIFO receive; drains all buffered items before returning `none` after `close()`.
+/// - cpp: self.recv()
+/// ```cf
+/// v := ch.recv() or 0
+/// ```
+fn (self: Channel[T]) recv() -> T? {
+    _ = self
+    return none
+}
+
+/// Attempts a non-blocking receive from the channel, returning `none` immediately if the queue is empty.
+/// - guarantees: O(1) non-blocking lock acquisition; never suspends calling task.
+/// - cpp: self.try_recv()
+/// ```cf
+/// v := ch.try_recv() or { return }
+/// ```
+fn (self: Channel[T]) try_recv() -> T? {
+    _ = self
+    return none
+}
+
+/// Waits up to `timeout_ms` milliseconds for a value from the channel, returning `none` on timeout or closed empty channel.
+/// - guarantees: Bounded wait using condition variable; returns `none` immediately on closed empty channel.
+/// - cpp: self.recv_timeout(timeout_ms)
+/// ```cf
+/// v := ch.recv_timeout(50) or { return }
+/// ```
+fn (self: Channel[T]) recv_timeout(timeout_ms: i64) -> T? {
+    _ = self
+    _ = timeout_ms
+    return none
+}
+
+/// Receives from the channel or aborts immediately with an error if `ctx` is cancelled.
+/// - guarantees: Wakes on either incoming message or context cancellation/deadline; returns `Error` when `ctx` cancels or channel closes empty.
+/// - cpp: self.recv_ctx(ctx)
+/// ```cf
+/// v := try ch.recv_ctx(ctx)
+/// ```
+fn (self: Channel[T]) recv_ctx(ctx: context.Context) -> T! {
+    _ = self
+    _ = ctx
+    return error("unimplemented")
+}
+
+/// Returns the number of buffered items currently queued in the channel.
+/// - guarantees: Synchronized O(1) snapshot count of queued items.
+/// - cpp: self.length()
+/// ```cf
+/// n := ch.length()
+/// ```
+fn (self: Channel[T]) length() -> i64 {
+    _ = self
+    return 0
+}
+
+/// Closes the channel and wakes all waiting receivers.
+/// - guarantees: Idempotent; wakes all blocked receivers and causes subsequent empty reads to yield `none`.
+/// - cpp: self.close()
+/// ```cf
+/// ch.close()
+/// ```
+fn (mut self: Channel[T]) close() {
+    _ = self
+}
+
+/// `Mutex[T]`: blocks, then returns a guard that gives access to the value and unlocks when it goes out of scope. `Mutex[void]`: acquires the lock; pair it with `unlock()`.
+/// - cpp: self.lock()
+/// ```cf
+/// mut g := mu.lock()
+/// ```
+fn (self: Mutex[T]) lock() -> MutexGuard[T] {
+    _ = self
+    return MutexGuard[T]{}
+}
+
+/// Releases a `Mutex[void]` acquired with `lock()`.
+/// - cpp: self.unlock()
+/// ```cf
+/// lk.unlock()
+/// ```
+fn (self: Mutex[T]) unlock() {
+    _ = self
+}
+
+/// Non-blocking `lock()`: `none` (`false` for `Mutex[void]`) when another task holds the lock.
+/// - cpp: self.try_lock()
+/// ```cf
+/// if g := mu.try_lock() { ... }
+/// ```
+fn (self: Mutex[T]) try_lock() -> MutexGuard[T]? {
+    _ = self
+    return none
+}
+
+/// Runs `f` with the protected value while holding the lock (`fn() -> R` for `Mutex[void]`) and unlocks when it returns.
+/// - cpp: self.with_lock(f)
+/// ```cf
+/// n := mu.with_lock(|mut v| { v += 1; return v })
+/// ```
+fn (self: Mutex[T]) with_lock[R](f: fn(mut T) -> R) -> R {
+    _ = self
+    _ = f
+}
+
+/// Reads a copy of the protected value under the lock.
+/// - cpp: self.get()
+/// ```cf
+/// total := mu.get()
+/// ```
+fn (self: Mutex[T]) get() -> T {
+    _ = self
+}
+
+/// Replaces the protected value under the lock.
+/// - cpp: self.set(v)
+/// ```cf
+/// mu.set(0)
+/// ```
+fn (self: Mutex[T]) set(v: T) {
+    _ = self
+    _ = v
+}
+
+/// Loads the atomic value.
+/// - cpp: self.load()
+/// ```cf
+/// v := a.load()
+/// ```
+fn (self: Atomic[T]) load() -> T {
+    _ = self
+}
+
+/// Stores a value into the atomic.
+/// - cpp: self.store(val)
+/// ```cf
+/// a.store(10)
+/// ```
+fn (self: Atomic[T]) store(val: T) {
+    _ = self
+    _ = val
+}
+
+/// Atomically adds `delta` and returns the updated value.
+/// - cpp: self.add(delta)
+/// ```cf
+/// a.add(1)
+/// ```
+fn (self: Atomic[T]) add(delta: T) -> T {
+    _ = self
+    _ = delta
+}
+
+/// Atomically subtracts `delta` and returns the updated value.
+/// - cpp: self.sub(delta)
+/// ```cf
+/// a.sub(1)
+/// ```
+fn (self: Atomic[T]) sub(delta: T) -> T {
+    _ = self
+    _ = delta
+}

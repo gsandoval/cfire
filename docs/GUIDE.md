@@ -2095,7 +2095,6 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/INVALID-ASSIGN-TARGET` | Types | An assignment or destructuring assignment target is not an assignable variable, field, or index expression. |
 | `cfire/INVALID-ATTRIBUTE` | Attributes | An attribute on a declaration is unknown, misplaced, or has invalid arguments. |
 | `cfire/INVALID-BUILD-VALUE` | Build manifest | A field or argument in `build.cf` cannot be evaluated as a compile-time constant manifest value. |
-| `cfire/INVALID-CONSTRUCTOR` | Detailed rule | Associated Function Other Than `make` |
 | `cfire/INVALID-DEFER` | Control flow | A `defer` statement must defer a function/method call or a `{ ... }` block. |
 | `cfire/INVALID-EXPR` | Types | A non-value identifier (builtin callable, type name, or module namespace) was used where a value expression is required. |
 | `cfire/INVALID-IMPORT` | Imports | A module imported under a non-canonical path or wrong tier prefix (`core:` vs `ext:`). |
@@ -2149,6 +2148,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/SLOT-CAPTURE` | Concurrency | A slot capture `|mut xs[i]|` used outside `scope.spawn`, or a task that uses its slice other than `xs[i]`, or a slice resized while tasks write it. |
 | `cfire/SPAWN-SHARED-MUT` | Concurrency | A spawned task writes through a pointer other tasks can reach. |
 | `cfire/SQL-INJECTION-RISK` | Detailed rule | Dynamic String Concatenation or Interpolation in SQL Query |
+| `cfire/STDLIB-ABI-LEAK` | Stdlib ABI | `extern "C"`, `abi.*` types, and variadic `...` parameters are restricted to `runtime/std/` internals and cannot appear in user code or exposed `pub` stdlib APIs. |
 | `cfire/SYNTAX` | Syntax | The source does not parse. |
 | `cfire/TRY-IN-DEFER` | Detailed rule | `try` Inside `defer` Block |
 | `cfire/TRY-IN-NON-FALLIBLE-FN` | Detailed rule | `try` Inside Non-Fallible Function |

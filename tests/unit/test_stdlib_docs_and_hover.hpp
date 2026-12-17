@@ -102,7 +102,7 @@ void test_stdlib_type_docs_and_hover(const std::filesystem::path& rt_dir) {
             "}\nfn main() {\n}\n";
         using cfire_test_stdlib_hover::hover_at;
         auto type_h = hover_at(hdir.path, src, 3, 22);
-        require(type_h.contains("Struct `http.Request`") && type_h.contains("`body: str`") && type_h.contains("`headers: map[str]str`"),
+        require(type_h.contains("Struct `http.Request`") && type_h.contains("`body: str`") && type_h.contains("`headers: collections.Map[str, str]`"),
                 "hover on http.Request lists its fields in cfire terms, got: " + type_h);
         auto field_h = hover_at(hdir.path, src, 5, 41);
         require(field_h.contains("Field `http.Request.body`") && field_h.contains("body: str"), "hover on req.body, got: " + field_h);

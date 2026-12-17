@@ -1,0 +1,682 @@
+//! # Filesystem & Zero-Copy Byte I/O (`core:fs`)
+//!
+//! Archive: fs
+//! CoreKey: fs
+//!
+//! Provides RAII file and directory utilities with strict `_bytes` / `_text` symmetry.
+
+package fs
+
+extern "C" fn cfire_fs_exists(path: abi.StrView) -> i32
+extern "C" fn cfire_fs_is_dir(path: abi.StrView) -> i32
+extern "C" fn cfire_fs_is_file(path: abi.StrView) -> i32
+extern "C" fn cfire_fs_mkdir_all(path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_remove(path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_rename(from_path: abi.StrView, to_path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_mkdtemp(prefix: abi.StrView, out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_copy_file(from_path: abi.StrView, to_path: abi.StrView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_file_size(path: abi.StrView, out_size: *mut u64, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_list_dir(path: abi.StrView, out_items: *mut abi.OwnedStrPtr, out_count: *mut usize, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_str_list_free(items: abi.OwnedStrPtr, count: usize)
+extern "C" fn cfire_fs_read_bytes(path: abi.StrView, out_bytes: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_read_text(path: abi.StrView, out_str: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_write_bytes(path: abi.StrView, data: abi.BytesView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_append_bytes(path: abi.StrView, data: abi.BytesView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_write_atomic(path: abi.StrView, data: abi.BytesView, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_realpath(path: abi.StrView, out_path: *mut abi.OwnedStr, out_err: *mut abi.Error) -> abi.Status
+
+extern "C" fn cfire_fs_open(path: abi.StrView, mode: i32, out_fd: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_create_new(path: abi.StrView, mode: u32, out_fd: *mut i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_close(fd: i32)
+extern "C" fn cfire_fs_fd_is_tty(fd: i32) -> i32
+extern "C" fn cfire_fs_fd_poll(fd: i32, timeout_ms: i64) -> i32
+extern "C" fn cfire_fs_fd_read(fd: i32, dst: abi.ByteMutPtr, cap: usize, out_read: *mut usize, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_read_exact(fd: i32, n: usize, out_bytes: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_read_all_bounded(fd: i32, max_bytes: usize, out_bytes: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_read_until(fd: i32, delim: byte, max_bytes: usize, out_bytes: *mut abi.OwnedBytes, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_read_line(fd: i32, max_bytes: usize, out_line: *mut abi.OwnedStr) -> i32
+extern "C" fn cfire_fs_fd_write_all(fd: i32, data: abi.BytesView, out_written: *mut usize, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_seek(fd: i32, offset: i64, whence: i32, out_pos: *mut i64, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_flush(fd: i32, out_err: *mut abi.Error) -> abi.Status
+extern "C" fn cfire_fs_fd_sync(fd: i32, out_err: *mut abi.Error) -> abi.Status
+
+/// `Error.code()` value when a path already exists (`EEXIST`).
+/// ```cf
+/// if err.code() == fs.ERR_EXISTS { return error("exists") }
+/// ```
+pub ERR_EXISTS: i32 = 17
+/// `Error.code()` value when a file or directory does not exist (`ENOENT`).
+/// ```cf
+/// if err.code() == fs.ERR_NOT_FOUND { return }
+/// ```
+pub ERR_NOT_FOUND: i32 = 2
+/// `Error.code()` value on permission denial (`EACCES` / `EPERM`).
+/// ```cf
+/// if err.code() == fs.ERR_PERMISSION { return error("denied") }
+/// ```
+pub ERR_PERMISSION: i32 = 13
+
+/// Access mode for opening a file with `fs.open`.
+pub type OpenMode enum {
+    Read,
+    Write,
+    Append,
+    ReadWrite,
+}
+
+/// Origin for `File.seek`.
+pub type SeekWhence enum {
+    Start,
+    Current,
+    End,
+}
+
+/// Metadata snapshot returned by `fs.stat`.
+pub type FileInfo struct {
+    size: u64 = 0
+    mtime_ms: i64 = 0
+    mode: u32 = 0
+    is_dir: bool = false
+    is_symlink: bool = false
+}
+
+/// Move-only RAII unbuffered OS file descriptor handle.
+pub type File struct {
+    _fd: i32 = -1
+    _owns: bool = false
+}
+
+fn (mut self: File) drop() {
+    self.close()
+}
+
+/// Wraps an existing OS file descriptor as a `File` handle (`owned: false` borrows without closing on drop).
+/// ```cf
+/// f := fs.File.from_fd(1, false)
+/// ```
+fn (File) from_fd(fd: i32, owned: bool = false) -> File {
+    return File{_fd: fd, _owns: owned}
+}
+
+/// Returns the underlying OS file descriptor (`-1` if closed).
+/// ```cf
+/// fd := f.fd()
+/// ```
+fn (self: File) fd() -> i32 {
+    return self._fd
+}
+
+/// Returns `true` if the file handle holds a valid open file descriptor.
+/// ```cf
+/// if f.is_open() { ... }
+/// ```
+fn (self: File) is_open() -> bool {
+    return self._fd >= 0
+}
+
+/// Returns `true` if the file stream refers to an interactive terminal.
+/// ```cf
+/// if os.stdout().is_tty() { ... }
+/// ```
+fn (self: File) is_tty() -> bool {
+    return cfire_fs_fd_is_tty(self._fd) != 0
+}
+
+/// Polls the file stream for readability up to `timeout_ms` milliseconds (`EINTR`-safe).
+/// ```cf
+/// if r.poll(50) { ... }
+/// ```
+fn (self: File) poll(timeout_ms: i64 = i64(0)) -> bool {
+    return cfire_fs_fd_poll(self._fd, timeout_ms) != 0
+}
+
+/// Reads up to `buf.length()` bytes from the file stream into `buf`.
+/// ```cf
+/// n := try f.read_into(mut buf)
+/// ```
+fn (mut self: File) read_into(mut buf: []byte) -> usize! {
+    mut n := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_read(self._fd, abi.bytes_mut_ptr(mut buf), usize(buf.length()), &mut n, &mut err)) {
+        return abi.take_err(err)
+    }
+    return n
+}
+
+/// Reads exactly `exact_bytes` from the file stream or returns an error on premature EOF.
+/// ```cf
+/// hdr := try f.read_exact(usize(8))
+/// ```
+fn (mut self: File) read_exact(exact_bytes: usize) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_read_exact(self._fd, exact_bytes, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads up to `max_bytes` from the file stream into a new byte slice.
+/// ```cf
+/// chunk := try f.read_bytes(usize(4096))
+/// ```
+fn (mut self: File) read_bytes(max_bytes: usize = usize(67108864)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_read_all_bounded(self._fd, max_bytes, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads up to `max_bytes` from the file stream as a UTF-8 string.
+/// ```cf
+/// body := try f.read_text()
+/// ```
+fn (mut self: File) read_text(max_bytes: usize = usize(67108864)) -> str! {
+    raw := try self.read_bytes(max_bytes)
+    return try str.from_utf8(raw)
+}
+
+/// Reads bytes from the file stream up to and including `delim` (or `max_bytes`).
+/// ```cf
+/// frame := try f.read_bytes_until(byte(0))
+/// ```
+fn (mut self: File) read_bytes_until(delim: byte, max_bytes: usize = usize(65536)) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_read_until(self._fd, delim, max_bytes, &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Reads text from the file stream up to and including `delim` (or `max_bytes`).
+/// ```cf
+/// line := try f.read_text_until("\n")
+/// ```
+fn (mut self: File) read_text_until(delim: str, max_bytes: usize = usize(65536)) -> str! {
+    if self._fd < 0 {
+        return error("file is not open")
+    }
+    if delim.is_empty() {
+        return error("read_text_until requires non-empty delimiter")
+    }
+    mut buf := make([]byte)
+    mut ch := [byte(0)]
+    for usize(buf.length()) < max_bytes {
+        n := try self.read_into(mut ch)
+        if n == usize(0) {
+            break
+        }
+        buf.push(ch[0])
+        s := try str.from_utf8(buf)
+        if s.ends_with(delim) {
+            return s
+        }
+    }
+    return try str.from_utf8(buf)
+}
+
+/// Reads the next line from the file stream (stripping `\r\n` / `\n`), or `none` on EOF.
+/// ```cf
+/// line := f.read_line() or { return }
+/// ```
+fn (mut self: File) read_line(max_bytes: usize = usize(65536)) -> str? {
+    mut out := abi.owned_str_empty()
+    if cfire_fs_fd_read_line(self._fd, max_bytes, &mut out) == 0 {
+        return none
+    }
+    return abi.take_str(out)
+}
+
+/// Reads all remaining lines from the file stream into a string slice.
+/// ```cf
+/// lines := try f.read_lines()
+/// ```
+fn (mut self: File) read_lines() -> []str! {
+    if self._fd < 0 {
+        return error("file is not open")
+    }
+    mut lines := make([]str)
+    for true {
+        line := self.read_line() or { break }
+        lines.push(line)
+    }
+    return lines
+}
+
+/// Writes all bytes in `data` to the file stream, looping across partial writes and `EINTR`.
+/// ```cf
+/// n := try f.write_bytes(raw)
+/// ```
+fn (mut self: File) write_bytes(data: []byte) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_write_all(self._fd, abi.bytes_view(data), &mut written, &mut err)) {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Writes a UTF-8 string to the file stream, looping across partial writes and `EINTR`.
+/// ```cf
+/// n := try f.write_text("header\n")
+/// ```
+fn (mut self: File) write_text(text: str) -> usize! {
+    mut written := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_write_all(self._fd, abi.bytes_view(text), &mut written, &mut err)) {
+        return abi.take_err(err)
+    }
+    return written
+}
+
+/// Seeks within file to offset from Start, Current, or End.
+/// ```cf
+/// pos := try f.seek(0, SeekWhence::Start)
+/// ```
+fn (mut self: File) seek(offset: i64, whence: SeekWhence = SeekWhence::Start) -> i64! {
+    w := match whence {
+        SeekWhence::Start => i32(0),
+        SeekWhence::Current => i32(1),
+        SeekWhence::End => i32(2),
+    }
+    mut pos := i64(-1)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_seek(self._fd, offset, w, &mut pos, &mut err)) {
+        return abi.take_err(err)
+    }
+    return pos
+}
+
+/// Returns current byte offset within file stream.
+/// ```cf
+/// pos := try f.tell()
+/// ```
+fn (mut self: File) tell() -> i64! {
+    return try self.seek(i64(0), SeekWhence::Current)
+}
+
+/// Flushes C stdio buffers (`stdout`/`stderr`) when wrapping standard descriptors.
+/// ```cf
+/// try os.stdout().flush()
+/// ```
+fn (mut self: File) flush() -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_flush(self._fd, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Flushes OS buffers for this file to durable storage (`F_FULLFSYNC`/`fsync`/`FlushFileBuffers`).
+/// ```cf
+/// try f.sync()
+/// ```
+fn (mut self: File) sync() -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_fd_sync(self._fd, &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Closes open file handle.
+/// ```cf
+/// f.close()
+/// ```
+fn (mut self: File) close() {
+    if self._fd >= 0 {
+        fd := self._fd
+        owns := self._owns
+        self._fd = -1
+        self._owns = false
+        if owns {
+            cfire_fs_fd_close(fd)
+        }
+    }
+}
+
+/// Reads an entire binary file into a byte buffer.
+/// ```cf
+/// raw := try fs.read_bytes("input.bin")
+/// ```
+pub fn read_bytes(path: str) -> []byte! {
+    mut out := abi.owned_bytes_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_read_bytes(abi.str_view(path), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_bytes(out)
+}
+
+/// Writes a byte slice to disk (truncating any existing file).
+/// ```cf
+/// try fs.write_bytes("out.bin", raw)
+/// ```
+pub fn write_bytes(path: str, data: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_write_bytes(abi.str_view(path), abi.bytes_view(data), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Atomically writes a byte slice via a sibling temp file, durable `sync()`, and `rename()`.
+/// ```cf
+/// try fs.write_atomic("state.bin", raw)
+/// ```
+pub fn write_atomic(path: str, data: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_write_atomic(abi.str_view(path), abi.bytes_view(data), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Atomically writes a UTF-8 string via a sibling temp file, durable `sync()`, and `rename()`.
+/// ```cf
+/// try fs.write_text_atomic("state.json", body)
+/// ```
+pub fn write_text_atomic(path: str, text: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_write_atomic(abi.str_view(path), abi.bytes_view(text), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Appends a byte slice to a file on disk (creating the file if it does not exist).
+/// ```cf
+/// try fs.append_bytes("out.bin", raw)
+/// ```
+pub fn append_bytes(path: str, data: []byte) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_append_bytes(abi.str_view(path), abi.bytes_view(data), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Reads an entire UTF-8 text file into a `str`.
+/// ```cf
+/// txt := try fs.read_text("config.json")
+/// ```
+pub fn read_text(path: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_read_text(abi.str_view(path), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Writes a UTF-8 string to disk.
+/// ```cf
+/// try fs.write_text("hello.txt", "sapphire")
+/// ```
+pub fn write_text(path: str, text: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_write_bytes(abi.str_view(path), abi.bytes_view(text), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Appends a UTF-8 string to a file on disk.
+/// ```cf
+/// try fs.append_text("app.log", "started\n")
+/// ```
+pub fn append_text(path: str, text: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_append_bytes(abi.str_view(path), abi.bytes_view(text), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Renames or moves a file or directory.
+/// ```cf
+/// try fs.rename("tmp.bin", "final.bin")
+/// ```
+pub fn rename(from_path: str, to_path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_rename(abi.str_view(from_path), abi.str_view(to_path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Creates a unique temporary directory with `prefix` under the OS temp directory and returns its path.
+/// ```cf
+/// tmp := try fs.mkdtemp("work-")
+/// ```
+pub fn mkdtemp(prefix: str = "cfire-") -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_mkdtemp(abi.str_view(prefix), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+/// Copies a file from `from_path` to `to_path` (overwriting `to_path` if it exists).
+/// ```cf
+/// try fs.copy_file("a.bin", "b.bin")
+/// ```
+pub fn copy_file(from_path: str, to_path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_copy_file(abi.str_view(from_path), abi.str_view(to_path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Returns the size of a file in bytes.
+/// ```cf
+/// sz := try fs.file_size("input.bin")
+/// ```
+pub fn file_size(path: str) -> u64! {
+    mut sz := u64(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_file_size(abi.str_view(path), &mut sz, &mut err)) {
+        return abi.take_err(err)
+    }
+    return sz
+}
+
+/// Opens a regular file returning an unbuffered OS descriptor `File` handle.
+/// ```cf
+/// mut f := try fs.open("log.txt", OpenMode::Append)
+/// ```
+pub fn open(path: str, mode: OpenMode = OpenMode::Read) -> File! {
+    m := match mode {
+        OpenMode::Read => i32(0),
+        OpenMode::Write => i32(1),
+        OpenMode::Append => i32(2),
+        OpenMode::ReadWrite => i32(3),
+    }
+    mut fd := i32(-1)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_open(abi.str_view(path), m, &mut fd, &mut err)) {
+        return abi.take_err(err)
+    }
+    return File{_fd: fd, _owns: true}
+}
+
+/// Atomically creates a new file with `O_CREAT | O_EXCL`, failing with `ERR_EXISTS` if it already exists.
+/// ```cf
+/// mut lock := try fs.create_new("vault.lock", 0o600)
+/// ```
+pub fn create_new(path: str, mode: u32 = u32(0o600)) -> File! {
+    mut fd := i32(-1)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_create_new(abi.str_view(path), mode, &mut fd, &mut err)) {
+        return abi.take_err(err)
+    }
+    return File{_fd: fd, _owns: true}
+}
+
+/// Inspects metadata (`size`, `mtime_ms`, `mode`, `is_dir`, `is_symlink`) for a file, directory, or symlink.
+/// ```cf
+/// info := try fs.stat("config.json")
+/// ```
+pub fn stat(path: str) -> FileInfo! {
+    mut sz := u64(0)
+    mut mt := i64(0)
+    mut md := u32(0)
+    mut is_d := false
+    mut is_s := false
+    mut err := abi.error()
+    if !abi.ok(abi.fs_stat_into(abi.str_view(path), &mut sz, &mut mt, &mut md, &mut is_d, &mut is_s, &mut err)) {
+        return abi.take_err(err)
+    }
+    return FileInfo{size: sz, mtime_ms: mt, mode: md, is_dir: is_d, is_symlink: is_s}
+}
+
+/// Resolves `.` / `..` segments and symbolic links to an existing canonical path.
+/// ```cf
+/// abs := try fs.realpath("./keys/../keys/id")
+/// ```
+pub fn realpath(path: str) -> str! {
+    mut out := abi.owned_str_empty()
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_realpath(abi.str_view(path), &mut out, &mut err)) {
+        return abi.take_err(err)
+    }
+    return abi.take_str(out)
+}
+
+fn last_sep(path: str) -> i64 {
+    s1 := path.last_index_of("/") or -1
+    s2 := path.last_index_of("\\") or -1
+    return if s1 > s2 { s1 } else { s2 }
+}
+
+/// Returns directory portion of a filesystem path.
+/// ```cf
+/// dir := fs.dirname("/a/b/c.txt")
+/// ```
+pub fn dirname(path: str) -> str {
+    idx := last_sep(path)
+    if idx < 0 {
+        return ""
+    }
+    if idx == 0 && (path.starts_with("/") || path.starts_with("\\")) {
+        return path[0..1]
+    }
+    return path[0..idx]
+}
+
+/// Returns file name portion of a filesystem path.
+/// ```cf
+/// name := fs.basename("/a/b/c.txt")
+/// ```
+pub fn basename(path: str) -> str {
+    idx := last_sep(path)
+    if idx < 0 {
+        return path
+    }
+    return path[idx + 1..path.length()]
+}
+
+/// Returns file extension including leading dot.
+/// ```cf
+/// ext := fs.extension("main.cf")
+/// ```
+pub fn extension(path: str) -> str {
+    base := basename(path)
+    if base.is_empty() || base == "." || base == ".." {
+        return ""
+    }
+    dot := base.last_index_of(".") or -1
+    if dot <= 0 {
+        return ""
+    }
+    return base[dot..base.length()]
+}
+
+/// Returns path with its filename extension replaced.
+/// ```cf
+/// out := fs.with_ext("main.cf", ".o")
+/// ```
+pub fn with_ext(path: str, ext: str) -> str {
+    dir := dirname(path)
+    base := basename(path)
+    mut stem := base
+    dot := base.last_index_of(".") or -1
+    if dot > 0 && base != "." && base != ".." {
+        stem = base[0..dot]
+    }
+    mut norm_ext := ext
+    if !norm_ext.is_empty() && !norm_ext.starts_with(".") {
+        norm_ext = "." + norm_ext
+    }
+    if dir.is_empty() {
+        return stem + norm_ext
+    }
+    if dir == "/" || dir == "\\" {
+        return dir + stem + norm_ext
+    }
+    return "{dir}/{stem}{norm_ext}"
+}
+
+/// Returns `true` if the path exists on disk.
+/// ```cf
+/// if fs.exists("build.cf") { ... }
+/// ```
+pub fn exists(path: str) -> bool {
+    return cfire_fs_exists(abi.str_view(path)) != 0
+}
+
+/// Returns `true` if `path` exists and is a directory.
+/// ```cf
+/// if fs.is_dir("src") { ... }
+/// ```
+pub fn is_dir(path: str) -> bool {
+    return cfire_fs_is_dir(abi.str_view(path)) != 0
+}
+
+/// Returns `true` if `path` exists and is a regular file.
+/// ```cf
+/// if fs.is_file("build.cf") { ... }
+/// ```
+pub fn is_file(path: str) -> bool {
+    return cfire_fs_is_file(abi.str_view(path)) != 0
+}
+
+/// Recursively creates a directory and all parent directories.
+/// ```cf
+/// try fs.mkdir_all(".cfire/cache")
+/// ```
+pub fn mkdir_all(path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_mkdir_all(abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Removes a file or directory tree recursively.
+/// ```cf
+/// try fs.remove("tmp_dir")
+/// ```
+pub fn remove(path: str) -> void! {
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_remove(abi.str_view(path), &mut err)) {
+        return abi.take_err(err)
+    }
+}
+
+/// Recursively removes a file or directory tree (alias of `fs.remove`).
+/// ```cf
+/// try fs.remove_all("tmp_dir")
+/// ```
+pub fn remove_all(path: str) -> void! {
+    try remove(path)
+}
+
+/// Lists sorted filenames inside a directory.
+/// ```cf
+/// entries := try fs.list_dir("examples")
+/// ```
+pub fn list_dir(path: str) -> []str! {
+    mut items := abi.null_owned_str_ptr()
+    mut count := usize(0)
+    mut err := abi.error()
+    if !abi.ok(cfire_fs_list_dir(abi.str_view(path), &mut items, &mut count, &mut err)) {
+        return abi.take_err(err)
+    }
+    defer cfire_fs_str_list_free(items, count)
+    return abi.take_owned_str_array(items, count)
+}

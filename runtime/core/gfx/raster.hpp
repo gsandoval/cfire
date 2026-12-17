@@ -1,23 +1,18 @@
 #pragma once
+// cfire Standard Library — CPU 2D SDF Drawing, Typography & Image Codecs (`ext:gfx/raster`)
 
 #include "draw_cmd.hpp"
-#include "font_atlas.hpp"
-#include "icons.hpp"
-#include "sdf_cpu.hpp"
-#include "../fs.hpp"
-#include "../../vendor/stb/stb_cfire.h"
+#include "../../abi/cfire_gfx_raster_abi.h"
+#include "../../abi/cfire_abi_cpp.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
-#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace cfire::raster {
@@ -34,36 +29,18 @@ using cfire::gfx::rgba;
 
 namespace detail {
 
-struct SharedRasterFont {
-    std::mutex mtx{};
-    cfire::gfx::FontAtlas atlas{};
-};
-
-inline auto font_state() -> SharedRasterFont& {
-    static SharedRasterFont state{};
-    return state;
-}
-
-inline void stbi_vec_write_cb(void* ctx, void* data, int size) {
-    if (!ctx || !data || size <= 0) return;
-    auto* out = static_cast<std::vector<std::uint8_t>*>(ctx);
-    const auto* bytes = static_cast<const std::uint8_t*>(data);
-    out->insert(out->end(), bytes, bytes + size);
-}
-
-inline void render_single_cmd(
-    std::vector<std::uint8_t>& pixels,
-    std::int32_t width,
-    std::int32_t height,
-    std::span<const cfire::gfx::DrawCmd> cmds
-) {
-    static const std::unordered_map<std::uint32_t, cfire::gfx::RgbaTextureView> kEmptyTex{};
-    auto& fs = font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    cfire::gfx::render_commands_cpu(
-        pixels, width, height, 1.0f, Color{0.0f, 0.0f, 0.0f, 0.0f}, false,
-        cmds, fs.atlas, kEmptyTex, nullptr, 0.0f
-    );
+[[nodiscard]] inline auto over_straight(Color dst, Color src) noexcept -> Color {
+    if (src.a <= 0.0005f) return dst;
+    float out_a = src.a + dst.a * (1.0f - src.a);
+    if (out_a <= 1e-5f) return Color{0.0f, 0.0f, 0.0f, 0.0f};
+    float inv_a = 1.0f / out_a;
+    float da = dst.a * (1.0f - src.a);
+    return Color{
+        (src.r * src.a + dst.r * da) * inv_a,
+        (src.g * src.a + dst.g * da) * inv_a,
+        (src.b * src.a + dst.b * da) * inv_a,
+        out_a
+    };
 }
 
 } // namespace detail
@@ -136,7 +113,7 @@ struct Image {
                     static_cast<float>(pixels[doff + 2]) / 255.0f,
                     static_cast<float>(pixels[doff + 3]) / 255.0f
                 };
-                Color o = cfire::gfx::sdf_detail::over_straight(d, s);
+                Color o = detail::over_straight(d, s);
                 pixels[doff + 0] = static_cast<std::uint8_t>(std::clamp(o.r, 0.0f, 1.0f) * 255.0f + 0.5f);
                 pixels[doff + 1] = static_cast<std::uint8_t>(std::clamp(o.g, 0.0f, 1.0f) * 255.0f + 0.5f);
                 pixels[doff + 2] = static_cast<std::uint8_t>(std::clamp(o.b, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -209,75 +186,71 @@ struct Image {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_rect_cmd(x, y, w, h, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, fill, Color{0,0,0,0})
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_rounded_rect(float x, float y, float w, float h, float radius, float border_w, Color fill, Color border) {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_rect_cmd(x, y, w, h, radius, radius, radius, radius, border_w, fill, border)
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_dashed_rect(float x, float y, float w, float h, float radius, float border_w, float dash_len, Color fill, Color border) {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_rect_cmd(x, y, w, h, radius, radius, radius, radius, border_w, fill, border, cfire::gfx::CMD_FLAG_DASHED, dash_len)
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_circle(float cx, float cy, float radius, float border_w, Color fill, Color border) {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_circle_cmd(cx, cy, radius, border_w, fill, border)
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_line(float x1, float y1, float x2, float y2, float thickness, Color col, bool dashed = false) {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_line_cmd(x1, y1, x2, y2, thickness, col, dashed ? cfire::gfx::CMD_FLAG_DASHED : 0u)
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_tri(float x0, float y0, float x1, float y1, float x2, float y2, Color col) {
         std::array<cfire::gfx::DrawCmd, 1> cmd{
             cfire::gfx::make_tri_cmd(x0, y0, x1, y1, x2, y2, col)
         };
-        detail::render_single_cmd(pixels, width, height, cmd);
+        cfire_raster_render_cmds(pixels.data(), pixels.size(), width, height, cmd.data(), cmd.size());
     }
 
     void draw_arc(
         float x0, float y0, float cx, float cy, float x1, float y1,
         float thickness, Color col, bool dashed = false, bool arrowhead = false
     ) {
-        std::vector<cfire::gfx::DrawCmd> cmds;
-        cmds.push_back(cfire::gfx::make_quad_bezier_cmd(x0, y0, cx, cy, x1, y1, thickness, col, dashed));
-        if (arrowhead) {
-            cfire::gfx::emit_arrowhead(cmds, x1, y1, x1 - cx, y1 - cy, std::max(7.0f, thickness * 3.5f), thickness, col);
-        }
-        detail::render_single_cmd(pixels, width, height, cmds);
+        cfire_raster_draw_arc(
+            pixels.data(), pixels.size(), width, height,
+            x0, y0, cx, cy, x1, y1, thickness,
+            col.r, col.g, col.b, col.a, dashed, arrowhead
+        );
     }
 
     void draw_icon(float cx, float cy, float size_pt, Icon icon, float thickness, Color col) {
-        std::vector<cfire::gfx::DrawCmd> cmds;
-        cfire::gfx::emit_icon(cmds, cx, cy, size_pt, icon, thickness, col);
-        detail::render_single_cmd(pixels, width, height, cmds);
+        cfire_raster_draw_icon(
+            pixels.data(), pixels.size(), width, height,
+            cx, cy, size_pt, static_cast<std::int32_t>(icon),
+            thickness, col.r, col.g, col.b, col.a
+        );
     }
 
     void draw_text(
         float x, float y, float size_pt, Align align, std::int32_t font_id,
         Color col, std::string_view text
     ) {
-        if (text.empty() || width <= 0 || height <= 0) return;
-        static const std::unordered_map<std::uint32_t, cfire::gfx::RgbaTextureView> kEmptyTex{};
-        auto& fs = detail::font_state();
-        std::lock_guard<std::mutex> lock(fs.mtx);
-        std::vector<cfire::gfx::DrawCmd> cmds;
-        fs.atlas.layout_glyphs(x, y, size_pt, align, font_id, text, cfire::gfx::kUnclippedBounds, col, cmds);
-        cfire::gfx::render_commands_cpu(
-            pixels, width, height, 1.0f, Color{0.0f, 0.0f, 0.0f, 0.0f}, false,
-            cmds, fs.atlas, kEmptyTex, nullptr, 0.0f
+        cfire_raster_draw_text(
+            pixels.data(), pixels.size(), width, height,
+            x, y, size_pt, static_cast<std::int32_t>(align), font_id,
+            col.r, col.g, col.b, col.a, cfire::abi::view(text)
         );
     }
 };
@@ -298,137 +271,137 @@ struct Image {
 [[nodiscard]] inline auto encode_png(const Image& img)
     -> std::expected<std::vector<std::uint8_t>, cfire::Error>
 {
-    if (img.width <= 0 || img.height <= 0 ||
-        img.pixels.size() < static_cast<std::size_t>(img.width) * static_cast<std::size_t>(img.height) * 4u) {
-        return cfire::make_error("encode_png: invalid image dimensions or pixel buffer");
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_raster_encode_png(img.pixels.data(), img.pixels.size(), img.width, img.height, &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    std::vector<std::uint8_t> out;
-    int ok = stbi_write_png_to_func(
-        detail::stbi_vec_write_cb, &out,
-        img.width, img.height, 4,
-        img.pixels.data(), img.width * 4
-    );
-    if (ok == 0 || out.empty()) {
-        return cfire::make_error("encode_png failed");
-    }
-    return out;
+    return cfire::abi::take_bytes(out);
 }
 
 [[nodiscard]] inline auto encode_jpeg(const Image& img, std::int32_t quality = 90)
     -> std::expected<std::vector<std::uint8_t>, cfire::Error>
 {
-    if (img.width <= 0 || img.height <= 0 ||
-        img.pixels.size() < static_cast<std::size_t>(img.width) * static_cast<std::size_t>(img.height) * 4u) {
-        return cfire::make_error("encode_jpeg: invalid image dimensions or pixel buffer");
+    cfire_owned_bytes out{};
+    cfire_error err{};
+    if (cfire_raster_encode_jpeg(img.pixels.data(), img.pixels.size(), img.width, img.height, quality, &out, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
     }
-    std::vector<std::uint8_t> out;
-    int ok = stbi_write_jpg_to_func(
-        detail::stbi_vec_write_cb, &out,
-        img.width, img.height, 4,
-        img.pixels.data(), std::clamp(quality, 1, 100)
-    );
-    if (ok == 0 || out.empty()) {
-        return cfire::make_error("encode_jpeg failed");
-    }
-    return out;
+    return cfire::abi::take_bytes(out);
 }
 
 [[nodiscard]] inline auto decode_image(std::span<const std::uint8_t> data)
     -> std::expected<Image, cfire::Error>
 {
-    if (data.empty()) {
-        return cfire::make_error("decode_image: empty buffer");
-    }
-    int w = 0, h = 0, comp = 0;
-    stbi_uc* raw = stbi_load_from_memory(
-        data.data(), static_cast<int>(data.size()), &w, &h, &comp, 4
-    );
-    if (!raw || w <= 0 || h <= 0) {
-        if (raw) stbi_image_free(raw);
-        const char* reason = stbi_failure_reason();
-        return cfire::make_error(std::format("decode_image failed: {}", reason ? reason : "unknown error"));
-    }
     Image img{};
-    img.width = w;
-    img.height = h;
-    const std::size_t total = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u;
-    img.pixels.assign(raw, raw + total);
-    stbi_image_free(raw);
+    cfire_owned_bytes px{};
+    cfire_error err{};
+    if (cfire_raster_decode_image(cfire::abi::bytes_view(data), &img.width, &img.height, &px, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    img.pixels = cfire::abi::take_bytes(px);
     return img;
 }
 
-[[nodiscard]] inline auto save_png(const Image& img, const std::filesystem::path& path)
+[[nodiscard]] inline auto save_png(const Image& img, std::string_view path)
     -> std::expected<void, cfire::Error>
 {
-    auto bytes = encode_png(img);
-    if (!bytes) return std::unexpected(bytes.error());
-    return cfire::fs::write_bytes(path, *bytes);
+    cfire_error err{};
+    if (cfire_raster_save_png(img.pixels.data(), img.pixels.size(), img.width, img.height, cfire::abi::view(path), &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return {};
 }
 
-[[nodiscard]] inline auto save_jpeg(const Image& img, const std::filesystem::path& path, std::int32_t quality = 90)
+[[nodiscard]] inline auto save_jpeg(const Image& img, std::string_view path, std::int32_t quality = 90)
     -> std::expected<void, cfire::Error>
 {
-    auto bytes = encode_jpeg(img, quality);
-    if (!bytes) return std::unexpected(bytes.error());
-    return cfire::fs::write_bytes(path, *bytes);
+    cfire_error err{};
+    if (cfire_raster_save_jpeg(img.pixels.data(), img.pixels.size(), img.width, img.height, quality, cfire::abi::view(path), &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return {};
 }
 
-[[nodiscard]] inline auto load_image(const std::filesystem::path& path)
+[[nodiscard]] inline auto load_image(std::string_view path)
     -> std::expected<Image, cfire::Error>
 {
-    auto bytes = cfire::fs::read_bytes(path);
-    if (!bytes) return std::unexpected(bytes.error());
-    return decode_image(*bytes);
+    Image img{};
+    cfire_owned_bytes px{};
+    cfire_error err{};
+    if (cfire_raster_load_image(cfire::abi::view(path), &img.width, &img.height, &px, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    img.pixels = cfire::abi::take_bytes(px);
+    return img;
 }
 
 [[nodiscard]] inline auto font_id(FontRole role) noexcept -> std::int32_t {
-    return cfire::gfx::font_role_id(role);
+    return cfire_raster_font_id(static_cast<std::int32_t>(role));
 }
 
-[[nodiscard]] inline auto load_font(const std::filesystem::path& path)
+[[nodiscard]] inline auto load_font(std::string_view path)
     -> std::expected<std::int32_t, cfire::Error>
 {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.load_font(path);
+    std::int32_t id = 0;
+    cfire_error err{};
+    if (cfire_raster_load_font(cfire::abi::view(path), &id, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return id;
 }
 
 [[nodiscard]] inline auto load_font_bytes(std::span<const std::uint8_t> data)
     -> std::expected<std::int32_t, cfire::Error>
 {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.load_font_bytes(std::vector<std::uint8_t>(data.begin(), data.end()));
+    std::int32_t id = 0;
+    cfire_error err{};
+    if (cfire_raster_load_font_bytes(cfire::abi::bytes_view(data), &id, &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return id;
 }
 
-[[nodiscard]] inline auto set_font(FontRole role, const std::filesystem::path& path)
+[[nodiscard]] inline auto set_font(FontRole role, std::string_view path)
     -> std::expected<void, cfire::Error>
 {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.set_role_font(role, path);
+    cfire_error err{};
+    if (cfire_raster_set_font(static_cast<std::int32_t>(role), cfire::abi::view(path), &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return {};
 }
 
 [[nodiscard]] inline auto set_font_bytes(FontRole role, std::span<const std::uint8_t> data)
     -> std::expected<void, cfire::Error>
 {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.set_role_font_bytes(role, std::vector<std::uint8_t>(data.begin(), data.end()));
+    cfire_error err{};
+    if (cfire_raster_set_font_bytes(static_cast<std::int32_t>(role), cfire::abi::bytes_view(data), &err) != CFIRE_OK) {
+        return cfire::abi::take_err(err);
+    }
+    return {};
 }
 
 [[nodiscard]] inline auto measure_text(std::string_view text, float size_pt, std::int32_t font_id = 0) -> TextMetrics {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.measure_text(text, size_pt, font_id);
+    auto m = cfire_raster_measure_text(cfire::abi::view(text), size_pt, font_id);
+    return TextMetrics{m.width, m.height, m.ascent, m.descent};
 }
 
 [[nodiscard]] inline auto wrap_text(std::string_view text, float max_width, float size_pt, std::int32_t font_id = 0)
     -> std::vector<std::string>
 {
-    auto& fs = detail::font_state();
-    std::lock_guard<std::mutex> lock(fs.mtx);
-    return fs.atlas.wrap_text(text, max_width, size_pt, font_id);
+    cfire_owned_str* lines = nullptr;
+    std::size_t count = 0;
+    cfire_raster_wrap_text(cfire::abi::view(text), max_width, size_pt, font_id, &lines, &count);
+    std::vector<std::string> out;
+    if (lines && count > 0) {
+        out.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            out.emplace_back(cfire::abi::to_sv(lines[i]));
+        }
+        cfire_raster_free_wrapped_lines(lines, count);
+    }
+    return out;
 }
 
 } // namespace cfire::raster

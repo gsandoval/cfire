@@ -251,7 +251,7 @@ struct Item {
         switch (k) {
             case TokenKind::LParen: case TokenKind::LBracket: case TokenKind::LBrace:
             case TokenKind::Pipe: case TokenKind::DoublePipe:
-            case TokenKind::Dot: case TokenKind::DoubleColon: case TokenKind::DotDot: case TokenKind::DotDotEq:
+            case TokenKind::Dot: case TokenKind::DoubleColon: case TokenKind::DotDot: case TokenKind::DotDotEq: case TokenKind::DotDotDot:
             case TokenKind::Question: case TokenKind::Bang:
             case TokenKind::Plus: case TokenKind::Minus: case TokenKind::Star: case TokenKind::Slash: case TokenKind::Percent:
             case TokenKind::Amp: case TokenKind::DoubleAmp: case TokenKind::Caret: case TokenKind::Tilde:
@@ -406,7 +406,7 @@ struct Item {
         return k == TokenKind::Assign || k == TokenKind::Eq || k == TokenKind::FatArrow;
     };
     auto starts_with_dot = [](TokenKind k) -> bool {
-        return k == TokenKind::Dot || k == TokenKind::DotDot || k == TokenKind::DotDotEq;
+        return k == TokenKind::Dot || k == TokenKind::DotDot || k == TokenKind::DotDotEq || k == TokenKind::DotDotDot;
     };
     auto starts_with_colon = [](TokenKind k) -> bool {
         return k == TokenKind::Colon || k == TokenKind::ColonEq || k == TokenKind::DoubleColon;
@@ -430,7 +430,7 @@ struct Item {
             if (y == TokenKind::Dot || (!t.empty() && t.back() == '.')) return true;
         }
         if (x == TokenKind::Dot && starts_with_dot(y)) return true;
-        if (x == TokenKind::DotDot && (starts_with_dot(y) || starts_with_assign(y))) return true;
+        if ((x == TokenKind::DotDot || x == TokenKind::DotDotDot) && (starts_with_dot(y) || starts_with_assign(y))) return true;
         if (x == TokenKind::Colon && starts_with_colon(y)) return true;
         if (x == TokenKind::Amp && starts_with_amp(y)) return true;
         if (x == TokenKind::Pipe && starts_with_pipe(y)) return true;
@@ -467,6 +467,7 @@ struct Item {
         if (y == TokenKind::Comma || y == TokenKind::Colon || y == TokenKind::Semicolon) return false;
         if (x == TokenKind::Dot || y == TokenKind::Dot || x == TokenKind::DoubleColon || y == TokenKind::DoubleColon) return false;
         if (x == TokenKind::DotDot || y == TokenKind::DotDot || x == TokenKind::DotDotEq || y == TokenKind::DotDotEq) return false;
+        if (x == TokenKind::DotDotDot) return false;
         if (y == TokenKind::Question) return false;
         if (y == TokenKind::Bang && ends_operand(x)) return false;  // `T!` fallible suffix
         if (x == TokenKind::RBracket && type_bracket[a]) return false;  // `[]T`, `[4]u8`, `map[K]V`

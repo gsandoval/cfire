@@ -1,0 +1,1092 @@
+//! # Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque) (`core:collections`)
+//!
+//! HeaderBacked: true
+//! Header: core/collections.hpp
+//! CoreKey: collections
+//! CppNamespace: cfire::collections
+//! LinkFlags: (header-only)
+//!
+//! Standard generic containers supporting custom ordering (`less:`, `by:`) and custom uniqueness
+//! (`unique_by:`, `eq:`, `hash:`), constructed uniformly via `make(...)`.
+
+package collections
+
+/// Generic hash set container (`make(collections.Set[T], unique_by: ..., eq: ..., hash: ...)`).
+/// - guarantees: Expected O(1) lookup and insertion; unordered iteration. Equivalent keys preserve the first inserted value (`upsert` replaces). Supports shared Set Algebra (`.union`, `.intersection`, `.difference`, `.symmetric_difference`, `.is_subset`, `.is_superset`, `.is_disjoint`, `.extend`).
+/// ```cf
+/// mut s := make(collections.Set[str])
+/// ```
+pub type Set[T] struct {}
+
+/// Generic hash map container (`make(collections.Map[K, V], unique_by: ..., eq: ..., hash: ...)`).
+/// - guarantees: Expected O(1) lookup and insertion; unordered iteration. Const `m[k]` panics on missing key (`m.get(k)` returns `V?`).
+/// ```cf
+/// mut m := make(collections.Map[str, i64])
+/// ```
+pub type Map[K, V] struct {}
+
+/// Ordered set container (`make(collections.SortedSet[T], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).
+/// - guarantees: Maintains elements sorted ascending at all times; O(log n) `insert`/`contains`/`remove`. Supports independent sort key vs uniqueness key (`unique_by:`) and shared Set Algebra.
+/// ```cf
+/// mut s := make(collections.SortedSet[i64])
+/// ```
+pub type SortedSet[T] struct {}
+
+/// Ordered map container (`make(collections.SortedMap[K, V], less: ..., by: ..., unique_by: ..., eq: ..., hash: ...)`).
+/// - guarantees: Maintains keys sorted ascending at all times; O(log n) `insert`/`get`/`contains`/`remove` and deterministic key order.
+/// ```cf
+/// mut m := make(collections.SortedMap[str, i64])
+/// ```
+pub type SortedMap[K, V] struct {}
+
+/// Max-first priority queue (`make(collections.PriorityQueue[T])`).
+/// - guarantees: Binary max-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`. Duplicate equal priorities retain unspecified tie order.
+/// ```cf
+/// mut pq := make(collections.PriorityQueue[i32])
+/// ```
+pub type PriorityQueue[T] struct {}
+
+/// Min-first priority queue (`make(collections.MinQueue[T])`), smallest pops first.
+/// - guarantees: Binary min-heap: O(log n) `push`/`pop`, O(1) `peek`/`top`.
+/// ```cf
+/// mut open := make(collections.MinQueue[i64])
+/// ```
+pub type MinQueue[T] struct {}
+
+/// Generic double-ended queue (`make(collections.Deque[T])`).
+/// - guarantees: O(1) amortized end insertion/removal; `.pop_front()`, `.pop_back()`, `.front()`, `.back()`, and `.get(i)` return `T?` safely (`none` when empty or out of range).
+/// ```cf
+/// mut dq := make(collections.Deque[i32])
+/// ```
+pub type Deque[T] struct {}
+
+/// Constructs an unordered hash `Set[T]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.
+/// - param unique_by [uniqueness:key]: Projects each element to a hashable equality key used to determine set membership (mutually exclusive with `eq:`/`hash:`).
+/// - param eq [uniqueness:pair]: Custom equality predicate defining equivalence; MUST be supplied alongside a consistent `hash:` function and MUST define an equivalence relation.
+/// - param hash [uniqueness:pair]: Custom hash function matching `eq:`; equivalent values (`eq(a, b) == true`) MUST return identical `u64` hashes.
+/// - guarantees: Supply at most one uniqueness policy (`unique_by:` OR matching pair `eq:` + `hash:`).
+/// - cpp: cfire::collections::make_set<T>(...)
+/// ```cf
+/// mut s := make(collections.Set[User], unique_by: |u| u.email)
+/// ```
+fn (Set[T]) make[U](
+    unique_by: fn(T) -> U = none,
+    eq: fn(T, T) -> bool = none,
+    hash: fn(T) -> u64 = none,
+) -> Set[T] {
+    _ = unique_by
+    _ = eq
+    _ = hash
+    return Set[T]{}
+}
+
+/// Inserts `val` into the set; returns `true` if `val` was newly inserted (no-op if equivalent entry already exists).
+/// - guarantees: Expected O(1). Leaves existing equivalent element untouched when returning `false`; use `upsert` to overwrite.
+/// - cpp: s.insert(val)
+/// ```cf
+/// added := s.insert("alpha")
+/// ```
+fn (mut s: Set[T]) insert(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Inserts `val` or replaces an existing equivalent element; returns `true` if newly inserted.
+/// - guarantees: Expected O(1). Replaces any equivalent entry in place and returns `false` when updating.
+/// - cpp: s.upsert(val)
+/// ```cf
+/// created := s.upsert(item)
+/// ```
+fn (mut s: Set[T]) upsert(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Returns `true` if `val` is present in the set.
+/// - guarantees: Expected O(1) lookup using the set's configured equality/uniqueness predicate.
+/// - cpp: s.contains(val)
+/// ```cf
+/// if s.contains("alpha") { ... }
+/// ```
+fn (s: Set[T]) contains(val: T) -> bool {
+    _ = s
+    _ = val
+    return false
+}
+
+/// Removes `val` from the set; returns `true` if it was present.
+/// - guarantees: Expected O(1). Safe no-op returning `false` if absent.
+/// - cpp: s.remove(val)
+/// ```cf
+/// removed := s.remove("alpha")
+/// ```
+fn (mut s: Set[T]) remove(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Returns the number of elements in the set.
+/// - guarantees: O(1) element count.
+/// - cpp: s.length()
+/// ```cf
+/// n := s.length()
+/// ```
+fn (s: Set[T]) length() -> i64 {
+    _ = s
+    return 0
+}
+
+/// Returns `true` when the set has no elements.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: s.is_empty()
+/// ```cf
+/// if s.is_empty() { return }
+/// ```
+fn (s: Set[T]) is_empty() -> bool {
+    _ = s
+    return true
+}
+
+/// Removes every element from the set.
+/// - guarantees: O(n) element destruction.
+/// - cpp: s.clear()
+/// ```cf
+/// s.clear()
+/// ```
+fn (mut s: Set[T]) clear() {
+}
+
+/// Inserts all elements from `other` into `s` in place (skipping elements already present under `s`'s equality policy).
+/// - param other: Another `Set[T]` whose elements are inserted into `s`.
+/// - guarantees: Expected O(|other|). Mutates `s` in place using `s`'s `unique_by:` / `eq:` / `hash:` policy.
+/// - cpp: s.extend(other)
+/// ```cf
+/// s.extend(more)
+/// ```
+fn (mut s: Set[T]) extend(other: Self) {
+    _ = other
+}
+
+/// Returns a new `Set[T]` containing elements present in either `s` or `other`, preserving `s`'s equality policy.
+/// - param other: Second set to combine with `s`.
+/// - guarantees: Expected O(|s| + |other|). Non-mutating; result inherits `s`'s `unique_by:` / `eq:` / `hash:` policy.
+/// - cpp: s.union_cf_(other)
+/// ```cf
+/// both := a.union(b)
+/// ```
+fn (s: Set[T]) union(other: Self) -> Self {
+    _ = s
+    _ = other
+    return Set[T]{}
+}
+
+/// Returns a new `Set[T]` containing elements present in both `s` and `other`, preserving `s`'s equality policy.
+/// - param other: Other set checked for shared elements.
+/// - guarantees: Expected O(|s|). Non-mutating; result inherits `s`'s `unique_by:` / `eq:` / `hash:` policy.
+/// - cpp: s.intersection(other)
+/// ```cf
+/// common := a.intersection(b)
+/// ```
+fn (s: Set[T]) intersection(other: Self) -> Self {
+    _ = s
+    _ = other
+    return Set[T]{}
+}
+
+/// Returns a new `Set[T]` containing elements in `s` that are not in `other`, preserving `s`'s equality policy.
+/// - param other: Elements to subtract from `s`.
+/// - guarantees: Expected O(|s|). Non-mutating; result inherits `s`'s `unique_by:` / `eq:` / `hash:` policy.
+/// - cpp: s.difference(other)
+/// ```cf
+/// only_a := a.difference(b)
+/// ```
+fn (s: Set[T]) difference(other: Self) -> Self {
+    _ = s
+    _ = other
+    return Set[T]{}
+}
+
+/// Returns a new `Set[T]` containing elements present in exactly one of `s` or `other`, preserving `s`'s equality policy.
+/// - param other: Second set for symmetric difference.
+/// - guarantees: Expected O(|s| + |other|). Non-mutating; result inherits `s`'s `unique_by:` / `eq:` / `hash:` policy.
+/// - cpp: s.symmetric_difference(other)
+/// ```cf
+/// xor := a.symmetric_difference(b)
+/// ```
+fn (s: Set[T]) symmetric_difference(other: Self) -> Self {
+    _ = s
+    _ = other
+    return Set[T]{}
+}
+
+/// Returns `true` if every element of `s` is contained in `other`.
+/// - param other: Candidate superset tested against all elements of `s`.
+/// - guarantees: Expected O(|s|) with early exit on first element absent from `other`.
+/// - cpp: s.is_subset(other)
+/// ```cf
+/// if a.is_subset(b) { ... }
+/// ```
+fn (s: Set[T]) is_subset(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns `true` if `s` contains every element of `other`.
+/// - param other: Candidate subset tested against `s`.
+/// - guarantees: Expected O(|other|) with early exit on first missing element.
+/// - cpp: s.is_superset(other)
+/// ```cf
+/// if a.is_superset(b) { ... }
+/// ```
+fn (s: Set[T]) is_superset(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns `true` if `s` and `other` share no elements.
+/// - param other: Other set tested for overlap.
+/// - guarantees: Expected O(min(|s|, |other|)) with early exit on first shared element.
+/// - cpp: s.is_disjoint(other)
+/// ```cf
+/// if a.is_disjoint(b) { ... }
+/// ```
+fn (s: Set[T]) is_disjoint(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns a newly allocated slice containing a copy of every element in unspecified order.
+/// - guarantees: O(n) time and allocation; order is unspecified (chain `.sorted()` if determinism is required).
+/// - cpp: s.to_slice()
+/// ```cf
+/// items := s.to_slice()
+/// ```
+fn (s: Set[T]) to_slice() -> []T {
+    _ = s
+    return []
+}
+
+/// Constructs a hash `Map[K, V]` with optional `unique_by:` key extractor or `eq:` / `hash:` equality hooks.
+/// - param unique_by [uniqueness:key]: Projects each key to a hashable normalized key for map lookup (mutually exclusive with `eq:`/`hash:`).
+/// - param eq [uniqueness:pair]: Custom key equality predicate; MUST be paired with a consistent `hash:` function.
+/// - param hash [uniqueness:pair]: Custom key hash function matching `eq:`; equal keys (`eq(a, b) == true`) MUST produce identical hashes.
+/// - guarantees: Supply at most one uniqueness policy (`unique_by:` OR matching pair `eq:` + `hash:`).
+/// - cpp: cfire::collections::make_map<K, V>(...)
+/// ```cf
+/// mut m := make(collections.Map[str, i64], unique_by: |k| k.to_lower())
+/// ```
+fn (Map[K, V]) make[U](
+    unique_by: fn(K) -> U = none,
+    eq: fn(K, K) -> bool = none,
+    hash: fn(K) -> u64 = none,
+) -> Map[K, V] {
+    _ = unique_by
+    _ = eq
+    _ = hash
+    return Map[K, V]{}
+}
+
+/// Returns `true` if `k` is present in the map.
+/// - guarantees: Expected O(1) lookup; never inserts missing keys.
+/// - cpp: m.contains(k)
+/// ```cf
+/// if m.contains("id") { ... }
+/// ```
+fn (m: Map[K, V]) contains(k: K) -> bool {
+    _ = m
+    _ = k
+    return false
+}
+
+/// Returns a copy of the value for `k`, or `none` if absent.
+/// - guarantees: Expected O(1) safe lookup returning `none` when absent (unlike `m[k]` on an immutable map, which panics).
+/// - cpp: m.get(k)
+/// ```cf
+/// v := m.get("port") or 8080
+/// ```
+fn (m: Map[K, V]) get(k: K) -> V? {
+    _ = m
+    _ = k
+    return none
+}
+
+/// Sets `k` to `v`; returns the previous value or `none`.
+/// - guarantees: Expected amortized O(1). Replaces any existing value and returns the old one.
+/// - cpp: m.insert(k, v)
+/// ```cf
+/// old := m.insert("port", 9090)
+/// ```
+fn (mut m: Map[K, V]) insert(k: K, v: V) -> V? {
+    _ = k
+    _ = v
+    return none
+}
+
+/// Removes `k`; returns its previous value or `none`.
+/// - guarantees: Expected O(1). Returns `none` if `k` was absent.
+/// - cpp: m.remove(k)
+/// ```cf
+/// gone := m.remove("port")
+/// ```
+fn (mut m: Map[K, V]) remove(k: K) -> V? {
+    _ = k
+    return none
+}
+
+/// Returns a copy of all keys.
+/// - guarantees: O(n) time and allocation; order is unspecified (chain `.sorted()` for sorted keys).
+/// - cpp: m.keys()
+/// ```cf
+/// for k in m.keys() { ... }
+/// ```
+fn (m: Map[K, V]) keys() -> []K {
+    _ = m
+    return []
+}
+
+/// Returns a copy of all values.
+/// - guarantees: O(n) time and allocation in unspecified hash order matching `.keys()`.
+/// - cpp: m.values()
+/// ```cf
+/// vs := m.values()
+/// ```
+fn (m: Map[K, V]) values() -> []V {
+    _ = m
+    return []
+}
+
+/// Returns a copy of `{ key, value }` entries.
+/// - guarantees: O(n) time and allocation in unspecified hash order.
+/// - cpp: m.entries()
+/// ```cf
+/// for e in m.entries() { ... }
+/// ```
+fn (m: Map[K, V]) entries() -> []MapEntry[K, V] {
+    _ = m
+    return []
+}
+
+/// Returns the number of entries in the map.
+/// - guarantees: O(1) entry count.
+/// - cpp: m.length()
+/// ```cf
+/// n := m.length()
+/// ```
+fn (m: Map[K, V]) length() -> i64 {
+    _ = m
+    return 0
+}
+
+/// Returns `true` when the map is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: m.is_empty()
+/// ```cf
+/// if m.is_empty() { return }
+/// ```
+fn (m: Map[K, V]) is_empty() -> bool {
+    _ = m
+    return true
+}
+
+/// Removes every entry from the map.
+/// - guarantees: O(n) entry destruction.
+/// - cpp: m.clear()
+/// ```cf
+/// m.clear()
+/// ```
+fn (mut m: Map[K, V]) clear() {
+}
+
+/// Constructs an ordered `SortedSet[T]` sorted by natural `<`, `less:`, or `by:`, with optional independent uniqueness via `unique_by:` or `eq:` / `hash:`.
+/// - param less [order:less]: Strict weak ordering comparator returning `true` when the first element must appear before the second (mutually exclusive with `by:`).
+/// - param by [order:by]: Sort-key projection ordering elements by `by(a) < by(b)`; evaluated cleanly for each comparison (mutually exclusive with `less:`).
+/// - param unique_by [uniqueness:key]: Independent uniqueness key enabling dual-index mode (O(1) membership deduplication separated from sort order; mutually exclusive with `eq:`/`hash:`).
+/// - param eq [uniqueness:pair]: Custom uniqueness predicate paired with `hash:` for dual-index mode; separate from sort order.
+/// - param hash [uniqueness:pair]: Hash predicate paired with `eq:` for dual-index mode; equal elements MUST produce identical hashes.
+/// - guarantees: `less:` MUST define a strict weak ordering (`less(x, x) == false`). If neither `unique_by:` nor `eq:` is given, elements with `!less(a,b) && !less(b,a)` are considered equal.
+/// - cpp: cfire::collections::make_sorted_set<T>(...)
+/// ```cf
+/// mut board := make(collections.SortedSet[Player], less: |a, b| a.score > b.score, unique_by: |p| p.id)
+/// ```
+fn (SortedSet[T]) make[U, V](
+    less: fn(T, T) -> bool = none,
+    by: fn(T) -> U = none,
+    unique_by: fn(T) -> V = none,
+    eq: fn(T, T) -> bool = none,
+    hash: fn(T) -> u64 = none,
+) -> SortedSet[T] {
+    _ = less
+    _ = by
+    _ = unique_by
+    _ = eq
+    _ = hash
+    return SortedSet[T]{}
+}
+
+/// Inserts `val` in sorted position if no equivalent entry exists; returns `true` if inserted.
+/// - guarantees: O(log n). Preserves existing equivalent item without reordering on duplicate; use `upsert` to update sort position.
+/// - cpp: s.insert(val)
+/// ```cf
+/// added := s.insert(item)
+/// ```
+fn (mut s: SortedSet[T]) insert(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Inserts `val` or updates an existing unique entry and repositions it in sorted order; returns `true` if newly inserted.
+/// - guarantees: O(log n). Removes and re-indexes any existing equivalent element so sort position reflects updated fields.
+/// - cpp: s.upsert(val)
+/// ```cf
+/// created := s.upsert(item)
+/// ```
+fn (mut s: SortedSet[T]) upsert(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Returns `true` if `val` is present in the sorted set.
+/// - guarantees: O(log n) without `unique_by:`; O(1) expected when `unique_by:` / `eq:`+`hash:` is active.
+/// - cpp: s.contains(val)
+/// ```cf
+/// if s.contains(item) { ... }
+/// ```
+fn (s: SortedSet[T]) contains(val: T) -> bool {
+    _ = s
+    _ = val
+    return false
+}
+
+/// Removes `val` from the sorted set; returns `true` if it was present.
+/// - guarantees: O(log n). Safe no-op returning `false` when absent.
+/// - cpp: s.remove(val)
+/// ```cf
+/// removed := s.remove(item)
+/// ```
+fn (mut s: SortedSet[T]) remove(val: T) -> bool {
+    _ = val
+    return false
+}
+
+/// Returns the first element in sorted order, or `none` when empty.
+/// - guarantees: O(1) min/first element lookup; returns `none` cleanly when empty.
+/// - cpp: s.first()
+/// ```cf
+/// head := s.first()
+/// ```
+fn (s: SortedSet[T]) first() -> T? {
+    _ = s
+    return none
+}
+
+/// Returns the last element in sorted order, or `none` when empty.
+/// - guarantees: O(1) max/last element lookup; returns `none` cleanly when empty.
+/// - cpp: s.last()
+/// ```cf
+/// tail := s.last()
+/// ```
+fn (s: SortedSet[T]) last() -> T? {
+    _ = s
+    return none
+}
+
+/// Returns the number of elements in the sorted set.
+/// - guarantees: O(1) element count.
+/// - cpp: s.length()
+/// ```cf
+/// n := s.length()
+/// ```
+fn (s: SortedSet[T]) length() -> i64 {
+    _ = s
+    return 0
+}
+
+/// Returns `true` when the sorted set is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: s.is_empty()
+/// ```cf
+/// if s.is_empty() { return }
+/// ```
+fn (s: SortedSet[T]) is_empty() -> bool {
+    _ = s
+    return true
+}
+
+/// Removes every element from the sorted set.
+/// - guarantees: O(n) element destruction.
+/// - cpp: s.clear()
+/// ```cf
+/// s.clear()
+/// ```
+fn (mut s: SortedSet[T]) clear() {
+}
+
+/// Inserts all elements from `other` into `s` in sorted order (skipping elements already equivalent under `s`'s policy).
+/// - param other: Another `SortedSet[T]` whose elements are inserted into `s`.
+/// - guarantees: O(|other| log(|s| + |other|)). Mutates `s` in place preserving `s`'s sort and uniqueness policies.
+/// - cpp: s.extend(other)
+/// ```cf
+/// s.extend(more)
+/// ```
+fn (mut s: SortedSet[T]) extend(other: Self) {
+    _ = other
+}
+
+/// Returns a new `SortedSet[T]` containing elements in `s` or `other`, preserving `s`'s sort and uniqueness policies.
+/// - param other: Second sorted set to combine with `s`.
+/// - guarantees: O((|s| + |other|) log(|s| + |other|)). Non-mutating; inherits `s`'s `less:`/`by:` and `unique_by:`/`eq:`/`hash:` policies.
+/// - cpp: s.union_cf_(other)
+/// ```cf
+/// both := a.union(b)
+/// ```
+fn (s: SortedSet[T]) union(other: Self) -> Self {
+    _ = s
+    _ = other
+    return SortedSet[T]{}
+}
+
+/// Returns a new `SortedSet[T]` containing elements present in both `s` and `other`, preserving `s`'s policies.
+/// - param other: Other sorted set checked for shared elements.
+/// - guarantees: O(|s| log |other| + |s| log |s|). Non-mutating; inherits `s`'s comparator and uniqueness policy.
+/// - cpp: s.intersection(other)
+/// ```cf
+/// common := a.intersection(b)
+/// ```
+fn (s: SortedSet[T]) intersection(other: Self) -> Self {
+    _ = s
+    _ = other
+    return SortedSet[T]{}
+}
+
+/// Returns a new `SortedSet[T]` containing elements in `s` that are not in `other`, preserving `s`'s policies.
+/// - param other: Elements to subtract from `s`.
+/// - guarantees: O(|s| log |other| + |s| log |s|). Non-mutating; inherits `s`'s comparator and uniqueness policy.
+/// - cpp: s.difference(other)
+/// ```cf
+/// only_a := a.difference(b)
+/// ```
+fn (s: SortedSet[T]) difference(other: Self) -> Self {
+    _ = s
+    _ = other
+    return SortedSet[T]{}
+}
+
+/// Returns a new `SortedSet[T]` containing elements in exactly one of `s` or `other`, preserving `s`'s policies.
+/// - param other: Second sorted set for symmetric difference.
+/// - guarantees: O((|s| + |other|) log(|s| + |other|)). Non-mutating; inherits `s`'s comparator and uniqueness policy.
+/// - cpp: s.symmetric_difference(other)
+/// ```cf
+/// xor := a.symmetric_difference(b)
+/// ```
+fn (s: SortedSet[T]) symmetric_difference(other: Self) -> Self {
+    _ = s
+    _ = other
+    return SortedSet[T]{}
+}
+
+/// Returns `true` if every element of `s` is contained in `other`.
+/// - param other: Candidate superset tested against `s`.
+/// - guarantees: O(|s| log |other|) (O(|s|) expected in dual mode) with early exit.
+/// - cpp: s.is_subset(other)
+/// ```cf
+/// if a.is_subset(b) { ... }
+/// ```
+fn (s: SortedSet[T]) is_subset(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns `true` if `s` contains every element of `other`.
+/// - param other: Candidate subset tested against `s`.
+/// - guarantees: O(|other| log |s|) (O(|other|) expected in dual mode) with early exit.
+/// - cpp: s.is_superset(other)
+/// ```cf
+/// if a.is_superset(b) { ... }
+/// ```
+fn (s: SortedSet[T]) is_superset(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns `true` if `s` and `other` share no elements.
+/// - param other: Other sorted set tested for overlap.
+/// - guarantees: O(min(|s|, |other|) log max(|s|, |other|)) with early exit.
+/// - cpp: s.is_disjoint(other)
+/// ```cf
+/// if a.is_disjoint(b) { ... }
+/// ```
+fn (s: SortedSet[T]) is_disjoint(other: Self) -> bool {
+    _ = s
+    _ = other
+    return false
+}
+
+/// Returns a newly allocated slice of elements in sorted order.
+/// - guarantees: O(n) time and allocation; elements are already ordered according to the set comparator.
+/// - cpp: s.to_slice()
+/// ```cf
+/// items := s.to_slice()
+/// ```
+fn (s: SortedSet[T]) to_slice() -> []T {
+    _ = s
+    return []
+}
+
+/// Constructs an ordered `SortedMap[K, V]` with keys sorted by natural `<`, `less:`, or `by:`, plus optional independent key uniqueness via `unique_by:` or `eq:` / `hash:`.
+/// - param less [order:less]: Strict weak ordering comparator ordering keys in the map (mutually exclusive with `by:`).
+/// - param by [order:by]: Sort-key projection ordering keys by `by(a) < by(b)` (mutually exclusive with `less:`).
+/// - param unique_by [uniqueness:key]: Independent key uniqueness projection for dual-index lookup (O(1) lookup + O(log n) order; mutually exclusive with `eq:`/`hash:`).
+/// - param eq [uniqueness:pair]: Custom key uniqueness predicate paired with `hash:` for dual-index mode.
+/// - param hash [uniqueness:pair]: Key hash function matching `eq:` in dual-index mode; equal keys MUST produce identical hashes.
+/// - guarantees: `less:` MUST define a strict weak ordering on keys. Dual mode allows independent tie-breaking/ordering (`less:`) vs key equality (`unique_by:`).
+/// - cpp: cfire::collections::make_sorted_map<K, V>(...)
+/// ```cf
+/// mut m := make(collections.SortedMap[str, i64], less: |a, b| a.length() < b.length(), unique_by: |k| k.to_lower())
+/// ```
+fn (SortedMap[K, V]) make[U, W](
+    less: fn(K, K) -> bool = none,
+    by: fn(K) -> U = none,
+    unique_by: fn(K) -> W = none,
+    eq: fn(K, K) -> bool = none,
+    hash: fn(K) -> u64 = none,
+) -> SortedMap[K, V] {
+    _ = less
+    _ = by
+    _ = unique_by
+    _ = eq
+    _ = hash
+    return SortedMap[K, V]{}
+}
+
+/// Returns `true` if `k` is present in the sorted map.
+/// - guarantees: O(log n) (expected O(1) when `unique_by:` / `eq:`+`hash:` is active).
+/// - cpp: m.contains(k)
+/// ```cf
+/// if m.contains("id") { ... }
+/// ```
+fn (m: SortedMap[K, V]) contains(k: K) -> bool {
+    _ = m
+    _ = k
+    return false
+}
+
+/// Returns a copy of the value for `k`, or `none` if absent.
+/// - guarantees: O(log n) safe lookup returning `none` when absent.
+/// - cpp: m.get(k)
+/// ```cf
+/// v := m.get("port")
+/// ```
+fn (m: SortedMap[K, V]) get(k: K) -> V? {
+    _ = m
+    _ = k
+    return none
+}
+
+/// Sets `k` to `v` preserving sorted order; returns previous value or `none`.
+/// - guarantees: O(log n). Overwrites existing value for equivalent key and returns previous value.
+/// - cpp: m.insert(k, v)
+/// ```cf
+/// old := m.insert("port", 9090)
+/// ```
+fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V? {
+    _ = k
+    _ = v
+    return none
+}
+
+/// Removes `k`; returns its previous value or `none`.
+/// - guarantees: O(log n). Returns `none` when key is absent.
+/// - cpp: m.remove(k)
+/// ```cf
+/// gone := m.remove("port")
+/// ```
+fn (mut m: SortedMap[K, V]) remove(k: K) -> V? {
+    _ = k
+    return none
+}
+
+/// Returns the first `{ key, value }` entry in sorted key order, or `none` when empty.
+/// - guarantees: O(1) smallest-key entry lookup; returns `none` when empty.
+/// - cpp: m.first()
+/// ```cf
+/// head := m.first()
+/// ```
+fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]? {
+    _ = m
+    return none
+}
+
+/// Returns the last `{ key, value }` entry in sorted key order, or `none` when empty.
+/// - guarantees: O(1) largest-key entry lookup; returns `none` when empty.
+/// - cpp: m.last()
+/// ```cf
+/// tail := m.last()
+/// ```
+fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]? {
+    _ = m
+    return none
+}
+
+/// Returns a copy of all keys in sorted order.
+/// - guarantees: O(n) time and allocation; deterministic sorted key order.
+/// - cpp: m.keys()
+/// ```cf
+/// for k in m.keys() { ... }
+/// ```
+fn (m: SortedMap[K, V]) keys() -> []K {
+    _ = m
+    return []
+}
+
+/// Returns a copy of all values in sorted key order.
+/// - guarantees: O(n) time and allocation; ordered by sorted key order.
+/// - cpp: m.values()
+/// ```cf
+/// vs := m.values()
+/// ```
+fn (m: SortedMap[K, V]) values() -> []V {
+    _ = m
+    return []
+}
+
+/// Returns a copy of `{ key, value }` entries in sorted key order.
+/// - guarantees: O(n) time and allocation; deterministic sorted `{ key, value }` slice.
+/// - cpp: m.entries()
+/// ```cf
+/// for e in m.entries() { ... }
+/// ```
+fn (m: SortedMap[K, V]) entries() -> []MapEntry[K, V] {
+    _ = m
+    return []
+}
+
+/// Returns the number of entries in the sorted map.
+/// - guarantees: O(1) entry count.
+/// - cpp: m.length()
+/// ```cf
+/// n := m.length()
+/// ```
+fn (m: SortedMap[K, V]) length() -> i64 {
+    _ = m
+    return 0
+}
+
+/// Returns `true` when the sorted map is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: m.is_empty()
+/// ```cf
+/// if m.is_empty() { return }
+/// ```
+fn (m: SortedMap[K, V]) is_empty() -> bool {
+    _ = m
+    return true
+}
+
+/// Removes every entry from the sorted map.
+/// - guarantees: O(n) entry destruction.
+/// - cpp: m.clear()
+/// ```cf
+/// m.clear()
+/// ```
+fn (mut m: SortedMap[K, V]) clear() {
+}
+
+/// Constructs a max-first `PriorityQueue[T]` ordered by natural `<`, `less:`, or `by:`.
+/// - param less [order:less]: Strict weak ordering predicate returning `true` when the first element has lower priority than the second (mutually exclusive with `by:`).
+/// - param by [order:by]: Sort-key projection ordering items by `by(a) < by(b)` (mutually exclusive with `less:`).
+/// - guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly.
+/// - cpp: cfire::collections::make_priority_queue<T>(...)
+/// ```cf
+/// mut pq := make(collections.PriorityQueue[i32])
+/// ```
+fn (PriorityQueue[T]) make[U](
+    less: fn(T, T) -> bool = none,
+    by: fn(T) -> U = none,
+) -> PriorityQueue[T] {
+    _ = less
+    _ = by
+    return PriorityQueue[T]{}
+}
+
+/// Pushes `val` into the max-first priority queue.
+/// - guarantees: O(log n) worst-case (amortized binary heap push).
+/// - cpp: pq.push(val)
+/// ```cf
+/// pq.push(42)
+/// ```
+fn (mut pq: PriorityQueue[T]) push(val: T) {
+    _ = val
+}
+
+/// Returns a copy of the largest element without removing it, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: pq.peek()
+/// ```cf
+/// top := pq.peek() or 0
+/// ```
+fn (pq: PriorityQueue[T]) peek() -> T? {
+    _ = pq
+    return none
+}
+
+/// Returns the largest element (panics when empty).
+/// - guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible.
+/// - cpp: pq.top()
+/// ```cf
+/// best := pq.top()
+/// ```
+fn (pq: PriorityQueue[T]) top() -> T {
+    _ = pq
+    panic("empty PriorityQueue")
+}
+
+/// Removes and returns the largest element, or `none` when empty.
+/// - guarantees: O(log n). Never panics; returns `none` when empty.
+/// - cpp: pq.pop()
+/// ```cf
+/// next := pq.pop() or { break }
+/// ```
+fn (mut pq: PriorityQueue[T]) pop() -> T? {
+    return none
+}
+
+/// Returns the number of queued elements.
+/// - guarantees: O(1) element count.
+/// - cpp: pq.length()
+/// ```cf
+/// n := pq.length()
+/// ```
+fn (pq: PriorityQueue[T]) length() -> i64 {
+    _ = pq
+    return 0
+}
+
+/// Returns `true` when the priority queue is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: pq.is_empty()
+/// ```cf
+/// if pq.is_empty() { break }
+/// ```
+fn (pq: PriorityQueue[T]) is_empty() -> bool {
+    _ = pq
+    return true
+}
+
+/// Removes every element from the priority queue.
+/// - guarantees: O(n) element destruction.
+/// - cpp: pq.clear()
+/// ```cf
+/// pq.clear()
+/// ```
+fn (mut pq: PriorityQueue[T]) clear() {
+}
+
+/// Constructs a min-first `MinQueue[T]` ordered by natural `<`, `less:`, or `by:`.
+/// - param less [order:less]: Strict weak ordering comparator where `less(a, b) == true` pops `a` before `b` (mutually exclusive with `by:`).
+/// - param by [order:by]: Sort-key projection popping smaller `by(x)` values first (mutually exclusive with `less:`).
+/// - guarantees: Supply at most one ordering policy (`less:` or `by:`). Struct elements require `less:` or `by:` explicitly.
+/// - cpp: cfire::collections::make_min_queue<T>(...)
+/// ```cf
+/// mut open := make(collections.MinQueue[i64])
+/// ```
+fn (MinQueue[T]) make[U](
+    less: fn(T, T) -> bool = none,
+    by: fn(T) -> U = none,
+) -> MinQueue[T] {
+    _ = less
+    _ = by
+    return MinQueue[T]{}
+}
+
+/// Pushes `val` into the min-first priority queue.
+/// - guarantees: O(log n) worst-case (amortized binary min-heap push).
+/// - cpp: q.push(val)
+/// ```cf
+/// q.push(10)
+/// ```
+fn (mut q: MinQueue[T]) push(val: T) {
+    _ = val
+}
+
+/// Returns a copy of the smallest element without removing it, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: q.peek()
+/// ```cf
+/// lo := q.peek() or 0
+/// ```
+fn (q: MinQueue[T]) peek() -> T? {
+    _ = q
+    return none
+}
+
+/// Returns the smallest element (panics when empty).
+/// - guarantees: O(1). Panics if queue is empty; prefer `.peek()` when emptiness is possible.
+/// - cpp: q.top()
+/// ```cf
+/// best := q.top()
+/// ```
+fn (q: MinQueue[T]) top() -> T {
+    _ = q
+    panic("empty MinQueue")
+}
+
+/// Removes and returns the smallest element, or `none` when empty.
+/// - guarantees: O(log n). Never panics; returns `none` when empty.
+/// - cpp: q.pop()
+/// ```cf
+/// next := q.pop() or { break }
+/// ```
+fn (mut q: MinQueue[T]) pop() -> T? {
+    return none
+}
+
+/// Returns the number of queued elements.
+/// - guarantees: O(1) element count.
+/// - cpp: q.length()
+/// ```cf
+/// n := q.length()
+/// ```
+fn (q: MinQueue[T]) length() -> i64 {
+    _ = q
+    return 0
+}
+
+/// Returns `true` when the min-queue is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: q.is_empty()
+/// ```cf
+/// if q.is_empty() { break }
+/// ```
+fn (q: MinQueue[T]) is_empty() -> bool {
+    _ = q
+    return true
+}
+
+/// Removes every element from the min-queue.
+/// - guarantees: O(n) element destruction.
+/// - cpp: q.clear()
+/// ```cf
+/// q.clear()
+/// ```
+fn (mut q: MinQueue[T]) clear() {
+}
+
+/// Constructs an empty `Deque[T]`.
+/// - guarantees: Empty O(1) initialization.
+/// - cpp: cfire::collections::make_deque<T>()
+/// ```cf
+/// mut dq := make(collections.Deque[i32])
+/// ```
+fn (Deque[T]) make() -> Deque[T] {
+    return Deque[T]{}
+}
+
+/// Appends `val` to the back of the deque.
+/// - guarantees: Amortized O(1).
+/// - cpp: d.push_back(val)
+/// ```cf
+/// dq.push_back(1)
+/// ```
+fn (mut d: Deque[T]) push_back(val: T) {
+    _ = val
+}
+
+/// Prepends `val` to the front of the deque.
+/// - guarantees: Amortized O(1).
+/// - cpp: d.push_front(val)
+/// ```cf
+/// dq.push_front(0)
+/// ```
+fn (mut d: Deque[T]) push_front(val: T) {
+    _ = val
+}
+
+/// Removes and returns the back element, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: d.pop_back()
+/// ```cf
+/// back := dq.pop_back() or { break }
+/// ```
+fn (mut d: Deque[T]) pop_back() -> T? {
+    return none
+}
+
+/// Removes and returns the front element, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: d.pop_front()
+/// ```cf
+/// front := dq.pop_front() or { break }
+/// ```
+fn (mut d: Deque[T]) pop_front() -> T? {
+    return none
+}
+
+/// Returns a copy of the front element without removing it, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: d.front()
+/// ```cf
+/// head := dq.front() or 0
+/// ```
+fn (d: Deque[T]) front() -> T? {
+    _ = d
+    return none
+}
+
+/// Returns a copy of the back element without removing it, or `none` when empty.
+/// - guarantees: O(1). Never panics; returns `none` when empty.
+/// - cpp: d.back()
+/// ```cf
+/// tail := dq.back() or 0
+/// ```
+fn (d: Deque[T]) back() -> T? {
+    _ = d
+    return none
+}
+
+/// Returns a copy of the element at `idx`, or `none` when `idx < 0 || idx >= length()`.
+/// - guarantees: O(1) bounds-checked lookup; never panics on negative or out-of-range index.
+/// - cpp: d.get(idx)
+/// ```cf
+/// v := dq.get(0) or 0
+/// ```
+fn (d: Deque[T]) get(idx: i64) -> T? {
+    _ = d
+    _ = idx
+    return none
+}
+
+/// Returns the number of elements in the deque.
+/// - guarantees: O(1) element count.
+/// - cpp: d.length()
+/// ```cf
+/// n := dq.length()
+/// ```
+fn (d: Deque[T]) length() -> i64 {
+    _ = d
+    return 0
+}
+
+/// Returns `true` when the deque is empty.
+/// - guarantees: O(1) constant-time check.
+/// - cpp: d.is_empty()
+/// ```cf
+/// if dq.is_empty() { return }
+/// ```
+fn (d: Deque[T]) is_empty() -> bool {
+    _ = d
+    return true
+}
+
+/// Removes every element from the deque.
+/// - guarantees: O(n) element destruction.
+/// - cpp: d.clear()
+/// ```cf
+/// dq.clear()
+/// ```
+fn (mut d: Deque[T]) clear() {
+}
