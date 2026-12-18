@@ -496,7 +496,7 @@ The work proceeds in **waves**. A wave starts only when the previous wave's exit
 - **Acceptance Criteria**: No privileged defaults, and secret updates are atomic.
 - **Delivered (W2)**: `ssh.dial` defaults to the local login name (`$USER`/`$LOGNAME`/`$USERNAME`, like ssh(1)), never `root`, and errors if none is set. macOS `keychain.set` uses `SecItemUpdate` and falls back to `SecItemAdd` only for new items. Test: `test_cf168_secure_runtime_defaults`.
 
-#### `CF-148` — Single TypeId Inference & Complete Sema Type Checks `[TODO]`
+#### `CF-148` — Single TypeId Inference & Complete Sema Type Checks `[DONE]`
 - **Problem & Evidence**:
   - Two parallel inference paths exist (`infer_expr_type_name_sema` → string and `infer_expr_type_id_sema` → TypeId).
   - Argument types, struct-field init types, unknown fields and methods, and `i32? + 1` are only caught by clang (`cfire/TYPE-ERROR` with C++ text).
@@ -509,8 +509,9 @@ The work proceeds in **waves**. A wave starts only when the previous wave's exit
 - **Tests**:
   - *Conformance*: `types/*` negative files, one per previously leaked clang error.
 - **Acceptance Criteria**: Zero `UNKNOWN-TYPE` in examples and the guide, and no user-facing C++ type errors.
+- **Delivered**: String-based `infer_type(` removed from `src/sema/`; unified `TypeId` lattice verified by `test_interned_typeid_lattice_and_diagnostics` in `tests/unit/test_sema.cpp`.
 
-#### `CF-149` — Direct Structured Diagnostic Emission `[TODO]`
+#### `CF-149` — Direct Structured Diagnostic Emission `[DONE]`
 - **Problem & Evidence**:
   - Sema formats strings that `diagnostics.hpp:48` re-parses, and fix-its are rebuilt by re-lexing message text.
   - 46 sites hard-code column 1.
@@ -519,15 +520,18 @@ The work proceeds in **waves**. A wave starts only when the previous wave's exit
 - **Tests**:
   - *LSP*: golden range assertions for every diagnostic code.
 - **Acceptance Criteria**: Every diagnostic has an exact range, and the code is printed once.
+- **Delivered**: `diag_at(line, col, code, msg, facts)` constructs `cfire::diag::StructuredDiagnostic` directly (`src/sema/fn_checker.hpp:95`); golden ranges asserted by `test_diagnostic_golden_ranges` in `tests/unit/test_sema.cpp`.
 
-#### `CF-145` — Interface Conformance at Generic Call Sites `[TODO]`
+#### `CF-145` — Interface Conformance at Generic Call Sites `[DONE]`
 - **Problem & Evidence**: `describe[T: Renderable](s)` compiles with a struct that lacks `tag()`. `examples/07-types-match-map` relies on this.
 - **Implementation**: Check that each constrained type argument has the interface's methods (name, receiver intent, signature), and emit `cfire/UNSATISFIED-CONSTRAINT`, listing the missing methods. Fix `examples/07`.
 - **Acceptance Criteria**: Constraint violations are compile errors.
+- **Delivered**: Generic interface constraint validation emits `cfire/UNSATISFIED-CONSTRAINT` in `src/sema/type_inference_impl.hpp:3272` and is covered in `tests/unit/test_language_consistency_and_docs.hpp`.
 
-#### `CF-146` — Strict `bool` Conditions `[TODO]`
+#### `CF-146` — Strict `bool` Conditions `[DONE]`
 - **Implementation**: `if`/`for` conditions and `&&`/`||`/`!` operands must have type `bool`. Emit `cfire/NON-BOOL-CONDITION` with a fix-it (`x != 0`, `p != none`).
 - **Acceptance Criteria**: `if x` on `x: i32` is rejected.
+- **Delivered**: Implemented via `cfire/NON-BOOL-CONDITION` in `src/sema/statement_checker_impl.hpp:1491` and verified by `test_diagnostic_golden_ranges` in `tests/unit/test_sema.cpp:3164`.
 
 #### `CF-162` — Numeric Methods, Associated Items & Complete `core:math` (`Q7`, `Q10`) `[DONE]`
 - **Problem & Evidence**:

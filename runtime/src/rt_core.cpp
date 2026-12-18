@@ -3,6 +3,7 @@
 #include "../cfire_abi.h"
 #include "../detail/cfire_fmt.hpp"
 #include "../detail/cfire_demangle.hpp"
+#include "../detail/cfire_crash_guard.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -31,20 +32,8 @@
 #include <wasm_simd128.h>
 #endif
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <io.h>
-#include <windows.h>
-#else
-#include <unistd.h>
-#if !defined(__EMSCRIPTEN__)
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <termios.h>
-#endif
 #endif
 
 namespace {
@@ -95,6 +84,40 @@ std::mutex g_log_mu;
 
 std::mutex g_cli_args_mu;
 std::vector<std::string> g_cli_process_args;
+
+struct DisplayPrefixSlot {
+    std::string prefix;
+    std::string replacement;
+};
+std::mutex g_display_prefix_mu;
+std::vector<DisplayPrefixSlot> g_rt_display_prefixes;
+
+[[nodiscard]] inline auto collapse_path_cpp(std::string_view file) -> std::string {
+    if (file.empty()) return {};
+    std::string norm(file);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    std::lock_guard<std::mutex> lk(g_display_prefix_mu);
+    for (const auto& entry : g_rt_display_prefixes) {
+        if (norm.size() > entry.prefix.size()) {
+            bool match = true;
+            for (std::size_t k = 0; k < entry.prefix.size(); ++k) {
+#if defined(_WIN32)
+                auto ca = static_cast<unsigned char>(norm[k]);
+                auto cb = static_cast<unsigned char>(entry.prefix[k]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + 32);
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + 32);
+                if (ca != cb) { match = false; break; }
+#else
+                if (norm[k] != entry.prefix[k]) { match = false; break; }
+#endif
+            }
+            if (match) {
+                return entry.replacement + norm.substr(entry.prefix.size());
+            }
+        }
+    }
+    return norm;
+}
 
 inline auto thread_rng() -> std::mt19937_64& {
     thread_local std::mt19937_64 rng{[] {
@@ -295,20 +318,21 @@ void cfire_error_push_frame(cfire_error* err, cfire_str_view func, cfire_str_vie
     const auto fn_sv = str_view_to_cpp(func);
     const auto file_sv = str_view_to_cpp(file);
     if (file_sv.empty() && line == 0) return;
+    std::string collapsed = collapse_path_cpp(file_sv);
     if (!err->trace) {
         err->trace = new cfire_error_trace_t_s{};
     }
     auto& frames = err->trace->frames;
     if (!frames.empty()) {
         const auto& back = frames.back();
-        if (back.file == file_sv && back.line == line && back.func == fn_sv) {
+        if (back.file == collapsed && back.line == line && back.func == fn_sv) {
             return;
         }
     }
     if (frames.size() < 64) {
         frames.push_back(cfire_error_trace_t_s::Frame{
             std::string(fn_sv),
-            std::string(file_sv),
+            std::move(collapsed),
             line,
         });
     }
@@ -325,7 +349,7 @@ cfire_owned_str cfire_error_format_trace(const cfire_error* err) {
     if (err->trace) {
         for (const auto& f : err->trace->frames) {
             out += "\n  at ";
-            out += f.file.empty() ? std::string("<unknown>") : f.file;
+            out += f.file.empty() ? std::string("<unknown>") : collapse_path_cpp(f.file);
             if (f.line > 0) {
                 out += ":";
                 out += std::to_string(f.line);
@@ -394,6 +418,32 @@ void cfire_rt_set_app_icon_path(const char* path) {
 
 const char* cfire_rt_app_icon_path(void) {
     return g_rt_app_icon_path.load(std::memory_order_acquire);
+}
+
+void cfire_rt_install_crash_guards(void) {
+    cfire::detail::install_main_crash_guards_core();
+}
+
+void cfire_rt_dump_backtrace(void) {
+    (void)cfire::detail::detect_repeating_frame_and_dump_bt(2, false, false, nullptr);
+}
+
+void cfire_rt_register_display_prefix(cfire_str_view prefix, cfire_str_view replacement) {
+    auto psv = str_view_to_cpp(prefix);
+    if (psv.empty()) return;
+    std::string p(psv);
+    std::replace(p.begin(), p.end(), '\\', '/');
+    std::string r(str_view_to_cpp(replacement));
+    std::lock_guard<std::mutex> lk(g_display_prefix_mu);
+    if (g_rt_display_prefixes.size() >= 32) return;
+    for (const auto& existing : g_rt_display_prefixes) {
+        if (existing.prefix == p) return;
+    }
+    g_rt_display_prefixes.push_back(DisplayPrefixSlot{std::move(p), std::move(r)});
+}
+
+cfire_owned_str cfire_rt_collapse_path(cfire_str_view path) {
+    return make_owned_str_from_sv(collapse_path_cpp(str_view_to_cpp(path)));
 }
 
 cfire_owned_str cfire_fmt_i64(int64_t val, cfire_fmt_spec spec) {

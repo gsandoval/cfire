@@ -1,0 +1,86 @@
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=8)
+  struct @Config [fields=2 eq=true hash=true ord=false fmt=true arb=true json=true cli=true sqlite=false]
+  enum @Shape [variants=2 tagged=true eq=true hash=true ord=true fmt=true]
+  fn @area -> f64 [lifted=false] {
+    local %0 (s) : Shape [owned]
+    local %1 (res) : f64 [owned]
+    local %2 (r) : unknown [owned]
+    local %3 (_e) : f64 [owned]
+    local %4 (_e) : f64 [owned]
+    local %5 (w) : unknown [owned]
+    local %6 (h) : unknown [owned]
+    local %7 (_e) : f64 [owned]
+    local %8 (_ret) : f64 [owned]
+    local %9 (_enum_tag) : i32 [owned]
+    bb0 (entry):
+      StorageLive(%1)
+      %1 = 0.0
+      %9 = discriminant(copy %0)
+      switchInt copy %9 [0:bb5, 1:bb6, otherwise:bb4]
+    bb1 (match_after):
+      %8 = copy %1
+      return move %8
+    bb2 (match_arm):
+      %4 = 3.1415926535 * copy %2
+      %3 = move %4 * copy %2
+      %1 = move %3
+      goto -> bb1
+    bb3 (match_arm):
+      %7 = copy %5 * copy %6
+      %1 = move %7
+      goto -> bb1
+    bb4 (match_unreachable):
+      goto -> bb1
+    bb5 (match_bind_Circle):
+      %2 = copy %0 as Circle._0
+      goto -> bb2
+    bb6 (match_bind_Rectangle):
+      %5 = copy %0 as Rectangle._0
+      %6 = copy %0 as Rectangle._1
+      goto -> bb3
+  }
+  fn @main -> void [lifted=false] {
+    local %0 (c) : Config [owned]
+    local %1 (c_json) : str [owned]
+    local %2 (s) : Shape [owned]
+    local %3 (a) : f64 [owned]
+    local %4 (_e) : void [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %0 = make_struct @Config (2 fields)
+      StorageLive(%1)
+      %1 = call @cfire::json::stringify(1 args) -> bb1
+    bb1 (post_call):
+      StorageLive(%2)
+      %2 = make_enum @Shape::Circle (1 payload)
+      StorageLive(%3)
+      %3 = call @area(1 args) -> bb2
+    bb2 (post_call):
+      call builtin::println(3 args) -> bb3
+    bb3 (post_call):
+      Drop(%1, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%0, size=32, align=8, fn=@__cfire_drop_t21)
+      return 0
+  }
+  layout void [size=0, align=1, stride=0, drop=false]
+  layout bool [size=1, align=1, stride=1, drop=false]
+  layout i8 [size=1, align=1, stride=1, drop=false]
+  layout i16 [size=2, align=2, stride=2, drop=false]
+  layout i32 [size=4, align=4, stride=4, drop=false]
+  layout i64 [size=8, align=8, stride=8, drop=false]
+  layout u8 [size=1, align=1, stride=1, drop=false]
+  layout u16 [size=2, align=2, stride=2, drop=false]
+  layout u32 [size=4, align=4, stride=4, drop=false]
+  layout u64 [size=8, align=8, stride=8, drop=false]
+  layout isize [size=8, align=8, stride=8, drop=false]
+  layout usize [size=8, align=8, stride=8, drop=false]
+  layout f32 [size=4, align=4, stride=4, drop=false]
+  layout f64 [size=8, align=8, stride=8, drop=false]
+  layout str [size=24, align=8, stride=24, drop=true]
+  layout char [size=4, align=4, stride=4, drop=false]
+  layout <error> [size=40, align=8, stride=40, drop=true]
+  layout Shape [size=24, align=8, stride=24, drop=false]
+  layout Config [size=32, align=8, stride=32, drop=true]
+  drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
+  drop_glue @__cfire_drop_t21 [size=32, align=8, fields=1]

@@ -177,6 +177,19 @@ public:
         return s;
     }
 
+    [[nodiscard]] auto resolve_type_args(
+        const std::vector<frontend::TypeRef>& refs,
+        const std::unordered_map<std::string, frontend::TypeId>* tp_env = nullptr
+    ) const -> std::vector<frontend::TypeId> {
+        std::vector<frontend::TypeId> out;
+        if (!hir_.cf || refs.empty()) return out;
+        out.reserve(refs.size());
+        for (const auto& tr : refs) {
+            out.push_back(hir_.cf->type_table.from_typeref(tr, tp_env));
+        }
+        return out;
+    }
+
     const IrProgram& hir_;
     MirProgram prog_{};
     std::unordered_map<std::string, SymId> struct_syms_{};
@@ -189,6 +202,12 @@ private:
     public:
         FnBuilder(MirLowerer3A& owner, MirFn& fn, bool is_test_ctx, FnBuilder* enclosing = nullptr)
             : owner_(owner), fn_(fn), is_test_ctx_(is_test_ctx), enclosing_(enclosing) {
+            if (enclosing_) fn_type_params_ = enclosing_->fn_type_params_;
+            if (owner_.hir_.cf) {
+                for (const auto& tp : fn_.type_params) {
+                    if (!tp.empty()) fn_type_params_[tp] = owner_.hir_.cf->type_table.make_type_param(tp);
+                }
+            }
             push_scope();
         }
 
@@ -487,6 +506,7 @@ private:
         MirFn& fn_;
         bool is_test_ctx_ = false;
         FnBuilder* enclosing_ = nullptr;
+        std::unordered_map<std::string, frontend::TypeId> fn_type_params_{};
         MirPendingClosureData* active_pending_closure_ = nullptr;
         LocalId active_async_scope_ = kInvalidId;
         BlockId cur_bb_ = 0;
@@ -1021,6 +1041,21 @@ private:
                 SymId es = owner_.intern_enum(ev->enum_name);
                 return MirOpEnumTag{es, owner_.enum_variant_idx(ev->enum_name, ev->variant_name), ev->variant_name};
             }
+            if (const auto* al = std::get_if<IrArrayLit>(&e->node)) {
+                frontend::TypeId lt = e->type;
+                if (al->elem_type.is_valid() && !al->elem_type.is_unknown() &&
+                    lt.is_valid() && owner_.hir_.cf &&
+                    owner_.hir_.cf->type_table.get(lt).kind == frontend::TypeKind::Slice) {
+                    lt = owner_.hir_.cf->type_table.make_slice(al->elem_type);
+                }
+                LocalId tmp = new_local("_e", lt, false, false, true, MirOwnershipKind::Owned, false, e->span);
+                MirRValue rv = lower_expr_rvalue(e, tmp);
+                if (!rv_already_assigned_) {
+                    push_stmt(MirStmtAssign{MirPlace{tmp, {}}, std::move(rv), e->span});
+                }
+                rv_already_assigned_ = false;
+                return MirOpMove{tmp};
+            }
             LocalId tmp = new_local("_e", e->type, false, false, true, MirOwnershipKind::Owned, false, e->span);
             MirRValue rv = lower_expr_rvalue(e, tmp);
             if (!rv_already_assigned_) {
@@ -1028,6 +1063,27 @@ private:
             }
             rv_already_assigned_ = false;
             return MirOpMove{tmp};
+        }
+
+        [[nodiscard]] static auto is_mutating_builtin_method(std::string_view m) -> bool {
+            static const std::unordered_set<std::string_view> kMut = {
+                "push", "pop", "clear", "insert", "remove", "append",
+                "sort", "reverse", "reserve", "truncate", "swap",
+                "push_back", "push_front", "pop_back", "pop_front"
+            };
+            return kMut.contains(m);
+        }
+
+        [[nodiscard]] static auto is_mut_place_expr(const IrExprPtr& pe) noexcept -> bool {
+            if (!pe) return false;
+            if (const auto* fa = std::get_if<IrFieldAccess>(&pe->node)) return !fa->is_assoc_const;
+            return std::holds_alternative<IrIndex>(pe->node) || std::holds_alternative<IrDeref>(pe->node);
+        }
+
+        [[nodiscard]] auto lower_mut_place_op(const IrExprPtr& pe) -> MirOperand {
+            return is_mut_place_expr(pe)
+                ? MirOperand{MirOpPlaceRead{lower_place(pe), false}}
+                : lower_expr_to_op(pe);
         }
 
         [[nodiscard]] auto emit_call_to(
@@ -1150,15 +1206,68 @@ private:
                     return MirRvUse{lower_expr_to_op(e)};
                 } else if constexpr (std::is_same_v<T, IrStructLit>) {
                     if (ex.type_name.empty()) {
-                        return MirRvMakeStruct{kInvalidId, {}};
+                        return MirRvMakeStruct{kInvalidId, {}, {}};
                     }
                     SymId ssym = owner_.intern_struct(ex.type_name);
+                    std::vector<frontend::TypeId> targs = owner_.resolve_type_args(
+                        ex.type_args, fn_type_params_.empty() ? nullptr : &fn_type_params_);
+                    if (targs.empty() && owner_.hir_.cf && e->type.is_valid()) {
+                        const auto& td = owner_.hir_.cf->type_table.get(e->type);
+                        if (td.kind == frontend::TypeKind::GenericInst) targs = td.type_args;
+                    }
                     std::vector<std::pair<std::string, MirOperand>> flds;
                     flds.reserve(ex.fields.size());
-                    for (const auto& f : ex.fields) {
-                        flds.emplace_back(f.name, lower_expr_to_op(f.value));
+                    const IrStructDecl* sdecl = nullptr;
+                    for (const auto& sd : owner_.hir_.structs) {
+                        if (sd.ast.name == ex.type_name) { sdecl = &sd; break; }
                     }
-                    return MirRvMakeStruct{ssym, std::move(flds)};
+                    if (!sdecl) {
+                        std::string_view short_name = ex.type_name;
+                        if (auto sep = short_name.rfind("::"); sep != std::string_view::npos) short_name = short_name.substr(sep + 2);
+                        else if (auto dot = short_name.rfind('.'); dot != std::string_view::npos) short_name = short_name.substr(dot + 1);
+                        for (const auto& sd : owner_.hir_.structs) {
+                            if (sd.ast.name == short_name) { sdecl = &sd; break; }
+                        }
+                    }
+                    auto lower_struct_field_val = [&](frontend::TypeId sf_type, const IrExprPtr& fval) -> MirOperand {
+                        if (sf_type.is_valid() && owner_.hir_.cf && fval &&
+                            std::holds_alternative<IrArrayLit>(fval->node) &&
+                            owner_.hir_.cf->type_table.get(sf_type).kind == frontend::TypeKind::Slice) {
+                            const auto& al = std::get<IrArrayLit>(fval->node);
+                            frontend::TypeId selem = owner_.hir_.cf->type_table.get(sf_type).elem_type;
+                            std::vector<MirOperand> els;
+                            els.reserve(al.elements.size());
+                            for (const auto& el : al.elements) els.push_back(lower_expr_to_op(el));
+                            LocalId tmp = new_local("_e", sf_type, false, false, true, MirOwnershipKind::Owned, false, fval->span);
+                            push_stmt(MirStmtAssign{MirPlace{tmp, {}}, MirRvMakeArray{std::move(els), selem, true}, fval->span});
+                            return MirOpMove{tmp};
+                        }
+                        return lower_expr_to_op(fval);
+                    };
+                    std::unordered_set<std::string_view> provided_fields;
+                    for (const auto& f : ex.fields) {
+                        provided_fields.insert(f.name);
+                        frontend::TypeId sf_type = frontend::TypeId::Unknown();
+                        if (sdecl) {
+                            for (std::size_t si = 0; si < sdecl->ast.fields.size() && si < sdecl->field_types.size(); ++si) {
+                                if (sdecl->ast.fields[si].name == f.name) {
+                                    sf_type = sdecl->field_types[si];
+                                    break;
+                                }
+                            }
+                        }
+                        flds.emplace_back(f.name, lower_struct_field_val(sf_type, f.value));
+                    }
+                    if (sdecl) {
+                        for (std::size_t si = 0; si < sdecl->ast.fields.size() && si < sdecl->field_defaults.size(); ++si) {
+                            const auto& fname = sdecl->ast.fields[si].name;
+                            if (!provided_fields.contains(fname) && sdecl->field_defaults[si]) {
+                                frontend::TypeId sf_type = (si < sdecl->field_types.size()) ? sdecl->field_types[si] : frontend::TypeId::Unknown();
+                                flds.emplace_back(fname, lower_struct_field_val(sf_type, sdecl->field_defaults[si]));
+                            }
+                        }
+                    }
+                    return MirRvMakeStruct{ssym, std::move(targs), std::move(flds)};
                 } else if constexpr (std::is_same_v<T, IrTupleLit>) {
                     std::vector<MirOperand> els;
                     els.reserve(ex.elements.size());
@@ -1171,6 +1280,34 @@ private:
                     return MirRvMakeArray{std::move(els), ex.elem_type, ex.coerce_vec};
                 } else if constexpr (std::is_same_v<T, IrFieldAccess>) {
                     if (ex.is_assoc_const) {
+                        auto dot = ex.assoc_cpp_expr.find('.');
+                        std::string_view p = (dot != std::string_view::npos) ? std::string_view(ex.assoc_cpp_expr).substr(0, dot) : std::string_view{};
+                        std::string_view k = ex.field;
+                        if (k == "BITS") {
+                            if (p == "i8" || p == "u8") return MirRvUse{MirConstInt{"8"}};
+                            if (p == "i16" || p == "u16") return MirRvUse{MirConstInt{"16"}};
+                            if (p == "i32" || p == "u32") return MirRvUse{MirConstInt{"32"}};
+                            if (p == "i64" || p == "u64" || p == "isize" || p == "usize") return MirRvUse{MirConstInt{"64"}};
+                        } else if (k == "MIN") {
+                            if (p == "i8") return MirRvUse{MirConstInt{"-128"}};
+                            if (p == "i16") return MirRvUse{MirConstInt{"-32768"}};
+                            if (p == "i32") return MirRvUse{MirConstInt{"-2147483648"}};
+                            if (p == "i64" || p == "isize") return MirRvUse{MirConstInt{"-9223372036854775807LL - 1"}};
+                            if (p == "u8" || p == "u16" || p == "u32" || p == "u64" || p == "usize") return MirRvUse{MirConstInt{"0"}};
+                            if (p == "f32") return MirRvUse{MirConstFloat{"-3.4028234663852886e+38"}};
+                            if (p == "f64") return MirRvUse{MirConstFloat{"-1.7976931348623157e+308"}};
+                        } else if (k == "MAX") {
+                            if (p == "i8") return MirRvUse{MirConstInt{"127"}};
+                            if (p == "i16") return MirRvUse{MirConstInt{"32767"}};
+                            if (p == "i32") return MirRvUse{MirConstInt{"2147483647"}};
+                            if (p == "i64" || p == "isize") return MirRvUse{MirConstInt{"9223372036854775807"}};
+                            if (p == "u8") return MirRvUse{MirConstInt{"255"}};
+                            if (p == "u16") return MirRvUse{MirConstInt{"65535"}};
+                            if (p == "u32") return MirRvUse{MirConstInt{"4294967295"}};
+                            if (p == "u64" || p == "usize") return MirRvUse{MirConstInt{"18446744073709551615ULL"}};
+                            if (p == "f32") return MirRvUse{MirConstFloat{"3.4028234663852886e+38"}};
+                            if (p == "f64") return MirRvUse{MirConstFloat{"1.7976931348623157e+308"}};
+                        }
                         return MirRvUse{MirConstInt{ex.field}};
                     }
                     if (ex.is_str_or_slice_len) {
@@ -1325,19 +1462,24 @@ private:
                     SymId fs = owner_.intern_fn(ex.cpp_symbol.empty() ? ex.callee_name : ex.cpp_symbol);
                     std::vector<MirOperand> args;
                     args.reserve(ex.args.size());
-                    for (const auto& a : ex.args) args.push_back(lower_expr_to_op(a.value));
+                    for (const auto& a : ex.args) {
+                        args.push_back(a.intent == "mut" ? lower_mut_place_op(a.value) : lower_expr_to_op(a.value));
+                    }
                     if (ex.block_arg) {
                         LocalId bcl = new_local("_block_cl", frontend::TypeId::Unknown(), false, false, true, MirOwnershipKind::Owned, false, sp);
                         MirRValue cl_rv = lower_closure_node(*ex.block_arg, frontend::TypeId::Unknown(), bcl, sp);
                         push_stmt(MirStmtAssign{MirPlace{bcl, {}}, std::move(cl_rv), sp});
                         args.push_back(MirOpMove{bcl});
                     }
-                    return emit_call_to(MirCallDirect{fs}, std::move(args), dest_local, e->type, sp);
+                    return emit_call_to(MirCallDirect{fs, owner_.resolve_type_args(ex.type_args, fn_type_params_.empty() ? nullptr : &fn_type_params_)}, std::move(args), dest_local, e->type, sp);
                 } else if constexpr (std::is_same_v<T, IrMethodCall>) {
-                    MirOperand recv = lower_expr_to_op(ex.receiver);
+                    const bool mut_r = ex.mut_receiver || is_mutating_builtin_method(ex.method_name);
+                    MirOperand recv = mut_r ? lower_mut_place_op(ex.receiver) : lower_expr_to_op(ex.receiver);
                     std::vector<MirOperand> args;
                     args.reserve(ex.args.size());
-                    for (const auto& a : ex.args) args.push_back(lower_expr_to_op(a.value));
+                    for (const auto& a : ex.args) {
+                        args.push_back(a.intent == "mut" ? lower_mut_place_op(a.value) : lower_expr_to_op(a.value));
+                    }
                     if (ex.block_arg) {
                         LocalId bcl = new_local("_block_cl", frontend::TypeId::Unknown(), false, false, true, MirOwnershipKind::Owned, false, sp);
                         MirRValue cl_rv = lower_closure_node(*ex.block_arg, frontend::TypeId::Unknown(), bcl, sp);
@@ -1345,7 +1487,7 @@ private:
                         args.push_back(MirOpMove{bcl});
                     }
                     frontend::TypeId ot = ex.receiver ? ex.receiver->type : frontend::TypeId::Unknown();
-                    return emit_call_to(MirCallMethod{ex.method_name, std::move(recv), ex.mut_receiver, ot}, std::move(args), dest_local, e->type, sp);
+                    return emit_call_to(MirCallMethod{ex.method_name, std::move(recv), ex.mut_receiver, ot, owner_.resolve_type_args(ex.type_args, fn_type_params_.empty() ? nullptr : &fn_type_params_)}, std::move(args), dest_local, e->type, sp);
                 } else if constexpr (std::is_same_v<T, IrBuiltinCall>) {
                     if (ex.op == IrBuiltinOp::ScopeSpawn && active_async_scope_ != kInvalidId && ex.block_arg) {
                         LocalId tcl = new_local("_spawn_cl", frontend::TypeId::Unknown(), false, false, true, MirOwnershipKind::Owned, false, sp);
@@ -1361,6 +1503,33 @@ private:
                         rv_already_assigned_ = true;
                         return MirRvUse{MirOpCopy{dest_local}};
                     }
+                    if (ex.op == IrBuiltinOp::OrError && ex.receiver) {
+                        MirOperand recv_op = lower_expr_to_op(ex.receiver);
+                        LocalId ok_l = new_local("_or_err_ok", frontend::TypeId::Bool(), false, false, true, MirOwnershipKind::Owned, false, sp);
+                        push_stmt(MirStmtAssign{MirPlace{ok_l, {}}, MirRvIsSome{recv_op}, sp});
+                        BlockId ok_bb = new_block("or_err_ok");
+                        BlockId err_bb = new_block("or_err_fail");
+                        BlockId join_bb = new_block("or_err_join");
+                        set_term(MirTermBranch{MirOpCopy{ok_l}, ok_bb, err_bb});
+
+                        cur_bb_ = ok_bb;
+                        push_stmt(MirStmtAssign{MirPlace{dest_local, {}}, MirRvUnwrapSome{recv_op}, sp});
+                        terminate_goto(join_bb);
+
+                        cur_bb_ = err_bb;
+                        std::vector<MirOperand> err_args;
+                        err_args.reserve(ex.args.size());
+                        for (const auto& a : ex.args) err_args.push_back(lower_expr_to_op(a));
+                        LocalId err_l = new_local("_or_err_val", frontend::TypeId::Error(), false, false, true, MirOwnershipKind::Owned, false, sp);
+                        (void)emit_call_to(MirCallBuiltin{IrBuiltinOp::MakeError, "or_error_make", {}, {}, std::nullopt},
+                                           std::move(err_args), err_l, frontend::TypeId::Error(), sp);
+                        push_stmt(MirStmtAssign{MirPlace{dest_local, {}}, MirRvUse{MirOpMove{err_l}}, sp});
+                        terminate_goto(join_bb);
+
+                        cur_bb_ = join_bb;
+                        rv_already_assigned_ = true;
+                        return MirRvUse{MirOpCopy{dest_local}};
+                    }
                     if (ex.op == IrBuiltinOp::WrappingAs || ex.op == IrBuiltinOp::SaturatingAs || ex.op == IrBuiltinOp::TryAs ||
                         ex.op == IrBuiltinOp::BoolCast || ex.op == IrBuiltinOp::ByteCast || ex.op == IrBuiltinOp::CharCast ||
                         ex.op == IrBuiltinOp::StrCast) {
@@ -1369,7 +1538,13 @@ private:
                         return MirRvCast{ex.op_name, std::move(arg0), e->type};
                     }
                     std::optional<MirOperand> recv;
-                    if (ex.receiver) recv = lower_expr_to_op(ex.receiver);
+                    if (ex.receiver) {
+                        if (ex.op == IrBuiltinOp::BuiltinMethod && is_mutating_builtin_method(ex.op_name)) {
+                            recv = lower_mut_place_op(ex.receiver);
+                        } else {
+                            recv = lower_expr_to_op(ex.receiver);
+                        }
+                    }
                     std::vector<MirOperand> args;
                     args.reserve(ex.args.size());
                     for (const auto& a : ex.args) args.push_back(lower_expr_to_op(a));
@@ -1386,7 +1561,12 @@ private:
                     std::vector<MirOperand> pay;
                     pay.reserve(ex.args.size());
                     for (const auto& a : ex.args) pay.push_back(lower_expr_to_op(a));
-                    return MirRvMakeEnum{es, owner_.enum_variant_idx(ex.enum_name, ex.variant_name), ex.variant_name, std::move(pay)};
+                    std::vector<frontend::TypeId> targs;
+                    if (owner_.hir_.cf && e->type.is_valid()) {
+                        const auto& td = owner_.hir_.cf->type_table.get(e->type);
+                        if (td.kind == frontend::TypeKind::GenericInst) targs = td.type_args;
+                    }
+                    return MirRvMakeEnum{es, owner_.enum_variant_idx(ex.enum_name, ex.variant_name), ex.variant_name, std::move(targs), std::move(pay)};
                 } else if constexpr (std::is_same_v<T, IrClosureCall>) {
                     MirOperand callee = lower_expr_to_op(ex.callee);
                     LocalId cl_l = op_to_place(callee, ex.callee ? ex.callee->type : frontend::TypeId::Unknown(), sp).base;
@@ -1426,6 +1606,22 @@ private:
         mf.is_fallible_void = fn.is_fallible_void;
         mf.is_ptr_return = fn.is_ptr_return;
         mf.return_type = fn.return_type;
+        mf.type_params.reserve(fn.ast.type_params.size());
+        for (const auto& tp : fn.ast.type_params) mf.type_params.push_back(tp.name);
+        mf.is_generic_template = !mf.type_params.empty();
+        if (!mf.is_generic_template && hir_.cf) {
+            if (hir_.cf->type_table.contains_type_param(fn.return_type) ||
+                (fn.ast.receiver && hir_.cf->type_table.contains_type_param(fn.receiver_type))) {
+                mf.is_generic_template = true;
+            } else {
+                for (frontend::TypeId pt : fn.param_types) {
+                    if (hir_.cf->type_table.contains_type_param(pt)) {
+                        mf.is_generic_template = true;
+                        break;
+                    }
+                }
+            }
+        }
         mf.span = IrSpan{fn.ast.source_path, fn.ast.line, 1};
 
         FnBuilder b(*this, mf, false, nullptr);

@@ -107,6 +107,7 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_wave_b1_stdlib_foundation_and_gaps", test_wave_b1_stdlib_foundation_and_gaps, false, false, 10},
     {"unit", "test_wave_b2_tier1_cf_stdlib", test_wave_b2_tier1_cf_stdlib, false, false, 10},
     {"unit", "test_phase4_foundation", test_phase4_foundation, false, false, 5},
+    {"unit", "test_phase5_mir_c11", test_phase5_mir_c11, false, false, 15},
     {"unit", "test_self_hosted_stdlib", test_self_hosted_stdlib, false, false, 15},
     {"unit", "test_pub_and_unused_diagnostics", test_pub_and_unused_diagnostics, false, false, 15},
     {"unit", "test_webui_security_and_desktop", test_webui_security_and_desktop, true, false, 75},

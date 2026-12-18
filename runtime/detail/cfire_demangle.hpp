@@ -137,6 +137,21 @@ inline void translate_cfire_ident(std::string_view name, std::string_view recv_t
         is_closure = true;
     }
 
+    // Strip Flat-C11 emitter prefix `cfire_f_<digits>_` and map `cfire_user_main` -> `main`.
+    if (sv_starts_with(name, "cfire_f_")) {
+        std::string_view rem = name.substr(8);
+        std::size_t digits = 0;
+        while (digits < rem.size() && is_digit_ch(rem[digits])) ++digits;
+        if (digits > 0 && digits < rem.size() && rem[digits] == '_') {
+            name = rem.substr(digits + 1);
+        }
+    }
+    if (name == "cfire_user_main") {
+        w.append_sv("main");
+        emit_closure_suffix();
+        return;
+    }
+
     // Internal test runners stay recognizable so the filter can hide them cleanly.
     if (sv_starts_with(name, "__cfire_test_runner_") ||
         sv_starts_with(name, "__cfire_bench_runner_") ||

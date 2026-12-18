@@ -491,6 +491,10 @@ struct ScopedDevDebugGuard {
                 verrs = cfire::ir::verify_mir_3b(mir_prog);
             }
             if (verrs.empty()) {
+                cfire::ir::lower_mir_3c(mir_prog, ir_prog);
+                verrs = cfire::ir::verify_mir_3c(mir_prog);
+            }
+            if (verrs.empty()) {
                 ir_prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir_prog));
             }
         }

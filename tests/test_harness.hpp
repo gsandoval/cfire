@@ -503,6 +503,7 @@ void test_mir_stage_3a_and_3b(const std::filesystem::path& rt_dir);
 void test_wave_b1_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir);
 void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir);
 void test_phase4_foundation(const std::filesystem::path& rt_dir);
+void test_phase5_mir_c11(const std::filesystem::path& rt_dir);
 void test_self_hosted_stdlib(const std::filesystem::path& rt_dir);
 
 // E2E Suites

@@ -1,0 +1,109 @@
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=18)
+  closure_env #0 struct=@__env_closure_0 fn=@run_tasks$closure_0 drop=@none fields=0 escaping=false async=false
+  closure_env #1 struct=@__env_closure_1 fn=@run_tasks$closure_1 drop=@none fields=0 escaping=false async=false
+  closure_env #2 struct=@__env_closure_2 fn=@main$closure_0 drop=@__drop_closure_2 fields=1 escaping=false async=false
+  fn @run_tasks -> i64 [lifted=false] {
+    local %0 (counter) : i64 [owned]
+    local %1 (scope) : unknown [owned]
+    local %2 (_e) : async.Task[void] [owned]
+    local %3 (_spawn_cl) : unknown [owned]
+    local %4 (_e) : async.Task[void] [owned]
+    local %5 (_spawn_cl) : unknown [owned]
+    local %6 (_ret) : i64 [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %0 = 0
+      StorageLive(%1)
+      cfire_async_scope_Create(scope=%1)
+      goto -> bb1
+    bb1 (async_body_entry):
+      %3 = make_closure(#0, fn=@run_tasks$closure_0, env=@__env_closure_0, captures=0)
+      cfire_async_scope_Post(scope=%1)
+      %5 = make_closure(#1, fn=@run_tasks$closure_1, env=@__env_closure_1, captures=0)
+      cfire_async_scope_Post(scope=%1)
+      cfire_async_scope_Finish(scope=%1)
+      cfire_async_scope_Release(scope=%1)
+      goto -> bb2
+    bb2 (async_after):
+      %6 = copy %0
+      return move %6
+  }
+  fn @apply_op -> i32 [lifted=false] {
+    local %0 (val) : i32 [owned]
+    local %1 (op) : fn(i32) -> i32 [owned]
+    local %2 (_e) : i32 [owned]
+    local %3 (_ret) : i32 [owned]
+    bb0 (entry):
+      %2 = call (%1)()(1 args) -> bb1
+    bb1 (post_call):
+      %3 = move %2
+      return move %3
+  }
+  fn @main -> void [lifted=false] {
+    local %0 (base) : i32 [owned]
+    local %1 (cl) : fn(i32) -> i32 [owned]
+    local %2 (res) : i32 [owned]
+    local %3 (_e) : i64 [owned]
+    local %4 (_e) : void [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %0 = 10
+      StorageLive(%1)
+      %1 = make_closure(#2, fn=@main$closure_0, env=@__env_closure_2, captures=1)
+      StorageLive(%2)
+      %2 = call @apply_op(2 args) -> bb1
+    bb1 (post_call):
+      %3 = call @run_tasks(0 args) -> bb2
+    bb2 (post_call):
+      call builtin::println(2 args) -> bb3
+    bb3 (post_call):
+      Drop(%1, size=24, align=8, fn=@__cfire_drop_t23)
+      return 0
+  }
+  fn @run_tasks$closure_0 -> void [lifted=true] {
+    local %0 (_e) : void [owned]
+    bb0 (entry):
+      call builtin::println(1 args) -> bb1
+    bb1 (post_call):
+      return
+  }
+  fn @run_tasks$closure_1 -> void [lifted=true] {
+    local %0 (_e) : void [owned]
+    bb0 (entry):
+      call builtin::println(1 args) -> bb1
+    bb1 (post_call):
+      return
+  }
+  fn @main$closure_0 -> i32 [lifted=true] {
+    local %0 (x) : i32 [owned]
+    local %1 (_e) : i32 [owned]
+    local %2 (base) : i32 [owned]
+    local %3 (_ret) : i32 [owned]
+    local %4 (_env) : unknown [borrow, persistent_view]
+    bb0 (entry):
+      %1 = copy %0 + copy %4.*.base
+      %3 = move %1
+      return move %3
+  }
+  layout void [size=0, align=1, stride=0, drop=false]
+  layout bool [size=1, align=1, stride=1, drop=false]
+  layout i8 [size=1, align=1, stride=1, drop=false]
+  layout i16 [size=2, align=2, stride=2, drop=false]
+  layout i32 [size=4, align=4, stride=4, drop=false]
+  layout i64 [size=8, align=8, stride=8, drop=false]
+  layout u8 [size=1, align=1, stride=1, drop=false]
+  layout u16 [size=2, align=2, stride=2, drop=false]
+  layout u32 [size=4, align=4, stride=4, drop=false]
+  layout u64 [size=8, align=8, stride=8, drop=false]
+  layout isize [size=8, align=8, stride=8, drop=false]
+  layout usize [size=8, align=8, stride=8, drop=false]
+  layout f32 [size=4, align=4, stride=4, drop=false]
+  layout f64 [size=8, align=8, stride=8, drop=false]
+  layout str [size=24, align=8, stride=24, drop=true]
+  layout char [size=4, align=4, stride=4, drop=false]
+  layout <error> [size=40, align=8, stride=40, drop=true]
+  layout async.Task[void] [size=8, align=8, stride=8, drop=false]
+  layout fn(i32) -> i32 [size=24, align=8, stride=24, drop=true]
+  drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
+  drop_glue @__cfire_drop_t23 [size=24, align=8, fields=0]

@@ -28,6 +28,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             verrs = cfire::ir::verify_mir_3b(mir);
         }
         if (verrs.empty()) {
+            cfire::ir::lower_mir_3c(mir, prog);
+            verrs = cfire::ir::verify_mir_3c(mir);
+        }
+        if (verrs.empty()) {
             prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir));
         }
     }

@@ -150,6 +150,10 @@ namespace mir_dump_detail {
         if constexpr (std::is_same_v<T, MirStmtPendingMatch>) return std::format("PendingMatch(#{})", s.pending_idx);
         if constexpr (std::is_same_v<T, MirStmtPendingAsyncScope>) return std::format("PendingAsyncScope(#{})", s.pending_idx);
         if constexpr (std::is_same_v<T, MirStmtForeignBlock>) return "ForeignBlock { ... }";
+        if constexpr (std::is_same_v<T, MirStmtDrop>) {
+            return std::format("Drop({}, size={}, align={}, fn=@{})",
+                dump_place(s.place), s.size, s.align, prog.sym_name(s.drop_fn_sym));
+        }
         return "<stmt>";
     }, st);
 }
@@ -193,9 +197,9 @@ namespace mir_dump_detail {
 
 [[nodiscard]] inline auto dump_mir(const MirProgram& prog) -> std::string {
     std::ostringstream os;
-    const char* st_name = (prog.stage == MirStage::Stage3B) ? "3B" : "3A";
-    os << std::format("MirProgram(stage={}, test_mode={}, cpp_interop={}, syms={})\n",
-        st_name, prog.test_mode, prog.has_cpp_interop, prog.sym_names.size());
+    const char* st_name = (prog.stage == MirStage::Stage3C) ? "3C" : ((prog.stage == MirStage::Stage3B) ? "3B" : "3A");
+    os << std::format("MirProgram(stage={}, abi={}, test_mode={}, cpp_interop={}, syms={})\n",
+        st_name, mir_target_abi_name(prog.target_abi), prog.test_mode, prog.has_cpp_interop, prog.sym_names.size());
 
     for (const auto& sm : prog.structs) {
         os << std::format("  struct @{} [fields={} eq={} hash={} ord={} fmt={} arb={} json={} cli={} sqlite={}]\n",
@@ -239,6 +243,18 @@ namespace mir_dump_detail {
     for (const auto& td : prog.tests) {
         os << std::format("  test \"{}\" fn=@{} fd_canary={} bench={} fuzz={}\n",
             td.test_name, prog.sym_name(td.fn_sym), td.check_fd_leak, td.is_bench, td.is_fuzz);
+    }
+    for (const auto& mi : prog.mono_instances) {
+        os << std::format("  mono @{} <= @{} ({})\n",
+            prog.sym_name(mi.instance_sym), prog.sym_name(mi.origin_sym), mi.is_fn ? "fn" : "type");
+    }
+    for (const auto& lay : prog.layouts) {
+        os << std::format("  layout {} [size={}, align={}, stride={}, drop={}]\n",
+            mir_dump_detail::mir_type_str(prog, lay.type), lay.size, lay.align, lay.stride, lay.needs_drop);
+    }
+    for (const auto& dg : prog.drop_glues) {
+        os << std::format("  drop_glue @{} [size={}, align={}, fields={}]\n",
+            prog.sym_name(dg.sym), dg.size, dg.align, dg.field_drops.size());
     }
     return os.str();
 }

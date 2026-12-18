@@ -15,6 +15,7 @@
 #include "ir/mir_verify.hpp"
 #include "ir/mir_dump.hpp"
 #include "codegen.hpp"
+#include "codegen/c11_emitter.hpp"
 #include "build/deps.hpp"
 #include "build/lib_cache.hpp"
 #include "build/package_loader.hpp"
@@ -572,6 +573,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (!extra_link_libs.empty() && plan.extra_link_libs.empty()) {
         plan.extra_link_libs = extra_link_libs;
     }
+    plan.backend_mode = g_backend_mode;
     plan.has_cpp_interop = plan.has_cpp_interop || checked.has_cpp_interop ||
                            !checked.cpp_qualifiers.empty() || !checked.vendor_aliases.empty() ||
                            std::any_of(checked.ast.imports.begin(), checked.ast.imports.end(),
@@ -1373,16 +1375,54 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         return std::unexpected(std::move(msg));
     }
+    cfire::ir::lower_mir_3c(mir_prog, ir_prog, cfire::ir::mir_target_abi_from_triple(plan.target_triple));
+    if (auto m3c_errs = cfire::ir::verify_mir_3c(mir_prog); !m3c_errs.empty()) {
+        std::string msg = "MIR Stage 3C verifier failure:";
+        for (const auto& d : m3c_errs) {
+            msg += std::format("\n{}:{}: {}: {}", d.file, d.line, d.code, d.message);
+        }
+        return std::unexpected(std::move(msg));
+    }
     ir_prog.mir = std::make_shared<cfire::ir::MirProgram>(std::move(mir_prog));
-    std::string cpp_code = frontend::emit_cpp(ir_prog);
-    plan.uses_async = cpp_code.contains("detail/cfire_async.hpp") || cpp_code.contains("cfire::async::");
-    if (sharded_out != nullptr && !g_no_shard) {
-        *sharded_out = frontend::emit_sharded_cpp(ir_prog);
-        if (!plan.uses_async) {
-            for (const auto& u : sharded_out->units) {
-                if (u.cpp.contains("detail/cfire_async.hpp") || u.cpp.contains("cfire::async::")) {
-                    plan.uses_async = true;
-                    break;
+
+    std::string cpp_code;
+    const bool allow_c11_routing = (sharded_out != nullptr);
+    if (allow_c11_routing && plan.backend_mode == "c") {
+        auto elig = cfire::codegen::check_c11_eligibility(ir_prog, *ir_prog.mir, plan);
+        if (!elig.eligible) {
+            return std::unexpected(std::format("error: '--backend=c' cannot compile '{}': {}", cf_file.string(), elig.reason));
+        }
+        auto c11 = cfire::codegen::emit_c11(ir_prog, *ir_prog.mir, plan);
+        if (!c11) return std::unexpected(c11.error());
+        cpp_code = std::move(*c11);
+        plan.resolved_backend = "c";
+        plan.uses_async = false;
+    } else if (allow_c11_routing && plan.backend_mode == "auto") {
+        auto elig = cfire::codegen::check_c11_eligibility(ir_prog, *ir_prog.mir, plan);
+        if (elig.eligible) {
+            auto c11 = cfire::codegen::emit_c11(ir_prog, *ir_prog.mir, plan);
+            if (!c11) return std::unexpected(c11.error());
+            cpp_code = std::move(*c11);
+            plan.resolved_backend = "c";
+            plan.uses_async = false;
+        } else {
+            plan.resolved_backend = "cpp";
+        }
+    } else {
+        plan.resolved_backend = "cpp";
+    }
+
+    if (plan.resolved_backend != "c") {
+        cpp_code = frontend::emit_cpp(ir_prog);
+        plan.uses_async = cpp_code.contains("detail/cfire_async.hpp") || cpp_code.contains("cfire::async::");
+        if (sharded_out != nullptr && !g_no_shard) {
+            *sharded_out = frontend::emit_sharded_cpp(ir_prog);
+            if (!plan.uses_async) {
+                for (const auto& u : sharded_out->units) {
+                    if (u.cpp.contains("detail/cfire_async.hpp") || u.cpp.contains("cfire::async::")) {
+                        plan.uses_async = true;
+                        break;
+                    }
                 }
             }
         }
@@ -1395,6 +1435,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                 req_archives.push_back(std::move(k));
             }
         };
+        if (plan.resolved_backend == "c") {
+            add_req("rt_core");
+        }
         for (const auto& ar : plan.runtime_archives) add_req(ar);
         if (plan.uses_async) add_req("async");
         const bool has_external_tako =
@@ -1456,7 +1499,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                 add_req("tako_local");
             }
         }
-        if (sharded_out) {
+        if (plan.resolved_backend != "c" && sharded_out) {
             for (const auto& u : sharded_out->units) {
                 if (u.cpp.contains("detail/cfire_async.hpp")) add_req("async");
                 if (u.cpp.contains("core/haptics.hpp")) add_req("haptics");
@@ -1521,7 +1564,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             }
         }
     }
-    if (!plan.version.empty() || !plan.build_number.empty()) {
+    if (plan.resolved_backend != "c" && (!plan.version.empty() || !plan.build_number.empty())) {
         auto esc_cpp = [](std::string_view sv) {
             std::string out;
             out.reserve(sv.size() + 4);
@@ -1590,7 +1633,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         return std::make_pair(cfire::ir::dump_mir(mir3a), std::move(plan));
     }
-    if (ir_stage == "3b" || ir_stage == "mir") {
+    if (ir_stage == "3b") {
         auto mir = cfire::ir::lower_mir_3a(ir_prog);
         if (auto m3a_diags = cfire::ir::verify_mir_3a(mir); !m3a_diags.empty()) {
             return std::unexpected(format_diags(m3a_diags));
@@ -1598,6 +1641,21 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         cfire::ir::lower_mir_3b(mir, ir_prog);
         if (auto m3b_diags = cfire::ir::verify_mir_3b(mir); !m3b_diags.empty()) {
             return std::unexpected(format_diags(m3b_diags));
+        }
+        return std::make_pair(cfire::ir::dump_mir(mir), std::move(plan));
+    }
+    if (ir_stage == "3c" || ir_stage == "mono" || ir_stage == "mir") {
+        auto mir = cfire::ir::lower_mir_3a(ir_prog);
+        if (auto m3a_diags = cfire::ir::verify_mir_3a(mir); !m3a_diags.empty()) {
+            return std::unexpected(format_diags(m3a_diags));
+        }
+        cfire::ir::lower_mir_3b(mir, ir_prog);
+        if (auto m3b_diags = cfire::ir::verify_mir_3b(mir); !m3b_diags.empty()) {
+            return std::unexpected(format_diags(m3b_diags));
+        }
+        cfire::ir::lower_mir_3c(mir, ir_prog, cfire::ir::mir_target_abi_from_triple(plan.target_triple));
+        if (auto m3c_diags = cfire::ir::verify_mir_3c(mir); !m3c_diags.empty()) {
+            return std::unexpected(format_diags(m3c_diags));
         }
         return std::make_pair(cfire::ir::dump_mir(mir), std::move(plan));
     }
@@ -2509,8 +2567,9 @@ inline void prune_unpinned_shard_objects(
         std::error_code out_ec;
         std::filesystem::create_directories(out_bin.parent_path(), out_ec);
     }
+    const bool is_c_backend = (plan.resolved_backend == "c");
     auto stem = test_mode ? (cf_file.stem().string() + "_test") : cf_file.stem().string();
-    auto cpp_path = gen_dir / (stem + ((plan.uses_objc || (plan.is_ios && plan.is_gui)) ? ".mm" : ".cpp"));
+    auto cpp_path = gen_dir / (stem + (is_c_backend ? ".c" : ((plan.uses_objc || (plan.is_ios && plan.is_gui)) ? ".mm" : ".cpp")));
     plan.generated_cpp = cpp_path.string();
 
     if (auto wr = write_file_if_changed(cpp_path, cpp_code); !wr) {
@@ -2683,7 +2742,8 @@ inline void prune_unpinned_shard_objects(
         }
     }
 
-    const bool will_shard = !g_no_shard &&
+    const bool will_shard = !is_c_backend &&
+                            !g_no_shard &&
                             !is_wasm &&
                             !plan.uses_objc &&
                             !(plan.is_ios && plan.is_gui) &&
@@ -2841,7 +2901,9 @@ inline void prune_unpinned_shard_objects(
     std::string bin_cache_key;
     if (allow_bin_cache) {
         std::string extra_fp = std::format(
-            "objc={}|ios={}|sanitize={}|test={}|dsym={}|dev={}|sharded={}|portable={}|static={}|universal={}|mmin={}|vsq={}|vsj={}|pkg={}",
+            "backend={}|trap={}|objc={}|ios={}|sanitize={}|test={}|dsym={}|dev={}|sharded={}|portable={}|static={}|universal={}|mmin={}|vsq={}|vsj={}|pkg={}",
+            plan.resolved_backend,
+            (dev_debug && !g_no_trap) ? 1 : 0,
             plan.uses_objc ? 1 : 0,
             plan.is_ios ? 1 : 0,
             sanitize ? 1 : 0,
@@ -2951,7 +3013,7 @@ inline void prune_unpinned_shard_objects(
     // Only use host PCH if compiling natively for the host (empty target_triple) and not in Objective-C++ mode.
     // For sharded builds, per-umbrella composite PCHs are built lazily for dirty units below.
     std::string pch_path;
-    const bool allow_host_pch = plan.target_triple.empty() && !plan.uses_objc && !(plan.is_ios && plan.is_gui);
+    const bool allow_host_pch = !is_c_backend && plan.target_triple.empty() && !plan.uses_objc && !(plan.is_ios && plan.is_gui);
     if (!will_shard && allow_host_pch) {
         std::string umbrella = extract_pch_umbrella_header(cpp_code);
         pch_path = ensure_composite_pch(runtime_dir, umbrella, opt_flags, plan.cflags);
@@ -3287,6 +3349,72 @@ inline void prune_unpinned_shard_objects(
                 detail::prune_unpinned_shard_objects(obj_dir, shard_manifest_name, unit_obj_paths);
             }
         }
+    } else if (is_c_backend) {
+        std::string c_comp;
+        if (is_wasm) {
+            std::string emcc_bin = resolve_emscripten_c_compiler_cfg();
+            c_comp = emcc_bin.empty() ? std::string("emcc") : emcc_bin;
+        } else {
+            c_comp = resolve_c_compiler(plan.target_triple);
+        }
+        std::filesystem::path c_obj_path = use_persistent_obj
+            ? obj_path
+            : (gen_dir / (stem + ".c.o"));
+        if (c_obj_path.has_parent_path()) {
+            std::error_code oec;
+            std::filesystem::create_directories(c_obj_path.parent_path(), oec);
+        }
+        auto build_c11_cflags = [&](std::string& out_cmd) {
+            out_cmd += " -x c -std=c11 -Wall -Wextra -Wno-unused-label -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-parameter";
+            out_cmd += std::format(" -DCFIRE_TRAP_OVERFLOW={}", (dev_debug && !g_no_trap) ? 1 : 0);
+            for (std::size_t fi = 0; fi < plan.cflags.size(); ++fi) {
+                const auto& f = plan.cflags[fi];
+                if (f.starts_with("-std=") || f.starts_with("-stdlib=") || f == "-fobjc-arc" ||
+                    f == "-Werror=dangling" || f == "-Winvalid-pch" || f.starts_with("-Wno-c++")) {
+                    continue;
+                }
+                if (f == "-include-pch") {
+                    if (fi + 1 < plan.cflags.size()) ++fi;
+                    continue;
+                }
+                if (is_wasm && (f.starts_with("-s") || f == "--preload-file")) continue;
+                if (f.starts_with("-I") && f.size() > 2 && f[2] != '"' && f[2] != ' ') {
+                    out_cmd += " -I" + bridge::shell_quote(f.substr(2));
+                } else if (f.starts_with("-DCFIRE_APP_ICON_PATH=")) {
+                    out_cmd += " " + bridge::shell_quote(f);
+                } else {
+                    out_cmd += " " + f;
+                }
+            }
+        };
+
+        std::string c_compile_cmd = c_comp;
+        build_c11_cflags(c_compile_cmd);
+        c_compile_cmd += std::format(" {} -c \"{}\" -o \"{}\"", opt_flags, cpp_path.string(), c_obj_path.string());
+        cmd = c_compile_cmd;
+        output = bridge::run_command_capture(c_compile_cmd, exit_code);
+        if (exit_code == 0) {
+            std::string link_cmd = compiler;
+            append_link_relevant_cflags(link_cmd);
+            if (is_wasm) {
+                for (const auto& wf : plan.cflags) {
+                    if (wf.starts_with("-s") || wf.starts_with("-DPLATFORM_WEB")) link_cmd += " " + wf;
+                }
+            }
+            if (sanitize) {
+                link_cmd += " " + sanitizer_opt_flags();
+            }
+            link_cmd += std::format(" \"{}\" -o \"{}\"", c_obj_path.string(), compile_out_bin.string());
+            build_link_ldflags(link_cmd);
+            int link_rc = 0;
+            std::string link_out = bridge::run_command_capture(link_cmd, link_rc);
+            if (link_rc != 0) {
+                exit_code = link_rc;
+                output = std::move(link_out);
+                cmd = std::move(link_cmd);
+            }
+        }
+        plan.used_pch = false;
     } else {
         auto compile_single_obj = [&](bool with_pch) {
             static std::atomic<uint64_t> s_single_obj_seq{0};

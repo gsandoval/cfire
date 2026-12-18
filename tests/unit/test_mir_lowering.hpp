@@ -398,8 +398,16 @@ fn main() {
                 std::format("emit-ir --stage=3b outputs Stage 3B MIR, got:\n{}", r3b.output));
 
         auto rmir = run_cfire(std::format("emit-ir --stage=mir \"{}\"", cf.string()));
-        require(rmir.ok() && rmir.output.contains("MirProgram(stage=3B"),
-                std::format("emit-ir --stage=mir aliases 3b MIR, got:\n{}", rmir.output));
+        require(rmir.ok() && rmir.output.contains("MirProgram(stage=3C"),
+                std::format("emit-ir --stage=mir outputs Stage 3C MIR, got:\n{}", rmir.output));
+
+        auto r3c = run_cfire(std::format("emit-ir --stage=3c \"{}\"", cf.string()));
+        require(r3c.ok() && r3c.output == rmir.output,
+                std::format("emit-ir --stage=3c matches --stage=mir, got:\n{}", r3c.output));
+
+        auto rmono = run_cfire(std::format("emit-ir --stage=mono \"{}\"", cf.string()));
+        require(rmono.ok() && rmono.output == rmir.output,
+                std::format("emit-ir --stage=mono matches --stage=mir, got:\n{}", rmono.output));
     }
 
     // 5. End-to-end compile+run regression tests for all hoist_subexpr_tries + match codegen fixes

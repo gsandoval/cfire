@@ -3714,4 +3714,5 @@ fn main() {
 #include "test_typed_hir.hpp"
 #include "test_mir_lowering.hpp"
 #include "test_phase4_foundation.hpp"
+#include "test_phase5_mir_c11.hpp"
 #include "test_self_hosted_stdlib.hpp"

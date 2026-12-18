@@ -218,6 +218,8 @@ struct BuildPlan {
     bool use_vendored_simdjson{false};
     bool use_vendored_stb{false};
     bool uses_async{false};
+    std::string backend_mode{"auto"};
+    std::string resolved_backend{"cpp"};
     std::vector<std::string> runtime_archives{};
     std::vector<std::string> portable_notes{};
 };

@@ -10,10 +10,38 @@ namespace mir_verify_detail {
 
 class MirVerifier {
 public:
-    MirVerifier(const MirProgram& mir, bool check_3b) : mir_(mir), check_3b_(check_3b) {}
+    MirVerifier(const MirProgram& mir, bool check_3b, bool check_3c = false)
+        : mir_(mir), check_3b_(check_3b || check_3c), check_3c_(check_3c) {}
 
     [[nodiscard]] auto run() -> std::vector<cfire::diag::StructuredDiagnostic> {
-        if (check_3b_ && mir_.stage != MirStage::Stage3B) {
+        if (check_3c_) {
+            if (mir_.stage != MirStage::Stage3C) {
+                report(IrSpan{}, "MIR program has stage != Stage3C in verify_mir_3c");
+            }
+            for (const auto& [sp, err] : mir_.stage3c_errors) {
+                report(sp, err);
+            }
+            for (const auto& lay : mir_.layouts) {
+                if (lay.align == 0 || (lay.align & (lay.align - 1)) != 0) {
+                    report(IrSpan{}, std::format("MirTypeLayout for #{} has non-power-of-2 align {}", lay.type.index, lay.align));
+                } else if (lay.size > 0 && (lay.size % lay.align) != 0) {
+                    report(IrSpan{}, std::format("MirTypeLayout for #{} size {} not multiple of align {}", lay.type.index, lay.size, lay.align));
+                }
+                if (lay.stride < lay.size) {
+                    report(IrSpan{}, std::format("MirTypeLayout for #{} stride {} < size {}", lay.type.index, lay.stride, lay.size));
+                }
+            }
+            for (const auto& inst : mir_.mono_instances) {
+                check_sym(inst.instance_sym, IrSpan{}, "MirMonoInstance.instance_sym");
+                check_sym(inst.origin_sym, IrSpan{}, "MirMonoInstance.origin_sym");
+            }
+            for (const auto& dg : mir_.drop_glues) {
+                check_sym(dg.sym, IrSpan{}, "MirDropGlueFn.sym");
+                if (dg.align == 0 || (dg.align & (dg.align - 1)) != 0 || dg.size == 0) {
+                    report(IrSpan{}, std::format("MirDropGlueFn for #{} has invalid size/align ({}/{})", dg.type.index, dg.size, dg.align));
+                }
+            }
+        } else if (check_3b_ && mir_.stage != MirStage::Stage3B) {
             report(IrSpan{}, "MIR program has stage != Stage3B in verify_mir_3b");
         }
         for (const auto& sm : mir_.structs) {
@@ -48,6 +76,7 @@ public:
 private:
     const MirProgram& mir_;
     bool check_3b_ = false;
+    bool check_3c_ = false;
     std::vector<cfire::diag::StructuredDiagnostic> diags_{};
 
     void report(const IrSpan& sp, std::string msg) {
@@ -202,6 +231,16 @@ private:
                 report(fn.span, std::format("MIR function '{}' still has pending Stage 3A metadata at Stage 3B", fn.debug_name));
             }
         }
+        if (check_3c_ && !fn.is_generic_template && mir_.cf_types) {
+            if (mir_.cf_types->type_table.contains_type_param(fn.return_type)) {
+                report(fn.span, std::format("unresolved TypeParam in concrete MIR function '{}' return type", fn.debug_name));
+            }
+            for (const auto& l : fn.locals) {
+                if (mir_.cf_types->type_table.contains_type_param(l.type)) {
+                    report(l.span, std::format("unresolved TypeParam in local '{}' of concrete MIR function '{}'", l.debug_name, fn.debug_name));
+                }
+            }
+        }
 
         for (const auto& pc : fn.pending_closures) {
             if (pc.body_fn) verify_fn(*pc.body_fn);
@@ -242,6 +281,12 @@ private:
                     } else if constexpr (std::is_same_v<T, MirStmtForeignBlock>) {
                         if (!mir_.has_cpp_interop) {
                             report(st.span, std::format("ForeignBlock leaked into pure-.cf MIR function '{}'", fn.debug_name));
+                        }
+                    } else if constexpr (std::is_same_v<T, MirStmtDrop>) {
+                        check_place(fn, st.place, st.span);
+                        if (st.drop_fn_sym != kInvalidId) check_sym(st.drop_fn_sym, st.span, "MirStmtDrop.drop_fn_sym");
+                        if (st.size == 0 || st.align == 0 || (st.align & (st.align - 1)) != 0) {
+                            report(st.span, std::format("MirStmtDrop has invalid size/align ({}/{})", st.size, st.align));
                         }
                     }
                 }, s);
@@ -297,7 +342,13 @@ private:
 
 [[nodiscard]] CFIRE_MIR_VERIFY_INLINE auto verify_mir_3b(const MirProgram& mir)
     -> std::vector<cfire::diag::StructuredDiagnostic> {
-    mir_verify_detail::MirVerifier v(mir, true);
+    mir_verify_detail::MirVerifier v(mir, true, false);
+    return v.run();
+}
+
+[[nodiscard]] CFIRE_MIR_VERIFY_INLINE auto verify_mir_3c(const MirProgram& mir)
+    -> std::vector<cfire::diag::StructuredDiagnostic> {
+    mir_verify_detail::MirVerifier v(mir, true, true);
     return v.run();
 }
 

@@ -333,7 +333,7 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
 #endif
         int rc = 0;
         auto b_dbg = cfire::bridge::run_command_capture(
-            cfire_exe() + " build --debug -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
+            cfire_exe() + " build --backend=cpp --debug -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
             cfire::bridge::shell_quote(hello_cf.string()) + " 2>&1", rc);
         require(rc == 0 && b_dbg.contains("pch=true"), "DevDebug build uses Composite PCH");
         require(std::filesystem::exists(out_dbg), "DevDebug binary created");
@@ -369,7 +369,7 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
         // Restore debug binary from BinaryCache (same project .o untouched)
         std::filesystem::remove(out_dbg, ec);
         auto b_hit = cfire::bridge::run_command_capture(
-            cfire_exe() + " build --debug -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
+            cfire_exe() + " build --backend=cpp --debug -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
             cfire::bridge::shell_quote(hello_cf.string()) + " 2>&1", rc);
         require(rc == 0 && b_hit.contains("pch=true") && std::filesystem::exists(out_dbg),
                 "BinaryCache restores deleted output binary");
@@ -377,12 +377,12 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
         require(rc == 0 && run_hit.contains("cache_ok"), "BinaryCache restored binary executes cleanly");
 
         auto b_nocache = cfire::bridge::run_command_capture(
-            cfire_exe() + " build --debug --no-cache -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
+            cfire_exe() + " build --backend=cpp --debug --no-cache -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
             cfire::bridge::shell_quote(hello_cf.string()) + " 2>&1", rc);
         require(rc == 0 && b_nocache.contains("Built"), "`--no-cache` build succeeds");
 
         auto b_rel = cfire::bridge::run_command_capture(
-            cfire_exe() + " build --release -o " + cfire::bridge::shell_quote(out_rel.string()) + " " +
+            cfire_exe() + " build --backend=cpp --release -o " + cfire::bridge::shell_quote(out_rel.string()) + " " +
             cfire::bridge::shell_quote(hello_cf.string()) + " 2>&1", rc);
         require(rc == 0 && b_rel.contains("pch=true"), "Release build uses Composite PCH");
 

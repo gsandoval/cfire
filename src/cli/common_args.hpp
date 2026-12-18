@@ -55,6 +55,7 @@ struct CommonCliArgs {
     std::string custom_output_path;
     std::string target_triple;
     std::string sysroot;
+    std::string backend = "auto";
     std::string web_profile = "auto";
     std::string subsystem = "auto";
     std::string app_name_override;
@@ -122,6 +123,7 @@ struct CommonCliArgs {
     cfire::build::g_entitlements_override.clear();
     cfire::build::g_emit_ipa_mode = false;
     cfire::build::g_sanitizer_set = "address,undefined";
+    cfire::build::g_backend_mode = "auto";
     cfire::build::explicit_entry_file_only() = false;
 
     out = CommonCliArgs{};
@@ -529,6 +531,30 @@ struct CommonCliArgs {
             out.ir_stage = arg.substr(8);
             continue;
         }
+        if (arg == "--backend") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "error: --backend requires one of auto, c, cpp");
+                return 2;
+            }
+            std::string bmode = argv[++i];
+            if (bmode != "auto" && bmode != "c" && bmode != "cpp") {
+                std::println(stderr, "error: unknown backend '{}'; expected auto, c, or cpp", bmode);
+                return 2;
+            }
+            out.backend = bmode;
+            cfire::build::g_backend_mode = std::move(bmode);
+            continue;
+        }
+        if (arg.starts_with("--backend=")) {
+            std::string bmode(arg.substr(10));
+            if (bmode != "auto" && bmode != "c" && bmode != "cpp") {
+                std::println(stderr, "error: unknown backend '{}'; expected auto, c, or cpp", bmode);
+                return 2;
+            }
+            out.backend = bmode;
+            cfire::build::g_backend_mode = std::move(bmode);
+            continue;
+        }
         if (arg.starts_with("--web-profile=")) {
             out.web_profile = arg.substr(14);
             continue;
@@ -661,7 +687,7 @@ struct CommonCliArgs {
                 "--web", "--web-profile", "--subsystem",
                 "--no-open", "--open", "--port", "-p", "--target", "--sysroot",
                 "--link-lib", "--include", "--pkg-config", "--define", "-D", "--json", "--fix", "--dry-run", "--only",
-                "--verify-cpp", "--full", "--no-shard",
+                "--verify-cpp", "--full", "--no-shard", "--backend",
                 "--portable", "--static", "--universal", "--macos-min",
                 "--cxx", "--cc", "--emxx", "--ar", "--ld",
                 "--verbose", "-v", "--help", "-h"

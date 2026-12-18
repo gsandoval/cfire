@@ -22,6 +22,7 @@ PREFIX   ?= /usr/local
 
 CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/codegen/declaration_emitter.cpp \
+              src/codegen/c11_emitter.cpp \
               src/sema/statement_checker.cpp \
               src/parser.cpp \
               src/lsp/server_command.cpp \

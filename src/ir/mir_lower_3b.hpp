@@ -645,6 +645,11 @@ private:
             sm.name = ir_st.ast.name;
             sm.package_name = ir_st.ast.package_name;
             sm.is_generic = !ir_st.ast.type_params.empty();
+            sm.is_generic_template = sm.is_generic;
+            sm.type_params.reserve(ir_st.ast.type_params.size());
+            for (const auto& tp : ir_st.ast.type_params) sm.type_params.push_back(tp.name);
+            sm.is_move_only = ir_st.ast.is_move_only;
+            sm.has_drop = ir_st.ast.has_drop;
             sm.caps.equatable = ir_st.caps.equatable;
             sm.caps.ordered = ir_st.caps.ordered;
             sm.caps.hashable = ir_st.caps.hashable;
@@ -718,6 +723,9 @@ private:
             em.name = ir_en.ast.name;
             em.package_name = ir_en.ast.package_name;
             em.is_generic = !ir_en.ast.type_params.empty();
+            em.is_generic_template = em.is_generic;
+            em.type_params.reserve(ir_en.ast.type_params.size());
+            for (const auto& tp : ir_en.ast.type_params) em.type_params.push_back(tp.name);
             em.caps.equatable = ir_en.caps.equatable;
             em.caps.ordered = ir_en.caps.ordered;
             em.caps.hashable = ir_en.caps.hashable;

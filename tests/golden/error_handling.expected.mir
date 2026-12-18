@@ -1,0 +1,138 @@
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=8)
+  fn @parse_even -> i64! [lifted=false] {
+    local %0 (s) : str [owned]
+    local %1 (_e) : bool [owned]
+    local %2 (_e) : Error [owned]
+    local %3 (_ret) : Error [owned]
+    local %4 (val) : i64 [owned]
+    local %5 (_e) : bool [owned]
+    local %6 (_e) : i64 [owned]
+    local %7 (_e) : Error [owned]
+    local %8 (_ret) : Error [owned]
+    local %9 (_ret) : i64 [owned]
+    bb0 (entry):
+      %1 = copy %0 == "fail"
+      if move %1 -> bb1 else bb3
+    bb1 (if_then):
+      %2 = call builtin::error(1 args) -> bb4
+    bb2 (if_else):
+      unreachable
+    bb3 (if_join):
+      StorageLive(%4)
+      %4 = 42
+      %6 = copy %4 % 2
+      %5 = move %6 != 0
+      if move %5 -> bb5 else bb7
+    bb4 (post_call):
+      %3 = move %2
+      return move %3
+    bb5 (if_then):
+      %7 = call builtin::error(1 args) -> bb8
+    bb6 (if_else):
+      unreachable
+    bb7 (if_join):
+      %9 = copy %4
+      return move %9
+    bb8 (post_call):
+      %8 = move %7
+      return move %8
+  }
+  fn @find_name -> str? [lifted=false] {
+    local %0 (id) : i32 [owned]
+    local %1 (_e) : bool [owned]
+    local %2 (_ret) : str [owned]
+    local %3 (_ret) : str? [owned]
+    bb0 (entry):
+      %1 = copy %0 == 1
+      if move %1 -> bb1 else bb3
+    bb1 (if_then):
+      %2 = "alice"
+      Drop(%3, size=32, align=8, fn=@__cfire_drop_t24)
+      return move %2
+    bb2 (if_else):
+      unreachable
+    bb3 (if_join):
+      %3 = none
+      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
+      return move %3
+  }
+  fn @main -> void! [lifted=false] {
+    local %0 (num) : i64 [owned]
+    local %1 (_e) : i64! [owned]
+    local %2 (_try_ok) : bool [owned]
+    local %3 (_err_raw) : <error> [owned]
+    local %4 (_err_traced) : <error> [owned]
+    local %5 (user) : str [owned]
+    local %6 (_e) : str? [owned]
+    local %7 (_or_ok) : bool [owned]
+    local %8 (_e) : Error [owned]
+    local %9 (_ret) : Error [owned]
+    local %10 (_e) : void [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %1 = call @parse_even(1 args) -> bb1
+    bb1 (post_call):
+      %2 = is_ok(move %1)
+      if copy %2 -> bb2 else bb3
+    bb2 (try_ok):
+      %0 = unwrap_ok(move %1)
+      StorageLive(%5)
+      %6 = call @find_name(1 args) -> bb4
+    bb3 (try_err):
+      %3 = unwrap_err(move %1)
+      %4 = error_push_frame(move %3, main:22)
+      Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      panic(move %4)
+    bb4 (post_call):
+      %7 = is_some(move %6)
+      if copy %7 -> bb5 else bb6
+    bb5 (or_ok):
+      %5 = unwrap_some(move %6)
+      goto -> bb7
+    bb6 (or_fail):
+      %8 = call builtin::error(1 args) -> bb8
+    bb7 (or_join):
+      call builtin::println(3 args) -> bb9
+    bb8 (post_call):
+      %9 = move %8
+      Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%4, size=40, align=8, fn=@__cfire_drop_t18)
+      Drop(%3, size=40, align=8, fn=@__cfire_drop_t18)
+      Drop(%1, size=48, align=8, fn=@__cfire_drop_t21)
+      return move %9
+    bb9 (post_call):
+      Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%4, size=40, align=8, fn=@__cfire_drop_t18)
+      Drop(%3, size=40, align=8, fn=@__cfire_drop_t18)
+      Drop(%1, size=48, align=8, fn=@__cfire_drop_t21)
+      return 0
+  }
+  layout void [size=0, align=1, stride=0, drop=false]
+  layout bool [size=1, align=1, stride=1, drop=false]
+  layout i8 [size=1, align=1, stride=1, drop=false]
+  layout i16 [size=2, align=2, stride=2, drop=false]
+  layout i32 [size=4, align=4, stride=4, drop=false]
+  layout i64 [size=8, align=8, stride=8, drop=false]
+  layout u8 [size=1, align=1, stride=1, drop=false]
+  layout u16 [size=2, align=2, stride=2, drop=false]
+  layout u32 [size=4, align=4, stride=4, drop=false]
+  layout u64 [size=8, align=8, stride=8, drop=false]
+  layout isize [size=8, align=8, stride=8, drop=false]
+  layout usize [size=8, align=8, stride=8, drop=false]
+  layout f32 [size=4, align=4, stride=4, drop=false]
+  layout f64 [size=8, align=8, stride=8, drop=false]
+  layout str [size=24, align=8, stride=24, drop=true]
+  layout char [size=4, align=4, stride=4, drop=false]
+  layout <error> [size=40, align=8, stride=40, drop=true]
+  layout i64! [size=48, align=8, stride=48, drop=true]
+  layout Error [size=8, align=8, stride=8, drop=false]
+  layout str? [size=32, align=8, stride=32, drop=true]
+  layout void! [size=48, align=8, stride=48, drop=true]
+  drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
+  drop_glue @__cfire_drop_t21 [size=48, align=8, fields=0]
+  drop_glue @__cfire_drop_t24 [size=32, align=8, fields=1]
+  drop_glue @__cfire_drop_t25 [size=48, align=8, fields=0]

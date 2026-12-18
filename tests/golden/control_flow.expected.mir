@@ -1,0 +1,120 @@
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=5)
+  fn @test_branches -> str [lifted=false] {
+    local %0 (x) : i32 [owned]
+    local %1 (_e) : bool [owned]
+    local %2 (_ret) : str [owned]
+    local %3 (_e) : bool [owned]
+    local %4 (_ret) : str [owned]
+    local %5 (_ret) : str [owned]
+    bb0 (entry):
+      %1 = copy %0 > 10
+      if move %1 -> bb1 else bb2
+    bb1 (if_then):
+      %2 = "greater"
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
+      return move %2
+    bb2 (if_else):
+      %3 = copy %0 == 10
+      if move %3 -> bb4 else bb5
+    bb3 (if_join):
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
+      return
+    bb4 (if_then):
+      %4 = "equal"
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
+      return move %4
+    bb5 (if_else):
+      %5 = "less"
+      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
+      return move %5
+    bb6 (if_join):
+      goto -> bb3
+  }
+  fn @test_loops -> i64 [lifted=false] {
+    local %0 (sum) : i64 [owned]
+    local %1 (_cursor) : unknown [owned]
+    local %2 (_step) : unknown [owned]
+    local %3 (_has_next) : bool [owned]
+    local %4 (_iter_val) : unknown [owned]
+    local %5 (i) : i64 [owned]
+    local %6 (_cmp_lhs) : unknown [owned]
+    local %7 (j) : i64 [owned]
+    local %8 (_e) : bool [owned]
+    local %9 (_cmp_lhs) : unknown [owned]
+    local %10 (_e) : i64 [owned]
+    local %11 (_ret) : i64 [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %0 = 0
+      %1 = cursor_init(kind=2, 0)
+      goto -> bb1
+    bb1 (for_cursor_hdr):
+      %2 = cursor_next(%1, kind=2)
+      %3 = is_some(copy %2)
+      if copy %3 -> bb2 else bb3
+    bb2 (for_cursor_body):
+      %4 = unwrap_some(move %2)
+      StorageLive(%5)
+      %5 = copy %4
+      %6 = copy %0
+      %0 = copy %6 + copy %5
+      goto -> bb1
+    bb3 (for_cursor_exit):
+      StorageLive(%7)
+      %7 = 0
+      goto -> bb4
+    bb4 (while_hdr):
+      %8 = copy %7 < 3
+      if move %8 -> bb5 else bb6
+    bb5 (while_body):
+      %9 = copy %7
+      %7 = copy %9 + 1
+      goto -> bb4
+    bb6 (while_exit):
+      %10 = copy %0 + copy %7
+      %11 = move %10
+      return move %11
+  }
+  fn @main -> void [lifted=false] {
+    local %0 (val) : str [owned]
+    local %1 (total) : i64 [owned]
+    local %2 (_e) : void [owned]
+    local %3 (_e) : void [owned]
+    bb0 (entry):
+      StorageLive(%0)
+      %0 = call @test_branches(1 args) -> bb1
+    bb1 (post_call):
+      StorageLive(%1)
+      %1 = call @test_loops(0 args) -> bb2
+    bb2 (post_call):
+      call builtin::println(3 args) -> bb3
+    bb3 (post_call):
+      call builtin::println(1 args) -> bb4
+    bb4 (post_call):
+      Drop(%0, size=24, align=8, fn=@__cfire_drop_t16)
+      return 0
+  }
+  layout void [size=0, align=1, stride=0, drop=false]
+  layout bool [size=1, align=1, stride=1, drop=false]
+  layout i8 [size=1, align=1, stride=1, drop=false]
+  layout i16 [size=2, align=2, stride=2, drop=false]
+  layout i32 [size=4, align=4, stride=4, drop=false]
+  layout i64 [size=8, align=8, stride=8, drop=false]
+  layout u8 [size=1, align=1, stride=1, drop=false]
+  layout u16 [size=2, align=2, stride=2, drop=false]
+  layout u32 [size=4, align=4, stride=4, drop=false]
+  layout u64 [size=8, align=8, stride=8, drop=false]
+  layout isize [size=8, align=8, stride=8, drop=false]
+  layout usize [size=8, align=8, stride=8, drop=false]
+  layout f32 [size=4, align=4, stride=4, drop=false]
+  layout f64 [size=8, align=8, stride=8, drop=false]
+  layout str [size=24, align=8, stride=24, drop=true]
+  layout char [size=4, align=4, stride=4, drop=false]
+  layout <error> [size=40, align=8, stride=40, drop=true]
+  drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]

@@ -83,6 +83,8 @@ inline constexpr std::string_view kMinSupportedIosVersion = "16.3";
 
 inline std::string g_sanitizer_set = "address,undefined";
 
+inline std::string g_backend_mode = "auto";
+
 [[nodiscard]] inline auto parse_macos_version_pair(std::string_view ver) -> std::optional<std::pair<int, int>> {
     if (ver.empty()) return std::nullopt;
     int parts[3] = {0, 0, 0};

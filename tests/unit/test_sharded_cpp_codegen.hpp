@@ -50,14 +50,17 @@ struct ScopedBuildFlags {
     bool prev_no_shard = false;
     cfire::build::BuildProfile prev_profile = cfire::build::BuildProfile::Release;
     bool prev_debug_mode = false;
+    std::string prev_backend_mode = "auto";
 
     ScopedBuildFlags(bool no_cache, bool no_shard)
         : prev_no_cache(cfire::build::g_no_binary_cache),
           prev_no_shard(cfire::build::g_no_shard),
           prev_profile(cfire::build::g_build_profile),
-          prev_debug_mode(cfire::build::g_debug_mode) {
+          prev_debug_mode(cfire::build::g_debug_mode),
+          prev_backend_mode(cfire::build::g_backend_mode) {
         cfire::build::g_no_binary_cache = no_cache;
         cfire::build::g_no_shard = no_shard;
+        cfire::build::g_backend_mode = "cpp";
     }
 
     void set(bool no_cache, bool no_shard) {
@@ -70,6 +73,7 @@ struct ScopedBuildFlags {
         cfire::build::g_no_shard = prev_no_shard;
         cfire::build::g_build_profile = prev_profile;
         cfire::build::g_debug_mode = prev_debug_mode;
+        cfire::build::g_backend_mode = prev_backend_mode;
     }
 };
 

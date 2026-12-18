@@ -19,6 +19,9 @@ namespace cfire::ir {
 [[nodiscard]] CFIRE_MIR_VERIFY_INLINE auto verify_mir_3b(const MirProgram& mir)
     -> std::vector<cfire::diag::StructuredDiagnostic>;
 
+[[nodiscard]] CFIRE_MIR_VERIFY_INLINE auto verify_mir_3c(const MirProgram& mir)
+    -> std::vector<cfire::diag::StructuredDiagnostic>;
+
 } // namespace cfire::ir
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_MIR_VERIFY_IMPL)

@@ -1,0 +1,91 @@
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=7)
+  fn @divide_mod -> (i64, i64) [lifted=false] {
+    local %0 (a) : i64 [owned]
+    local %1 (b) : i64 [owned]
+    local %2 (_e) : (i64, i64) [owned]
+    local %3 (_e) : i64 [owned]
+    local %4 (_e) : i64 [owned]
+    local %5 (_ret) : (i64, i64) [owned]
+    bb0 (entry):
+      %3 = copy %0 / copy %1
+      %4 = copy %0 % copy %1
+      %2 = make_tuple(2 elems)
+      %5 = move %2
+      return move %5
+  }
+  fn @append_value -> void [lifted=false] {
+    local %0 (list) : []i32 [owned]
+    local %1 (val) : i32 [owned]
+    local %2 (_e) : void [owned]
+    bb0 (entry):
+      call .push(1 args) -> bb1
+    bb1 (post_call):
+      return
+  }
+  fn @consume_payload -> i64 [lifted=false] {
+    local %0 (payload) : str [move_only]
+    local %1 (_e) : i64 [owned]
+    local %2 (_ret) : i64 [owned]
+    bb0 (entry):
+      %1 = call .length(0 args) -> bb1
+    bb1 (post_call):
+      %2 = move %1
+      Drop(%0, size=24, align=8, fn=@__cfire_drop_t16)
+      return move %2
+  }
+  fn @main -> void [lifted=false] {
+    local %0 (_e) : (i64, i64) [owned]
+    local %1 (q) : i64 [owned]
+    local %2 (r) : i64 [owned]
+    local %3 (nums) : []i32 [owned]
+    local %4 (_e) : void [owned]
+    local %5 (msg) : str [owned]
+    local %6 (len) : i64 [owned]
+    local %7 (_e) : void [owned]
+    local %8 (_e) : i64 [owned]
+    bb0 (entry):
+      %0 = call @divide_mod(2 args) -> bb1
+    bb1 (post_call):
+      StorageLive(%1)
+      %1 = copy %0.0
+      StorageLive(%2)
+      %2 = copy %0.1
+      StorageLive(%3)
+      %3 = make_array(2 elems)
+      call @append_value(2 args) -> bb2
+    bb2 (post_call):
+      StorageLive(%5)
+      %5 = "temporary buffer"
+      StorageLive(%6)
+      %6 = call @consume_payload(1 args) -> bb3
+    bb3 (post_call):
+      %8 = call .length(0 args) -> bb4
+    bb4 (post_call):
+      call builtin::println(5 args) -> bb5
+    bb5 (post_call):
+      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
+      Drop(%3, size=24, align=8, fn=@__cfire_drop_t22)
+      return 0
+  }
+  layout void [size=0, align=1, stride=0, drop=false]
+  layout bool [size=1, align=1, stride=1, drop=false]
+  layout i8 [size=1, align=1, stride=1, drop=false]
+  layout i16 [size=2, align=2, stride=2, drop=false]
+  layout i32 [size=4, align=4, stride=4, drop=false]
+  layout i64 [size=8, align=8, stride=8, drop=false]
+  layout u8 [size=1, align=1, stride=1, drop=false]
+  layout u16 [size=2, align=2, stride=2, drop=false]
+  layout u32 [size=4, align=4, stride=4, drop=false]
+  layout u64 [size=8, align=8, stride=8, drop=false]
+  layout isize [size=8, align=8, stride=8, drop=false]
+  layout usize [size=8, align=8, stride=8, drop=false]
+  layout f32 [size=4, align=4, stride=4, drop=false]
+  layout f64 [size=8, align=8, stride=8, drop=false]
+  layout str [size=24, align=8, stride=24, drop=true]
+  layout char [size=4, align=4, stride=4, drop=false]
+  layout <error> [size=40, align=8, stride=40, drop=true]
+  layout (i64, i64) [size=16, align=8, stride=16, drop=false]
+  layout []i32 [size=24, align=8, stride=24, drop=true]
+  drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
+  drop_glue @__cfire_drop_t22 [size=24, align=8, fields=0]

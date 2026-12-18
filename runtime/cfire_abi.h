@@ -171,6 +171,10 @@ void        cfire_rt_set_release_build(int32_t enabled);
 int32_t     cfire_rt_is_release_build(void);
 void        cfire_rt_set_app_icon_path(const char* path);
 const char* cfire_rt_app_icon_path(void);
+void            cfire_rt_install_crash_guards(void);
+void            cfire_rt_dump_backtrace(void);
+void            cfire_rt_register_display_prefix(cfire_str_view prefix, cfire_str_view replacement);
+cfire_owned_str cfire_rt_collapse_path(cfire_str_view path);
 
 // Formatting C-ABI primitives
 cfire_owned_str cfire_fmt_i64(int64_t val, cfire_fmt_spec spec);
