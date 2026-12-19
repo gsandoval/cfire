@@ -2308,3 +2308,489 @@ void cfire_http_server_serve_in_background(cfire_http_server_t srv, cfire_http_h
 }
 
 } // extern "C"
+
+namespace {
+
+struct RouterClosureHolder {
+    cfire_closure_void cl{};
+    RouterClosureHolder() = default;
+    explicit RouterClosureHolder(cfire_closure_void c) noexcept : cl(c) {}
+    ~RouterClosureHolder() { reset(); }
+    RouterClosureHolder(const RouterClosureHolder&) = delete;
+    auto operator=(const RouterClosureHolder&) -> RouterClosureHolder& = delete;
+    RouterClosureHolder(RouterClosureHolder&& o) noexcept
+        : cl(std::exchange(o.cl, cfire_closure_void{nullptr, nullptr, nullptr})) {}
+    auto operator=(RouterClosureHolder&& o) noexcept -> RouterClosureHolder& {
+        if (this != &o) {
+            reset();
+            cl = std::exchange(o.cl, cfire_closure_void{nullptr, nullptr, nullptr});
+        }
+        return *this;
+    }
+    void reset() noexcept {
+        if (cl.drop) cl.drop(cl.ctx);
+        cl = {};
+    }
+};
+
+struct RouterRouteEntry {
+    std::string method;
+    std::string pattern;
+    std::vector<std::string> segments;
+    cfire_http_route_tramp tramp{nullptr};
+    RouterClosureHolder cl;
+};
+
+struct RouterWsRouteEntry {
+    std::string pattern;
+    std::vector<std::string> segments;
+    cfire_http_ws_route_tramp tramp{nullptr};
+    RouterClosureHolder cl;
+};
+
+struct RouterMwEntry {
+    cfire_http_mw_tramp tramp{nullptr};
+    RouterClosureHolder cl;
+};
+
+struct RouterNotFoundEntry {
+    cfire_http_route_tramp tramp{nullptr};
+    RouterClosureHolder cl;
+};
+
+auto router_split_path(std::string_view path) -> std::vector<std::string> {
+    std::vector<std::string> segs;
+    std::size_t start = 0;
+    while (start < path.size()) {
+        while (start < path.size() && path[start] == '/') ++start;
+        if (start >= path.size()) break;
+        std::size_t end = path.find('/', start);
+        if (end == std::string_view::npos) end = path.size();
+        segs.emplace_back(path.substr(start, end - start));
+        start = end;
+    }
+    return segs;
+}
+
+auto router_match_route(
+    const std::vector<std::string>& route_segs,
+    const std::vector<std::string>& req_segs,
+    std::unordered_map<std::string, std::string>& out_params
+) -> bool {
+    std::size_t r_idx = 0, p_idx = 0;
+    while (r_idx < route_segs.size() && p_idx < req_segs.size()) {
+        const auto& r_seg = route_segs[r_idx];
+        if (!r_seg.empty() && r_seg.front() == '*') {
+            std::string name = r_seg.substr(1);
+            std::string val;
+            for (std::size_t i = p_idx; i < req_segs.size(); ++i) {
+                if (!val.empty()) val += "/";
+                val += req_segs[i];
+            }
+            if (!name.empty()) out_params[name] = val;
+            return true;
+        }
+        if (!r_seg.empty() && r_seg.front() == ':') {
+            out_params[r_seg.substr(1)] = req_segs[p_idx];
+            ++r_idx;
+            ++p_idx;
+        } else if (r_seg == req_segs[p_idx]) {
+            ++r_idx;
+            ++p_idx;
+        } else {
+            return false;
+        }
+    }
+    if (r_idx < route_segs.size() && !route_segs[r_idx].empty() && route_segs[r_idx].front() == '*') {
+        std::string name = route_segs[r_idx].substr(1);
+        if (!name.empty()) out_params[name] = "";
+        return true;
+    }
+    return r_idx == route_segs.size() && p_idx == req_segs.size();
+}
+
+auto clone_req_wire_cpp(const cfire_http_req_wire* src) -> cfire_http_req_wire {
+    cfire_http_req_wire w{};
+    if (!src) {
+        w.method = cfire_owned_str_copy("GET", 3);
+        w.path = cfire_owned_str_copy("/", 1);
+        return w;
+    }
+    w.method = cfire_owned_str_copy(src->method.ptr ? src->method.ptr : "", src->method.len);
+    w.path = cfire_owned_str_copy(src->path.ptr ? src->path.ptr : "", src->path.len);
+    w.raw_query = cfire_owned_str_copy(src->raw_query.ptr ? src->raw_query.ptr : "", src->raw_query.len);
+    w.body = cfire_owned_str_copy(src->body.ptr ? src->body.ptr : "", src->body.len);
+    w.remote_addr = cfire_owned_str_copy(src->remote_addr.ptr ? src->remote_addr.ptr : "", src->remote_addr.len);
+    w.packed_headers = cfire_owned_bytes_copy(src->packed_headers.ptr, src->packed_headers.len);
+    w.packed_query_params = cfire_owned_bytes_copy(src->packed_query_params.ptr, src->packed_query_params.len);
+    w.packed_params = cfire_owned_bytes_copy(src->packed_params.ptr, src->packed_params.len);
+    return w;
+}
+
+void split_query_in_req_wire(cfire_http_req_wire& rw) {
+    std::string_view psv(rw.path.ptr ? rw.path.ptr : "", rw.path.len);
+    std::size_t qm = psv.find('?');
+    if (qm == std::string_view::npos) return;
+    std::string clean_path(psv.substr(0, qm));
+    std::string qstr(psv.substr(qm + 1));
+    cfire_owned_str_free(&rw.path);
+    rw.path = cfire_owned_str_copy(clean_path.data(), clean_path.size());
+    if (rw.raw_query.len == 0) {
+        cfire_owned_str_free(&rw.raw_query);
+        rw.raw_query = cfire_owned_str_copy(qstr.data(), qstr.size());
+    }
+    auto qp = unpack_kv_map(rw.packed_query_params.ptr, rw.packed_query_params.len);
+    std::string_view qsv = qstr;
+    std::size_t pos = 0;
+    while (pos < qsv.size()) {
+        std::size_t next_amp = qsv.find('&', pos);
+        if (next_amp == std::string_view::npos) next_amp = qsv.size();
+        std::string_view pair = qsv.substr(pos, next_amp - pos);
+        if (auto eq = pair.find('='); eq != std::string_view::npos) {
+            qp[url_decode_str(pair.substr(0, eq))] = url_decode_str(pair.substr(eq + 1));
+        } else if (!pair.empty()) {
+            qp[url_decode_str(pair)] = "";
+        }
+        pos = next_amp + 1;
+    }
+    cfire_owned_bytes_free(&rw.packed_query_params);
+    rw.packed_query_params = pack_kv_map(qp);
+}
+
+void set_text_resp_wire(
+    cfire_http_resp_wire* out_resp,
+    int code,
+    std::string_view body,
+    const std::unordered_map<std::string, std::string>& extra_hdrs = {}
+) {
+    if (!out_resp) return;
+    out_resp->status_code = code;
+    cfire_http_status_text(code, &out_resp->status_text);
+    out_resp->body = cfire_owned_str_copy(body.data(), body.size());
+    auto hdrs = extra_hdrs;
+    if (!hdrs.contains("content-type")) {
+        hdrs.emplace("content-type", "text/plain; charset=utf-8");
+    }
+    out_resp->packed_headers = pack_kv_map(hdrs);
+}
+
+} // namespace
+
+struct cfire_http_router_s {
+    std::atomic<std::uint64_t> refcount{1};
+    std::vector<RouterRouteEntry> routes;
+    std::vector<RouterWsRouteEntry> ws_routes;
+    std::vector<RouterMwEntry> middlewares;
+    std::optional<RouterNotFoundEntry> not_found;
+};
+
+extern "C" {
+
+cfire_http_router_t cfire_http_router_create(void) {
+    return new cfire_http_router_s{};
+}
+
+cfire_http_router_t cfire_http_router_retain(cfire_http_router_t r) {
+    if (r) r->refcount.fetch_add(1, std::memory_order_relaxed);
+    return r;
+}
+
+void cfire_http_router_release(cfire_http_router_t r) {
+    if (r && r->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        delete r;
+    }
+}
+
+void cfire_http_router_add_route(
+    cfire_http_router_t r,
+    const char* method,
+    size_t method_len,
+    const char* pattern,
+    size_t pattern_len,
+    cfire_http_route_tramp tramp,
+    cfire_closure_void cl
+) {
+    if (!r || !tramp) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return;
+    }
+    RouterRouteEntry e;
+    std::string_view msv(method ? method : "", method_len);
+    e.method.reserve(msv.size());
+    for (char c : msv) e.method.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    e.pattern.assign(pattern ? pattern : "", pattern_len);
+    e.segments = router_split_path(e.pattern);
+    e.tramp = tramp;
+    e.cl = RouterClosureHolder(cl);
+    r->routes.push_back(std::move(e));
+}
+
+void cfire_http_router_add_ws_route(
+    cfire_http_router_t r,
+    const char* pattern,
+    size_t pattern_len,
+    cfire_http_ws_route_tramp tramp,
+    cfire_closure_void cl
+) {
+    if (!r || !tramp) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return;
+    }
+    RouterWsRouteEntry e;
+    e.pattern.assign(pattern ? pattern : "", pattern_len);
+    e.segments = router_split_path(e.pattern);
+    e.tramp = tramp;
+    e.cl = RouterClosureHolder(cl);
+    r->ws_routes.push_back(std::move(e));
+}
+
+void cfire_http_router_add_middleware(cfire_http_router_t r, cfire_http_mw_tramp tramp, cfire_closure_void cl) {
+    if (!r || !tramp) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return;
+    }
+    RouterMwEntry e;
+    e.tramp = tramp;
+    e.cl = RouterClosureHolder(cl);
+    r->middlewares.push_back(std::move(e));
+}
+
+void cfire_http_router_set_not_found(cfire_http_router_t r, cfire_http_route_tramp tramp, cfire_closure_void cl) {
+    if (!r) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return;
+    }
+    if (!tramp) {
+        r->not_found.reset();
+        if (cl.drop) cl.drop(cl.ctx);
+        return;
+    }
+    r->not_found = RouterNotFoundEntry{tramp, RouterClosureHolder(cl)};
+}
+
+void cfire_http_router_dispatch(cfire_http_router_t r, const cfire_http_req_wire* req, cfire_http_resp_wire* out_resp) {
+    if (!out_resp) return;
+    *out_resp = {};
+    if (!r) {
+        set_text_resp_wire(out_resp, 404, "404 Not Found: /");
+        return;
+    }
+    cfire_http_req_wire rw = clone_req_wire_cpp(req);
+    split_query_in_req_wire(rw);
+
+    for (const auto& mw : r->middlewares) {
+        cfire_http_resp_wire early{};
+        if (mw.tramp(mw.cl.cl.fn, mw.cl.cl.ctx, &rw, &early)) {
+            *out_resp = early;
+            cfire_http_req_wire_free(&rw);
+            return;
+        }
+        cfire_http_resp_wire_free(&early);
+    }
+
+    std::string_view msv(rw.method.ptr ? rw.method.ptr : "", rw.method.len);
+    std::string method_up;
+    method_up.reserve(msv.size());
+    for (char c : msv) method_up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+
+    std::string path_str(rw.path.ptr ? rw.path.ptr : "", rw.path.len);
+    auto path_segs = router_split_path(path_str);
+
+    bool path_matched_any_method = false;
+    std::vector<std::string> allowed_methods;
+    for (const auto& route : r->routes) {
+        std::unordered_map<std::string, std::string> params;
+        if (router_match_route(route.segments, path_segs, params)) {
+            path_matched_any_method = true;
+            if (!route.method.empty() && route.method != "*") allowed_methods.push_back(route.method);
+            if (route.method == "*" || route.method == method_up) {
+                cfire_owned_bytes_free(&rw.packed_params);
+                rw.packed_params = pack_kv_map(params);
+                route.tramp(route.cl.cl.fn, route.cl.cl.ctx, &rw, out_resp);
+                cfire_http_req_wire_free(&rw);
+                return;
+            }
+        }
+    }
+
+    for (const auto& ws_route : r->ws_routes) {
+        std::unordered_map<std::string, std::string> params;
+        if (router_match_route(ws_route.segments, path_segs, params)) {
+            set_text_resp_wire(out_resp, 426, "426 Upgrade Required: WebSocket connection expected");
+            cfire_http_req_wire_free(&rw);
+            return;
+        }
+    }
+
+    if (path_matched_any_method && !allowed_methods.empty()) {
+        std::string allow_hdr;
+        for (std::size_t i = 0; i < allowed_methods.size(); ++i) {
+            if (i > 0) allow_hdr += ", ";
+            allow_hdr += allowed_methods[i];
+        }
+        set_text_resp_wire(out_resp, 405, "405 Method Not Allowed", {{"allow", allow_hdr}});
+        cfire_http_req_wire_free(&rw);
+        return;
+    }
+
+    if (r->not_found && r->not_found->tramp) {
+        r->not_found->tramp(r->not_found->cl.cl.fn, r->not_found->cl.cl.ctx, &rw, out_resp);
+        cfire_http_req_wire_free(&rw);
+        return;
+    }
+
+    set_text_resp_wire(out_resp, 404, "404 Not Found: " + path_str);
+    cfire_http_req_wire_free(&rw);
+}
+
+cfire_http_handler_vtable cfire_http_router_to_handler(cfire_http_router_t r) {
+    if (!r) return {};
+    cfire_http_router_retain(r);
+    auto on_req = +[](void* ctx, const cfire_http_req_wire* req, cfire_http_resp_wire* out_resp) {
+        cfire_http_router_dispatch(static_cast<cfire_http_router_t>(ctx), req, out_resp);
+    };
+    auto is_ws = +[](void* ctx, const cfire_http_req_wire* rw) -> int {
+        auto* router = static_cast<cfire_http_router_t>(ctx);
+        if (!router || router->ws_routes.empty() || !rw) return 0;
+        auto hdrs = unpack_kv_map(rw->packed_headers.ptr, rw->packed_headers.len);
+        std::string upg;
+        if (auto it = hdrs.find("upgrade"); it != hdrs.end()) upg = to_lower_ascii(it->second);
+        else {
+            for (const auto& [k, v] : hdrs) {
+                if (to_lower_ascii(k) == "upgrade") { upg = to_lower_ascii(v); break; }
+            }
+        }
+        if (upg != "websocket") return 0;
+        std::string_view psv(rw->path.ptr ? rw->path.ptr : "", rw->path.len);
+        auto path_segs = router_split_path(psv);
+        for (const auto& wsr : router->ws_routes) {
+            std::unordered_map<std::string, std::string> params;
+            if (router_match_route(wsr.segments, path_segs, params)) return 1;
+        }
+        return 0;
+    };
+    auto dispatch_ws = +[](void* ctx, const cfire_http_req_wire* rw, cfire_tcp_conn_t conn) -> int {
+        auto* router = static_cast<cfire_http_router_t>(ctx);
+        if (!router || router->ws_routes.empty() || !rw) return 0;
+        auto hdrs = unpack_kv_map(rw->packed_headers.ptr, rw->packed_headers.len);
+        std::string upg;
+        if (auto it = hdrs.find("upgrade"); it != hdrs.end()) upg = to_lower_ascii(it->second);
+        else {
+            for (const auto& [k, v] : hdrs) {
+                if (to_lower_ascii(k) == "upgrade") { upg = to_lower_ascii(v); break; }
+            }
+        }
+        if (upg != "websocket") return 0;
+        std::string_view psv(rw->path.ptr ? rw->path.ptr : "", rw->path.len);
+        auto path_segs = router_split_path(psv);
+        for (const auto& wsr : router->ws_routes) {
+            std::unordered_map<std::string, std::string> params;
+            if (router_match_route(wsr.segments, path_segs, params)) {
+                cfire_http_req_wire mut_rw = clone_req_wire_cpp(rw);
+                cfire_owned_bytes_free(&mut_rw.packed_params);
+                mut_rw.packed_params = pack_kv_map(params);
+                for (const auto& mw : router->middlewares) {
+                    cfire_http_resp_wire early{};
+                    if (mw.tramp(mw.cl.cl.fn, mw.cl.cl.ctx, &mut_rw, &early)) {
+                        int code = early.status_code;
+                        std::string_view stxt(early.status_text.ptr ? early.status_text.ptr : "", early.status_text.len);
+                        std::string_view bdy(early.body.ptr ? early.body.ptr : "", early.body.len);
+                        cfire_owned_str wire{};
+                        cfire_http_response_to_wire(code, stxt.data(), stxt.size(), bdy.data(), bdy.size(),
+                            early.packed_headers.ptr, early.packed_headers.len, 0, &wire);
+                        std::size_t wr = 0;
+                        cfire_error werr{};
+                        (void)cfire_tcp_conn_write_text(conn, wire.ptr ? wire.ptr : "", wire.len, &wr, &werr);
+                        cfire_error_free(&werr);
+                        cfire_owned_str_free(&wire);
+                        cfire_http_resp_wire_free(&early);
+                        cfire_http_req_wire_free(&mut_rw);
+                        return 1;
+                    }
+                    cfire_http_resp_wire_free(&early);
+                }
+                cfire_ws_conn_t ws = nullptr;
+                cfire_error uerr{};
+                if (cfire_ws_conn_upgrade_tcp(&mut_rw, conn, &ws, &uerr)) {
+                    wsr.tramp(wsr.cl.cl.fn, wsr.cl.cl.ctx, &mut_rw, ws);
+                    cfire_ws_conn_destroy(ws);
+                } else {
+                    cfire_error_free(&uerr);
+                }
+                cfire_http_req_wire_free(&mut_rw);
+                return 1;
+            }
+        }
+        return 0;
+    };
+    auto drop = +[](void* ctx) {
+        cfire_http_router_release(static_cast<cfire_http_router_t>(ctx));
+    };
+    return cfire_http_handler_vtable{r, on_req, is_ws, dispatch_ws, drop};
+}
+
+cfire_http_handler_vtable cfire_http_closure_to_handler(cfire_http_route_tramp tramp, cfire_closure_void cl) {
+    struct ClosureWrap {
+        cfire_http_route_tramp tramp;
+        cfire_closure_void cl;
+    };
+    if (!tramp) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return {};
+    }
+    auto* wp = new ClosureWrap{tramp, cl};
+    auto on_req = +[](void* ctx, const cfire_http_req_wire* req, cfire_http_resp_wire* out_resp) {
+        auto* w = static_cast<ClosureWrap*>(ctx);
+        *out_resp = {};
+        w->tramp(w->cl.fn, w->cl.ctx, req, out_resp);
+    };
+    auto drop = +[](void* ctx) {
+        auto* w = static_cast<ClosureWrap*>(ctx);
+        if (w->cl.drop) w->cl.drop(w->cl.ctx);
+        delete w;
+    };
+    return cfire_http_handler_vtable{wp, on_req, nullptr, nullptr, drop};
+}
+
+int cfire_http_server_bind(
+    uint16_t port,
+    const char* host,
+    size_t host_len,
+    const char* cert_file,
+    size_t cert_file_len,
+    const char* key_file,
+    size_t key_file_len,
+    const char* cert_pem,
+    size_t cert_pem_len,
+    const char* key_pem,
+    size_t key_pem_len,
+    cfire_http_server_t* out_srv,
+    cfire_error* out_err
+) {
+    if (out_srv) *out_srv = nullptr;
+    cfire_tls_ctx_t tls_ctx = nullptr;
+    if ((cert_file && cert_file_len > 0) || (key_file && key_file_len > 0)) {
+        if (!cfire_tls_ctx_from_files(cert_file ? cert_file : "", cert_file_len,
+                                      key_file ? key_file : "", key_file_len, &tls_ctx, out_err)) {
+            return 0;
+        }
+    } else if ((cert_pem && cert_pem_len > 0) || (key_pem && key_pem_len > 0)) {
+        if (!cfire_tls_ctx_from_pem(cert_pem ? cert_pem : "", cert_pem_len,
+                                    key_pem ? key_pem : "", key_pem_len, &tls_ctx, out_err)) {
+            return 0;
+        }
+    }
+    const char* bind_host = (host && host_len > 0) ? host : "0.0.0.0";
+    size_t bind_len = (host && host_len > 0) ? host_len : 7u;
+    cfire_tcp_listener_t listener = nullptr;
+    if (!cfire_net_listen_tcp_addr(bind_host, bind_len, port, &listener, out_err)) {
+        if (tls_ctx) cfire_tls_ctx_release(tls_ctx);
+        return 0;
+    }
+    cfire_http_server_t srv = cfire_http_server_create(listener, tls_ctx);
+    if (tls_ctx) cfire_tls_ctx_release(tls_ctx);
+    if (out_srv) *out_srv = srv;
+    return srv ? 1 : 0;
+}
+
+} // extern "C"

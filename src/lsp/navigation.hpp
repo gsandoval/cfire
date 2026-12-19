@@ -156,7 +156,7 @@ CFIRE_LSP_NAV_INLINE auto Server::compute_definition(const std::string& uri, int
     // 1b. Check .cf-implemented stdlib modules under runtime/std/
     if (target_line < 0 && !sym.qualifier.empty()) {
         for (const auto& imp : ast_res->imports) {
-            if (imp.is_cpp) continue;
+            if (imp.is_foreign()) continue;
             const auto* std_entry = cfire::StdlibRegistry::instance().find(imp.path);
             if (!std_entry) continue;
             const std::string& active_ns = imp.alias.empty() ? std_entry->ns_alias : imp.alias;

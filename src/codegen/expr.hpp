@@ -369,7 +369,13 @@ inline void parse_fmt_pattern_chunks(
             std::string tname = ex.type_name;
             if (tname.starts_with("cpp.")) tname.erase(0, 4);
             else if (tname.starts_with("cpp::")) tname.erase(0, 5);
+            else if (tname.starts_with("c.")) tname.erase(0, 2);
+            else if (tname.starts_with("c::")) tname.erase(0, 3);
             for (const auto& q : cf_.cpp_qualifiers) {
+                if (tname.starts_with(q + ".")) { tname.erase(0, q.size() + 1); break; }
+                if (tname.starts_with(q + "::")) { tname.erase(0, q.size() + 2); break; }
+            }
+            for (const auto& q : cf_.c_qualifiers) {
                 if (tname.starts_with(q + ".")) { tname.erase(0, q.size() + 1); break; }
                 if (tname.starts_with(q + "::")) { tname.erase(0, q.size() + 2); break; }
             }
@@ -1167,7 +1173,12 @@ inline void parse_fmt_pattern_chunks(
             if (callee.empty()) callee = ex.raw_callee_cpp;
             if (callee.starts_with("cpp.")) callee = callee.substr(4);
             else if (callee.starts_with("cpp::")) callee = callee.substr(5);
+            else if (callee.starts_with("c.")) callee = callee.substr(2);
+            else if (callee.starts_with("c::")) callee = callee.substr(3);
             for (const auto& q : cf_.cpp_qualifiers) {
+                if (callee.starts_with(q + ".")) { callee = callee.substr(q.size() + 1); break; }
+            }
+            for (const auto& q : cf_.c_qualifiers) {
                 if (callee.starts_with(q + ".")) { callee = callee.substr(q.size() + 1); break; }
             }
             const std::vector<std::string>* cpp_params = nullptr;
@@ -1201,7 +1212,22 @@ inline void parse_fmt_pattern_chunks(
                                !ptype.contains("string_view") && !arg_val.starts_with("std::string(")) {
                         arg_val = std::format("std::string({})", arg_val);
                     } else if (ptype.ends_with('*') && !ptype.contains("(*") && ptype != "const char *" && ptype != "const char*") {
-                        arg_val = std::format("cfire::c_ptr<{}>({})", ptype, arg_val);
+                        bool is_mut_scalar = false;
+                        if ((ex.args[i].intent == "mut" || ex.args[i].intent == "out") && ex.args[i].value &&
+                            ex.args[i].value->type.is_valid() && !ex.args[i].value->type.is_unknown()) {
+                            const auto ek = cf_.type_table.get(ex.args[i].value->type).kind;
+                            is_mut_scalar = (ek == TypeKind::Int8 || ek == TypeKind::Int16 || ek == TypeKind::Int32 ||
+                                             ek == TypeKind::Int64 || ek == TypeKind::Isize || ek == TypeKind::Uint8 ||
+                                             ek == TypeKind::Uint16 || ek == TypeKind::Uint32 || ek == TypeKind::Uint64 ||
+                                             ek == TypeKind::Usize || ek == TypeKind::Byte || ek == TypeKind::Char ||
+                                             ek == TypeKind::Bool || ek == TypeKind::Float32 || ek == TypeKind::Float64 ||
+                                             ek == TypeKind::NominalStruct || ek == TypeKind::NominalEnum);
+                        }
+                        if (is_mut_scalar && !arg_val.starts_with("&")) {
+                            arg_val = std::format("cfire::c_ptr<{}>(&({}))", ptype, arg_val);
+                        } else {
+                            arg_val = std::format("cfire::c_ptr<{}>({})", ptype, arg_val);
+                        }
                     }
                 } else {
                     bool is_plain = false;
@@ -1330,7 +1356,13 @@ inline void parse_fmt_pattern_chunks(
             std::string name = ex.raw_cpp;
             if (name.starts_with("cpp.")) name.erase(0, 4);
             else if (name.starts_with("cpp::")) name.erase(0, 5);
+            else if (name.starts_with("c.")) name.erase(0, 2);
+            else if (name.starts_with("c::")) name.erase(0, 3);
             for (const auto& q : cf_.cpp_qualifiers) {
+                if (name.starts_with(q + ".")) { name.erase(0, q.size() + 1); break; }
+                if (name.starts_with(q + "::")) { name.erase(0, q.size() + 2); break; }
+            }
+            for (const auto& q : cf_.c_qualifiers) {
                 if (name.starts_with(q + ".")) { name.erase(0, q.size() + 1); break; }
                 if (name.starts_with(q + "::")) { name.erase(0, q.size() + 2); break; }
             }

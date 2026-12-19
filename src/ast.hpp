@@ -156,6 +156,7 @@ struct ImportAttr {
 
 struct ImportDecl {
     bool is_cpp = false;
+    bool is_c = false;
     std::string path{};
     std::string alias{};
     std::vector<ImportAttr> attrs{};
@@ -163,6 +164,8 @@ struct ImportDecl {
     std::string source_path{};
     std::string package_name{};
     std::string resolved_pkg_name{};
+
+    [[nodiscard]] auto is_foreign() const noexcept -> bool { return is_c || is_cpp; }
 };
 
 struct StructField {
@@ -717,11 +720,6 @@ struct MatchStmt {
     int col = 1;
 };
 
-struct CppBlockStmt {
-    std::string raw_code{};
-    int line = 1;
-};
-
 struct AsyncScopeStmt {
     ExprPtr workers{};
     std::string scope_var{};
@@ -768,7 +766,6 @@ using StmtVariant = std::variant<
     IfStmt,
     ForStmt,
     MatchStmt,
-    CppBlockStmt,
     AsyncScopeStmt,
     ExprStmt,
     DestructureVarDeclStmt,

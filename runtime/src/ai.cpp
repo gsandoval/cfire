@@ -9,6 +9,7 @@
 #include "../core/net/http.hpp"
 #include "../core/os.hpp"
 #include "../detail/cfire_cache_paths.hpp"
+#include "../detail/cfire_simd_vec.hpp"
 
 #include <algorithm>
 #include <array>
@@ -3833,6 +3834,36 @@ void cfire_ai_embed_apple_nl(cfire_str_view text, float** out_vec, size_t* out_l
 void cfire_ai_free_float_vec(float* vec, size_t len) {
     if (!vec) return;
     cfire_free(vec, len * sizeof(float), alignof(float));
+}
+
+float cfire_ai_dot_product(const float* a, size_t a_len, const float* b, size_t b_len) {
+    std::span<const float> sa(a ? a : nullptr, a ? a_len : 0u);
+    std::span<const float> sb(b ? b : nullptr, b ? b_len : 0u);
+    return static_cast<float>(cfire::detail::simd_dot_product(sa, sb));
+}
+
+float cfire_ai_cosine_similarity(const float* a, size_t a_len, const float* b, size_t b_len) {
+    std::span<const float> sa(a ? a : nullptr, a ? a_len : 0u);
+    std::span<const float> sb(b ? b : nullptr, b ? b_len : 0u);
+    return static_cast<float>(cfire::detail::simd_cosine_similarity(sa, sb));
+}
+
+float cfire_ai_l2_distance(const float* a, size_t a_len, const float* b, size_t b_len) {
+    std::span<const float> sa(a ? a : nullptr, a ? a_len : 0u);
+    std::span<const float> sb(b ? b : nullptr, b ? b_len : 0u);
+    return static_cast<float>(cfire::detail::simd_l2_distance(sa, sb));
+}
+
+void cfire_ai_normalize(const float* v, size_t len, float** out_vec, size_t* out_len) {
+    std::vector<float> out;
+    if (v && len > 0u) {
+        out.assign(v, v + len);
+        double norm_sq = 0.0;
+        for (float x : out) norm_sq += static_cast<double>(x) * static_cast<double>(x);
+        double inv = norm_sq > 1e-12 ? (1.0 / std::sqrt(norm_sq)) : 0.0;
+        for (float& x : out) x = static_cast<float>(static_cast<double>(x) * inv);
+    }
+    cfire::ai::impl::pack_float_vec(out, out_vec, out_len);
 }
 
 cfire_owned_str cfire_ai_detect_mime_type(cfire_str_view path_or_name, cfire_bytes_view bytes) {

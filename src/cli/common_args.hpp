@@ -56,6 +56,7 @@ struct CommonCliArgs {
     std::string target_triple;
     std::string sysroot;
     std::string backend = "auto";
+    bool explain_backend = false;
     std::string web_profile = "auto";
     std::string subsystem = "auto";
     std::string app_name_override;
@@ -124,6 +125,7 @@ struct CommonCliArgs {
     cfire::build::g_emit_ipa_mode = false;
     cfire::build::g_sanitizer_set = "address,undefined";
     cfire::build::g_backend_mode = "auto";
+    cfire::build::g_explain_backend = false;
     cfire::build::explicit_entry_file_only() = false;
 
     out = CommonCliArgs{};
@@ -475,6 +477,12 @@ struct CommonCliArgs {
             out.target_triple = "wasm32-unknown-emscripten";
             continue;
         }
+        if (arg == "--target=wasm32" || arg == "-target=wasm32" ||
+            arg == "--target=wasm-standalone" || arg == "-target=wasm-standalone" ||
+            arg == "--target=wasm32-unknown-unknown" || arg == "-target=wasm32-unknown-unknown") {
+            out.target_triple = "wasm32-unknown-unknown";
+            continue;
+        }
         if (arg == "--ios" || arg == "-ios" || arg == "--ios-sim" || arg == "-ios-sim" ||
             arg == "--target=ios-sim" || arg == "-target=ios-sim") {
             out.target_triple = "ios-sim";
@@ -533,22 +541,27 @@ struct CommonCliArgs {
         }
         if (arg == "--backend") {
             if (i + 1 >= argc) {
-                std::println(stderr, "error: --backend requires one of auto, c, cpp");
+                std::println(stderr, "error: --backend requires one of auto, c, llvm, cpp");
                 return 2;
             }
             std::string bmode = argv[++i];
-            if (bmode != "auto" && bmode != "c" && bmode != "cpp") {
-                std::println(stderr, "error: unknown backend '{}'; expected auto, c, or cpp", bmode);
+            if (bmode != "auto" && bmode != "c" && bmode != "llvm" && bmode != "cpp") {
+                std::println(stderr, "error: unknown backend '{}'; expected auto, c, llvm, or cpp", bmode);
                 return 2;
             }
             out.backend = bmode;
             cfire::build::g_backend_mode = std::move(bmode);
             continue;
         }
+        if (arg == "--explain-backend") {
+            out.explain_backend = true;
+            cfire::build::g_explain_backend = true;
+            continue;
+        }
         if (arg.starts_with("--backend=")) {
             std::string bmode(arg.substr(10));
-            if (bmode != "auto" && bmode != "c" && bmode != "cpp") {
-                std::println(stderr, "error: unknown backend '{}'; expected auto, c, or cpp", bmode);
+            if (bmode != "auto" && bmode != "c" && bmode != "llvm" && bmode != "cpp") {
+                std::println(stderr, "error: unknown backend '{}'; expected auto, c, llvm, or cpp", bmode);
                 return 2;
             }
             out.backend = bmode;
@@ -595,6 +608,8 @@ struct CommonCliArgs {
             out.target_triple = argv[++i];
             if (out.target_triple == "wasm" || out.target_triple == "web") {
                 out.target_triple = "wasm32-unknown-emscripten";
+            } else if (out.target_triple == "wasm32" || out.target_triple == "wasm-standalone") {
+                out.target_triple = "wasm32-unknown-unknown";
             }
             continue;
         }
@@ -602,6 +617,8 @@ struct CommonCliArgs {
             out.target_triple = arg.substr(9);
             if (out.target_triple == "wasm" || out.target_triple == "web") {
                 out.target_triple = "wasm32-unknown-emscripten";
+            } else if (out.target_triple == "wasm32" || out.target_triple == "wasm-standalone") {
+                out.target_triple = "wasm32-unknown-unknown";
             }
             continue;
         }
@@ -609,6 +626,8 @@ struct CommonCliArgs {
             out.target_triple = arg.substr(8);
             if (out.target_triple == "wasm" || out.target_triple == "web") {
                 out.target_triple = "wasm32-unknown-emscripten";
+            } else if (out.target_triple == "wasm32" || out.target_triple == "wasm-standalone") {
+                out.target_triple = "wasm32-unknown-unknown";
             }
             continue;
         }
@@ -687,7 +706,7 @@ struct CommonCliArgs {
                 "--web", "--web-profile", "--subsystem",
                 "--no-open", "--open", "--port", "-p", "--target", "--sysroot",
                 "--link-lib", "--include", "--pkg-config", "--define", "-D", "--json", "--fix", "--dry-run", "--only",
-                "--verify-cpp", "--full", "--no-shard", "--backend",
+                "--verify-cpp", "--full", "--no-shard", "--backend", "--explain-backend",
                 "--portable", "--static", "--universal", "--macos-min",
                 "--cxx", "--cc", "--emxx", "--ar", "--ld",
                 "--verbose", "-v", "--help", "-h"

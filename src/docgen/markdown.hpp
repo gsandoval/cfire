@@ -1652,7 +1652,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - Domain Extensions: `import "ext:<module>"` (e.g. `import "ext:ai"`, `import "ext:audio"`, `import "ext:compress/zstd"`, `import "ext:crypto/sodium"`, `import "ext:db/sqlite"`, `import "ext:net/ssh"`, `import "ext:tako"`, `import "ext:webui"`)
   - Note on Builtin Operations: Methods and associated items on `str`, numeric types, slices (`[]T`), and arrays (`[N]T`) live directly on values/types (`s.trim()`, `s.split(",")`, `xs.sort()`, `i32.parse(s)`, `i32.MAX`). Hash/sorted sets and maps live in `core:collections` (`collections.Set`, `collections.Map`, `collections.SortedSet`, `collections.SortedMap`). Legacy `import "core:str"` and `import "core:sort"` are retired (`cfire/RETIRED-API`).
   - Local package: `import "./path/to/pkg"`
-  - Foreign C/C++: `import cpp "header.h"` or `import cpp "header.h" as alias` (preprocessor defines and native linkage — `Defines`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `UrlSchemes`, and `SignIdentity` — belong declaratively in `build.cf` via `build.Executable`/`build.Package`/`build.Define`, or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`. Legacy `@pkg` and `@define` import attributes are retired via `cfire/RETIRED-API`).
+  - Foreign C/C++: `import c "header.h"` / `import c "header.h" as alias` (C11 AST bridge, stays on Flat-C11 `PureBackend`; wrap C++ `.cpp` or ObjC++ `.mm` libraries behind thin `extern "C"` headers compiled via `build.CC`) and `import cpp "header.hpp"` / `import cpp "header.hpp" as alias` (explicit `--backend=cpp` opt-in). Preprocessor defines and native linkage (`Defines`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `UrlSchemes`, and `SignIdentity`) belong declaratively in `build.cf` via `build.Executable`/`build.Package`/`build.Define`, or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`. Legacy `@pkg` and `@define` import attributes are retired via `cfire/RETIRED-API`.
 - Variable Declarations & Naming Conventions:
   - Immutable binding (including top-level constants): `x := 42`, `name: str = "cfire"` (no `const` keyword)
   - Mutable binding: `mut y := 10`, `mut count: i64 = 0`
@@ -1717,7 +1717,7 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - View & Loan Tracking (`cfire/USE-AFTER-FREE`, `cfire/DANGLING-RETURN`, `cfire/DANGLING-TEMPORARY`, `cfire/ITERATOR-INVALIDATION`): Mutating, reallocating, or moving a container while a view borrows from it or while iterating over it, or returning a view into a local/temporary, is rejected at compile time.
   - Type & Boundary Checks (`cfire/RECURSIVE-TYPE`, `cfire/UNSATISFIED-CONSTRAINT`, `cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`, `cfire/RETIRED-API`, `cfire/NULL-DEREF`): Direct or optional self-recursive value structs without `own[T]`/`shared[T]`/`[]T` indirection, non-matching interface constraints, pure-`.cf` raw pointers or `&T` references, and unguarded pointer dereferences are rejected at compile time.
   - Bounds, Arithmetic, Tags & Injection (`cfire/INDEX-OUT-OF-BOUNDS`, `cfire/DIVIDE-BY-ZERO`, `cfire/INVALID-STRUCT-TAG`, `cfire/SQL-INJECTION-RISK`, `cfire/SHELL-INJECTION-RISK`): Constant OOB indexing, div-by-zero, duplicate struct tags, and string-concatenated SQL/shell calls are diagnosed at compile time.
-- Foreign C/C++: `cpp { /* verbatim C++23 */ }`, `cpp.some_c_func()`, `import cpp "hdr.h"` (defines in `build.cf` `Defines` or CLI `-DK=V`)
+- Foreign C/C++: `import c "hdr.h" [as alias]` (C11 `PureBackend`; pair with `build.CC` `.c`/`.cpp`/`.mm` `extern "C"` shims), `import cpp "hdr.hpp" [as alias]` (`--backend=cpp`) (defines in `build.cf` `Defines` or CLI `-DK=V`)
 - CLI Tooling:
   - `cfire init [--template cli|tako|webui] [--name <pkg>]` / `cfire new <dir> [--template cli|tako|webui]`: Scaffold a new `cfire` project (`build.cf`, `main.cf`, `main_test.cf`, `.gitignore`)
   - `cfire run [--web] [--ios] [--pkg-config <name>] [target]`: Run native binary, iOS Simulator (`--ios`), or WebAssembly app (`--web`)
@@ -1728,8 +1728,8 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - `cfire bench [--json] [--filter <pat>] [--arg <k=v>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Statistical benchmark runner
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
-  - `cfire eject <file.cf> [out_dir]`: Export standalone ISO C++23 + `CMakeLists.txt`
-  - `cfire emit-ir <file.cf>` / `cfire emit-cpp <file.cf>`: Dump verified typed HIR or emitted ISO C++23
+  - `cfire eject [--backend=auto|c|cpp] <file.cf> [out_dir]`: Export standalone C11 or ISO C++23 + `CMakeLists.txt`
+  - `cfire emit-ir [--stage=hir|3a|3b|3c|mir|mono|llvm] <file.cf>` / `cfire emit-cpp <file.cf>`: Dump verified typed HIR, MIR, direct LLVM IR, or emitted ISO C++23
   - `cfire outline [--json] [file|dir]`: AST symbol & test/fuzz/bench outline
   - `cfire inspect <target|cfire/CODE>`: Inspect symbol, header, module, or diagnostic rule (`cfire inspect cfire/USE-AFTER-MOVE`)
   - `cfire install [--user|--prefix <dir>|--portable <dir>]`: Install self-relocating `cfire` binary and `runtime/` headers

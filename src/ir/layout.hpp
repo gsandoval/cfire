@@ -16,6 +16,40 @@
 
 namespace cfire::ir {
 
+[[nodiscard]] inline auto resolve_alias_target_name(
+    const frontend::CheckedFile* cf,
+    std::string_view name
+) -> std::string {
+    std::string cur(name);
+    if (!cf) return cur;
+    std::unordered_set<std::string> visited;
+    for (int depth = 0; depth < 16; ++depth) {
+        if (!visited.insert(cur).second) break;
+        const frontend::TypeAliasDecl* found = nullptr;
+        if (auto it = cf->type_aliases.find(cur); it != cf->type_aliases.end()) {
+            found = &it->second;
+        } else {
+            std::string stripped = frontend::CheckedFile::strip_pkg_mangle(cur);
+            if (auto it2 = cf->type_aliases.find(stripped); it2 != cf->type_aliases.end()) {
+                found = &it2->second;
+            } else {
+                std::string pkg = frontend::CheckedFile::extract_mangled_pkg(cur);
+                if (!pkg.empty()) {
+                    if (auto pos = pkg.rfind('_'); pos != std::string::npos) {
+                        std::string leaf_pkg = pkg.substr(pos + 1);
+                        if (auto it3 = cf->type_aliases.find(leaf_pkg + "." + stripped); it3 != cf->type_aliases.end()) {
+                            found = &it3->second;
+                        }
+                    }
+                }
+            }
+        }
+        if (!found || found->target.name.empty()) break;
+        cur = found->target.name;
+    }
+    return cur;
+}
+
 namespace layout_detail {
 
 struct AbiMetrics {
@@ -340,7 +374,7 @@ private:
             out.field_offsets = {0, m_.ptr_size};
             return true;
         }
-        if (s == "OwnedStr" || s == "OwnedBytes" || s == "OwnedVec") {
+        if (s == "OwnedStr" || s == "OwnedBytes" || s == "OwnedVec" || s == "StrViews") {
             out.size = 3 * m_.ptr_size;
             out.align = m_.ptr_align;
             out.stride = out.size;
@@ -408,9 +442,23 @@ private:
         if (auto it = struct_by_name_.find(std::string(n)); it != struct_by_name_.end()) {
             return &mir_.structs[it->second];
         }
-        std::string stripped = frontend::CheckedFile::strip_pkg_mangle(n);
-        if (auto it = struct_by_name_.find(stripped); it != struct_by_name_.end()) {
-            return &mir_.structs[it->second];
+        if (!n.starts_with("cfire_pkg_") && n.find('.') == std::string_view::npos) {
+            std::string stripped = frontend::CheckedFile::strip_pkg_mangle(n);
+            if (auto it = struct_by_name_.find(stripped); it != struct_by_name_.end()) {
+                return &mir_.structs[it->second];
+            }
+        }
+        std::string resolved = resolve_alias_target_name(mir_.cf_types, n);
+        if (resolved != n) {
+            if (auto it = struct_by_name_.find(resolved); it != struct_by_name_.end()) {
+                return &mir_.structs[it->second];
+            }
+            if (!resolved.starts_with("cfire_pkg_") && resolved.find('.') == std::string_view::npos) {
+                std::string rstrip = frontend::CheckedFile::strip_pkg_mangle(resolved);
+                if (auto it = struct_by_name_.find(rstrip); it != struct_by_name_.end()) {
+                    return &mir_.structs[it->second];
+                }
+            }
         }
         return nullptr;
     }
@@ -431,9 +479,23 @@ private:
         if (auto it = enum_by_name_.find(std::string(n)); it != enum_by_name_.end()) {
             return &mir_.enums[it->second];
         }
-        std::string stripped = frontend::CheckedFile::strip_pkg_mangle(n);
-        if (auto it = enum_by_name_.find(stripped); it != enum_by_name_.end()) {
-            return &mir_.enums[it->second];
+        if (!n.starts_with("cfire_pkg_") && n.find('.') == std::string_view::npos) {
+            std::string stripped = frontend::CheckedFile::strip_pkg_mangle(n);
+            if (auto it = enum_by_name_.find(stripped); it != enum_by_name_.end()) {
+                return &mir_.enums[it->second];
+            }
+        }
+        std::string resolved = resolve_alias_target_name(mir_.cf_types, n);
+        if (resolved != n) {
+            if (auto it = enum_by_name_.find(resolved); it != enum_by_name_.end()) {
+                return &mir_.enums[it->second];
+            }
+            if (!resolved.starts_with("cfire_pkg_") && resolved.find('.') == std::string_view::npos) {
+                std::string rstrip = frontend::CheckedFile::strip_pkg_mangle(resolved);
+                if (auto it = enum_by_name_.find(rstrip); it != enum_by_name_.end()) {
+                    return &mir_.enums[it->second];
+                }
+            }
         }
         return nullptr;
     }
@@ -551,10 +613,12 @@ private:
                 return out;
             }
             case frontend::TypeKind::SeqView: {
-                out.size = 2 * m_.ptr_size;
+                if (td.elem_type.is_valid()) (void)ensure_layout(td.elem_type);
+                out.size = 3 * m_.ptr_size;
                 out.align = m_.ptr_align;
                 out.stride = out.size;
-                out.field_offsets = {0, m_.ptr_size};
+                out.field_offsets = {0, m_.ptr_size, 2 * m_.ptr_size};
+                out.needs_drop = true;
                 out.is_abi_type = true;
                 return out;
             }
@@ -652,6 +716,378 @@ private:
             case frontend::TypeKind::NominalEnum:
             case frontend::TypeKind::GenericInst: {
                 std::string_view qname = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                if (td.name == "sqlite.Conn" || td.name == "sqlite::Conn" || td.name == "cfire::sqlite::Conn" ||
+                    td.name == "json.Value" || td.name == "json::Value" || td.name == "cfire::json::Value") {
+                    out.size = m_.ptr_size;
+                    out.align = m_.ptr_align;
+                    out.stride = m_.ptr_size;
+                    out.needs_drop = true;
+                    out.is_abi_type = true;
+                    return out;
+                }
+                {
+                    auto is_sync_or_task = [](std::string_view s) {
+                        return s == "sync.Channel" || s == "sync::Channel" || s == "cfire::sync::Channel" ||
+                               s == "sync.Mutex" || s == "sync::Mutex" || s == "cfire::sync::Mutex" || s == "sync.MutexT" ||
+                               s == "sync.MutexGuard" || s == "sync::MutexGuard" || s == "cfire::sync::MutexGuard" ||
+                               s == "sync.Atomic" || s == "sync::Atomic" || s == "cfire::sync::Atomic" ||
+                               s == "async.Task" || s == "async::Task" || s == "cfire::async::Task";
+                    };
+                    auto bpos = std::string_view(td.name).find('[');
+                    std::string_view fn_head = bpos != std::string_view::npos ? std::string_view(td.name).substr(0, bpos) : std::string_view(td.name);
+                    if (is_sync_or_task(qname) || is_sync_or_task(fn_head)) {
+                        for (frontend::TypeId ta : td.type_args) {
+                            if (ta.is_valid() && !ta.is_void() && !ta.is_unknown() &&
+                                !mir_.cf_types->type_table.contains_type_param(ta)) {
+                                (void)ensure_layout(ta);
+                            }
+                        }
+                        out.size = m_.ptr_size;
+                        out.align = m_.ptr_align;
+                        out.stride = m_.ptr_size;
+                        out.needs_drop = true;
+                        out.is_abi_type = true;
+                        return out;
+                    }
+                    auto is_collections_alias_ns = [&](std::string_view ns) -> bool {
+                        if (ns == "collections" || ns == "cfire::collections") return true;
+                        if (mir_.cf_types) {
+                            if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                                it != mir_.cf_types->core_aliases.end() && it->second == "collections") {
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    auto canonical_col_leaf = [&](std::string_view s) -> std::string_view {
+                        if (auto bp = s.find('['); bp != std::string_view::npos) s = s.substr(0, bp);
+                        if (auto dc = s.rfind("::"); dc != std::string_view::npos) {
+                            return is_collections_alias_ns(s.substr(0, dc)) ? s.substr(dc + 2) : std::string_view{};
+                        }
+                        if (auto dot = s.find('.'); dot != std::string_view::npos) {
+                            return is_collections_alias_ns(s.substr(0, dot)) ? s.substr(dot + 1) : std::string_view{};
+                        }
+                        return {};
+                    };
+                    auto is_col_container = [&](std::string_view s) {
+                        std::string_view lf = canonical_col_leaf(s);
+                        return lf == "Set" || lf == "Map" || lf == "SortedSet" || lf == "SortedMap" ||
+                               lf == "PriorityQueue" || lf == "MinQueue" || lf == "Deque";
+                    };
+                    if (td.name == "any" || qname == "any" ||
+                        qname == "sync.Context" || qname == "sync::Context" ||
+                        qname == "context.Context" || qname == "context::Context") {
+                        out.size = m_.ptr_size;
+                        out.align = m_.ptr_align;
+                        out.stride = m_.ptr_size;
+                        out.needs_drop = false;
+                        out.is_abi_type = true;
+                        return out;
+                    }
+                    if (td.name == "path" || qname == "path" || qname == "fs.Path" || qname == "fs::Path") {
+                        out.size = 3 * m_.ptr_size;
+                        out.align = m_.ptr_align;
+                        out.stride = out.size;
+                        out.field_offsets = {0, m_.ptr_size, 2 * m_.ptr_size};
+                        out.needs_drop = true;
+                        out.is_abi_type = true;
+                        return out;
+                    }
+                    if (is_col_container(qname) || is_col_container(fn_head)) {
+                        for (frontend::TypeId ta : td.type_args) {
+                            if (ta.is_valid() && !ta.is_void() && !ta.is_unknown() &&
+                                !mir_.cf_types->type_table.contains_type_param(ta)) {
+                                (void)ensure_layout(ta);
+                            }
+                        }
+                        out.size = m_.ptr_size;
+                        out.align = m_.ptr_align;
+                        out.stride = m_.ptr_size;
+                        out.needs_drop = true;
+                        out.is_abi_type = true;
+                        return out;
+                    }
+                    std::string_view lf_q = canonical_col_leaf(qname);
+                    std::string_view lf_h = canonical_col_leaf(fn_head);
+                    if ((qname == "MapEntry" || lf_q == "MapEntry" || fn_head == "MapEntry" || lf_h == "MapEntry") &&
+                        td.type_args.size() >= 2) {
+                        out.needs_drop = compute_c_fields({td.type_args[0], td.type_args[1]}, out);
+                        return out;
+                    }
+
+                    auto canonical_http_ws = [&](std::string_view raw, std::string& ns_out, std::string_view& leaf_out) -> bool {
+                        if (auto bp = raw.find('['); bp != std::string_view::npos) raw = raw.substr(0, bp);
+                        std::string_view ns;
+                        if (auto dc = raw.rfind("::"); dc != std::string_view::npos) {
+                            ns = raw.substr(0, dc);
+                            leaf_out = raw.substr(dc + 2);
+                        } else if (auto dot = raw.find('.'); dot != std::string_view::npos) {
+                            ns = raw.substr(0, dot);
+                            leaf_out = raw.substr(dot + 1);
+                        } else {
+                            return false;
+                        }
+                        if (ns == "http" || ns == "cfire::http") { ns_out = "http"; return true; }
+                        if (ns == "websocket" || ns == "cfire::websocket") { ns_out = "websocket"; return true; }
+                        if (ns == "webui" || ns == "cfire::webui") { ns_out = "webui"; return true; }
+                        if (ns == "ai" || ns == "cfire::ai") { ns_out = "ai"; return true; }
+                        if (ns == "tako" || ns == "cfire::tako" || ns == "cfire::core::tako") { ns_out = "tako"; return true; }
+                        if (mir_.cf_types) {
+                            if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                                it != mir_.cf_types->core_aliases.end() &&
+                                (it->second == "http" || it->second == "websocket" || it->second == "webui" || it->second == "ai" || it->second == "tako")) {
+                                ns_out = it->second;
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    std::string hns;
+                    std::string_view hleaf;
+                    if (canonical_http_ws(qname, hns, hleaf) || canonical_http_ws(fn_head, hns, hleaf)) {
+                        using frontend::TypeId;
+                        if ((hns == "http" && (hleaf == "Router" || hleaf == "HttpServer" || hleaf == "Server")) ||
+                            (hns == "websocket" && (hleaf == "Conn" || hleaf == "WebSocket" || hleaf == "Server")) ||
+                            (hns == "webui" && hleaf == "App") ||
+                            (hns == "ai" && (hleaf == "Client" || hleaf == "Agent" || hleaf == "McpServer"))) {
+                            out.size = m_.ptr_size;
+                            out.align = m_.ptr_align;
+                            out.stride = m_.ptr_size;
+                            out.needs_drop = true;
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "Provider") {
+                            out.size = 4;
+                            out.align = 4;
+                            out.stride = 4;
+                            out.needs_drop = false;
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "Attachment") {
+                            TypeId sb = mir_.cf_types->type_table.make_slice(TypeId::Byte());
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), sb}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "ToolCall") {
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "DocumentSection") {
+                            out.needs_drop = compute_c_fields({TypeId::Int32(), TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "Message") {
+                            TypeId sb = mir_.cf_types->type_table.make_slice(TypeId::Byte());
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Str(), TypeId::Str(), sb, sb, TypeId::Str(), TypeId::Str(), TypeId::Bool()
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "Tool") {
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "ChatResponse") {
+                            TypeId sb = mir_.cf_types->type_table.make_slice(TypeId::Byte());
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Str(), TypeId::Str(), sb, TypeId::Int64(), TypeId::Int64()
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "Document") {
+                            TypeId sb = mir_.cf_types->type_table.make_slice(TypeId::Byte());
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str(), sb
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "ai" && hleaf == "ZipEntry") {
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "tako") {
+                            TypeId sb = mir_.cf_types->type_table.make_slice(TypeId::Byte());
+                            if (hleaf == "TestApp" || hleaf == "S3Service" || hleaf == "SQSService") {
+                                out.size = m_.ptr_size;
+                                out.align = m_.ptr_align;
+                                out.stride = m_.ptr_size;
+                                out.needs_drop = true;
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Entity" || hleaf == "Bucket" || hleaf == "Queue" || hleaf == "Topic" ||
+                                hleaf == "Job" || hleaf == "Cache" || hleaf == "Lock" || hleaf == "Secret" ||
+                                hleaf == "Counter" || hleaf == "Histogram" || hleaf == "HTML") {
+                                out.needs_drop = compute_c_fields({TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Tx") {
+                                out.needs_drop = compute_c_fields({TypeId::Uint64(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Query") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Int32(), TypeId::Str(), sb}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "DiskOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Bool(), TypeId::Bool(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Disk") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Bool(), TypeId::Bool(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Empty") {
+                                out.size = 1;
+                                out.align = 1;
+                                out.stride = 1;
+                                out.needs_drop = false;
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "User") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str(), sb}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "BucketEvent") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Int64(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "HttpReq") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Uint64()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "HttpRes") {
+                                out.needs_drop = compute_c_fields({TypeId::Int32(), TypeId::Str(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Blob" || hleaf == "S3Object") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "SQSMessage") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "WebhookReq") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Uint64()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Ctx") {
+                                out.needs_drop = compute_c_fields({TypeId::Uint64(), TypeId::Bool(), TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str(), sb, TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "ServiceOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), sb}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "RouteOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Bool(), TypeId::Str(), TypeId::Bool(), TypeId::Int32(), TypeId::Bool(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "AuthOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Bool(), TypeId::Bool(), TypeId::Bool()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "CronOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Bool()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "QueueOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Int32(), TypeId::Int32()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "SiteOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Bool()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "MountOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Bool(), TypeId::Str(), TypeId::Int32()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "ServeOpts") {
+                                out.needs_drop = compute_c_fields({TypeId::Bool(), TypeId::Str(), TypeId::Bool(), TypeId::Bool(), TypeId::Str()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                            if (hleaf == "Site") {
+                                out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Bool()}, out);
+                                out.is_abi_type = true;
+                                return out;
+                            }
+                        }
+                        if (hns == "http" && hleaf == "Request") {
+                            TypeId ms = mir_.cf_types->type_table.make_map(TypeId::Str(), TypeId::Str());
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str(),
+                                ms, ms, ms, TypeId::Str()
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "http" && hleaf == "Response") {
+                            TypeId ms = mir_.cf_types->type_table.make_map(TypeId::Str(), TypeId::Str());
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Int32(), TypeId::Int32(), TypeId::Str(), ms, TypeId::Str()
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "http" && hleaf == "SseEvent") {
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "http" && hleaf == "ServerLimits") {
+                            out.needs_drop = compute_c_fields({
+                                TypeId::Int32(), TypeId::Int32(), TypeId::Usize(), TypeId::Usize(), TypeId::Usize(),
+                                TypeId::Int32(), TypeId::Usize(), TypeId::Usize(), TypeId::Usize()
+                            }, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if ((hns == "http" || hns == "websocket") && hleaf == "TlsConfig") {
+                            out.needs_drop = compute_c_fields({TypeId::Str(), TypeId::Str(), TypeId::Str(), TypeId::Str()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                        if (hns == "websocket" && hleaf == "ServerLimits") {
+                            out.needs_drop = compute_c_fields({TypeId::Usize(), TypeId::Int32(), TypeId::Usize()}, out);
+                            out.is_abi_type = true;
+                            return out;
+                        }
+                    }
+                }
                 if (compute_abi_named_layout(td.name, out)) {
                     return out;
                 }

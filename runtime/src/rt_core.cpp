@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +34,14 @@
 #endif
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <dirent.h>
 #include <termios.h>
+#endif
+#if defined(_WIN32)
+#include <io.h>
+#endif
+#if defined(_MSC_VER)
+#include <intrin.h>
 #endif
 
 namespace {
@@ -92,10 +100,53 @@ struct DisplayPrefixSlot {
 std::mutex g_display_prefix_mu;
 std::vector<DisplayPrefixSlot> g_rt_display_prefixes;
 
+[[nodiscard]] inline auto normalize_lexical_slashes(std::string_view input) -> std::string {
+    std::string s(input);
+    std::replace(s.begin(), s.end(), '\\', '/');
+    std::string prefix;
+    std::size_t pos = 0;
+    if (s.size() >= 2 && s[0] == '/' && s[1] == '/') {
+        prefix = "//";
+        pos = 2;
+    } else if (s.size() >= 3 && std::isalpha(static_cast<unsigned char>(s[0])) && s[1] == ':' && s[2] == '/') {
+        prefix = s.substr(0, 3);
+        pos = 3;
+    } else if (!s.empty() && s[0] == '/') {
+        prefix = "/";
+        pos = 1;
+    }
+    const bool is_abs = !prefix.empty();
+    std::vector<std::string_view> parts;
+    while (pos <= s.size()) {
+        std::size_t slash = s.find('/', pos);
+        std::string_view seg = (slash == std::string::npos)
+            ? std::string_view(s).substr(pos)
+            : std::string_view(s).substr(pos, slash - pos);
+        if (seg.empty() || seg == ".") {
+            // skip
+        } else if (seg == "..") {
+            if (!parts.empty() && parts.back() != "..") {
+                parts.pop_back();
+            } else if (!is_abs) {
+                parts.push_back(seg);
+            }
+        } else {
+            parts.push_back(seg);
+        }
+        if (slash == std::string::npos) break;
+        pos = slash + 1;
+    }
+    std::string out = prefix;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) out.push_back('/');
+        out.append(parts[i]);
+    }
+    return out;
+}
+
 [[nodiscard]] inline auto collapse_path_cpp(std::string_view file) -> std::string {
     if (file.empty()) return {};
-    std::string norm(file);
-    std::replace(norm.begin(), norm.end(), '\\', '/');
+    std::string norm = normalize_lexical_slashes(file);
     std::lock_guard<std::mutex> lk(g_display_prefix_mu);
     for (const auto& entry : g_rt_display_prefixes) {
         if (norm.size() > entry.prefix.size()) {
@@ -232,6 +283,24 @@ void cfire_free(void* ptr, size_t size, size_t align) {
     }
 }
 
+void cfire_arc_retain(uint64_t* rc) {
+    if (!rc) return;
+#if defined(_MSC_VER)
+    _InterlockedIncrement64(reinterpret_cast<volatile long long*>(rc));
+#else
+    __atomic_fetch_add(rc, 1ULL, __ATOMIC_RELAXED);
+#endif
+}
+
+int32_t cfire_arc_release(uint64_t* rc) {
+    if (!rc) return 0;
+#if defined(_MSC_VER)
+    return (_InterlockedDecrement64(reinterpret_cast<volatile long long*>(rc)) == 0) ? 1 : 0;
+#else
+    return (__atomic_sub_fetch(rc, 1ULL, __ATOMIC_ACQ_REL) == 0ULL) ? 1 : 0;
+#endif
+}
+
 cfire_owned_str cfire_owned_str_alloc(size_t len) {
     const std::size_t cap = len + 1;
     char* buf = static_cast<char*>(cfire_alloc(cap, 1));
@@ -361,6 +430,25 @@ cfire_owned_str cfire_error_format_trace(const cfire_error* err) {
         }
     }
     return make_owned_str_from_sv(out);
+}
+
+cfire_owned_str cfire_error_file(const cfire_error* err) {
+    if (!err || !err->trace || err->trace->frames.empty()) {
+        return cfire_owned_str_alloc(0);
+    }
+    return make_owned_str_from_sv(collapse_path_cpp(err->trace->frames.front().file));
+}
+
+uint32_t cfire_error_line(const cfire_error* err) {
+    if (!err || !err->trace || err->trace->frames.empty()) {
+        return 0u;
+    }
+    return err->trace->frames.front().line;
+}
+
+cfire_error_trace_t cfire_error_trace_clone(cfire_error_trace_t trace) {
+    if (!trace) return nullptr;
+    return new cfire_error_trace_t_s(*trace);
 }
 
 void cfire_error_free(cfire_error* err) {
@@ -793,6 +881,129 @@ int32_t cfire_cli_prompt_password(cfire_str_view msg, cfire_owned_str* out_line)
         }
     } echo_guard;
     return rt_read_stdin_line(out_line);
+#endif
+}
+
+static char g_rt_test_crash_line[512] = {0};
+static std::size_t g_rt_test_crash_len = 0;
+
+static const char* rt_test_crash_reason(int sig) noexcept {
+    switch (sig) {
+#if defined(SIGTRAP)
+        case SIGTRAP:
+#endif
+        case SIGILL: return "sanitizer trap: signed integer overflow, out-of-range shift, or integer division by zero)\n";
+        case SIGSEGV: return "invalid memory access (SIGSEGV))\n";
+#if defined(SIGBUS)
+        case SIGBUS: return "invalid memory access (SIGBUS))\n";
+#endif
+        case SIGFPE: return "arithmetic exception (SIGFPE))\n";
+        case SIGABRT: return "aborted (SIGABRT))\n";
+        default: return "fatal signal)\n";
+    }
+}
+
+static void rt_test_crash_signal_handler(int sig) {
+    auto put = [](const char* s, std::size_t n) {
+#if defined(_WIN32)
+        (void)::_write(1, s, static_cast<unsigned>(n));
+#else
+        (void)!::write(1, s, n);
+#endif
+    };
+    if (g_rt_test_crash_len > 0) {
+        put(g_rt_test_crash_line, g_rt_test_crash_len);
+        const char* reason = rt_test_crash_reason(sig);
+        put(reason, std::strlen(reason));
+        (void)cfire::detail::detect_repeating_frame_and_dump_bt(1, true, true, nullptr);
+        static constexpr char tail[] = "FAIL (test runner crashed; remaining tests were not run)\n";
+        put(tail, sizeof(tail) - 1);
+    } else {
+        (void)cfire::detail::detect_repeating_frame_and_dump_bt(2, true, false, nullptr);
+    }
+#if defined(_WIN32)
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+    std::_Exit(3);
+#else
+    struct sigaction sa{};
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    ::sigaction(sig, &sa, nullptr);
+    ::raise(sig);
+    std::_Exit(128 + sig);
+#endif
+}
+
+void cfire_rt_test_install_crash_handlers(void) {
+    cfire::detail::install_posix_altstack_once();
+    cfire::detail::install_watchdog_usr2_handler(1);
+    const int sigs[] = {
+#if defined(SIGTRAP)
+        SIGTRAP,
+#endif
+#if defined(SIGBUS)
+        SIGBUS,
+#endif
+        SIGILL, SIGSEGV, SIGFPE, SIGABRT
+    };
+    for (int sig : sigs) {
+#if defined(_WIN32)
+        std::signal(sig, rt_test_crash_signal_handler);
+#else
+        struct sigaction sa{};
+        sa.sa_handler = rt_test_crash_signal_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESETHAND | SA_ONSTACK;
+        ::sigaction(sig, &sa, nullptr);
+#endif
+    }
+}
+
+void cfire_rt_test_begin(cfire_str_view name, cfire_str_view file, int32_t line) {
+    std::fflush(stdout);
+    std::string collapsed = collapse_path_cpp(str_view_to_cpp(file));
+    std::string msg = "--- FAIL: ";
+    msg.append(str_view_to_cpp(name));
+    msg += " (";
+    msg += collapsed;
+    msg += ':';
+    msg += std::to_string(line);
+    msg += ": test crashed: ";
+    g_rt_test_crash_len = std::min(msg.size(), sizeof(g_rt_test_crash_line) - 1);
+    std::memcpy(g_rt_test_crash_line, msg.data(), g_rt_test_crash_len);
+}
+
+void cfire_rt_test_end(void) {
+    g_rt_test_crash_len = 0;
+}
+
+size_t cfire_rt_count_open_fds(void) {
+    size_t count = 0;
+#if defined(_WIN32)
+    auto prev = ::_set_invalid_parameter_handler(
+        [](const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, std::uintptr_t) {});
+    for (int fd = 0; fd < 2048; ++fd) {
+        if (::_get_osfhandle(fd) != -1) ++count;
+    }
+    ::_set_invalid_parameter_handler(prev);
+    return count;
+#elif defined(__EMSCRIPTEN__)
+    return 0;
+#else
+#if defined(__APPLE__)
+    static constexpr const char* kFdDir = "/dev/fd";
+#else
+    static constexpr const char* kFdDir = "/proc/self/fd";
+#endif
+    if (DIR* dir = ::opendir(kFdDir)) {
+        while (struct dirent* ent = ::readdir(dir)) {
+            if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+            ++count;
+        }
+        ::closedir(dir);
+    }
+    return count;
 #endif
 }
 

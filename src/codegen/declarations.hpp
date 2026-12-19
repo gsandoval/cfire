@@ -31,7 +31,7 @@ namespace cfire::frontend {
             if (count > 1) colliding_gv_names_.insert(name);
         }
         for (const auto& imp : cf_.ast.imports) {
-            if (imp.is_cpp) continue;
+            if (imp.is_foreign()) continue;
             auto resolved = cfire::modules::resolve_import(imp.path);
             for (const auto& ck : resolved.core_keys) {
                 used_core_.insert(ck);
@@ -96,7 +96,7 @@ namespace cfire::frontend {
         };
 
         for (const auto& imp : em.cf_.ast.imports) {
-            if (imp.is_cpp) {
+            if (imp.is_foreign()) {
                 CppHeaderMeta header;
                 header.path = imp.path;
                 meta.cpp_headers.push_back(std::move(header));
@@ -752,7 +752,7 @@ namespace cfire::frontend {
             // Fallback when AST was populated without `resolve_local_cf_imports`
             for (const auto& imp : ast.imports) {
                 std::string p = item_pkg(imp.package_name);
-                if (imp.is_cpp) {
+                if (imp.is_foreign()) {
                     std::string c = clean_cpp_inc(imp.path);
                     if (!c.empty()) pkg_cpp_hdrs[p].insert(std::move(c));
                     continue;
@@ -2489,7 +2489,19 @@ namespace cfire::frontend {
         std::string clean = std::move(name);
         if (clean.starts_with("cpp.")) clean.erase(0, 4);
         else if (clean.starts_with("cpp::")) clean.erase(0, 5);
+        else if (clean.starts_with("c.")) clean.erase(0, 2);
+        else if (clean.starts_with("c::")) clean.erase(0, 3);
         for (const auto& q : cf_.cpp_qualifiers) {
+            if (clean.starts_with(q + ".")) {
+                clean.erase(0, q.size() + 1);
+                break;
+            }
+            if (clean.starts_with(q + "::")) {
+                clean.erase(0, q.size() + 2);
+                break;
+            }
+        }
+        for (const auto& q : cf_.c_qualifiers) {
             if (clean.starts_with(q + ".")) {
                 clean.erase(0, q.size() + 1);
                 break;

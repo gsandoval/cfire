@@ -222,8 +222,8 @@
             if (rt.starts_with("mut ")) rt.erase(0, 4);
             if (builtin_recv_bits_for_type_name(rt) != 0) {
                 return emit_error(diag_at(line, col, "cfire/RAW-POINTER", std::format(
-                    "'.{}()' returned a raw pointer, which cfire keeps to C++ interop: pass the slice or 'str' itself to the "
-                    "'import cpp' function (it lowers to the buffer pointer), or take the pointer inside a 'cpp {{ }}' block", pm->field)));
+                    "'.{}()' returned a raw pointer, which cfire keeps to C/C++ interop: pass the slice or 'str' itself to the "
+                    "'import c'/'import cpp' function (it lowers to the buffer pointer), or move pointer manipulation into a '.c'/'.cpp' helper via 'build.CC' + 'import c'", pm->field)));
             }
         }
         if (call.callee) {

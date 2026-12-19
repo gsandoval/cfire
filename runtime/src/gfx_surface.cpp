@@ -1137,6 +1137,23 @@ cfire_status_t cfire_surface_run(
 #endif
 }
 
+extern "C" cfire_status_t cfire_ll_surface_run(
+    const char* title_ptr,
+    size_t title_len,
+    int32_t width,
+    int32_t height,
+    cfire_surface_frame_fn on_frame,
+    void* frame_ctx,
+    cfire_drop_fn frame_drop,
+    cfire_surface_lifecycle_fn on_lifecycle,
+    void* life_ctx,
+    cfire_drop_fn life_drop,
+    cfire_error* out_err
+) {
+    cfire_str_view title{ title_ptr, title_len };
+    return cfire_surface_run(title, width, height, on_frame, frame_ctx, frame_drop, on_lifecycle, life_ctx, life_drop, out_err);
+}
+
 void cfire_surface_push_rect(
     float x, float y, float w, float h,
     float radius, float border_w,

@@ -362,8 +362,11 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 }
 
                 for (const auto& tgt : active_targets) {
-                    bool is_wasm_target = (tgt == "wasm" || tgt == "web" || tgt.starts_with("wasm32"));
-                    std::string effective_triple = is_wasm_target ? "wasm32-unknown-emscripten" : (tgt == "native" ? "" : tgt);
+                    bool is_wasm_standalone_tgt = cfire::build::is_wasm_standalone_triple(tgt);
+                    bool is_wasm_target = is_wasm_standalone_tgt || (tgt == "wasm" || tgt == "web" || tgt.starts_with("wasm32"));
+                    std::string effective_triple = is_wasm_standalone_tgt
+                        ? "wasm32-unknown-unknown"
+                        : (is_wasm_target ? "wasm32-unknown-emscripten" : (tgt == "native" ? "" : tgt));
                     std::string effective_profile = is_wasm_target ? (!args.web_profile.empty() && args.web_profile != "auto" ? args.web_profile : (exe.web_profile.empty() ? (exe.subsystem == "gui" ? "canvas" : "auto") : exe.web_profile)) : args.web_profile;
                     std::string effective_subsystem = !args.subsystem.empty() && args.subsystem != "auto" ? args.subsystem : (exe.subsystem.empty() ? "auto" : exe.subsystem);
                     std::string effective_app_name = !args.app_name_override.empty() ? args.app_name_override : exe.app_name;
@@ -375,7 +378,9 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                         out_bin_path = args.custom_output_path;
                     } else {
                         std::filesystem::path base_out_dir = exe.out_dir.empty() ? args.target.parent_path() : (args.target.parent_path() / exe.out_dir);
-                        if (is_wasm_target) {
+                        if (is_wasm_standalone_tgt) {
+                            out_bin_path = base_out_dir / (exe.name + ".wasm");
+                        } else if (is_wasm_target) {
                             out_bin_path = base_out_dir / (exe.name + ".html");
                         } else {
                             std::error_code ec;
@@ -464,7 +469,11 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
                 return 2;
             }
-            if (!out_bin.ends_with(".html") && !out_bin.ends_with(".js")) {
+            if (cfire::build::is_wasm_standalone_triple(args.target_triple)) {
+                if (!out_bin.ends_with(".wasm")) {
+                    out_bin += ".wasm";
+                }
+            } else if (!out_bin.ends_with(".html") && !out_bin.ends_with(".js")) {
                 out_bin += ".html";
             }
         }
@@ -1342,7 +1351,11 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             std::println(stderr, "{}", res.error());
             return 1;
         }
-        std::println("✓ Ejected standalone C++23 + CMakeLists.txt to {}", out_dir.string());
+        if (*res == "c") {
+            std::println("✓ Ejected standalone C11 + CMakeLists.txt to {}", out_dir.string());
+        } else {
+            std::println("✓ Ejected standalone C++23 + CMakeLists.txt to {}", out_dir.string());
+        }
         return 0;
     }
 

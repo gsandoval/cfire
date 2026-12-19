@@ -348,6 +348,8 @@ struct IrForeignCall {
     std::vector<Arg> args{};
     std::optional<IrClosureExpr> block_arg{};
     bool is_vendor = false;
+    bool is_c_import = false;
+    std::string c_return_type{};
 };
 
 struct IrOwnCopy {
@@ -423,6 +425,7 @@ struct IrForeignExpr {
     IrExprPtr object{};
     std::string field{};
     bool is_namespace = false;
+    bool is_c_import = false;
 };
 
 using IrExprVariant = std::variant<
@@ -637,10 +640,6 @@ struct IrAsyncScope {
     std::vector<IrStmtPtr> body{};
 };
 
-struct IrForeignBlock {
-    std::string raw_code{};
-};
-
 using IrStmtVariant = std::variant<
     IrVarDecl,
     IrDestructureDecl,
@@ -654,8 +653,7 @@ using IrStmtVariant = std::variant<
     IrIf,
     IrFor,
     IrMatch,
-    IrAsyncScope,
-    IrForeignBlock>;
+    IrAsyncScope>;
 
 struct IrStmt {
     IrStmtVariant node;

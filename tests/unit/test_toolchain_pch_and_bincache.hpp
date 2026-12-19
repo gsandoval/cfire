@@ -303,7 +303,7 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
             );
             int bt_rc = 0;
             auto bt_out = cfire::bridge::run_command_capture(
-                cfire_exe() + " test " + cfire::bridge::shell_quote(bt_cf.string()) + " 2>&1", bt_rc);
+                cfire_exe() + " test --backend=cpp " + cfire::bridge::shell_quote(bt_cf.string()) + " 2>&1", bt_rc);
             require(bt_rc != 0 && bt_out.contains("test crashed:") && bt_out.contains("backtrace:"),
                     std::format("CF-269: cfire test crash prints backtrace (rc={}):\n{}", bt_rc, bt_out));
 #if !defined(_WIN32)

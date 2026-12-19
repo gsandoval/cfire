@@ -567,4 +567,101 @@ cfire_status_t cfire_sqlite_apply_key(
 #endif
 }
 
+// ---------------------------------------------------------------------------
+// Pointer-and-scalar LLVM ABI wrappers (avoid passing/returning 2-3 word structs by value)
+// ---------------------------------------------------------------------------
+
+cfire_status_t cfire_ll_sqlite_open(const char* path_ptr, size_t path_len, void** out_db, cfire_error* out_err) {
+    return cfire_sqlite_open(cfire_str_view{path_ptr, path_len}, out_db, out_err);
+}
+
+cfire_status_t cfire_ll_sqlite_open_encrypted(
+    const char* path_ptr,
+    size_t path_len,
+    const uint8_t* key_ptr,
+    size_t key_len,
+    uint8_t is_hex_key,
+    void** out_db,
+    cfire_error* out_err
+) {
+    return cfire_sqlite_open_encrypted(
+        cfire_str_view{path_ptr, path_len},
+        cfire_bytes_view{key_ptr, key_len},
+        is_hex_key != 0,
+        out_db,
+        out_err);
+}
+
+cfire_status_t cfire_ll_sqlite_exec_raw(void* db, const char* sql_ptr, size_t sql_len, cfire_error* out_err) {
+    return cfire_sqlite_exec_raw(db, cfire_str_view{sql_ptr, sql_len}, out_err);
+}
+
+cfire_status_t cfire_ll_sqlite_prepare(void* db, const char* sql_ptr, size_t sql_len, void** out_stmt, cfire_error* out_err) {
+    return cfire_sqlite_prepare(db, cfire_str_view{sql_ptr, sql_len}, out_stmt, out_err);
+}
+
+void cfire_ll_sqlite_bind_text(void* stmt, int32_t idx, const char* val_ptr, size_t val_len) {
+    cfire_sqlite_bind_text(stmt, idx, cfire_str_view{val_ptr, val_len});
+}
+
+void cfire_ll_sqlite_bind_blob(void* stmt, int32_t idx, const uint8_t* val_ptr, size_t val_len) {
+    cfire_sqlite_bind_blob(stmt, idx, cfire_bytes_view{val_ptr, val_len});
+}
+
+uint8_t cfire_ll_sqlite_column_is_null(void* stmt, int32_t col) {
+    return cfire_sqlite_column_is_null(stmt, col) ? 1u : 0u;
+}
+
+void cfire_ll_sqlite_column_str(void* stmt, int32_t col, cfire_owned_str* out) {
+    if (out) *out = cfire_sqlite_column_str(stmt, col);
+}
+
+void cfire_ll_sqlite_column_text_len(void* stmt, int32_t col, cfire_owned_str* out) {
+    if (out) *out = cfire_sqlite_column_text_len(stmt, col);
+}
+
+void cfire_ll_sqlite_column_bytes(void* stmt, int32_t col, cfire_owned_bytes* out) {
+    if (out) *out = cfire_sqlite_column_bytes(stmt, col);
+}
+
+cfire_status_t cfire_ll_sqlite_load_extension(
+    void* db,
+    const char* path_ptr,
+    size_t path_len,
+    const char* ep_ptr,
+    size_t ep_len,
+    cfire_error* out_err
+) {
+    return cfire_sqlite_load_extension(
+        db,
+        cfire_str_view{path_ptr, path_len},
+        cfire_str_view{ep_ptr, ep_len},
+        out_err);
+}
+
+uint8_t cfire_ll_sqlite_has_cipher_support(void* db) {
+    return cfire_sqlite_has_cipher_support(db) ? 1u : 0u;
+}
+
+cfire_status_t cfire_ll_sqlite_apply_key(
+    void* db,
+    const uint8_t* key_ptr,
+    size_t key_len,
+    uint8_t is_hex_key,
+    uint8_t is_rekey,
+    cfire_error* out_err
+) {
+    return cfire_sqlite_apply_key(
+        db,
+        cfire_bytes_view{key_ptr, key_len},
+        is_hex_key != 0,
+        is_rekey != 0,
+        out_err);
+}
+
+cfire_status_t cfire_ll_sqlite_set_user_version(void* db, int64_t version, cfire_error* out_err) {
+    std::string sql = std::format("PRAGMA user_version = {};", version);
+    return cfire_sqlite_exec_raw(db, cfire_str_view{sql.data(), sql.size()}, out_err);
+}
+
 } // extern "C"

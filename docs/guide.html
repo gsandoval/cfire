@@ -3155,7 +3155,7 @@ fn main() {
   <li><strong>Let parallel tasks write results</strong>: return them from the task (<code>results := async.scope ...</code>), or give each task its own element with <code>scope.spawn |mut xs[i]| { ... }</code> (Chapter 10).</li>
   <li><strong>Share or own heap data</strong>: <code>own[T]</code> / <code>shared[T]</code>, reached through their fields (<code>pkt.sequence</code>).</li>
   <li><strong>Read a locked value</strong>: <code>guard.value</code> on a <code>sync.MutexGuard[T]</code> (Chapter 10).</li>
-  <li><strong>C++ interop</strong>: raw pointers exist only there. A <code>[]T</code> or <code>str</code> passed to an <code>import cpp</code> function becomes its buffer pointer automatically, <code>own[T]</code> crosses the boundary with <code>.release()</code> / <code>own[T].from_raw(p)</code>, and anything else goes in a <code>cpp { ... }</code> block (Chapter 11).</li>
+  <li><strong>C/C++ interop</strong>: raw pointers exist only at the foreign boundary. A <code>[]T</code> or <code>str</code> passed to an <code>import c</code> or <code>import cpp</code> function becomes its buffer pointer automatically, <code>own[T]</code> crosses the boundary with <code>.release()</code> / <code>own[T].from_raw(p)</code>, and custom C/C++ helpers live in <code>.c</code>/<code>.cpp</code>/<code>.mm</code> files compiled via <code>build.CC</code> (Chapter 11).</li>
 </ul>
 <p>Each old spelling is a compile error that names the replacement (<code>cfire/RAW-POINTER</code>, <code>cfire/REFERENCE-TYPE</code>; <code>cfire fix</code> rewrites <code>x: &amp;T</code> / <code>x: &amp;mut T</code> parameters).</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
@@ -3379,7 +3379,7 @@ fn main() {
       <tr><td><code>cfire/MUT-ALIAS</code></td><td>Passing the same variable twice in one call when at least one arg is <code>mut</code>.</td><td>Pass distinct variables (<code>transfer(mut a, mut b)</code>).</td></tr>
       <tr><td><code>cfire/USE-AFTER-MOVE</code></td><td>Reading a variable after <code>move x</code> transferred ownership on an earlier path.</td><td>Read before <code>move x</code>, or pass by <code>mut</code> borrow.</td></tr>
       <tr><td><code>cfire/USE-AFTER-FREE</code></td><td>Reading a view (<code>s[a..b]</code>, <code>xs[a..b]</code>) after <code>.push()</code>, <code>.clear()</code>, <code>move</code>, or reassignment mutated the owner.</td><td>Finish reading the view before mutating the container, or re-slice after <code>.push()</code>.</td></tr>
-      <tr><td><code>cfire/RAW-POINTER</code></td><td><code>*T</code>, <code>&amp;x</code>, <code>*p</code> or <code>.data()</code> outside C++ interop.</td><td>Use a view parameter, <code>mut</code>, an index, <code>own[T]</code>/<code>shared[T]</code>, or a <code>cpp { }</code> block.</td></tr>
+      <tr><td><code>cfire/RAW-POINTER</code></td><td><code>*T</code>, <code>&amp;x</code>, <code>*p</code> or <code>.data()</code> outside C/C++ interop.</td><td>Use a view parameter, <code>mut</code>, an index, <code>own[T]</code>/<code>shared[T]</code>, or a <code>build.CC</code> helper with <code>import c</code>.</td></tr>
       <tr><td><code>cfire/REFERENCE-TYPE</code></td><td>A <code>&amp;T</code> / <code>&amp;mut T</code> type.</td><td>Write <code>x: T</code> (a view) or <code>mut x: T</code>; <code>cfire fix</code> rewrites it.</td></tr>
       <tr><td><code>cfire/ITERATOR-INVALIDATION</code></td><td>Mutating a collection (<code>.push()</code>, <code>.clear()</code>, <code>.remove()</code>, <code>move</code>) inside <code>for x in col</code>.</td><td>Collect mutations in a separate slice and apply them after the loop.</td></tr>
     </tbody>
@@ -4704,9 +4704,9 @@ fn main() {
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 10.3)</span>
         <strong class="pager-title">Shared State with Mutex[T] and Atomic[T] (core:sync)</strong>
       </a>
-      <a href="#ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" class="pager-card pager-next" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion'); return false;">
+      <a href="#ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" class="pager-card pager-next" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 11.1) &rarr;</span>
-        <strong class="pager-title">Zero-Wrapper Interop: Inline cpp Blocks &amp; ABI Coercion</strong>
+        <strong class="pager-title">Zero-Wrapper Interop: import c, import cpp &amp; ABI Coercion</strong>
       </a>
     </div>
   </section>
@@ -4728,15 +4728,15 @@ fn main() {
   </div>
   <div class="topic-pill-bar">
     <span class="topic-pill-label">Ch 11 (5)</span>
-    <a href="#ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" class="topic-pill active" data-topic-pill="ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" title="Zero-Wrapper Interop: Inline cpp Blocks &amp; ABI Coercion" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion'); return false;">11.1 Inline C++ Blocks</a>
+    <a href="#ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" class="topic-pill active" data-topic-pill="ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" title="Zero-Wrapper Interop: import c, import cpp &amp; ABI Coercion" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion'); return false;">11.1 Inline C++ Blocks</a>
     <a href="#ch11-importing-c-headers-using-bitwise-flag-enums-import-cpp" class="topic-pill" data-topic-pill="ch11-importing-c-headers-using-bitwise-flag-enums-import-cpp" title="Importing C Headers &amp; Using Bitwise Flag Enums (import cpp)" onclick="navigateToSubhead('11', 'ch11-importing-c-headers-using-bitwise-flag-enums-import-cpp'); return false;">11.2 C Headers &amp; Flags</a>
     <a href="#ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims" class="topic-pill" data-topic-pill="ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims" title="Wrapping C Handles with Custom Deleters (Move-Only C++ RAII Shims)" onclick="navigateToSubhead('11', 'ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims'); return false;">11.3 Wrapping C Handles wit..</a>
     <a href="#ch11-non-owning-cc-pointer-aliases-opaque-handle-pattern" class="topic-pill" data-topic-pill="ch11-non-owning-cc-pointer-aliases-opaque-handle-pattern" title="Non-Owning C/C++ Pointer Aliases (Opaque Handle Pattern)" onclick="navigateToSubhead('11', 'ch11-non-owning-cc-pointer-aliases-opaque-handle-pattern'); return false;">11.4 Non-Owning C/C++ Point..</a>
     <a href="#ch11-orchestrating-c-cmake-make-libraries-in-buildcf" class="topic-pill" data-topic-pill="ch11-orchestrating-c-cmake-make-libraries-in-buildcf" title="Orchestrating C, CMake &amp; Make Libraries in build.cf" onclick="navigateToSubhead('11', 'ch11-orchestrating-c-cmake-make-libraries-in-buildcf'); return false;">11.5 Native Libraries</a>
   </div>
-  <section class="guide-topic active-topic" id="topic-ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" data-topic-id="ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" data-topic-title="Zero-Wrapper Interop: Inline cpp Blocks &amp; ABI Coercion" data-short-title="11.1 Inline C++ Blocks">
-<h3 class="guide-heading" id="ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion"><span class="heading-hash">#</span><span class="heading-text">Zero-Wrapper Interop: Inline <code>cpp</code> Blocks &amp; ABI Coercion</span></h3>
-<p>Because <code>cfire</code> compiles to ISO C++23, calling C or C++ libraries requires <strong>zero dynamic FFI marshaling, zero wrapper generators (SWIG/bindgen), and zero ABI thunks</strong>. Every <code>.cf</code> type lowers to a standard C++23 layout:</p>
+  <section class="guide-topic active-topic" id="topic-ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" data-topic-id="ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" data-topic-title="Zero-Wrapper Interop: import c, import cpp &amp; ABI Coercion" data-short-title="11.1 Inline C++ Blocks">
+<h3 class="guide-heading" id="ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion"><span class="heading-hash">#</span><span class="heading-text">Zero-Wrapper Interop: <code>import c</code>, <code>import cpp</code> &amp; ABI Coercion</span></h3>
+<p>Because <code>cfire</code> compiles to flat C11 (<code>PureBackend</code>) and ISO C++23 (<code>--backend=cpp</code>), calling C or C++ libraries requires <strong>zero dynamic FFI marshaling, zero wrapper generators (SWIG/bindgen), and zero ABI thunks</strong>. Every <code>.cf</code> type lowers to a standard C/C++ layout:</p>
 <div class="table-wrap">
   <div class="table-scroll-cue">Scroll table &rarr;</div>
   <table>
@@ -4744,48 +4744,33 @@ fn main() {
       <tr><th><code>.cf</code> Type / Expression</th><th>C / C++23 Parameter Type</th><th>Boundary Conversion Performed by <code>cfire</code></th></tr>
     </thead>
     <tbody>
-      <tr><td><code>i8</code>..<code>i64</code>, <code>u8</code>..<code>u64</code>, <code>f32</code>, <code>f64</code>, <code>bool</code></td><td><code>int8_t</code>..<code>int64_t</code>, <code>uint8_t</code>..<code>uint64_t</code>, <code>float</code>, <code>double</code>, <code>bool</code></td><td>Identical C++23 scalar type (0-cost pass-through)</td></tr>
-      <tr><td><code>str</code> passed to <code>const char*</code></td><td><code>const char*</code></td><td>Automatic <code>cfire::c_arg(s)</code> (<code>.c_str()</code>, 0 allocation)</td></tr>
-      <tr><td>read-only <code>str</code> parameter, <code>s[a..b]</code></td><td><code>cfire::str_ref</code> (derives from <code>std::string_view</code>)</td><td>0-copy pointer + length view (no <code>.c_str()</code> member inside <code>cpp {}</code> blocks; pass <code>cfire::c_str(s)</code> which wipes its temporary buffer on destruction)</td></tr>
-      <tr><td><code>[]T</code> / <code>[N]T</code> / <code>str</code> passed to a pointer parameter (<code>T*</code>, <code>const T*</code>, <code>void*</code>)</td><td><code>T*</code></td><td>The buffer pointer (<code>cfire::c_ptr</code>); byte-sized element types convert (<code>[]byte</code> to <code>char*</code>)</td></tr>
-      <tr><td><code>mut x: T</code> parameter</td><td><code>T&amp;</code></td><td>A mutable reference; C out-pointers (<code>int*</code> written by the callee) go through a <code>cpp { ... }</code> block</td></tr>
+      <tr><td><code>i8</code>..<code>i64</code>, <code>u8</code>..<code>u64</code>, <code>f32</code>, <code>f64</code>, <code>bool</code></td><td><code>int8_t</code>..<code>int64_t</code>, <code>uint8_t</code>..<code>uint64_t</code>, <code>float</code>, <code>double</code>, <code>bool</code></td><td>Identical scalar type (0-cost pass-through)</td></tr>
+      <tr><td><code>str</code> passed to <code>const char*</code></td><td><code>const char*</code></td><td>Automatic NUL-terminated pointer coercion (materialized copy when slicing a borrowed view)</td></tr>
+      <tr><td><code>[]T</code> / <code>[N]T</code> / <code>str</code> passed to a pointer parameter (<code>T*</code>, <code>const T*</code>, <code>void*</code>)</td><td><code>T*</code></td><td>The buffer pointer; byte-sized element types convert (<code>[]byte</code> to <code>char*</code>)</td></tr>
+      <tr><td><code>mut x: T</code> passed to scalar out-pointer (<code>int*</code>, <code>double*</code>)</td><td><code>T*</code></td><td>Automatic <code>&amp;x</code> out-pointer coercion on <code>import c</code> calls; <code>T&amp;</code> on <code>import cpp</code></td></tr>
       <tr><td><code>own[T]</code></td><td><code>T*</code> via <code>.release()</code>, back with <code>own[T].from_raw(p)</code></td><td>Hands ownership across the boundary</td></tr>
     </tbody>
   </table>
 </div>
-<p>When you need platform <code>#ifdef</code> intrinsics or direct C++ statements inside a <code>.cf</code> function, open a <code>cpp { ... }</code> block—all local <code>.cf</code> parameters and variables are directly in scope:</p>
+<p>Inline <code>cpp { ... }</code> blocks have been removed from <code>cfire</code>. When you need platform <code>#ifdef</code> intrinsics, C++ libraries, or Objective-C++ bridges, place that code in a <code>.c</code>, <code>.cpp</code>, or <code>.mm</code> file, declare it in <code>build.cf</code> via <code>build.CC</code>, and expose a clean C header imported with <code>import c &quot;&lt;header.h&gt;&quot;</code> (stays on the fast Flat-C11 <code>PureBackend</code>!):</p>
+<div class="code-header"><span class="tag-cf">c</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre><code>// bridge.h
+#pragma once
+#include &lt;stdint.h&gt;
+int32_t host_arch_bits(void);
+int32_t host_worker_slots(int32_t multiplier);
+</code></pre>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package main
 
-fn hardware_concurrency_and_arch(multiplier: i32) -&gt; (str, i32) {
-    mut threads: i32 = 1
-    mut arch := &quot;unknown&quot;
-
-    cpp {
-        #if defined(__aarch64__) || defined(_M_ARM64)
-            arch = &quot;arm64&quot;;
-        #elif defined(__x86_64__) || defined(_M_X64)
-            arch = &quot;x86_64&quot;;
-        #elif defined(__wasm__)
-            arch = &quot;wasm32&quot;;
-        #endif
-        threads = static_cast&lt;std::int32_t&gt;(std::thread::hardware_concurrency()) * multiplier;
-        if (threads &lt;= 0) threads = multiplier;
-    }
-
-    return (arch, threads)
-}
+import c &quot;bridge.h&quot;
 
 fn main() {
-    (arch, slots) := hardware_concurrency_and_arch(2)
-    println(&quot;arch_detected={} worker_slots&gt;={}&quot;, arch.length() &gt; 0, slots &gt;= 2)
+    bits := c.host_arch_bits()
+    slots := c.host_worker_slots(2)
+    println(&quot;arch_bits={} worker_slots&gt;={}&quot;, bits, slots &gt;= 2)
 }
 </code></pre>
-<div class="terminal-tray">
-  <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
-  <pre><code>arch_detected=true worker_slots&gt;=true
-</code></pre>
-</div>
     <div class="chapter-pager topic-pager">
       <a href="#ch10-hierarchical-cancellation-deadlines-coresynccontext" class="pager-card pager-prev" onclick="navigateToSubhead('10', 'ch10-hierarchical-cancellation-deadlines-coresynccontext'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 10.4)</span>
@@ -4842,9 +4827,9 @@ flags |= rl.ConfigFlags::FLAG_MSAA_4X_HINT
 </code></pre>
 <p>Before writing code against a foreign header, run <code>cfire inspect &quot;cpp zstd.h&quot;</code> from the terminal to list every discovered symbol and its mapped <code>.cf</code> signature.</p>
     <div class="chapter-pager topic-pager">
-      <a href="#ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" class="pager-card pager-prev" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion'); return false;">
+      <a href="#ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" class="pager-card pager-prev" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 11.1)</span>
-        <strong class="pager-title">Zero-Wrapper Interop: Inline cpp Blocks &amp; ABI Coercion</strong>
+        <strong class="pager-title">Zero-Wrapper Interop: import c, import cpp &amp; ABI Coercion</strong>
       </a>
       <a href="#ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims" class="pager-card pager-next" onclick="navigateToSubhead('11', 'ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 11.3) &rarr;</span>
@@ -5123,7 +5108,7 @@ cfire bench --bench-time 250 --filter &quot;hex encode&quot;
   </section>
   <section class="guide-topic" id="topic-ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix" data-topic-id="ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix" data-topic-title="Source-Mapped Sanitizers (--sanitize) &amp; Auto-Remediation (cfire fix)" data-short-title="12.3 Sanitizers &amp; Fix">
 <h3 class="guide-heading" id="ch12-source-mapped-sanitizers-sanitize-auto-remediation-cfire-fix"><span class="heading-hash">#</span><span class="heading-text">Source-Mapped Sanitizers (<code>--sanitize</code>) &amp; Auto-Remediation (<code>cfire fix</code>)</span></h3>
-<p>When your project mixes <code>.cf</code> code with raw <code>import cpp</code> headers or <code>cpp { ... }</code> blocks, pass <code>--sanitize</code> to <code>cfire test</code> or <code>cfire run</code>. The compiler links AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) with <code>#line</code> directives so any C buffer overflow, use-after-free, or signed integer overflow points directly to the offending <code>.cf</code> line:</p>
+<p>When your project mixes <code>.cf</code> code with <code>import c</code> / <code>import cpp</code> headers or <code>build.CC</code> native bridges, pass <code>--sanitize</code> to <code>cfire test</code> or <code>cfire run</code>. The compiler links AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) with <code>#line</code> directives so any C buffer overflow, use-after-free, or signed integer overflow points directly to the offending <code>.cf</code> line:</p>
 <div class="code-header"><span class="tag-cf">terminal</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>cfire test --sanitize
 cfire run --sanitize src/main.cf
@@ -5165,7 +5150,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/DEPRECATED-DISCARD</code></td><td>Migration</td><td><code>_ := expr</code> is not a discard form; write <code>_ = expr</code>.</td></tr>
       <tr><td><code>cfire/DEPRECATED-IN-PARAM</code></td><td>Migration</td><td>Explicit <code>in</code> intent; parameters are read-only by default.</td></tr>
       <tr><td><code>cfire/DEPRECATED-INTENT-POS</code></td><td>Migration</td><td><code>x: mut T</code> intent placement; write <code>mut x: T</code>.</td></tr>
-      <tr><td><code>cfire/DEPRECATED-MAP-TYPE</code></td><td>Migration</td><td>Raw <code>map[K]V</code> type syntax is rejected outside <code>cpp { ... }</code> blocks; use <code>make(collections.Map[K, V])</code> (<code>cfire fix</code> migrates automatically).</td></tr>
+      <tr><td><code>cfire/DEPRECATED-MAP-TYPE</code></td><td>Migration</td><td>Raw <code>map[K]V</code> type syntax is rejected; use <code>make(collections.Map[K, V])</code> (<code>cfire fix</code> migrates automatically).</td></tr>
       <tr><td><code>cfire/DEPRECATED-SEPARATOR</code></td><td>Syntax</td><td><code>::</code> used where <code>.</code> is required (only enum variants use <code>::</code>).</td></tr>
       <tr><td><code>cfire/DIVIDE-BY-ZERO</code></td><td>Detailed rule</td><td>Compile-Time Division or Modulo by Constant Zero</td></tr>
       <tr><td><code>cfire/DUPLICATE-DECLARATION</code></td><td>Declarations</td><td>Two declarations of the same type, function, method, parameter, or local variable in the same scope.</td></tr>
@@ -6788,7 +6773,7 @@ fn main() -&gt; void! {
     </div>
     <div class="toc-chapter-group" id="toc-group-11" style="display: none;">
       <ul class="toc-list">
-        <li><a href="#ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion" title="Zero-Wrapper Interop: Inline cpp Blocks &amp; ABI Coercion" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-inline-cpp-blocks-abi-coercion'); return false;">11.1 Inline C++ Blocks</a></li>
+        <li><a href="#ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion" title="Zero-Wrapper Interop: import c, import cpp &amp; ABI Coercion" onclick="navigateToSubhead('11', 'ch11-zero-wrapper-interop-import-c-import-cpp-abi-coercion'); return false;">11.1 Inline C++ Blocks</a></li>
         <li><a href="#ch11-importing-c-headers-using-bitwise-flag-enums-import-cpp" title="Importing C Headers &amp; Using Bitwise Flag Enums (import cpp)" onclick="navigateToSubhead('11', 'ch11-importing-c-headers-using-bitwise-flag-enums-import-cpp'); return false;">11.2 C Headers &amp; Flags</a></li>
         <li><a href="#ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims" title="Wrapping C Handles with Custom Deleters (Move-Only C++ RAII Shims)" onclick="navigateToSubhead('11', 'ch11-wrapping-c-handles-with-custom-deleters-move-only-c-raii-shims'); return false;">11.3 Wrapping C Handles wit..</a></li>
         <li><a href="#ch11-non-owning-cc-pointer-aliases-opaque-handle-pattern" title="Non-Owning C/C++ Pointer Aliases (Opaque Handle Pattern)" onclick="navigateToSubhead('11', 'ch11-non-owning-cc-pointer-aliases-opaque-handle-pattern'); return false;">11.4 Non-Owning C/C++ Point..</a></li>

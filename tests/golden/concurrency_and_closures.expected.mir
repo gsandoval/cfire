@@ -1,4 +1,4 @@
-MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=18)
+MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=19)
   closure_env #0 struct=@__env_closure_0 fn=@run_tasks$closure_0 drop=@none fields=0 escaping=false async=false
   closure_env #1 struct=@__env_closure_1 fn=@run_tasks$closure_1 drop=@none fields=0 escaping=false async=false
   closure_env #2 struct=@__env_closure_2 fn=@main$closure_0 drop=@__drop_closure_2 fields=1 escaping=false async=false
@@ -26,6 +26,8 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=18)
       goto -> bb2
     bb2 (async_after):
       %6 = copy %0
+      Drop(%4, size=8, align=8, fn=@__cfire_drop_t22)
+      Drop(%2, size=8, align=8, fn=@__cfire_drop_t22)
       return move %6
   }
   fn @apply_op -> i32 [lifted=false] {
@@ -102,8 +104,9 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=18)
   layout str [size=24, align=8, stride=24, drop=true]
   layout char [size=4, align=4, stride=4, drop=false]
   layout <error> [size=40, align=8, stride=40, drop=true]
-  layout async.Task[void] [size=8, align=8, stride=8, drop=false]
+  layout async.Task[void] [size=8, align=8, stride=8, drop=true]
   layout fn(i32) -> i32 [size=24, align=8, stride=24, drop=true]
   drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
   drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
+  drop_glue @__cfire_drop_t22 [size=8, align=8, fields=0]
   drop_glue @__cfire_drop_t23 [size=24, align=8, fields=0]

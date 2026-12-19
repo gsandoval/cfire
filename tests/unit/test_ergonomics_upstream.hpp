@@ -220,18 +220,21 @@ fuzz "shrink integer above 100" |x: i64| {
 
         // 4. Verify TEST-04: Automatic Resource-Leak Canary on unclosed file descriptor
         ScopedTempDir leak_tmp("cfire_native_fd_leak");
-        auto leak_cf = leak_tmp.file("leak_fail.cf", R"CF(package main
-test "deliberate fd leak" {
-    cpp {
-#if defined(_WIN32)
-        std::FILE* leaked_fp = std::fopen("NUL", "r");
-#else
-        std::FILE* leaked_fp = std::fopen("/dev/null", "r");
-#endif
-        (void)leaked_fp;
-    }
-}
-)CF");
+        auto seed_file = leak_tmp.file("leak_seed.txt", "x");
+        std::string seed_escaped = seed_file.string();
+        for (std::size_t pos = 0; (pos = seed_escaped.find('\\', pos)) != std::string::npos; pos += 2) {
+            seed_escaped.replace(pos, 1, "\\\\");
+        }
+        auto leak_cf = leak_tmp.file("leak_fail.cf", std::format(R"CF(package main
+import "core:fs"
+
+mut leaked_files: []fs.File = []
+
+test "deliberate fd leak" {{
+    f := try fs.open("{}", fs.OpenMode::Read)
+    leaked_files.push(move f)
+}}
+)CF", seed_escaped));
         run_cfire(std::format("test \"{}\"", leak_cf.string()))
             .assert_fail("TEST-04: leaked file descriptor fails test")
             .assert_contains("resource leak canary", "TEST-04: reports open file descriptor leak canary");
@@ -442,11 +445,14 @@ fn main() {}
                         std::format("UPSTREAM-02: expected actionable '[]byte(...)' diagnostic, got: {}", as_bytes ? std::string("ok") : as_bytes.error().text()));
             }
 
-            // UPSTREAM-02 Item 2: Top-level `cpp { ... }` is rejected with actionable diagnostic
+            // UPSTREAM-02 Item 2: Inline `cpp { ... }` is hard-removed with actionable migration diagnostic
             {
                 auto top_cpp = cfire::frontend::parse_source("bad_top_cpp.cf", "package main\ncpp { int x = 1; }\nfn main() {}\n");
-                require(!top_cpp.has_value() && top_cpp.error().contains("top-level 'cpp { ... }' blocks are not supported in cfire"),
-                        std::format("UPSTREAM-02: expected top-level cpp rejection diagnostic, got: {}", top_cpp ? "ok" : top_cpp.error()));
+                require(!top_cpp.has_value() && top_cpp.error().contains("inline 'cpp { ... }' blocks have been removed from cfire"),
+                        std::format("UPSTREAM-02: expected top-level cpp removal diagnostic, got: {}", top_cpp ? "ok" : top_cpp.error()));
+                auto fn_cpp = cfire::frontend::parse_source("bad_fn_cpp.cf", "package main\nfn main() {\n    cpp { int x = 1; }\n}\n");
+                require(!fn_cpp.has_value() && fn_cpp.error().contains("inline 'cpp { ... }' blocks have been removed from cfire"),
+                        std::format("UPSTREAM-02: expected fn-body cpp removal diagnostic, got: {}", fn_cpp ? "ok" : fn_cpp.error()));
             }
 
             // UPSTREAM-02 Item 3: `const` declaration is rejected with actionable diagnostic pointing to `:=`
@@ -1159,13 +1165,21 @@ test "upstream round 3 language, json, concurrency, and smart-ptr suite" {
                     .assert_ok("round 3 upstream suite passes");
 
                 // Test file using `import cpp` is automatically exempted from FD leak canary
+                (void)cf_tmp.file("cpp_fd_exempt/leak_helper.hpp", R"HPP(#pragma once
+#include <cstdio>
+inline void leak_one_fd() {
+#if defined(_WIN32)
+    std::FILE* fp = std::fopen("NUL", "r");
+#else
+    std::FILE* fp = std::fopen("/dev/null", "r");
+#endif
+    (void)fp;
+}
+)HPP");
                 auto cpp_fd_cf = cf_tmp.file("cpp_fd_exempt/cpp_fd_exempt_test.cf", R"CF(package main
-import cpp "<cstdio>"
+import cpp "leak_helper.hpp"
 test "cpp import exempts fd leak canary" {
-    cpp {
-        std::FILE* fp = std::fopen("/dev/null", "r");
-        (void)fp;
-    }
+    cpp.leak_one_fd()
 }
 )CF");
                 run_cfire(std::format("test \"{}\"", cpp_fd_cf.string()))

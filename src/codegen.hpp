@@ -685,8 +685,6 @@ public:
                 } else if constexpr (std::is_same_v<T, cfire::ir::IrAsyncScope>) {
                     return expr_references_ident(st.workers, ident) ||
                            stmts_reference_ident(st.body, ident);
-                } else if constexpr (std::is_same_v<T, cfire::ir::IrForeignBlock>) {
-                    return st.raw_code.find(ident) != std::string::npos;
                 } else if constexpr (std::is_same_v<T, cfire::ir::IrExprStmt>) {
                     return expr_references_ident(st.expr, ident);
                 }
@@ -1220,7 +1218,7 @@ public:
     }
 
     [[nodiscard]] auto is_cpp_qualifier(std::string_view mod) const -> bool {
-        return mod == "cpp" || cf_.cpp_qualifiers.contains(std::string(mod));
+        return mod == "cpp" || cf_.is_foreign_qualifier(mod);
     }
 
     [[nodiscard]] auto lower_owning_type(const TypeRef& tr) const -> std::string {

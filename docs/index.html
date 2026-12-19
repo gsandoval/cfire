@@ -2552,7 +2552,7 @@ $ cd standalone_pkg && cmake -B build && cmake --build build
           <td>Pragmas/wrappers (<code>{.importcpp.}</code> in Nim; <code>extern</code> in Jakt).</td>
           <td>Requires <code>unsafe</code> C FFI or <code>cxx</code>/<code>bindgen</code> bridges.</td>
           <td><code>foreign</code> C blocks (Odin) or <code>cgo</code> overhead (Go).</td>
-          <td><strong>Direct Clang AST header ingestion</strong> (<code>import cpp</code>) + inline <code>cpp { ... }</code>.</td>
+          <td><strong>Direct Clang AST header ingestion</strong> (<code>import c</code> on Flat-C11 + <code>import cpp</code>) and <code>build.CC</code> <code>.c</code>/<code>.cpp</code>/<code>.mm</code> bridges.</td>
         </tr>
         <tr>
           <td><strong>Standard Library Scope</strong></td>
@@ -2670,7 +2670,7 @@ fn main() {
     <a class="roadmap-card" href="guide.html#chapter-11">
       <div class="roadmap-num">Chapter 11</div>
       <h4>C/C++ Interop &amp; Native Dependencies</h4>
-      <p>Clang JSON AST header ingestion (<code>import cpp</code>), automatic string boundary coercion, and inline <code>cpp { ... }</code>.</p>
+      <p>Clang JSON AST header ingestion (<code>import c</code> for Flat-C11, <code>import cpp</code> for direct C++), automatic string boundary coercion, and <code>build.CC</code> native bridges.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-12">
       <div class="roadmap-num">Chapter 12</div>

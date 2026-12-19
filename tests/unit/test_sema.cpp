@@ -406,7 +406,7 @@ fn main() {
     }
 
     {
-        auto cpp_brace_ast = cfire::frontend::parse_source("cpp_brace_comments.cf", R"(package main
+        auto cpp_brace_res = cfire::frontend::parse_source_resilient("cpp_brace_comments.cf", R"(package main
 fn main() {
     cpp {
         // unmatched opening brace in line comment: {
@@ -416,9 +416,15 @@ fn main() {
         (void)s;
         (void)c;
     }
+    x := 1
+    println("{}", x)
 }
 )");
-        require(cpp_brace_ast.has_value(), "lexer cpp {} block ignores braces inside C++ comments, strings, and char literals");
+        require(!cpp_brace_res.ok() && cpp_brace_res.errors.size() == 1 &&
+                cpp_brace_res.errors[0].contains("inline 'cpp { ... }' blocks have been removed from cfire"),
+            std::format("removed cpp {{}} block with tricky braces emits exactly 1 migration error (got {})", cpp_brace_res.errors.size()));
+        require(cpp_brace_res.ast.functions.size() == 1 && cpp_brace_res.ast.functions[0].body.size() == 2,
+            "resilient parse preserves statements immediately following removed cpp {} block");
     }
 
     {
@@ -426,19 +432,17 @@ fn main() {
 
 fn main() {
     s := "escaped quote \"{\" inside string" // inline comment with unmatched {
-    cpp {
-        char ch = '{'; // C++ char literal brace
-        (void)ch;
-    }
+    ch := '{'
+    _ = ch
     if s != "" { // another { in comment
         println("ok")
     }
 }
 )";
         auto formatted = cfire::fmt::format_source(unformatted, "fmt_comment_brace.cf");
-        require(formatted.has_value(), "format_source succeeds with braces in strings, cpp char literals, and inline comments");
+        require(formatted.has_value(), "format_source succeeds with braces in strings, char literals, and inline comments");
         if (formatted) {
-            require(formatted->contains("\n    if s != \"\" {"), "formatter preserves 4-space indent after inline comment and cpp char literal '{'");
+            require(formatted->contains("\n    if s != \"\" {"), "formatter preserves 4-space indent after inline comment and char literal '{'");
             require(formatted->contains("\n        println(\"ok\")\n    }\n}"), "formatter does not over-indent closing braces after comment braces");
         }
     }
@@ -2921,20 +2925,19 @@ fn main() {}
         require(found_prefer_enum, "emitted cfire/PREFER-ENUM for STATE_* cluster");
     }
 
-    // 4.: cpp {} blocks and foreign C++ calls invalidate loans and null facts (F9)
-    // 4a. cpp {} invalidates active loan
+    // 4.: foreign C++ calls invalidate active loans (F9)
+    // 4a. foreign call invalidates active loan on passed slice
     require_sema_error(R"(package main
+import cpp "mem.h"
 fn main() {
     mut xs: []i32 = [10, 20]
     v := xs[0..1]
-    cpp {
-        // foreign modification
-    }
+    cpp.touch(xs)
     y := v[0]
 }
 )", "cfire/USE-AFTER-FREE");
 
-    // 4b/4c (null facts of raw pointers after `cpp {}` and foreign calls) retired with raw pointers.
+    // 4b/4c (null facts of raw pointers after foreign calls) retired with raw pointers.
 
 
     std::println("--- PASS: test_advanced_language_and_safety ");
@@ -3715,4 +3718,5 @@ fn main() {
 #include "test_mir_lowering.hpp"
 #include "test_phase4_foundation.hpp"
 #include "test_phase5_mir_c11.hpp"
+#include "test_phase8_llvm.hpp"
 #include "test_self_hosted_stdlib.hpp"

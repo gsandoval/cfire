@@ -1,0 +1,8 @@
+// inline `cpp { ... }` blocks are hard-removed; use `import c` + `build.CC` or `import cpp`.
+package main
+
+cpp { int top = 1; } //~ error cfire/SYNTAX
+
+fn main() {
+    cpp { int x = 2; (void)x; } //~ error cfire/SYNTAX
+}

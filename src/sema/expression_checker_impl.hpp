@@ -668,18 +668,18 @@
                 hint = "; '.or_error(...)' promotes 'T?' -> 'T!' and is only valid on optional 'T?' values";
             } else if (mem.field == "has_value") {
                 hint = is_opt
-                    ? "; use 'x != none' or 'if v := x { ... }' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)"
-                    : "; use 'if v := x { ... }' or 'match x { Ok(v) => ..., Err(e) => ... }' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)";
+                    ? "; use 'x != none' or 'if v := x { ... }' in cfire (raw C++ wrapper members are not part of the cfire API)"
+                    : "; use 'if v := x { ... }' or 'match x { Ok(v) => ..., Err(e) => ... }' in cfire (raw C++ wrapper members are not part of the cfire API)";
             } else if (mem.field == "value") {
                 hint = is_opt
-                    ? "; use 'x or default' or 'if v := x { ... }' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)"
-                    : "; use 'try x', 'x or ...', or 'if v := x { ... }' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)";
+                    ? "; use 'x or default' or 'if v := x { ... }' in cfire (raw C++ wrapper members are not part of the cfire API)"
+                    : "; use 'try x', 'x or ...', or 'if v := x { ... }' in cfire (raw C++ wrapper members are not part of the cfire API)";
             } else if (mem.field == "value_or") {
-                hint = "; use 'x or fallback' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)";
+                hint = "; use 'x or fallback' in cfire (raw C++ wrapper members are not part of the cfire API)";
             } else if (mem.field == "error") {
                 hint = is_opt
                     ? "; optional 'T?' has no error payload (only 'T!' does)"
-                    : "; use 'x or err { ... }' or 'match x { Ok(v) => ..., Err(e) => ... }' in cfire (raw C++ wrapper methods are only available inside 'cpp { }' blocks)";
+                    : "; use 'x or err { ... }' or 'match x { Ok(v) => ..., Err(e) => ... }' in cfire (raw C++ wrapper members are not part of the cfire API)";
             } else {
                 hint = "; only '.or_error()' on 'T?' and '.ignore_error()' on 'T!' are supported (unwrap with 'if v := x', 'or', or 'try' first)";
             }
@@ -699,7 +699,7 @@
         }
         std::string_view repl = builtin_method_replacement(kind, mem.field);
         std::string hint = repl.empty()
-            ? std::string("; raw C++ members are only available inside 'cpp { }' blocks")
+            ? std::string("; raw C++ members are not part of the cfire API")
             : std::format("; use '.{}()' instead", repl);
         return emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD", std::format("unknown {} method '{}'{}", type_name, mem.field, hint), {{"method", std::string(mem.field)}, {"replacement", std::string(repl)}}));
     }
@@ -2182,12 +2182,12 @@
                 return finalize(emit_error(diag_at(e->line, e->col, "cfire/RAW-POINTER", std::format(
                     "'{}x' takes a raw pointer, which cfire keeps to C++ interop: pass the value itself (parameters are views by default, "
                     "'mut' when the callee changes it), give each task its slot with 'scope.spawn |mut xs[i]|', hold heap data in "
-                    "'own[T]'/'shared[T]', or write the pointer code in a 'cpp {{ }}' block", un->op == "&mut" ? "&mut " : "&"))));
+                    "'own[T]'/'shared[T]', or move raw pointer code into a '.c'/'.cpp' helper via 'build.CC' + 'import c'", un->op == "&mut" ? "&mut " : "&"))));
             }
             if (un->op == "*") {
                 return finalize(emit_error(diag_at(e->line, e->col, "cfire/RAW-POINTER",
                     "'*p' dereferences a raw pointer, which cfire keeps to C++ interop: read a locked value as 'guard.value', "
-                    "reach an 'own[T]'/'shared[T]' through its fields, or write the pointer code in a 'cpp { }' block")));
+                    "reach an 'own[T]'/'shared[T]' through its fields, or move raw pointer code into a '.c'/'.cpp' helper via 'build.CC' + 'import c'")));
             }
             if (auto r = check_unary_expr(*un, e->line, e->col); !r) return finalize(std::move(r));
             if (un->op == "!" || un->op == "not") return finalize(check_bool_condition(un->operand, "operand of '!'"));
@@ -3609,7 +3609,7 @@
                 }
                 if (is_raw_wrapper && !callee_members_.contains(&mem)) {
                     return emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD",
-                        std::format("unknown {} method '{}'; raw C++ wrapper members are only available inside 'cpp {{ }}' blocks",
+                        std::format("unknown {} method '{}'; raw C++ wrapper members are not part of the cfire API",
                             is_opt ? "optional (`T?`)" : "fallible (`T!`)", mem.field),
                         {{"method", std::string(mem.field)}, {"replacement", ""}}));
                 }

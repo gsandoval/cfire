@@ -458,21 +458,22 @@ auto ws_upgrade_from_wire(
     return 1;
 }
 
-void ws_serve_conn(
+auto ws_accept_upgrade_conn(
     cfire_ws_server_s& srv,
     cfire_tcp_conn_t tcp_conn,
-    const cfire_ws_handler_vtable& handler,
-    bool async_session
-) {
+    cfire_http_req_wire& out_req,
+    cfire_ws_conn_t& out_ws,
+    cfire_error* out_err
+) -> bool {
+    out_req = {};
+    out_ws = nullptr;
     auto own_tcp = cfire::scope_exit([&]() {
         if (tcp_conn) cfire_tcp_conn_destroy(tcp_conn);
     });
     if (srv.tls_ctx && cfire_tls_ctx_valid(srv.tls_ctx)) {
         cfire_tcp_conn_set_timeout_ms(tcp_conn, std::max(500, srv.limits.header_timeout_ms));
-        cfire_error terr{};
-        if (!cfire_tls_ctx_wrap_server(srv.tls_ctx, tcp_conn, &terr)) {
-            cfire_error_free(&terr);
-            return;
+        if (!cfire_tls_ctx_wrap_server(srv.tls_ctx, tcp_conn, out_err)) {
+            return false;
         }
     }
 
@@ -480,11 +481,8 @@ void ws_serve_conn(
     auto free_as = cfire::scope_exit([&]() { cfire_http_assembler_destroy(as); });
 
     cfire_http_server_limits hlim{srv.limits.header_timeout_ms, 1000, 0, srv.limits.max_header_bytes, 0, 1, 1, 1, 1, srv.limits.max_websockets};
-    cfire_http_req_wire req{};
-    cfire_error rerr{};
-    if (!cfire_http_read_next_request(tcp_conn, as, &hlim, &req, &rerr)) {
-        cfire_error_free(&rerr);
-        return;
+    if (!cfire_http_read_next_request(tcp_conn, as, &hlim, &out_req, out_err)) {
+        return false;
     }
 
     cfire_owned_bytes tail_bytes{};
@@ -501,16 +499,29 @@ void ws_serve_conn(
     int fd = cfire_tcp_conn_release_fd(tcp_conn);
     cfire_close_guard_t guard = cfire_tcp_conn_close_guard(tcp_conn);
 
-    cfire_ws_conn_t ws = nullptr;
-    cfire_error uerr{};
-    if (!ws_upgrade_from_wire(&req, fd, tls_ssl, tls_ctx, guard, std::move(ahead), &ws, &uerr)) {
-        cfire_error_free(&uerr);
-        cfire_http_req_wire_free(&req);
+    if (!ws_upgrade_from_wire(&out_req, fd, tls_ssl, tls_ctx, guard, std::move(ahead), &out_ws, out_err)) {
+        cfire_http_req_wire_free(&out_req);
         if (tls_ssl || tls_ctx) cfire_tls_ssl_free(tls_ssl, tls_ctx);
         cfire_net_close_guarded(fd, guard);
+        return false;
+    }
+    cfire_ws_conn_set_max_frame_size(out_ws, srv.limits.max_frame_size);
+    return true;
+}
+
+void ws_serve_conn(
+    cfire_ws_server_s& srv,
+    cfire_tcp_conn_t tcp_conn,
+    const cfire_ws_handler_vtable& handler,
+    bool async_session
+) {
+    cfire_http_req_wire req{};
+    cfire_ws_conn_t ws = nullptr;
+    cfire_error uerr{};
+    if (!ws_accept_upgrade_conn(srv, tcp_conn, req, ws, &uerr)) {
+        cfire_error_free(&uerr);
         return;
     }
-    cfire_ws_conn_set_max_frame_size(ws, srv.limits.max_frame_size);
 
     if (!async_session) {
         if (handler.on_session) handler.on_session(handler.ctx, &req, ws);
@@ -1037,6 +1048,113 @@ void cfire_ws_server_serve_in_background(cfire_ws_server_t srv, cfire_ws_handler
         cfire_http_sessions_shutdown_all(srv->sessions);
         cfire_http_sessions_join_all(srv->sessions);
     });
+}
+
+int cfire_ws_server_bind(
+    uint16_t port,
+    const char* host,
+    size_t host_len,
+    const char* cert_file,
+    size_t cert_file_len,
+    const char* key_file,
+    size_t key_file_len,
+    const char* cert_pem,
+    size_t cert_pem_len,
+    const char* key_pem,
+    size_t key_pem_len,
+    cfire_ws_server_t* out_srv,
+    cfire_error* out_err
+) {
+    if (out_srv) *out_srv = nullptr;
+    cfire_tls_ctx_t tls_ctx = nullptr;
+    if ((cert_file && cert_file_len > 0) || (key_file && key_file_len > 0)) {
+        if (!cfire_tls_ctx_from_files(cert_file ? cert_file : "", cert_file_len,
+                                      key_file ? key_file : "", key_file_len, &tls_ctx, out_err)) {
+            return 0;
+        }
+    } else if ((cert_pem && cert_pem_len > 0) || (key_pem && key_pem_len > 0)) {
+        if (!cfire_tls_ctx_from_pem(cert_pem ? cert_pem : "", cert_pem_len,
+                                    key_pem ? key_pem : "", key_pem_len, &tls_ctx, out_err)) {
+            return 0;
+        }
+    }
+    const char* bind_host = (host && host_len > 0) ? host : "0.0.0.0";
+    size_t bind_len = (host && host_len > 0) ? host_len : 7u;
+    cfire_tcp_listener_t listener = nullptr;
+    if (!cfire_net_listen_tcp_addr(bind_host, bind_len, port, &listener, out_err)) {
+        if (tls_ctx) cfire_tls_ctx_release(tls_ctx);
+        return 0;
+    }
+    cfire_ws_server_t srv = cfire_ws_server_create(listener, tls_ctx);
+    if (tls_ctx) cfire_tls_ctx_release(tls_ctx);
+    if (out_srv) *out_srv = srv;
+    return srv ? 1 : 0;
+}
+
+int cfire_ws_server_enable_tls_files(cfire_ws_server_t srv, const char* cert, size_t cert_len, const char* key, size_t key_len, cfire_error* out_err) {
+    if (!srv) {
+        cfire::abi::set_err(out_err, "websocket.Server is moved-from");
+        return 0;
+    }
+    cfire_tls_ctx_t ctx = nullptr;
+    if (!cfire_tls_ctx_from_files(cert, cert_len, key, key_len, &ctx, out_err)) return 0;
+    if (srv->tls_ctx) cfire_tls_ctx_release(std::exchange(srv->tls_ctx, nullptr));
+    srv->tls_ctx = ctx;
+    return 1;
+}
+
+int cfire_ws_server_enable_tls_pem(cfire_ws_server_t srv, const char* cert, size_t cert_len, const char* key, size_t key_len, cfire_error* out_err) {
+    if (!srv) {
+        cfire::abi::set_err(out_err, "websocket.Server is moved-from");
+        return 0;
+    }
+    cfire_tls_ctx_t ctx = nullptr;
+    if (!cfire_tls_ctx_from_pem(cert, cert_len, key, key_len, &ctx, out_err)) return 0;
+    if (srv->tls_ctx) cfire_tls_ctx_release(std::exchange(srv->tls_ctx, nullptr));
+    srv->tls_ctx = ctx;
+    return 1;
+}
+
+int cfire_ws_server_accept(cfire_ws_server_t srv, cfire_ws_conn_t* out_ws, cfire_error* out_err) {
+    if (out_ws) *out_ws = nullptr;
+    if (!srv || !srv->listener) {
+        cfire::abi::set_err(out_err, "websocket.Server is not listening");
+        return 0;
+    }
+    cfire_tcp_conn_t tcp_conn = nullptr;
+    if (!cfire_tcp_listener_accept(srv->listener, &tcp_conn, out_err)) {
+        return 0;
+    }
+    cfire_http_req_wire req{};
+    cfire_ws_conn_t ws = nullptr;
+    if (!ws_accept_upgrade_conn(*srv, tcp_conn, req, ws, out_err)) {
+        return 0;
+    }
+    cfire_http_req_wire_free(&req);
+    if (out_ws) *out_ws = ws;
+    return ws ? 1 : 0;
+}
+
+cfire_ws_handler_vtable cfire_ws_closure_to_handler(cfire_http_ws_route_tramp tramp, cfire_closure_void cl) {
+    struct WsClosureWrap {
+        cfire_http_ws_route_tramp tramp;
+        cfire_closure_void cl;
+    };
+    if (!tramp) {
+        if (cl.drop) cl.drop(cl.ctx);
+        return {};
+    }
+    auto* wp = new WsClosureWrap{tramp, cl};
+    auto on_session = +[](void* ctx, const cfire_http_req_wire* req, cfire_ws_conn_t ws) {
+        auto* w = static_cast<WsClosureWrap*>(ctx);
+        w->tramp(w->cl.fn, w->cl.ctx, req, ws);
+    };
+    auto drop = +[](void* ctx) {
+        auto* w = static_cast<WsClosureWrap*>(ctx);
+        if (w->cl.drop) w->cl.drop(w->cl.ctx);
+        delete w;
+    };
+    return cfire_ws_handler_vtable{wp, on_session, drop};
 }
 
 } // extern "C"

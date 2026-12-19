@@ -352,7 +352,7 @@ struct StructFieldLine {
             continue;
         }
         if (c == '\'') {
-            // C++ char literal inside cpp {} block (e.g. '{', '\'', '\x7b')
+            // Char literal (e.g. '{', '\'', '\x7b')
             if (k + 2 < line.size() && line[k + 1] != '\\' && line[k + 2] == '\'') {
                 k += 2;
                 continue;
@@ -443,7 +443,7 @@ inline void align_struct_fields(std::vector<std::string>& lines, const std::vect
 
 // Canonically formats a `.cf` source string:
 // 1. Validates syntax via Lexer + Parser.
-// 2. Preserves all comments, raw strings, and inline `cpp { ... }` blocks.
+// 2. Preserves all comments and raw strings.
 // 3. Normalizes 4-space block indentation, struct field + tag column alignment, and blank lines.
 // 4. Verifies post-format AST roundtrip invariant so formatting can never corrupt source code.
 [[nodiscard]] CFIRE_FMT_INLINE auto format_source(std::string_view src, std::string_view filename)
@@ -506,7 +506,7 @@ inline void align_struct_fields(std::vector<std::string>& lines, const std::vect
             }
             for (const auto& t : *printed_toks) {
                 if (t.kind == TokenKind::Eof) continue;
-                if (t.kind == TokenKind::RawString || t.kind == TokenKind::String || t.kind == TokenKind::CppBlock) {
+                if (t.kind == TokenKind::RawString || t.kind == TokenKind::String) {
                     const std::size_t nl_count = static_cast<std::size_t>(std::count(t.lexeme.begin(), t.lexeme.end(), '\n'));
                     if (nl_count > 0 && t.line >= 1) {
                         const std::size_t sl = static_cast<std::size_t>(t.line - 1);

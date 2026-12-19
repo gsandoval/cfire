@@ -552,7 +552,10 @@ inline void append_swift_runtime_ldflags(BuildPlan& plan) {
     const ExternalDepSpec& dep,
     const BuildPlan& plan
 ) -> std::string {
-    const bool is_cpp = (sf.extension() != ".c");
+    const std::string ext = sf.extension().string();
+    const bool is_objcxx = (ext == ".mm");
+    const bool is_objc = (ext == ".m");
+    const bool is_cpp = is_objcxx || (ext != ".c" && !is_objc);
     const bool is_wasm = is_wasm_triple(plan.target_triple);
     const bool is_win = is_windows_triple(plan.target_triple);
     const bool is_apple = plan.is_ios || is_apple_triple(plan.target_triple);
@@ -570,6 +573,9 @@ inline void append_swift_runtime_ldflags(BuildPlan& plan) {
     } else {
         std::string tool = is_cpp ? resolve_cxx_compiler(plan.target_triple) : resolve_c_compiler(plan.target_triple);
         cc = tool + (is_cpp ? " -std=c++2b" : " -std=c17");
+        if (is_objcxx || is_objc) {
+            cc += " -fobjc-arc";
+        }
         if (!plan.target_triple.empty() && !compiler_is_gcc_driver(tool)) {
             cc += " --target=" + plan.target_triple;
         }

@@ -91,122 +91,6 @@ struct CheckOptions {
 
 namespace detail {
 
-[[nodiscard]] inline auto stmts_contain_cpp_block(const std::vector<cfire::frontend::StmtPtr>& stmts) -> bool;
-
-[[nodiscard]] inline auto expr_contains_cpp_block(const cfire::frontend::ExprPtr& e) -> bool {
-    if (!e) return false;
-    return std::visit([&](const auto& ex) -> bool {
-        using T = std::decay_t<decltype(ex)>;
-        if constexpr (std::is_same_v<T, cfire::frontend::LiteralExpr>) {
-            for (const auto& snip : ex.interp_snippets) {
-                if (expr_contains_cpp_block(snip.expr)) return true;
-            }
-            return false;
-        } else if constexpr (std::is_same_v<T, cfire::frontend::UnaryExpr>) {
-            return expr_contains_cpp_block(ex.operand);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::BinaryExpr>) {
-            return expr_contains_cpp_block(ex.left) || expr_contains_cpp_block(ex.right);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::MemberExpr>) {
-            return expr_contains_cpp_block(ex.object);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::IndexExpr>) {
-            return expr_contains_cpp_block(ex.object) || expr_contains_cpp_block(ex.index);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::SliceExpr>) {
-            return expr_contains_cpp_block(ex.object) || expr_contains_cpp_block(ex.start) || expr_contains_cpp_block(ex.end);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::StructLitExpr>) {
-            for (const auto& f : ex.fields) {
-                if (expr_contains_cpp_block(f.value)) return true;
-            }
-            return false;
-        } else if constexpr (std::is_same_v<T, cfire::frontend::ArrayLitExpr> ||
-                             std::is_same_v<T, cfire::frontend::TupleExpr>) {
-            for (const auto& el : ex.elements) {
-                if (expr_contains_cpp_block(el)) return true;
-            }
-            return false;
-        } else if constexpr (std::is_same_v<T, cfire::frontend::ClosureExpr>) {
-            for (const auto& sc : ex.slot_captures) {
-                if (expr_contains_cpp_block(sc.second)) return true;
-            }
-            return stmts_contain_cpp_block(ex.body);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::CallExpr>) {
-            if (expr_contains_cpp_block(ex.callee)) return true;
-            for (const auto& a : ex.args) {
-                if (expr_contains_cpp_block(a.value)) return true;
-            }
-            if (ex.block_arg) {
-                for (const auto& sc : ex.block_arg->slot_captures) {
-                    if (expr_contains_cpp_block(sc.second)) return true;
-                }
-                if (stmts_contain_cpp_block(ex.block_arg->body)) return true;
-            }
-            return false;
-        } else if constexpr (std::is_same_v<T, cfire::frontend::TryExpr>) {
-            return expr_contains_cpp_block(ex.inner);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::OrExpr>) {
-            return expr_contains_cpp_block(ex.inner) ||
-                   expr_contains_cpp_block(ex.fallback_val) ||
-                   stmts_contain_cpp_block(ex.handler_body);
-        } else if constexpr (std::is_same_v<T, cfire::frontend::MatchExpr>) {
-            if (expr_contains_cpp_block(ex.target)) return true;
-            for (const auto& arm : ex.arms) {
-                if (expr_contains_cpp_block(arm.guard) || stmts_contain_cpp_block(arm.body)) return true;
-            }
-            return false;
-        } else {
-            return false;
-        }
-    }, e->node);
-}
-
-[[nodiscard]] inline auto stmts_contain_cpp_block(const std::vector<cfire::frontend::StmtPtr>& stmts) -> bool {
-    for (const auto& s : stmts) {
-        if (!s) continue;
-        bool found = std::visit([&](const auto& st) -> bool {
-            using T = std::decay_t<decltype(st)>;
-            if constexpr (std::is_same_v<T, cfire::frontend::CppBlockStmt>) {
-                return true;
-            } else if constexpr (std::is_same_v<T, cfire::frontend::VarDeclStmt> ||
-                                 std::is_same_v<T, cfire::frontend::DestructureVarDeclStmt>) {
-                return expr_contains_cpp_block(st.init);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::AssignStmt>) {
-                return expr_contains_cpp_block(st.target) || expr_contains_cpp_block(st.value);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::DestructureAssignStmt>) {
-                for (const auto& t : st.targets) {
-                    if (expr_contains_cpp_block(t)) return true;
-                }
-                return expr_contains_cpp_block(st.value);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::DeferStmt>) {
-                return expr_contains_cpp_block(st.call) || stmts_contain_cpp_block(st.body);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::ReturnStmt>) {
-                return expr_contains_cpp_block(st.value);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::IfStmt>) {
-                return expr_contains_cpp_block(st.cond) ||
-                       expr_contains_cpp_block(st.unwrap_init) ||
-                       stmts_contain_cpp_block(st.then_body) ||
-                       stmts_contain_cpp_block(st.else_body);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::ForStmt>) {
-                return expr_contains_cpp_block(st.iter_expr) ||
-                       expr_contains_cpp_block(st.range_end) ||
-                       stmts_contain_cpp_block(st.body);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::MatchStmt>) {
-                if (expr_contains_cpp_block(st.target)) return true;
-                for (const auto& arm : st.arms) {
-                    if (expr_contains_cpp_block(arm.guard) || stmts_contain_cpp_block(arm.body)) return true;
-                }
-                return false;
-            } else if constexpr (std::is_same_v<T, cfire::frontend::AsyncScopeStmt>) {
-                return expr_contains_cpp_block(st.workers) || stmts_contain_cpp_block(st.body);
-            } else if constexpr (std::is_same_v<T, cfire::frontend::ExprStmt>) {
-                return expr_contains_cpp_block(st.expr);
-            } else {
-                return false;
-            }
-        }, s->node);
-        if (found) return true;
-    }
-    return false;
-}
-
 struct ScopedDevDebugGuard {
     bool active = false;
 
@@ -257,30 +141,8 @@ struct ScopedDevDebugGuard {
     for (const auto& imp : ast.imports) {
         if (imp.is_cpp) return true;
     }
-    for (const auto& st : ast.structs) {
-        for (const auto& f : st.fields) {
-            if (detail::expr_contains_cpp_block(f.default_val)) return true;
-        }
-    }
-    for (const auto& gv : ast.global_vars) {
-        if (detail::expr_contains_cpp_block(gv.value)) return true;
-    }
-    for (const auto& fn : ast.functions) {
-        if (detail::stmts_contain_cpp_block(fn.body)) return true;
-    }
-    for (const auto& t : ast.tests) {
-        for (const auto& p : t.params) {
-            if (detail::expr_contains_cpp_block(p.default_val)) return true;
-        }
-        for (const auto& bv : t.bench_variations) {
-            for (const auto& v : bv.values) {
-                if (detail::expr_contains_cpp_block(v)) return true;
-            }
-            if (detail::expr_contains_cpp_block(bv.source_expr)) return true;
-            if (detail::expr_contains_cpp_block(bv.range_start)) return true;
-            if (detail::expr_contains_cpp_block(bv.range_end)) return true;
-        }
-        if (detail::stmts_contain_cpp_block(t.body)) return true;
+    for (const auto& imp : ast.file_imports) {
+        if (imp.is_cpp) return true;
     }
     return false;
 }

@@ -11,10 +11,10 @@ namespace {
     const cfire::ir::IrTestDecl* ir_td
 ) -> bool {
     for (const auto& imp : ast.imports) {
-        if (imp.is_cpp || imp.path == "ext:gfx/surface") return false;
+        if (imp.is_foreign() || imp.path == "ext:gfx/surface") return false;
     }
     for (const auto& imp : ast.file_imports) {
-        if (imp.is_cpp || imp.path == "ext:gfx/surface") return false;
+        if (imp.is_foreign() || imp.path == "ext:gfx/surface") return false;
     }
     if (!ir_td) return true;
     if (prog && prog->mir) {

@@ -18,7 +18,7 @@ enum class TokenKind : int {
     RawString, // Backtick `...`
     Char,      // Unicode scalar literal 'a', 'é', '🦀', '\u{1F980}'; the lexeme keeps its quotes
     Byte,      // ASCII byte literal b'L'; the lexeme keeps its b'...' quotes
-    CppBlock,  // Balanced `{ ... }` after `cplusplus` or `cpp`
+    CppBlock,  // Removed inline cpp { ... } block; lexed as a balanced span solely to emit a single migration error
 
     // Keywords (29)
     KwPackage,

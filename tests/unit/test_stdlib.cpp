@@ -378,14 +378,12 @@ cpp {
 }
 )";
     auto ast = cfire::frontend::parse_source("test_cpp_escape.cf", src);
-    require(ast.has_value(), "parse test_cpp_escape.cf with cpp { ... }");
-    if (ast.has_value()) {
-        auto checked = cfire::frontend::analyze(std::move(*ast));
-        require(checked.has_value(), "analyze test_cpp_escape.cf");
-        if (checked.has_value()) {
-            std::string cpp_code = cfire::frontend::emit_cpp(*checked);
-            require(cpp_code.contains("int val = 42;"), "codegen preserves cpp block verbatim");
-        }
+    require(!ast.has_value(), "inline cpp { ... } block must be rejected");
+    if (!ast.has_value()) {
+        std::string msg = ast.error();
+        require(msg.contains("inline 'cpp { ... }' blocks have been removed from cfire") &&
+                msg.contains("import c") && msg.contains("build.CC") && msg.contains("import cpp"),
+            std::format("expected migration diagnostic for removed cpp block, got: {}", msg));
     }
     std::println("--- PASS: test_cpp_escape_hatch_execution");
 }
@@ -814,6 +812,45 @@ void test_relocatable_cmake_ejection([[maybe_unused]] const std::filesystem::pat
         std::string build_out = cfire::bridge::run_command_capture(cmd, build_rc);
         require(build_rc == 0, std::format("ejected CMake project builds standalone: {}", build_out));
     }
+    // Pure C11 adaptive eject (default backend=auto)
+    {
+        auto c11_eject = tmp_eject_scope.path / "cfire_c11_eject";
+        auto ej_c = cfire::build::eject_cmake("examples/07-types-match-map/main.cf", rt_dir, c11_eject);
+        require(ej_c.has_value() && *ej_c == "c", "pure .cf eject_cmake selects C11 backend");
+        require(std::filesystem::exists(c11_eject / "main.c"), "C11 eject writes main.c");
+        require(!std::filesystem::exists(c11_eject / "main.cpp"), "C11 eject does not write main.cpp");
+        require(std::filesystem::exists(c11_eject / "cfire_c11_rt.h"), "C11 eject copies cfire_c11_rt.h");
+        auto cm_c = cfire::build::read_file_text(c11_eject / "CMakeLists.txt");
+        require(cm_c.has_value() && cm_c->contains("CMAKE_C_STANDARD 11") && cm_c->contains("add_executable(app main.c)"),
+            "C11 eject CMakeLists.txt sets CMAKE_C_STANDARD 11 and builds main.c");
+        if (cmake_check == 0) {
+            int build_rc = 0;
+            std::string cmd = std::format("cmake -S \"{}\" -B \"{}/build\" && cmake --build \"{}/build\" && \"{}/build/app\"",
+                c11_eject.string(), c11_eject.string(), c11_eject.string(), c11_eject.string());
+            std::string build_out = cfire::bridge::run_command_capture(cmd, build_rc);
+            require(build_rc == 0, std::format("ejected C11 CMake project builds & runs standalone: {}", build_out));
+        }
+        std::filesystem::remove_all(c11_eject);
+    }
+
+    // Forced C++23 eject (--backend=cpp)
+    {
+        struct BackendModeGuard {
+            std::string saved = cfire::build::g_backend_mode;
+            ~BackendModeGuard() { cfire::build::g_backend_mode = saved; }
+        } guard;
+        cfire::build::g_backend_mode = "cpp";
+        auto cpp_eject = tmp_eject_scope.path / "cfire_cpp_eject";
+        auto ej_cpp = cfire::build::eject_cmake("examples/07-types-match-map/main.cf", rt_dir, cpp_eject);
+        require(ej_cpp.has_value() && *ej_cpp == "cpp", "forced --backend=cpp eject selects C++23");
+        require(std::filesystem::exists(cpp_eject / "main.cpp"), "C++23 eject writes main.cpp");
+        require(!std::filesystem::exists(cpp_eject / "main.c"), "C++23 eject does not write main.c");
+        auto cm_cpp = cfire::build::read_file_text(cpp_eject / "CMakeLists.txt");
+        require(cm_cpp.has_value() && cm_cpp->contains("add_executable(app main.cpp)"),
+            "C++23 eject CMakeLists.txt builds main.cpp");
+        std::filesystem::remove_all(cpp_eject);
+    }
+
     std::filesystem::remove_all(tmp_eject);
     std::println("--- PASS: test_relocatable_cmake_ejection");
 }

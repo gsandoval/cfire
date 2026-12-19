@@ -783,7 +783,7 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
 
     auto collect_imports = [&](const cfire::frontend::FileAST& src_ast, const std::filesystem::path& src_dir) {
         for (const auto& imp : src_ast.imports) {
-            if (!imp.is_cpp && (imp.path.starts_with("./") || imp.path.starts_with("../"))) {
+            if (!imp.is_foreign() && (imp.path.starts_with("./") || imp.path.starts_with("../"))) {
                 std::filesystem::path target = src_dir / imp.path;
                 std::vector<std::filesystem::path> cf_files;
                 std::error_code ec;
@@ -831,9 +831,9 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
                         ws.local_packages.push_back(std::move(pkg));
                     }
                 }
-            } else if (imp.is_cpp) {
+            } else if (imp.is_foreign()) {
                 cfire::build::BuildPlan lsp_plan;
-                lsp_plan.cflags = {"-std=c++2b", "-I" + src_dir.string()};
+                lsp_plan.cflags = {imp.is_c ? "-std=c11" : "-std=c++2b", "-I" + src_dir.string()};
                 // Check sibling or parent `build.cf` for local C/C++ include directories, deps, defines, and PkgConfig
                 std::filesystem::path search_dir = src_dir;
                 for (int depth = 0; depth < 6 && !search_dir.empty(); ++depth) {
@@ -883,7 +883,7 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
                     auto it = cpp_header_cache_.find(cache_key);
                     if (it == cpp_header_cache_.end()) {
                         auto cache_dir = src_dir / ".cfire" / "cache";
-                        if (auto idx = cfire::bridge::inspect_header(imp.path, cflags, cache_dir)) {
+                        if (auto idx = cfire::bridge::inspect_header(imp.path, cflags, cache_dir, "", imp.is_c)) {
                             it = cpp_header_cache_.emplace(cache_key, std::move(*idx)).first;
                         }
                     }

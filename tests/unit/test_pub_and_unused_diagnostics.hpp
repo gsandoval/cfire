@@ -270,9 +270,7 @@ pub fn run_b() -> i64 {
         auto cpp_used_cf = ws.file("pkg_cpp_used/cpp_used.cf", R"CF(package pkg_cpp_used
 import cpp "inc.h"
 pub fn use_cpp() -> i64 {
-    mut v: i64 = 0
-    cpp { v = cpp_ok(); }
-    return v
+    return i64(cpp.cpp_ok())
 }
 )CF");
         ws.file("pkg_cpp_unused/inc.h", "#pragma once\nstatic inline int cpp_ok(void) { return 3; }\n");
@@ -306,11 +304,11 @@ pub fn no_cpp() -> i64 { return 1 }
 
         auto cpp_u_diags = cfire::analysis::check_source(cpp_used_cf.string(), cfire::fs::read_text(cpp_used_cf).value_or(""), popts);
         require(!has_diag(cpp_u_diags, "cfire/UNUSED-IMPORT"),
-            "import cpp exempt when file has cpp { ... } block");
+            "import cpp used via cpp.* emits zero UNUSED-IMPORT warnings");
 
         auto cpp_un_diags = cfire::analysis::check_source(cpp_unused_cf.string(), cfire::fs::read_text(cpp_unused_cf).value_or(""), popts);
         require(has_diag(cpp_un_diags, "cfire/UNUSED-IMPORT"),
-            "import cpp without cpp {} or cpp.* usage warns UNUSED-IMPORT");
+            "import cpp without cpp.* usage warns UNUSED-IMPORT");
 
         // Plain `cfire fix` (`MachineApplicable`) deletes unused imports, including EOF without trailing newline,
         // and skips deletion when an unresolved error exists in the same file.
@@ -525,15 +523,6 @@ fn main() {
     println("RUN_OUT={}", lib.public_entry())
 }
 )CF");
-        // Separate package with `cpp { ... }` -> UNUSED-SYMBOL suppressed for package
-        auto cpp_pkg_cf = ws.file("cpppkg/main.cf", R"CF(package main
-fn maybe_called_from_cpp() -> i64 { return 7 }
-fn main() {
-    mut r: i64 = 0
-    cpp { r = 1; }
-    println("{}", r)
-}
-)CF");
 
         cfire::analysis::CheckOptions bopts;
         bopts.verify_cpp_backend = false;
@@ -554,9 +543,6 @@ fn main() {
         require(!has_diag(diags, "cfire/UNUSED-SYMBOL", "'_suppressed_fn'"), "_suppressed_fn exempt");
         require(!has_diag(diags, "cfire/UNUSED-SYMBOL", "'test_only_helper'"), "sibling *_test.cf symbol exempt on build");
         require(!has_diag(diags, "cfire/UNUSED-SYMBOL", "'main'"), "fn main exempt");
-
-        auto cpp_diags = cfire::analysis::check_source(cpp_pkg_cf.string(), cfire::fs::read_text(cpp_pkg_cf).value_or(""), bopts);
-        require(!has_diag(cpp_diags, "cfire/UNUSED-SYMBOL"), "package with cpp {} exempt from UNUSED-SYMBOL");
 
         // Regular CLI warning delivery on build, run, test (to stderr while exiting 0) + TestResultCache replay
         auto run_out_path = ws.path / "run.stdout";
@@ -608,9 +594,7 @@ import cpp "hdr_a.h"
 import cpp "hdr_b.h"
 
 pub fn sum_cpp() -> i64 {
-    mut s: i64 = 0
-    cpp { s = cfa_val() + cfb_val(); }
-    return s
+    return i64(cpp.cfa_val()) + i64(cpp.cfb_val())
 }
 )CF");
         auto dup_cpp_cf = ws.file("mcpp_dup/dup.cf", R"CF(package mcpp_dup
@@ -619,9 +603,7 @@ import cpp "hdr_a.h"
 import cpp "hdr_a.h"
 
 pub fn f() -> i64 {
-    mut s: i64 = 0
-    cpp { s = 1; }
-    return s
+    return i64(cpp.cfa_d())
 }
 )CF");
         ws.file("mcpp_dup/hdr_a.h", "#pragma once\nstatic inline int cfa_d(void) { return 1; }\n");
@@ -632,7 +614,7 @@ pub fn f() -> i64 {
         auto mcpp_diags = cfire::analysis::check_source(
             multi_cpp_cf.string(), cfire::fs::read_text(multi_cpp_cf).value_or(""), mopts);
         require(!has_diag(mcpp_diags, "cfire/UNUSED-IMPORT"),
-            "two distinct `import cpp` headers used by cpp {} emit zero UNUSED-IMPORT warnings");
+            "two distinct `import cpp` headers used via cpp.* emit zero UNUSED-IMPORT warnings");
 
         auto dcpp_diags = cfire::analysis::check_source(
             dup_cpp_cf.string(), cfire::fs::read_text(dup_cpp_cf).value_or(""), mopts);

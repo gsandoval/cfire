@@ -84,6 +84,7 @@ inline constexpr std::string_view kMinSupportedIosVersion = "16.3";
 inline std::string g_sanitizer_set = "address,undefined";
 
 inline std::string g_backend_mode = "auto";
+inline bool g_explain_backend = false;
 
 [[nodiscard]] inline auto parse_macos_version_pair(std::string_view ver) -> std::optional<std::pair<int, int>> {
     if (ver.empty()) return std::nullopt;
@@ -131,6 +132,11 @@ inline std::string g_backend_mode = "auto";
 [[nodiscard]] inline auto is_wasm_triple(std::string_view target_triple) noexcept -> bool {
     return target_triple == "wasm" || target_triple == "web" ||
            target_triple.find("wasm") != std::string_view::npos;
+}
+
+[[nodiscard]] inline auto is_wasm_standalone_triple(std::string_view target_triple) noexcept -> bool {
+    return target_triple == "wasm32-unknown-unknown" || target_triple == "wasm32" ||
+           target_triple == "wasm-standalone";
 }
 
 [[nodiscard]] inline auto is_windows_triple(std::string_view target_triple) noexcept -> bool {

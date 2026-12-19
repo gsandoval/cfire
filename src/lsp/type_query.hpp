@@ -512,7 +512,7 @@ struct StrippedTypeInfo {
     if (alias.empty()) return nullptr;
     if (ast) {
         for (const auto& imp : ast->imports) {
-            if (imp.is_cpp) continue;
+            if (imp.is_foreign()) continue;
             for (const auto& mod : cfire::doc::stdlib_catalog()) {
                 bool path_match = (mod.import_path == imp.path) ||
                     std::ranges::find(mod.aliases, imp.path) != mod.aliases.end();

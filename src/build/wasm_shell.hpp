@@ -230,5 +230,106 @@ inline constexpr std::string_view kConsoleShellHtml = R"HTML(<!DOCTYPE html>
     );
 }
 
+// --- Standalone wasm32-unknown-unknown (Zero Emscripten) ---
+
+struct StandaloneWasmTools {
+    std::string clang;
+    std::string wasm_ld;
+};
+
+[[nodiscard]] inline auto resolve_standalone_wasm_tools() -> std::expected<StandaloneWasmTools, std::string> {
+    std::error_code ec;
+    auto is_exec_file = [&](const std::filesystem::path& p) -> bool {
+        return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
+    };
+    auto find_in_path = [&](const char* name) -> std::string {
+        const char* path_env = std::getenv("PATH");
+        if (!path_env) return {};
+        std::string_view sv(path_env);
+        while (!sv.empty()) {
+            auto sep = sv.find(':');
+            std::string_view dir = (sep == std::string_view::npos) ? sv : sv.substr(0, sep);
+            if (!dir.empty()) {
+                std::filesystem::path cand = std::filesystem::path(dir) / name;
+                ec.clear();
+                if (is_exec_file(cand)) return cand.string();
+            }
+            if (sep == std::string_view::npos) break;
+            sv.remove_prefix(sep + 1);
+        }
+        return {};
+    };
+    const std::string_view kDirs[] = {
+        "/opt/homebrew/opt/llvm/bin",
+        "/usr/local/opt/llvm/bin",
+        "/opt/homebrew/opt/emscripten/libexec/llvm/bin",
+        "/usr/local/opt/emscripten/libexec/llvm/bin",
+        "/usr/bin",
+    };
+    std::string ld_bin;
+    if (const char* env_ld = std::getenv("CFIRE_WASM_LD"); env_ld && env_ld[0] != '\0') {
+        ec.clear();
+        if (is_exec_file(env_ld)) ld_bin = env_ld;
+    }
+    if (ld_bin.empty()) {
+        for (std::string_view d : kDirs) {
+            std::filesystem::path cand = std::filesystem::path(d) / "wasm-ld";
+            ec.clear();
+            if (is_exec_file(cand)) { ld_bin = cand.string(); break; }
+        }
+    }
+    if (ld_bin.empty()) ld_bin = find_in_path("wasm-ld");
+
+    std::string cc_bin;
+    if (const char* env_cc = std::getenv("CFIRE_WASM_CLANG"); env_cc && env_cc[0] != '\0') {
+        ec.clear();
+        if (is_exec_file(env_cc)) cc_bin = env_cc;
+    }
+    if (cc_bin.empty() && !ld_bin.empty()) {
+        // Prefer the clang paired with the discovered wasm-ld.
+        std::filesystem::path sib = std::filesystem::path(ld_bin).parent_path() / "clang";
+        ec.clear();
+        if (is_exec_file(sib)) cc_bin = sib.string();
+    }
+    if (cc_bin.empty()) {
+        for (std::string_view d : kDirs) {
+            std::filesystem::path cand = std::filesystem::path(d) / "clang";
+            ec.clear();
+            if (is_exec_file(cand)) { cc_bin = cand.string(); break; }
+        }
+    }
+    if (cc_bin.empty()) cc_bin = find_in_path("clang");
+
+    if (cc_bin.empty() || ld_bin.empty()) {
+        return std::unexpected(
+            "standalone wasm32 toolchain requires 'clang' (with wasm32 target) and 'wasm-ld'.\n"
+            "Install LLVM (e.g. 'brew install llvm' or 'apt install clang lld') or set CFIRE_WASM_CLANG / CFIRE_WASM_LD."
+        );
+    }
+    return StandaloneWasmTools{std::move(cc_bin), std::move(ld_bin)};
+}
+
+inline constexpr std::string_view kStandaloneWasmHostMjs = R"JS(// Minimal standalone host for cfire --target=wasm32-unknown-unknown (zero Emscripten)
+export async function runWasm(bytes, { onWrite, onEprint } = {}) {
+  const dec = new TextDecoder();
+  let mem = null;
+  const write = onWrite || ((s) => process.stdout.write(s));
+  const eprint = onEprint || ((s) => process.stderr.write(s));
+  const readStr = (ptr, len) => dec.decode(new Uint8Array(mem.buffer, ptr >>> 0, len >>> 0));
+  const imports = {
+    cfire: {
+      write(ptr, len) { write(readStr(ptr, len)); },
+      eprint(ptr, len) { eprint(readStr(ptr, len)); },
+      trap(ptr, len) { throw new Error("cfire wasm trap: " + readStr(ptr, len)); },
+      clock_ns() { return BigInt(Math.floor(performance.now() * 1e6)); },
+    },
+  };
+  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  mem = instance.exports.memory;
+  const rc = instance.exports._start();
+  return { exitCode: rc, exports: instance.exports };
+}
+)JS";
+
 
 } // namespace cfire::build

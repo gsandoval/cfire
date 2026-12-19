@@ -1290,8 +1290,7 @@ import "../sub"
 import cpp "../inc/local_hdr.h"
 
 fn main() {
-    mut hv: i64 = 0
-    cpp { hv = cf_local_val(); }
+    hv := i64(cpp.cf_local_val())
     println("RSP={}", hv + sub.a_val() + sub.b_val())
 }
 )CF");
@@ -1407,7 +1406,7 @@ test "split_cache_ok" {
 )CF");
         const std::string app_suite_q = cfire::bridge::shell_quote((cache_ws / "app").string());
         std::string tc1 = cfire::bridge::run_command_capture(
-            std::format("{} test {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+            std::format("{} test --backend=cpp {} 2>&1", cfire_bin, app_suite_q), cli_rc);
         require(cli_rc == 0 && !tc1.contains("(cached) PASS") && tc1.contains("PASS: split_cache_ok"),
             "Subtest G cold test run passes:\n" + tc1);
 
@@ -1416,14 +1415,14 @@ test "split_cache_ok" {
         std::filesystem::remove(test_rsp, ec);
 
         std::string tc_nc = cfire::bridge::run_command_capture(
-            std::format("{} test --no-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+            std::format("{} test --backend=cpp --no-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
         require(cli_rc == 0 && !tc_nc.contains("(cached) PASS") && tc_nc.contains("PASS: split_cache_ok"),
             "Subtest G `test --no-cache` bypasses TestResultCache:\n" + tc_nc);
         require(!std::filesystem::exists(test_rsp, ec),
             "Subtest G `test --no-cache` hit BinaryCache and did not re-link");
 
         std::string tc_nbc = cfire::bridge::run_command_capture(
-            std::format("{} test --no-bin-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
+            std::format("{} test --backend=cpp --no-bin-cache {} 2>&1", cfire_bin, app_suite_q), cli_rc);
         require(cli_rc == 0 && !tc_nbc.contains("(cached) PASS") && tc_nbc.contains("PASS: split_cache_ok"),
             "Subtest G `test --no-bin-cache` executes tests:\n" + tc_nbc);
         require(std::filesystem::exists(test_rsp, ec),

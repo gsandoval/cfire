@@ -57,7 +57,7 @@ namespace cfire::doc {
     std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params;
     std::unordered_map<std::string, std::string> pre_cpp_fn_returns;
     for (const auto& imp : ast->imports) {
-        if (!imp.is_cpp) continue;
+        if (!imp.is_foreign()) continue;
         if (auto idx = cfire::bridge::inspect_header(imp.path, cflags, cache_dir)) {
             std::string qual = imp.alias.empty() ? "cpp" : imp.alias;
             for (const auto& [sym_name, sym] : idx->symbols) {

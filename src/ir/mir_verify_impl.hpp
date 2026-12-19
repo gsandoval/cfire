@@ -107,7 +107,11 @@ private:
     }
 
     void check_place(const MirFn& fn, const MirPlace& p, const IrSpan& sp) {
-        check_local(fn, p.base, sp, "MirPlace.base");
+        if (p.global_sym != kInvalidId) {
+            check_sym(p.global_sym, sp, "MirPlace.global_sym");
+        } else {
+            check_local(fn, p.base, sp, "MirPlace.base");
+        }
         for (const auto& pr : p.projections) {
             if (const auto* ix = std::get_if<MirProjIndex>(&pr)) {
                 check_local(fn, ix->index_local, sp, "MirProjIndex.index_local");
@@ -139,7 +143,7 @@ private:
     }
 
     void check_rvalue(const MirFn& fn, const MirPlace& lhs, const MirRValue& rv, const IrSpan& sp) {
-        if (!mir_.has_cpp_interop && std::holds_alternative<MirRvOpaqueForeign>(rv)) {
+        if (const auto* opq = std::get_if<MirRvOpaqueForeign>(&rv); opq && !mir_.has_cpp_interop && !opq->is_c_import) {
             report(sp, std::format("MirRvOpaqueForeign leaked into pure-.cf MIR function '{}'", fn.debug_name));
         }
         if (lhs.projections.empty() && lhs.base < fn.locals.size()) {
@@ -277,10 +281,6 @@ private:
                             report(st.span, std::format("unlowered PendingAsyncScope(#{}) survived into Stage 3B", st.pending_idx));
                         } else if (st.pending_idx >= fn.pending_async_scopes.size()) {
                             report(st.span, std::format("PendingAsyncScope index {} out of bounds", st.pending_idx));
-                        }
-                    } else if constexpr (std::is_same_v<T, MirStmtForeignBlock>) {
-                        if (!mir_.has_cpp_interop) {
-                            report(st.span, std::format("ForeignBlock leaked into pure-.cf MIR function '{}'", fn.debug_name));
                         }
                     } else if constexpr (std::is_same_v<T, MirStmtDrop>) {
                         check_place(fn, st.place, st.span);

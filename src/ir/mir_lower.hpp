@@ -22,10 +22,10 @@ CFIRE_MIR_LOWER_INLINE void lower_mir_3c(
 } // namespace cfire::ir
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_MIR_LOWER_IMPL)
+#include "layout.hpp"
 #include "mir_lower_3a.hpp"
 #include "mir_lower_3b.hpp"
 #include "monomorph.hpp"
-#include "layout.hpp"
 #include "drop_glue.hpp"
 
 namespace cfire::ir {

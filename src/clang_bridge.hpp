@@ -98,7 +98,8 @@ CFIRE_INFRA_INLINE void save_cached_index(const std::filesystem::path& cache_fil
     std::string_view header,
     const std::vector<std::string>& cflags,
     const std::filesystem::path& cache_dir = {},
-    std::string_view cxx_compiler = ""
+    std::string_view cxx_compiler = "",
+    bool is_c11 = false
 ) -> std::expected<HeaderIndex, std::string>;
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)
@@ -821,21 +822,29 @@ CFIRE_INFRA_INLINE void save_cached_index(const std::filesystem::path& cache_fil
     std::string_view header,
     const std::vector<std::string>& cflags,
     const std::filesystem::path& cache_dir,
-    std::string_view cxx_compiler) -> std::expected<HeaderIndex, std::string> {
+    std::string_view cxx_compiler,
+    bool is_c11) -> std::expected<HeaderIndex, std::string> {
     std::string clean_hdr(header);
     while (!clean_hdr.empty() && (clean_hdr.front() == '<' || clean_hdr.front() == '"')) clean_hdr.erase(clean_hdr.begin());
     while (!clean_hdr.empty() && (clean_hdr.back() == '>' || clean_hdr.back() == '"')) clean_hdr.pop_back();
 
-    std::string clang_bin = !cxx_compiler.empty() ? std::string(cxx_compiler) : cfire::build::resolve_cxx_compiler();
+    std::string clang_bin = !cxx_compiler.empty()
+        ? std::string(cxx_compiler)
+        : (is_c11 ? cfire::build::resolve_c_compiler() : cfire::build::resolve_cxx_compiler());
     if (clang_bin.empty()) {
-        clang_bin = "clang++";
+        clang_bin = is_c11 ? "clang" : "clang++";
     }
-    if (clang_bin.find("g++") != std::string::npos && clang_bin.find("clang") == std::string::npos) {
+    if (is_c11) {
+        if (clang_bin.find("gcc") != std::string::npos && clang_bin.find("clang") == std::string::npos) {
+            auto discovered_clang = cfire::build::find_executable_in_path("clang");
+            clang_bin = discovered_clang.empty() ? std::string("clang") : discovered_clang.string();
+        }
+    } else if (clang_bin.find("g++") != std::string::npos && clang_bin.find("clang") == std::string::npos) {
         auto discovered_clang = cfire::build::find_executable_in_path("clang++");
         clang_bin = discovered_clang.empty() ? std::string("clang++") : discovered_clang.string();
     }
 
-    std::string key_str = "v5:" + clean_hdr + "|cc:" + cfire::build::compiler_binary_fingerprint(clang_bin);
+    std::string key_str = "v5:" + clean_hdr + (is_c11 ? "|c11" : "|cpp23") + "|cc:" + cfire::build::compiler_binary_fingerprint(clang_bin);
     for (const auto& f : cflags) {
         key_str += "|" + f;
         // Include mtime if local -I directory contains this header
@@ -860,20 +869,28 @@ CFIRE_INFRA_INLINE void save_cached_index(const std::filesystem::path& cache_fil
     if (!ast_tmp.ok()) {
         return std::unexpected("failed to create private temporary directory for Clang AST inspection");
     }
-    auto tu_path = ast_tmp.file("tu.cpp");
+    auto tu_path = ast_tmp.file(is_c11 ? "tu.c" : "tu.cpp");
     auto stderr_path = ast_tmp.file("stderr.log");
 
     {
         std::ofstream out(tu_path);
-        out << std::format("#include <{}>\n", clean_hdr);
+        if (is_c11 && !header.starts_with("<")) {
+            out << std::format("#include \"{}\"\n", clean_hdr);
+        } else {
+            out << std::format("#include <{}>\n", clean_hdr);
+        }
     }
 
     auto build_ast_cmd = [&](std::string_view bin) {
-        std::string c = std::string(bin) + " -std=c++2b -Xclang -ast-dump=json -fsyntax-only";
+        std::string c = std::string(bin) + (is_c11 ? " -std=c11 -Xclang -ast-dump=json -fsyntax-only"
+                                                   : " -std=c++2b -Xclang -ast-dump=json -fsyntax-only");
 #if defined(__linux__)
-        c += " -Wno-builtin-macro-redefined -D__cpp_concepts=202002L";
+        if (!is_c11) {
+            c += " -Wno-builtin-macro-redefined -D__cpp_concepts=202002L";
+        }
 #endif
         for (const auto& f : cflags) {
+            if (is_c11 && (f.starts_with("-std=c++") || f.starts_with("-std=gnu++"))) continue;
             c += " " + shell_quote(f);
         }
         c += " " + shell_quote(tu_path.string());
@@ -883,9 +900,10 @@ CFIRE_INFRA_INLINE void save_cached_index(const std::filesystem::path& cache_fil
 
     int code = 0;
     std::string json_dump = run_command_capture(build_ast_cmd(clang_bin), code, false);
-    if (code != 0 && clang_bin != "clang++") {
+    const std::string_view fallback_bin = is_c11 ? "clang" : "clang++";
+    if (code != 0 && clang_bin != fallback_bin) {
         int fallback_code = 0;
-        std::string fallback_dump = run_command_capture(build_ast_cmd("clang++"), fallback_code, false);
+        std::string fallback_dump = run_command_capture(build_ast_cmd(fallback_bin), fallback_code, false);
         if (fallback_code == 0) {
             code = 0;
             json_dump = std::move(fallback_dump);

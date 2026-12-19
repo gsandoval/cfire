@@ -164,7 +164,7 @@ struct TestSuiteDeps {
     };
 
     for (const auto& imp : ast->imports) {
-        if (!imp.is_cpp) continue;
+        if (!imp.is_foreign()) continue;
         if (auto rp = resolve_local_hdr(imp.path)) {
             add_unique_sorted(deps.cpp_headers, *rp);
         }

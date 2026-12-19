@@ -79,7 +79,6 @@
         while (!active_bindings_.empty() && active_bindings_.back().scope_depth >= depth) {
             TrackedBinding b = std::move(active_bindings_.back());
             active_bindings_.pop_back();
-            if (seen_cpp_block_) continue;
             if (b.is_self || b.name.empty() || b.name == "_" || b.name.starts_with('_') || b.read) continue;
             if (b.is_param) {
                 emit_warning(diag_at(b.line, b.col, "cfire/UNUSED-PARAM",
@@ -317,22 +316,6 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_stmt(const StmtPtr& s) -> std::expected<void, std::string> {
         if (!s) return {};
-        if (std::holds_alternative<CppBlockStmt>(s->node)) {
-            seen_cpp_block_ = true;
-            cf_.has_cpp_interop = true;
-            cf_.mark_file_cpp_block(path_);
-            // Foreign C++ blocks can arbitrarily mutate pointees and alias memory.
-            // Invalidate all active loans and demote NonNull facts to MaybeNull.
-            for (const auto& [borrower, orig] : borrow_origin_) {
-                invalidated_loans_[borrower] = InvalidatedLoan{"loan invalidated by foreign cpp block", s ? s->line : 1};
-            }
-            for (auto& [var, state] : ptr_null_state_) {
-                if (state == NullState::NonNull) {
-                    state = NullState::MaybeNull;
-                }
-            }
-            return {};
-        }
         if (const auto* vd = std::get_if<VarDeclStmt>(&s->node)) {
             return check_var_decl_stmt(*vd);
         }
@@ -942,7 +925,7 @@
                 if (auto r = check_move_only_copy(as.value, tdesc, as.line, 1); !r) return r;
             }
         }
-        if (const auto* id = std::get_if<IdentExpr>(&as.target->node)) {
+        if (auto* id = std::get_if<IdentExpr>(&as.target->node)) {
             if (id->name == "_") return {};
             const bool is_local_target =
                 param_names_.contains(id->name) ||
@@ -951,6 +934,7 @@
                 imm_vars_.contains(id->name);
             if (!is_local_target) {
                 if (auto res = resolve_ident(id->name); res && res->kind == SymbolKind::Global) {
+                    id->resolution = *res;
                     for (const auto& gv : cf_.ast.global_vars) {
                         if (gv.name == id->name &&
                             cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(res->package_name)) {

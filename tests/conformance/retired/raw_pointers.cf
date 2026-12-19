@@ -1,5 +1,5 @@
 // raw pointers and `&T` reference types are not cfire syntax; they exist only in C++ interop
-// (`cpp { }`, `import cpp` types, `own`/`shared` `from_raw`/`release`). Each old form names its replacement.
+// (`import c`/`import cpp` boundaries, `own`/`shared` `from_raw`/`release`). Each old form names its replacement.
 package main
 import "core:sync"
 type Holder struct {

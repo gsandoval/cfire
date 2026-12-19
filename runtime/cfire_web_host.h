@@ -30,6 +30,27 @@ char*   cfire_web_http_xhr_sync(const char* method,
 // WebGL2 surface capability probe
 int32_t cfire_web_surface_webgl2_supported(void);
 
+#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
+// Standalone wasm32-unknown-unknown Host Imports (zero Emscripten required)
+#if defined(__clang__)
+#define CFIRE_WASM_IMPORT(mod, name) __attribute__((import_module(mod), import_name(name)))
+#else
+#define CFIRE_WASM_IMPORT(mod, name)
+#endif
+
+CFIRE_WASM_IMPORT("cfire", "write")
+void cfire_host_write(const char* ptr, size_t len);
+
+CFIRE_WASM_IMPORT("cfire", "eprint")
+void cfire_host_eprint(const char* ptr, size_t len);
+
+CFIRE_WASM_IMPORT("cfire", "trap")
+_Noreturn void cfire_host_trap(const char* msg, size_t len);
+
+CFIRE_WASM_IMPORT("cfire", "clock_ns")
+int64_t cfire_host_clock_ns(void);
+#endif
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

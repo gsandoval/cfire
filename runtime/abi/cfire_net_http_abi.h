@@ -12,6 +12,7 @@ extern "C" {
 typedef struct cfire_http_assembler_s* cfire_http_assembler_t;
 typedef struct cfire_http_sessions_s* cfire_http_sessions_t;
 typedef struct cfire_http_server_s* cfire_http_server_t;
+typedef struct cfire_http_router_s* cfire_http_router_t;
 typedef struct cfire_ws_server_s* cfire_ws_server_t;
 // Note: cfire_ws_conn_t is already declared in cfire_abi.h via CFIRE_DEFINE_HANDLE(cfire_ws_conn_t).
 
@@ -273,6 +274,72 @@ void cfire_ws_server_stop(cfire_ws_server_t srv);
 void cfire_ws_server_serve_once(cfire_ws_server_t srv, cfire_ws_handler_vtable handler);
 void cfire_ws_server_listen_and_serve(cfire_ws_server_t srv, cfire_ws_handler_vtable handler);
 void cfire_ws_server_serve_in_background(cfire_ws_server_t srv, cfire_ws_handler_vtable handler);
+
+// Pure C11 Router & Server-Bind / Trampoline Adapters (Wave 6B-3)
+typedef void (*cfire_http_route_tramp)(void (*fn_ptr)(void*), void* ctx, const cfire_http_req_wire* req, cfire_http_resp_wire* out_resp);
+typedef int (*cfire_http_mw_tramp)(void (*fn_ptr)(void*), void* ctx, cfire_http_req_wire* req, cfire_http_resp_wire* out_early_resp);
+typedef void (*cfire_http_ws_route_tramp)(void (*fn_ptr)(void*), void* ctx, const cfire_http_req_wire* req, cfire_ws_conn_t ws);
+
+cfire_http_router_t cfire_http_router_create(void);
+cfire_http_router_t cfire_http_router_retain(cfire_http_router_t r);
+void cfire_http_router_release(cfire_http_router_t r);
+void cfire_http_router_add_route(
+    cfire_http_router_t r,
+    const char* method,
+    size_t method_len,
+    const char* pattern,
+    size_t pattern_len,
+    cfire_http_route_tramp tramp,
+    cfire_closure_void cl
+);
+void cfire_http_router_add_ws_route(
+    cfire_http_router_t r,
+    const char* pattern,
+    size_t pattern_len,
+    cfire_http_ws_route_tramp tramp,
+    cfire_closure_void cl
+);
+void cfire_http_router_add_middleware(cfire_http_router_t r, cfire_http_mw_tramp tramp, cfire_closure_void cl);
+void cfire_http_router_set_not_found(cfire_http_router_t r, cfire_http_route_tramp tramp, cfire_closure_void cl);
+void cfire_http_router_dispatch(cfire_http_router_t r, const cfire_http_req_wire* req, cfire_http_resp_wire* out_resp);
+cfire_http_handler_vtable cfire_http_router_to_handler(cfire_http_router_t r);
+cfire_http_handler_vtable cfire_http_closure_to_handler(cfire_http_route_tramp tramp, cfire_closure_void cl);
+
+int cfire_http_server_bind(
+    uint16_t port,
+    const char* host,
+    size_t host_len,
+    const char* cert_file,
+    size_t cert_file_len,
+    const char* key_file,
+    size_t key_file_len,
+    const char* cert_pem,
+    size_t cert_pem_len,
+    const char* key_pem,
+    size_t key_pem_len,
+    cfire_http_server_t* out_srv,
+    cfire_error* out_err
+);
+
+int cfire_ws_server_bind(
+    uint16_t port,
+    const char* host,
+    size_t host_len,
+    const char* cert_file,
+    size_t cert_file_len,
+    const char* key_file,
+    size_t key_file_len,
+    const char* cert_pem,
+    size_t cert_pem_len,
+    const char* key_pem,
+    size_t key_pem_len,
+    cfire_ws_server_t* out_srv,
+    cfire_error* out_err
+);
+int cfire_ws_server_enable_tls_files(cfire_ws_server_t srv, const char* cert, size_t cert_len, const char* key, size_t key_len, cfire_error* out_err);
+int cfire_ws_server_enable_tls_pem(cfire_ws_server_t srv, const char* cert, size_t cert_len, const char* key, size_t key_len, cfire_error* out_err);
+int cfire_ws_server_accept(cfire_ws_server_t srv, cfire_ws_conn_t* out_ws, cfire_error* out_err);
+cfire_ws_handler_vtable cfire_ws_closure_to_handler(cfire_http_ws_route_tramp tramp, cfire_closure_void cl);
 
 #ifdef __cplusplus
 } // extern "C"

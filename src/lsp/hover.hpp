@@ -279,10 +279,10 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
                    "**Guarantees:** Type-inferred from context (`-> T?`, `x: T? = none`, `if x != none`). Nullability exists ONLY through `T?` and is narrowed statically (`cfire/NULL-DEREF`).";
         }
         if (sym.name == "cpp") {
-            return "### Block `cpp { ... }`\n"
-                   "Directly embeds raw ISO C++23 code into the generated output without syntax translation, providing zero-overhead interoperability.\n\n"
-                   "**Guarantees:** Only inside `cpp { ... }` blocks and `import cpp` headers may C/C++ types (`int`, `std::string`, raw pointers) appear directly.\n\n"
-                   "**Example:**\n```cf\ncpp {\n    std::println(\"Direct native C++23 call\");\n}\n```";
+            return "### Qualifier `import cpp \"<header.hpp>\"`\n"
+                   "Opt-in direct C++ header ingestion via Clang's AST bridge (`--backend=cpp`).\n\n"
+                   "**Note:** Inline `cpp { ... }` blocks have been removed from cfire. Move C/C++ helpers into a `.c`/`.cpp`/`.mm` file listed in `build.CC` and import its C header with `import c \"header.h\"`, or import a C++ header directly with `import cpp \"header.hpp\"`.\n\n"
+                   "**Example:**\n```cf\nimport cpp \"math.h\"\n```";
         }
     }
 

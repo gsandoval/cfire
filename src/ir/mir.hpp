@@ -105,6 +105,7 @@ struct MirProjTupleElem {
 };
 struct MirProjIndex {
     LocalId index_local = kInvalidId;
+    bool is_mut_access = false;
 };
 struct MirProjDeref {};
 struct MirProjDowncast {
@@ -122,6 +123,7 @@ using MirProjection = std::variant<
 struct MirPlace {
     LocalId base = kInvalidId;
     std::vector<MirProjection> projections{};
+    SymId global_sym = kInvalidId;
 };
 
 struct MirConstInt { std::string value{}; };
@@ -251,6 +253,7 @@ struct MirRvMakeContainer {
     frontend::TypeId target_type{};
     frontend::TypeId key_type{};
     std::vector<MirOperand> args{};
+    std::vector<std::string> arg_labels{};
 };
 struct MirRvMakeClosure {
     ClosureId closure_id = kInvalidId;
@@ -264,6 +267,7 @@ struct MirRvMakePendingClosure {
 };
 struct MirRvOpaqueForeign {
     std::string raw{};
+    bool is_c_import = false;
 };
 
 using MirRValue = std::variant<
@@ -335,6 +339,7 @@ struct MirStmtAsyncScopeOp {
     std::optional<MirOperand> arg{};
     std::optional<MirPlace> dest{};
     IrSpan span{};
+    frontend::TypeId result_elem_type{};
 };
 struct MirStmtPendingMatch {
     std::uint32_t pending_idx = kInvalidId;
@@ -342,10 +347,6 @@ struct MirStmtPendingMatch {
 };
 struct MirStmtPendingAsyncScope {
     std::uint32_t pending_idx = kInvalidId;
-    IrSpan span{};
-};
-struct MirStmtForeignBlock {
-    std::string raw_code{};
     IrSpan span{};
 };
 struct MirStmtDrop {
@@ -367,7 +368,6 @@ using MirStmt = std::variant<
     MirStmtAsyncScopeOp,
     MirStmtPendingMatch,
     MirStmtPendingAsyncScope,
-    MirStmtForeignBlock,
     MirStmtDrop>;
 
 struct MirCallDirect {
@@ -387,12 +387,17 @@ struct MirCallBuiltin {
     std::optional<MirOperand> receiver{};
     std::vector<frontend::TypeId> type_args{};
     std::optional<LocalId> closure_arg{};
+    std::string assert_expr{};
 };
 struct MirCallClosure {
     LocalId callee_local = kInvalidId;
+    std::optional<MirPlace> callee_place{};
 };
 struct MirCallForeign {
     std::string raw{};
+    bool is_c_import = false;
+    std::vector<std::string> c_param_types{};
+    std::string c_return_type{};
 };
 
 using MirCallTarget = std::variant<
@@ -417,6 +422,7 @@ struct MirTermSwitchInt {
 struct MirTermCall {
     MirCallTarget callee;
     std::vector<MirOperand> args{};
+    std::vector<std::string> arg_labels{};
     std::optional<MirPlace> dest{};
     BlockId next_bb = kInvalidId;
     IrSpan span{};
@@ -501,6 +507,7 @@ struct MirClosureCaptureRef {
     std::string debug_name{};
     frontend::TypeId type{};
     bool is_mut = false;
+    std::optional<MirPlace> outer_place{};
 };
 
 struct MirFn;
@@ -571,6 +578,8 @@ struct MirFieldMeta {
     std::string cli_short{};
     std::string cli_help{};
     std::string db_column{};
+    std::string default_val{};
+    std::string desc{};
     MirValidationMeta validation{};
 };
 
@@ -625,6 +634,7 @@ struct MirFn {
     std::string debug_name{};
     std::string package_name{};
     bool is_main = false;
+    bool is_global_init = false;
     bool is_extern_c = false;
     bool is_stdlib = false;
     bool is_lifted_closure = false;

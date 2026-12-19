@@ -48,11 +48,12 @@ namespace cfire::frontend {
     cf.ast = std::move(ast);
     cf.cpp_fn_params = std::move(pre_cpp_fn_params);
     cf.cpp_fn_returns = std::move(pre_cpp_fn_returns);
-    cf.has_cpp_interop = !cf.cpp_fn_params.empty();
+    cf.has_cpp_interop = false;
 
     // Populate import qualifiers, aliases, and shadowed default qualifiers
     std::unordered_set<std::string> unaliased_core_modules;
     bool has_unaliased_cpp = false;
+    bool has_unaliased_c = false;
     for (const auto& imp : cf.ast.imports) {
         if (imp.is_cpp) {
             if (!imp.alias.empty() && imp.alias != "cpp") {
@@ -62,6 +63,15 @@ namespace cfire::frontend {
                 has_unaliased_cpp = true;
                 cf.cpp_qualifiers.insert("cpp");
                 cf.cpp_alias_to_header["cpp"] = imp.path;
+            }
+        } else if (imp.is_c) {
+            if (!imp.alias.empty() && imp.alias != "c") {
+                cf.c_qualifiers.insert(imp.alias);
+                cf.c_alias_to_header[imp.alias] = imp.path;
+            } else {
+                has_unaliased_c = true;
+                cf.c_qualifiers.insert("c");
+                cf.c_alias_to_header["c"] = imp.path;
             }
         } else {
             auto [ns_alias, is_vendor] = cfire::modules::canonical_ns_for_import(imp.path);
@@ -117,15 +127,23 @@ namespace cfire::frontend {
     if (!cf.cpp_qualifiers.empty()) {
         cf.has_cpp_interop = true;
     }
+    if (!cf.c_qualifiers.empty()) {
+        cf.has_c_interop = true;
+    }
     if (has_unaliased_cpp) {
         cf.shadowed_default_qualifiers.erase("cpp");
     } else if (!cf.cpp_qualifiers.empty() && !cf.cpp_qualifiers.contains("cpp")) {
         cf.shadowed_default_qualifiers["cpp"] = *cf.cpp_qualifiers.begin();
     }
+    if (has_unaliased_c) {
+        cf.shadowed_default_qualifiers.erase("c");
+    } else if (!cf.c_qualifiers.empty() && !cf.c_qualifiers.contains("c")) {
+        cf.shadowed_default_qualifiers["c"] = *cf.c_qualifiers.begin();
+    }
 
     // 0a. Check Module Imports
     for (const auto& imp : cf.ast.imports) {
-        if (!imp.is_cpp) {
+        if (!imp.is_foreign()) {
             if (auto canon = cfire::modules::canonical_import_for_wrong_prefix(imp.path); !canon.empty()) {
                 if (imp.path.starts_with("ext:") == canon.starts_with("ext:")) {
                     cf.add_error(cfire::diag::diag(cf.ast.path, imp.line, 0, "cfire/INVALID-IMPORT", std::format("module '{}' is a non-canonical import path and must be imported as '{}'", imp.path, canon), {{"from", imp.path}, {"to", canon}}));
@@ -540,7 +558,7 @@ namespace cfire::frontend {
             if (dcol != std::string::npos && (dot == std::string::npos || dcol < dot)) {
                 std::string qual = tr.raw_name.substr(0, dcol);
                 if (!cf.enums.contains(qual) &&
-                    (qual == "cpp" || cf.cpp_qualifiers.contains(qual) || cf.vendor_aliases.contains(qual) ||
+                    (qual == "cpp" || qual == "c" || cf.is_foreign_qualifier(qual) || cf.vendor_aliases.contains(qual) ||
                      cf.core_aliases.contains(qual) || cf.shadowed_default_qualifiers.contains(qual))) {
                     std::string rest = tr.raw_name.substr(dcol + 2);
                     cf.add_error(cfire::diag::diag(src_path, line, col, "cfire/DEPRECATED-SEPARATOR", std::format("use '{}.{}' instead of '{}::{}'", qual, rest, qual, rest), {{"kind", "qualifier"}}));
@@ -550,7 +568,7 @@ namespace cfire::frontend {
             if (dot != std::string::npos && (dcol == std::string::npos || dot < dcol)) {
                 std::string qual = tr.raw_name.substr(0, dot);
                 std::string ns;
-                if (!cf.shadowed_default_qualifiers.contains(qual) && !cf.cpp_qualifiers.contains(qual) && !cf.vendor_aliases.contains(qual)) {
+                if (!cf.shadowed_default_qualifiers.contains(qual) && !cf.is_foreign_qualifier(qual) && !cf.vendor_aliases.contains(qual)) {
                     auto is_local_alias = [&](std::string_view scope) -> bool {
                         if (auto it = cf.ast.pkg_import_aliases.find(std::string(scope)); it != cf.ast.pkg_import_aliases.end()) {
                             if (auto ait = it->second.find(qual); ait != it->second.end()) {
@@ -1357,11 +1375,8 @@ namespace cfire::frontend {
             if (error_import_lines.contains(line_key)) continue;
 
             std::string qual;
-            if (imp.is_cpp) {
-                qual = imp.alias.empty() ? std::string("cpp") : imp.alias;
-                if (cf.usage.files_with_cpp_block.contains(imp_file)) {
-                    cf.mark_qualifier_used(imp_file, qual);
-                }
+            if (imp.is_foreign()) {
+                qual = imp.alias.empty() ? std::string(imp.is_c ? "c" : "cpp") : imp.alias;
             } else if (imp.path.starts_with("./") || imp.path.starts_with("../")) {
                 if (!imp.alias.empty()) {
                     qual = imp.alias;
@@ -1394,7 +1409,7 @@ namespace cfire::frontend {
 
             const std::string dup_key = imp.is_cpp
                 ? (imp_file + "::cpp::" + imp.path)
-                : (imp_file + "::" + qual);
+                : (imp.is_c ? (imp_file + "::c::" + imp.path) : (imp_file + "::" + qual));
             const bool is_dup = !seen_file_quals.insert(dup_key).second;
             auto qit = cf.usage.used_qualifiers_by_file.find(imp_file);
             const bool used = !is_dup && (qit != cf.usage.used_qualifiers_by_file.end() && qit->second.contains(qual));
@@ -1413,19 +1428,6 @@ namespace cfire::frontend {
     }
 
     if (!is_build_manifest_file) {
-        std::unordered_set<std::string> pkgs_with_cpp_block;
-        for (const auto& fn : cf.ast.functions) {
-            std::string fkey = cf.normalize_file_key(fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path));
-            if (cf.usage.files_with_cpp_block.contains(fkey)) {
-                pkgs_with_cpp_block.insert(cf.normalize_pkg(fn.package_name));
-            }
-        }
-        for (const auto& td : cf.ast.tests) {
-            std::string fkey = cf.normalize_file_key(td.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(td.source_path));
-            if (cf.usage.files_with_cpp_block.contains(fkey)) {
-                pkgs_with_cpp_block.insert(cf.normalize_pkg(td.package_name));
-            }
-        }
         std::unordered_set<std::string> iface_method_names;
         for (const auto& ifc : cf.ast.interfaces) {
             for (const auto& m : ifc.methods) iface_method_names.insert(m.name);
@@ -1454,7 +1456,7 @@ namespace cfire::frontend {
             std::string raw_path = decl.source_path.empty() ? cf.ast.path : decl.source_path;
             if (is_external_or_manifest(raw_path)) return;
             std::string pkg = cf.normalize_pkg(decl.package_name);
-            if (pkgs_with_cpp_block.contains(pkg) || in_sibling_tests(pkg, orig)) return;
+            if (in_sibling_tests(pkg, orig)) return;
             if (!cf.usage.used_types.contains(pkg + "::" + orig)) {
                 emit_unused_sym(raw_path, decl.line, pkg, "type", orig,
                     std::format("unused private type '{}'; prefix with '_' or remove it", orig));
@@ -1469,7 +1471,7 @@ namespace cfire::frontend {
             std::string raw_path = gv.source_path.empty() ? cf.ast.path : gv.source_path;
             if (is_external_or_manifest(raw_path)) continue;
             std::string pkg = cf.normalize_pkg(gv.package_name);
-            if (pkgs_with_cpp_block.contains(pkg) || in_sibling_tests(pkg, gv.name)) continue;
+            if (in_sibling_tests(pkg, gv.name)) continue;
             if (!cf.usage.used_globals.contains(pkg + "::" + gv.name)) {
                 emit_unused_sym(raw_path, gv.line, pkg, "global", gv.name,
                     std::format("unused private global '{}'; prefix with '_' or remove it", gv.name));
@@ -1480,7 +1482,6 @@ namespace cfire::frontend {
             std::string raw_path = fn.source_path.empty() ? cf.ast.path : fn.source_path;
             if (is_external_or_manifest(raw_path)) continue;
             std::string pkg = cf.normalize_pkg(fn.package_name);
-            if (pkgs_with_cpp_block.contains(pkg)) continue;
             if (!fn.receiver && fn.ctor_type.empty()) {
                 if (fn.is_pub || fn.name == "main" || fn.name.empty() || fn.name.starts_with('_')) continue;
                 if (in_sibling_tests(pkg, fn.name)) continue;

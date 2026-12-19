@@ -709,7 +709,7 @@
     CFIRE_SEMA_INLINE auto SemaFnChecker::is_cpp_qualifier_sema(std::string_view name) const -> bool {
         if (cf_.shadowed_default_qualifiers.contains(std::string(name))) return false;
         if (name == "cpp") return true;
-        return cf_.cpp_qualifiers.contains(std::string(name));
+        return cf_.is_foreign_qualifier(name);
     }
 
 
@@ -761,7 +761,7 @@
         if (qualifier.empty()) return "";
         const std::string cur_file = cf_.normalize_file_key(path_);
         for (const auto& imp : cf_.ast.file_imports) {
-            if (imp.is_cpp || imp.resolved_pkg_name.empty()) continue;
+            if (imp.is_foreign() || imp.resolved_pkg_name.empty()) continue;
             std::string imp_file = cf_.normalize_file_key(imp.source_path.empty() ? std::string_view(cf_.ast.path) : std::string_view(imp.source_path));
             if (imp_file != cur_file) continue;
             if (!imp.alias.empty()) {
@@ -1216,7 +1216,9 @@
                 return type_id_of(it->second);
             }
             if (foreign_vars_.contains(id->name) || is_cpp_qualifier_sema(id->name)) {
-                cf_.has_cpp_interop = true;
+                if (foreign_vars_.contains(id->name) || cf_.cpp_qualifiers.contains(id->name) || id->name == "cpp") {
+                    cf_.has_cpp_interop = true;
+                }
                 return TypeId::Foreign();
             }
             if (auto vit = cf_.variant_to_enum.find(id->name); vit != cf_.variant_to_enum.end()) {
@@ -1292,7 +1294,9 @@
                             }
                         }
                         if (is_cpp_qualifier_sema(sid->name)) {
-                            cf_.has_cpp_interop = true;
+                            if (cf_.cpp_qualifiers.contains(sid->name) || sid->name == "cpp") {
+                                cf_.has_cpp_interop = true;
+                            }
                             return TypeId::Foreign();
                         }
                     }
@@ -1479,7 +1483,7 @@
                     return map_cpp_qualtype_to_type_id(rtit->second);
                 }
                 if (cf_.cpp_fn_params.contains(cid->name) || is_cpp_qualifier_sema(cid->name) || foreign_vars_.contains(cid->name)) {
-                    cf_.has_cpp_interop = true;
+                    if (cf_.cpp_qualifiers.contains(cid->name) || cid->name == "cpp") cf_.has_cpp_interop = true;
                     return TypeId::Foreign();
                 }
                 if (auto vit = var_type_ids_.find(cid->name); vit != var_type_ids_.end()) {
@@ -1852,7 +1856,13 @@
                             return generic_arg.empty() ? TypeId::Void() : type_id_of(generic_arg);
                         }
                         if (base_recv == "sync.Mutex") {
-                            if (mem->field == "lock") return type_id_of("sync.MutexGuard[" + generic_arg + "]");
+                            const bool is_void_mu = generic_arg.empty() || generic_arg == "void";
+                            if (mem->field == "lock") {
+                                return is_void_mu ? TypeId::Void() : type_id_of("sync.MutexGuard[" + generic_arg + "]");
+                            }
+                            if (mem->field == "try_lock") {
+                                return is_void_mu ? TypeId::Bool() : type_id_of("sync.MutexGuard[" + generic_arg + "]?");
+                            }
                             if (mem->field == "get") return type_id_of(generic_arg);
                             if (mem->field == "with_lock") {
                                 if (call->block_arg && call->block_arg->return_type) return resolve_typeref(*call->block_arg->return_type);
@@ -2211,7 +2221,9 @@
                     return TypeId::Float64();
                 }
                 if (is_cpp_qualifier_sema(oid->name)) {
-                    cf_.has_cpp_interop = true;
+                    if (cf_.cpp_qualifiers.contains(oid->name) || oid->name == "cpp") {
+                        cf_.has_cpp_interop = true;
+                    }
                     return TypeId::Foreign();
                 }
                 if (is_unresolved_local_pkg_alias_sema(oid->name)) return TypeId::Error();
@@ -2219,7 +2231,7 @@
                     return it->second;
                 }
                 for (const auto& imp : cf_.ast.imports) {
-                    if (!imp.is_cpp && !imp.alias.empty() && imp.alias == oid->name &&
+                    if (!imp.is_foreign() && !imp.alias.empty() && imp.alias == oid->name &&
                         !imp.path.starts_with("core:") && !imp.path.starts_with("ext:")) {
                         auto slash = imp.path.rfind('/');
                         std::string tail = (slash == std::string::npos) ? imp.path : imp.path.substr(slash + 1);
@@ -2527,13 +2539,19 @@
                 return TypeId::Foreign();
             }
             if (auto dot = canon_base.find('.'); dot != std::string::npos) {
-                if (is_cpp_qualifier_sema(std::string_view(canon_base.data(), dot))) {
-                    cf_.has_cpp_interop = true;
+                std::string_view qhead(canon_base.data(), dot);
+                if (is_cpp_qualifier_sema(qhead)) {
+                    if (cf_.cpp_qualifiers.contains(std::string(qhead)) || qhead == "cpp") {
+                        cf_.has_cpp_interop = true;
+                    }
                     return TypeId::Foreign();
                 }
             } else if (auto dcol = canon_base.find("::"); dcol != std::string::npos) {
-                if (is_cpp_qualifier_sema(std::string_view(canon_base.data(), dcol))) {
-                    cf_.has_cpp_interop = true;
+                std::string_view qhead(canon_base.data(), dcol);
+                if (is_cpp_qualifier_sema(qhead)) {
+                    if (cf_.cpp_qualifiers.contains(std::string(qhead)) || qhead == "cpp") {
+                        cf_.has_cpp_interop = true;
+                    }
                     return TypeId::Foreign();
                 }
             }
@@ -2548,13 +2566,18 @@
             return tpit->second;
         }
         std::string canon_name = canonical_type_name_in_pkg_sema(tr.name, owner_pkg);
-        if (cf_.cpp_qualifiers.contains(canon_name) || canon_name.starts_with("cpp.")) {
-            cf_.has_cpp_interop = true;
+        if (cf_.is_foreign_qualifier(canon_name) || canon_name.starts_with("cpp.") || canon_name.starts_with("c.")) {
+            if (cf_.cpp_qualifiers.contains(canon_name) || canon_name.starts_with("cpp.")) {
+                cf_.has_cpp_interop = true;
+            }
             return TypeId::Foreign();
         }
         if (auto dot = canon_name.find('.'); dot != std::string::npos) {
-            if (is_cpp_qualifier_sema(std::string_view(canon_name.data(), dot))) {
-                cf_.has_cpp_interop = true;
+            std::string_view qhead(canon_name.data(), dot);
+            if (is_cpp_qualifier_sema(qhead)) {
+                if (cf_.cpp_qualifiers.contains(std::string(qhead)) || qhead == "cpp") {
+                    cf_.has_cpp_interop = true;
+                }
                 return TypeId::Foreign();
             }
         }
@@ -3025,6 +3048,7 @@
         if (cf_.shadowed_default_qualifiers.contains(std::string(ns))) return false;
         if (ns == "build" || ns == "testing") return true;
         if (ns == "cpp") return !cf_.cpp_qualifiers.empty();
+        if (ns == "c") return !cf_.c_qualifiers.empty();
         if (is_cpp_qualifier_sema(ns)) return true;
         if (is_vendor_alias_sema(ns)) return true;
         if (cf_.core_aliases.contains(std::string(ns))) return true;

@@ -145,8 +145,6 @@ private:
                 scope_locals_.emplace_back();
                 verify_stmt_list(st.body);
                 scope_locals_.pop_back();
-            } else if constexpr (std::is_same_v<T, IrForeignBlock>) {
-                // Opaque C++ interop block — exempt from pure-.cf typing checks.
             }
         }, s->node);
     }

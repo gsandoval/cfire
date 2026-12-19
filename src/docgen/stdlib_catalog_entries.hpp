@@ -47,7 +47,7 @@ inline auto manual_paths_storage() -> std::vector<std::string>& {
             {"cfire/DEPRECATED-DISCARD", "Migration", "`_ := expr` is not a discard form; write `_ = expr`."},
             {"cfire/DEPRECATED-IN-PARAM", "Migration", "Explicit `in` intent; parameters are read-only by default."},
             {"cfire/DEPRECATED-INTENT-POS", "Migration", "`x: mut T` intent placement; write `mut x: T`."},
-            {"cfire/DEPRECATED-MAP-TYPE", "Migration", "Raw `map[K]V` type syntax is rejected outside `cpp { ... }` blocks; use `make(collections.Map[K, V])` (`cfire fix` migrates automatically)."},
+            {"cfire/DEPRECATED-MAP-TYPE", "Migration", "Raw `map[K]V` type syntax is rejected; use `make(collections.Map[K, V])` (`cfire fix` migrates automatically)."},
             {"cfire/DEPRECATED-SEPARATOR", "Syntax", "`::` used where `.` is required (only enum variants use `::`)."},
             {"cfire/DUPLICATE-DECLARATION", "Declarations", "Two declarations of the same type, function, method, parameter, or local variable in the same scope."},
             {"cfire/DYNAMIC-INTERFACE-UNSUPPORTED", "Types", "A slice or array of interface values; interfaces lower to C++ concepts."},

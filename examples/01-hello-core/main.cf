@@ -22,7 +22,5 @@ fn main() {
     count := record("INFO", mut audit, move own_msg)
     println("Recorded #{} -> {}", count, audit.entries[0])
 
-    cpp {
-        std::printf("[native C++23] vector capacity >= %s\n", audit.entries.capacity() >= 1 ? "true" : "false");
-    }
+    println("Entries tracked: {}", audit.entries.length())
 }

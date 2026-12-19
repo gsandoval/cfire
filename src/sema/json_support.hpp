@@ -409,7 +409,7 @@ inline auto set_json_err(JsonSupportError* err, std::string_view path, std::stri
     // Template runtime headers (`webui`, `ai`, `tako`) invoke `cfire::json::{parse,stringify,schema}`
     // inside C++ templates on arbitrary user structs (including handler signature types), so skip filtering.
     for (const auto& imp : cf.ast.imports) {
-        if (imp.is_cpp) continue;
+        if (imp.is_foreign()) continue;
         auto res = cfire::modules::resolve_import(imp.path);
         if (res.is_vendor && res.vendor_key == "tako") {
             return std::nullopt;

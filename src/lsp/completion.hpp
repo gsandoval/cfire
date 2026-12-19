@@ -1507,10 +1507,8 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
                     "fuzz \"${1:name}\" |${2:x: i64}| {\n\t${0}\n}", 2, "2_fuzz");
                 append_item("bench", 15, "bench \"name\" |n in [64, 1024]| { ... }", "Statistical micro-benchmark with parameter variations",
                     "bench \"${1:name}\" |${2:n in [64, 1024]}| {\n\tblack_box(${0})\n}", 2, "2_bench");
-                append_item("cpp", 15, "cpp { ... }", "Direct inline C++23 emission block.",
-                    "cpp {\n\t${0}\n}", 2, "2_cpp");
             } else {
-                for (const char* kw : {"fn", "type struct", "type enum", "match", "for", "if", "defer", "test", "fuzz", "bench", "cpp"}) {
+                for (const char* kw : {"fn", "type struct", "type enum", "match", "for", "if", "defer", "test", "fuzz", "bench"}) {
                     append_item(kw, 14, std::format("{} keyword", kw), std::format("Language construct `{}`", kw),
                         kw, 1, std::format("2_{}", kw));
                 }
@@ -1529,7 +1527,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_completions_list(const std::string& u
         std::string active_alias = mod.ns_alias;
         if (imported && ast_res) {
             for (const auto& imp : ast_res->imports) {
-                if (!imp.is_cpp && (imp.path == mod.import_path ||
+                if (!imp.is_foreign() && (imp.path == mod.import_path ||
                     std::ranges::find(mod.aliases, imp.path) != mod.aliases.end())) {
                     if (!imp.alias.empty()) active_alias = imp.alias;
                     break;

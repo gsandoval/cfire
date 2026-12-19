@@ -27,7 +27,9 @@ namespace mir_dump_detail {
 }
 
 [[nodiscard]] inline auto dump_place(const MirPlace& p) -> std::string {
-    std::string out = std::format("%{}", p.base);
+    std::string out = (p.global_sym != kInvalidId)
+        ? std::format("@g{}", p.global_sym)
+        : std::format("%{}", p.base);
     for (const auto& pr : p.projections) {
         std::visit([&](const auto& proj) {
             using T = std::decay_t<decltype(proj)>;
@@ -149,7 +151,6 @@ namespace mir_dump_detail {
         }
         if constexpr (std::is_same_v<T, MirStmtPendingMatch>) return std::format("PendingMatch(#{})", s.pending_idx);
         if constexpr (std::is_same_v<T, MirStmtPendingAsyncScope>) return std::format("PendingAsyncScope(#{})", s.pending_idx);
-        if constexpr (std::is_same_v<T, MirStmtForeignBlock>) return "ForeignBlock { ... }";
         if constexpr (std::is_same_v<T, MirStmtDrop>) {
             return std::format("Drop({}, size={}, align={}, fn=@{})",
                 dump_place(s.place), s.size, s.align, prog.sym_name(s.drop_fn_sym));

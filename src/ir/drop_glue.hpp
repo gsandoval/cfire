@@ -21,7 +21,7 @@ inline void collect_moves_in_op(const MirOperand& op, std::unordered_set<LocalId
     if (const auto* mv = std::get_if<MirOpMove>(&op)) {
         moved.insert(mv->local);
     } else if (const auto* pr = std::get_if<MirOpPlaceRead>(&op)) {
-        if (pr->is_move && pr->place.projections.empty()) {
+        if (pr->is_move && pr->place.global_sym == kInvalidId && pr->place.projections.empty()) {
             moved.insert(pr->place.base);
         }
     }
@@ -80,7 +80,7 @@ inline void collect_reads_in_op(const MirOperand& op, std::unordered_set<LocalId
     } else if (const auto* mb = std::get_if<MirOpMutBorrow>(&op)) {
         reads.insert(mb->local);
     } else if (const auto* pr = std::get_if<MirOpPlaceRead>(&op)) {
-        reads.insert(pr->place.base);
+        if (pr->place.global_sym == kInvalidId) reads.insert(pr->place.base);
         for (const auto& pj : pr->place.projections) {
             if (const auto* pi = std::get_if<MirProjIndex>(&pj); pi && pi->index_local != kInvalidId) {
                 reads.insert(pi->index_local);
@@ -307,10 +307,30 @@ private:
         const std::unordered_map<LocalId, frontend::TypeId>& inferred,
         const MirPlace& p
     ) const -> frontend::TypeId {
-        frontend::TypeId cur = resolve_local_type(fn, inferred, p.base);
+        frontend::TypeId cur = frontend::TypeId::Unknown();
+        if (p.global_sym != kInvalidId) {
+            for (const auto& gv : mir_.globals) {
+                if (gv.sym == p.global_sym) { cur = gv.type; break; }
+            }
+        } else {
+            cur = resolve_local_type(fn, inferred, p.base);
+        }
         if (!mir_.cf_types) return cur;
         const auto& tt = mir_.cf_types->type_table;
-        for (std::size_t i = 0; i < p.projections.size(); ++i) {
+        std::size_t start_i = 0;
+        if (p.global_sym == kInvalidId && p.base < fn.locals.size() && fn.locals[p.base].debug_name == "_env" &&
+            p.projections.size() >= 2 && std::holds_alternative<MirProjDeref>(p.projections[0])) {
+            if (const auto* fld = std::get_if<MirProjField>(&p.projections[1])) {
+                for (const auto& ce : mir_.closure_envs) {
+                    if (ce.fn_sym == fn.sym && fld->idx < ce.fields.size()) {
+                        cur = ce.fields[fld->idx].type;
+                        start_i = 2;
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::size_t i = start_i; i < p.projections.size(); ++i) {
             if (!cur.is_valid() || cur.is_unknown()) break;
             const auto& pr = p.projections[i];
             if (const auto* dc = std::get_if<MirProjDowncast>(&pr)) {
@@ -329,11 +349,111 @@ private:
                     }
                 }
             } else if (const auto* fld = std::get_if<MirProjField>(&pr)) {
-                const auto& td = tt.get(cur);
-                std::string_view sn = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
-                if (const auto* sm = find_struct_meta_for(sn, td.type_args)) {
-                    for (const auto& f : sm->fields) {
-                        if (f.name == fld->name) { cur = f.type; break; }
+                while (cur.is_valid() && !cur.is_unknown()) {
+                    const auto& td = tt.get(cur);
+                    if (td.kind == frontend::TypeKind::Own || td.kind == frontend::TypeKind::Shared ||
+                        td.kind == frontend::TypeKind::Borrow || td.kind == frontend::TypeKind::MutBorrow) {
+                        cur = td.elem_type;
+                        continue;
+                    }
+                    break;
+                }
+                if (cur.is_valid() && !cur.is_unknown()) {
+                    const auto& td = tt.get(cur);
+                    std::string_view sn = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                    std::string_view shead = sn;
+                    if (auto bp = shead.find('['); bp != std::string_view::npos) shead = shead.substr(0, bp);
+                    if ((shead == "sync.MutexGuard" || shead == "sync::MutexGuard" ||
+                         shead == "cfire::sync::MutexGuard" || shead == "MutexGuard") &&
+                        fld->name == "value") {
+                        if (!td.type_args.empty() && td.type_args[0].is_valid()) {
+                            cur = td.type_args[0];
+                        } else if (td.elem_type.is_valid() && !td.elem_type.is_unknown()) {
+                            cur = td.elem_type;
+                        } else {
+                            cur = frontend::TypeId::Unknown();
+                        }
+                        continue;
+                    }
+                    auto is_collections_ns = [&](std::string_view s) -> std::string_view {
+                        if (auto bp = s.find('['); bp != std::string_view::npos) s = s.substr(0, bp);
+                        if (auto dc = s.rfind("::"); dc != std::string_view::npos) {
+                            std::string_view ns = s.substr(0, dc);
+                            return (ns == "collections" || ns == "cfire::collections") ? s.substr(dc + 2) : std::string_view{};
+                        }
+                        if (auto dot = s.find('.'); dot != std::string_view::npos) {
+                            std::string_view ns = s.substr(0, dot);
+                            if (ns == "collections") return s.substr(dot + 1);
+                            if (mir_.cf_types) {
+                                if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                                    it != mir_.cf_types->core_aliases.end() && it->second == "collections") {
+                                    return s.substr(dot + 1);
+                                }
+                            }
+                        }
+                        return {};
+                    };
+                    if ((shead == "MapEntry" || is_collections_ns(shead) == "MapEntry") &&
+                        td.type_args.size() >= 2) {
+                        if (fld->name == "key") cur = td.type_args[0];
+                        else if (fld->name == "value") cur = td.type_args[1];
+                        else cur = frontend::TypeId::Unknown();
+                        continue;
+                    }
+                    {
+                        std::string hns;
+                        std::string_view hleaf;
+                        auto resolve_http_ws = [&](std::string_view raw) -> bool {
+                            std::string_view ns;
+                            if (auto dc = raw.rfind("::"); dc != std::string_view::npos) {
+                                ns = raw.substr(0, dc); hleaf = raw.substr(dc + 2);
+                            } else if (auto dot = raw.find('.'); dot != std::string_view::npos) {
+                                ns = raw.substr(0, dot); hleaf = raw.substr(dot + 1);
+                            } else { return false; }
+                            if (ns == "http" || ns == "cfire::http") { hns = "http"; return true; }
+                            if (ns == "websocket" || ns == "cfire::websocket") { hns = "websocket"; return true; }
+                            if (mir_.cf_types) {
+                                if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                                    it != mir_.cf_types->core_aliases.end() &&
+                                    (it->second == "http" || it->second == "websocket")) {
+                                    hns = it->second; return true;
+                                }
+                            }
+                            return false;
+                        };
+                        if (resolve_http_ws(shead)) {
+                            using frontend::TypeId;
+                            if (hns == "http" && hleaf == "Request") {
+                                if (fld->name == "remote_addr" || fld->name == "method" || fld->name == "path" ||
+                                    fld->name == "raw_query" || fld->name == "body") { cur = TypeId::Str(); continue; }
+                                if (fld->name == "query_params" || fld->name == "headers" || fld->name == "params") {
+                                    cur = tt.make_map(TypeId::Str(), TypeId::Str()); continue;
+                                }
+                            } else if (hns == "http" && hleaf == "Response") {
+                                if (fld->name == "status" || fld->name == "status_code") { cur = TypeId::Int32(); continue; }
+                                if (fld->name == "status_text" || fld->name == "body") { cur = TypeId::Str(); continue; }
+                                if (fld->name == "headers") { cur = tt.make_map(TypeId::Str(), TypeId::Str()); continue; }
+                            } else if (hns == "http" && hleaf == "SseEvent") {
+                                if (fld->name == "event" || fld->name == "data" || fld->name == "id") { cur = TypeId::Str(); continue; }
+                            } else if (hns == "http" && hleaf == "ServerLimits") {
+                                if (fld->name == "header_timeout_ms" || fld->name == "body_timeout_ms" ||
+                                    fld->name == "keepalive_timeout_ms") { cur = TypeId::Int32(); continue; }
+                                if (fld->name == "max_body_bytes" || fld->name == "workers" || fld->name == "max_pending" ||
+                                    fld->name == "max_requests_per_conn" || fld->name == "max_websockets" ||
+                                    fld->name == "max_connections") { cur = TypeId::Usize(); continue; }
+                            } else if ((hns == "http" || hns == "websocket") && hleaf == "TlsConfig") {
+                                if (fld->name == "cert_file" || fld->name == "key_file" ||
+                                    fld->name == "cert_pem" || fld->name == "key_pem") { cur = TypeId::Str(); continue; }
+                            } else if (hns == "websocket" && hleaf == "ServerLimits") {
+                                if (fld->name == "header_timeout_ms") { cur = TypeId::Int32(); continue; }
+                                if (fld->name == "max_websockets" || fld->name == "max_frame_size") { cur = TypeId::Usize(); continue; }
+                            }
+                        }
+                    }
+                    if (const auto* sm = find_struct_meta_for(sn, td.type_args)) {
+                        for (const auto& f : sm->fields) {
+                            if (f.name == fld->name) { cur = f.type; break; }
+                        }
                     }
                 }
             } else if (const auto* te = std::get_if<MirProjTupleElem>(&pr)) {
@@ -341,7 +461,38 @@ private:
                 if (td.kind == frontend::TypeKind::Tuple && te->idx < td.param_types.size()) {
                     cur = td.param_types[te->idx];
                 }
-            } else if (std::holds_alternative<MirProjIndex>(pr) || std::holds_alternative<MirProjDeref>(pr)) {
+            } else if (std::holds_alternative<MirProjIndex>(pr)) {
+                const auto& td = tt.get(cur);
+                std::string_view sn = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                if (auto bp = sn.find('['); bp != std::string_view::npos) sn = sn.substr(0, bp);
+                auto is_map_col = [&](std::string_view raw) -> bool {
+                    if (auto dc = raw.rfind("::"); dc != std::string_view::npos) {
+                        std::string_view ns = raw.substr(0, dc);
+                        std::string_view lf = raw.substr(dc + 2);
+                        return (ns == "collections" || ns == "cfire::collections") && (lf == "Map" || lf == "SortedMap");
+                    }
+                    if (auto dot = raw.find('.'); dot != std::string_view::npos) {
+                        std::string_view ns = raw.substr(0, dot);
+                        std::string_view lf = raw.substr(dot + 1);
+                        if (lf != "Map" && lf != "SortedMap") return false;
+                        if (ns == "collections") return true;
+                        if (mir_.cf_types) {
+                            if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                                it != mir_.cf_types->core_aliases.end() && it->second == "collections") {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+                if (td.kind == frontend::TypeKind::Map) {
+                    cur = td.elem_type;
+                } else if (is_map_col(sn) && td.type_args.size() >= 2) {
+                    cur = td.type_args[1];
+                } else {
+                    cur = td.elem_type;
+                }
+            } else if (std::holds_alternative<MirProjDeref>(pr)) {
                 const auto& td = tt.get(cur);
                 cur = td.elem_type;
             }
@@ -433,13 +584,13 @@ private:
         for (const auto& bb : fn.blocks) {
             for (const auto& st : bb.stmts) {
                 if (const auto* asg = std::get_if<MirStmtAssign>(&st)) {
-                    if (asg->place.base < fn.locals.size()) initialized_somewhere.insert(asg->place.base);
+                    if (asg->place.global_sym == kInvalidId && asg->place.base < fn.locals.size()) initialized_somewhere.insert(asg->place.base);
                 } else if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
-                    if (ao->dest && ao->dest->base < fn.locals.size()) initialized_somewhere.insert(ao->dest->base);
+                    if (ao->dest && ao->dest->global_sym == kInvalidId && ao->dest->base < fn.locals.size()) initialized_somewhere.insert(ao->dest->base);
                 }
             }
             if (const auto* mc = std::get_if<MirTermCall>(&bb.terminator)) {
-                if (mc->dest && mc->dest->base < fn.locals.size()) initialized_somewhere.insert(mc->dest->base);
+                if (mc->dest && mc->dest->global_sym == kInvalidId && mc->dest->base < fn.locals.size()) initialized_somewhere.insert(mc->dest->base);
             }
         }
 
@@ -460,7 +611,7 @@ private:
             new_stmts.reserve(bb.stmts.size());
             for (auto& st : bb.stmts) {
                 if (const auto* asg = std::get_if<MirStmtAssign>(&st)) {
-                    if (asg->place.projections.empty() && asg->place.base < fn.locals.size()) {
+                    if (asg->place.global_sym == kInvalidId && asg->place.projections.empty() && asg->place.base < fn.locals.size()) {
                         const LocalId dst = asg->place.base;
                         const MirTypeLayout* lay = nullptr;
                         // Check if rvalue reads the same local (or any view/borrow of it) before overwriting it
@@ -597,7 +748,7 @@ private:
                            std::holds_alternative<MirCallBuiltin>(mc->callee)) {
                     // Builtins and closures borrow arguments (`consume_move = false`).
                 }
-                if (mc->dest && mc->dest->base < fn.locals.size()) {
+                if (mc->dest && mc->dest->global_sym == kInvalidId && mc->dest->base < fn.locals.size()) {
                     moved_in_bb.erase(mc->dest->base);
                 }
             } else if (const auto* br = std::get_if<MirTermBranch>(&bb.terminator)) {

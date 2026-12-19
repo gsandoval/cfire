@@ -118,6 +118,10 @@ void cfire_ai_free_str_array(cfire_owned_str* strs, size_t count);
 void cfire_ai_embed_trigram_hash(cfire_str_view text, size_t dims, float** out_vec, size_t* out_len);
 void cfire_ai_embed_apple_nl(cfire_str_view text, float** out_vec, size_t* out_len);
 void cfire_ai_free_float_vec(float* vec, size_t len);
+float cfire_ai_dot_product(const float* a, size_t a_len, const float* b, size_t b_len);
+float cfire_ai_cosine_similarity(const float* a, size_t a_len, const float* b, size_t b_len);
+float cfire_ai_l2_distance(const float* a, size_t a_len, const float* b, size_t b_len);
+void  cfire_ai_normalize(const float* v, size_t len, float** out_vec, size_t* out_len);
 
 // Documents, OCR, image embeddings, language detection & attachments
 cfire_owned_str cfire_ai_detect_mime_type(cfire_str_view path_or_name, cfire_bytes_view bytes);

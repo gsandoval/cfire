@@ -151,6 +151,12 @@ inline void rewrite_closure_body_captures(
                     rewrite_op_outer_refs(*mc->receiver, env_local, cap_map);
                 } else if (auto* bc = std::get_if<MirCallBuiltin>(&t.callee); bc && bc->receiver) {
                     rewrite_op_outer_refs(*bc->receiver, env_local, cap_map);
+                } else if (auto* cc = std::get_if<MirCallClosure>(&t.callee)) {
+                    if (cc->callee_place) {
+                        rewrite_place_outer_refs(*cc->callee_place, env_local, cap_map);
+                    } else if (auto it = cap_map.find(cc->callee_local); it != cap_map.end()) {
+                        cc->callee_place = MirPlace{env_local, {MirProjDeref{}, MirProjField{it->second.first, it->second.second}}};
+                    }
                 }
                 for (auto& a : t.args) rewrite_op_outer_refs(a, env_local, cap_map);
                 if (t.dest) rewrite_place_outer_refs(*t.dest, env_local, cap_map);
@@ -161,8 +167,15 @@ inline void rewrite_closure_body_captures(
             }
         }, bb.terminator);
     }
-    // Note: if cfn itself had nested pending closures capturing a captured local, remap their outer_local as well?
-    // Wait: nested closures inside a closure read via their own proxy -> cfn proxy -> rewrite keeps outer_local mapped dynamically on capture emission.
+    for (auto& sub_pc : cfn.pending_closures) {
+        for (auto& sc : sub_pc.captures) {
+            if (sc.outer_place) {
+                rewrite_place_outer_refs(*sc.outer_place, env_local, cap_map);
+            } else if (auto it = cap_map.find(sc.outer_local); it != cap_map.end()) {
+                sc.outer_place = MirPlace{env_local, {MirProjDeref{}, MirProjField{it->second.first, it->second.second}}};
+            }
+        }
+    }
 }
 
 class MirLowerer3B {
@@ -518,6 +531,7 @@ private:
                     pas.workers,
                     std::nullopt,
                     pas.span,
+                    pas.result_elem_type,
                 };
 
                 if (pas.body_exit_bb < fn.blocks.size()) {
@@ -530,6 +544,7 @@ private:
                         std::nullopt,
                         std::move(dest),
                         pas.span,
+                        pas.result_elem_type,
                     });
                     ex_bb.stmts.push_back(MirStmtAsyncScopeOp{
                         MirStmtAsyncScopeOp::Kind::Release,
@@ -537,6 +552,7 @@ private:
                         std::nullopt,
                         std::nullopt,
                         pas.span,
+                        {},
                     });
                 }
             }
@@ -573,27 +589,62 @@ private:
                 std::vector<MirOperand> cap_ops;
                 std::unordered_map<LocalId, std::pair<std::uint32_t, std::string>> cap_map;
 
+                auto is_refcounted_interior_handle = [&](frontend::TypeId ctid) -> bool {
+                    if (!mir_.cf_types || !ctid.is_valid() || ctid.is_unknown()) return false;
+                    const auto& ctd = mir_.cf_types->type_table.get(ctid);
+                    std::string_view raw = !ctd.base_name.empty() ? std::string_view(ctd.base_name) : std::string_view(ctd.name);
+                    if (auto bp = raw.find('['); bp != std::string_view::npos) raw = raw.substr(0, bp);
+                    std::string_view ns;
+                    std::string_view leaf;
+                    if (auto dc = raw.rfind("::"); dc != std::string_view::npos) {
+                        ns = raw.substr(0, dc);
+                        leaf = raw.substr(dc + 2);
+                    } else if (auto dot = raw.find('.'); dot != std::string_view::npos) {
+                        ns = raw.substr(0, dot);
+                        leaf = raw.substr(dot + 1);
+                    } else {
+                        return false;
+                    }
+                    std::string resolved_ns(ns);
+                    if (ns == "cfire::webui" || ns == "webui") resolved_ns = "webui";
+                    else if (ns == "cfire::http" || ns == "http") resolved_ns = "http";
+                    else if (ns == "cfire::ai" || ns == "ai") resolved_ns = "ai";
+                    else if (auto it = mir_.cf_types->core_aliases.find(std::string(ns));
+                             it != mir_.cf_types->core_aliases.end()) {
+                        resolved_ns = it->second;
+                    }
+                    return (resolved_ns == "webui" && leaf == "App") ||
+                           (resolved_ns == "http" && leaf == "Router") ||
+                           (resolved_ns == "ai" && (leaf == "Client" || leaf == "Agent" || leaf == "McpServer"));
+                };
+
                 for (std::uint32_t ci = 0; ci < pc.captures.size(); ++ci) {
                     const auto& cap = pc.captures[ci];
                     auto [is_view, is_text] = is_borrow_str_or_slice(mir_.cf_types, cap.type);
-                    const bool materialize = (pc.is_escaping || pc.is_async) && is_view;
+                    const bool handle_val_cap = is_refcounted_interior_handle(cap.type);
+                    const bool materialize = !handle_val_cap && (pc.is_escaping || pc.is_async) && is_view && !cap.is_mut;
                     if (materialize) {
                         LocalId mat = add_fn_temp(mir_.functions[fn_idx], std::format("_cap_own_{}", ci), cap.type, pc.span);
+                        MirOperand src_op = cap.outer_place
+                            ? MirOperand{MirOpPlaceRead{*cap.outer_place, false}}
+                            : MirOperand{MirOpCopy{cap.outer_local}};
                         pre_stmts.push_back(MirStmtAssign{
                             MirPlace{mat, {}},
-                            MirRvMaterializeOwned{MirOpCopy{cap.outer_local}, is_text},
+                            MirRvMaterializeOwned{std::move(src_op), is_text},
                             pc.span,
                         });
                         cap_ops.push_back(MirOpMove{mat});
+                    } else if (cap.outer_place) {
+                        cap_ops.push_back(MirOperand{MirOpPlaceRead{*cap.outer_place, false}});
                     } else {
-                        cap_ops.push_back(cap.is_mut
+                        cap_ops.push_back((cap.is_mut && !handle_val_cap)
                             ? MirOperand{MirOpMutBorrow{cap.outer_local}}
                             : MirOperand{MirOpCopy{cap.outer_local}});
                     }
                     std::string fname = cap.debug_name.empty() ? std::format("_c{}", ci) : cap.debug_name;
                     cap_map[cap.inner_local] = {ci, fname};
                     env_def.fields.push_back(MirClosureEnvDef::Field{
-                        std::move(fname), cap.type, cap.is_mut && !materialize, materialize});
+                        std::move(fname), cap.type, cap.is_mut && !materialize && !handle_val_cap, materialize});
                 }
 
                 // Rewrite pc.body_fn to accept `_env` as param 0 and read/write captures via `_env.*`.
@@ -688,6 +739,12 @@ private:
                     fm.cli_short = ti.cli_short;
                     fm.cli_help = ti.cli_help;
                     fm.db_column = ti.db_column;
+                    if (auto dit = ti.custom_tags.find("default"); dit != ti.custom_tags.end()) {
+                        fm.default_val = dit->second;
+                    }
+                    if (auto descit = ti.custom_tags.find("desc"); descit != ti.custom_tags.end()) {
+                        fm.desc = descit->second;
+                    }
                     if (!ti.cli_long.empty() || !ti.cli_short.empty()) sm.caps.emit_cli = true;
                     if (!ti.json_key.empty()) sm.caps.emit_json = true;
                     if (!ti.db_column.empty()) sm.caps.emit_sqlite = true;
@@ -751,7 +808,7 @@ private:
         bool has_cpp_or_surface_imp = false;
         if (mir_.cf_types) {
             for (const auto& imp : mir_.cf_types->ast.imports) {
-                if (imp.is_cpp || imp.path == "ext:gfx/surface") {
+                if (imp.is_foreign() || imp.path == "ext:gfx/surface") {
                     has_cpp_or_surface_imp = true;
                     break;
                 }

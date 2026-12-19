@@ -24,10 +24,13 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=8)
       %4 = 3.1415926535 * copy %2
       %3 = move %4 * copy %2
       %1 = move %3
+      StorageDead(%2)
       goto -> bb1
     bb3 (match_arm):
       %7 = copy %5 * copy %6
       %1 = move %7
+      StorageDead(%6)
+      StorageDead(%5)
       goto -> bb1
     bb4 (match_unreachable):
       goto -> bb1

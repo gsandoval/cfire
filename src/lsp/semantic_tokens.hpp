@@ -135,7 +135,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_semantic_tokens(const std::string& ur
         int col_0 = std::max(0, t.col - 1);
 
         if (t.kind == TokenKind::CppBlock) {
-            raw_tokens.push_back(RawToken{line_0, col_0, 9, 10 /* keyword */, 0});
+            raw_tokens.push_back(RawToken{line_0, col_0, 3, 10 /* keyword */, 0});
             return;
         }
         if (t.kind == TokenKind::RawString) {

@@ -797,7 +797,6 @@ private:
     std::unordered_set<std::string> fn_type_params_{};  // the function's and its receiver's type parameters
     std::unordered_map<std::string, std::vector<std::string>> fn_type_param_bounds_{};
     std::unordered_map<std::string, TypeId> fn_type_param_ids_{};
-    bool seen_cpp_block_{false};
     int scope_depth_{1};
     int in_defer_depth_{0};
     int in_closure_depth_{0};

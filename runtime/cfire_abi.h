@@ -157,16 +157,27 @@ void              cfire_owned_bytes_free(cfire_owned_bytes* b);
 
 void              cfire_owned_vec_free(cfire_owned_vec* v, size_t elem_size);
 
+// Atomic reference counting primitives for shared[T] control blocks
+void              cfire_arc_retain(uint64_t* rc);
+int32_t           cfire_arc_release(uint64_t* rc);
+
 // Canonical error & stack trace lifecycle
 cfire_error     cfire_error_make(cfire_status_t code, cfire_str_view msg);
 void            cfire_error_push_frame(cfire_error* err, cfire_str_view func, cfire_str_view file, uint32_t line);
 cfire_owned_str cfire_error_format_trace(const cfire_error* err);
+cfire_owned_str cfire_error_file(const cfire_error* err);
+uint32_t        cfire_error_line(const cfire_error* err);
+cfire_error_trace_t cfire_error_trace_clone(cfire_error_trace_t trace);
 void            cfire_error_free(cfire_error* err);
 
 // Runtime initialization & process configuration (strong symbols in libcfire_rt_core.a)
 void        cfire_rt_init(void);
 void        cfire_rt_set_test_mode(int32_t enabled);
 int32_t     cfire_rt_is_test_mode(void);
+void        cfire_rt_test_install_crash_handlers(void);
+void        cfire_rt_test_begin(cfire_str_view name, cfire_str_view file, int32_t line);
+void        cfire_rt_test_end(void);
+size_t      cfire_rt_count_open_fds(void);
 void        cfire_rt_set_release_build(int32_t enabled);
 int32_t     cfire_rt_is_release_build(void);
 void        cfire_rt_set_app_icon_path(const char* path);

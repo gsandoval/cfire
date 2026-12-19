@@ -63,6 +63,7 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=5)
       %5 = copy %4
       %6 = copy %0
       %0 = copy %6 + copy %5
+      StorageDead(%5)
       goto -> bb1
     bb3 (for_cursor_exit):
       StorageLive(%7)

@@ -369,9 +369,10 @@ fn main() {
         auto out_dir = dir.subpath("ejected");
         auto ej = cfire::build::eject_cmake(main_cf, rt_dir, out_dir);
         require(ej.has_value(), ej.has_value() ? "" : ej.error());
+        require(std::filesystem::exists(out_dir / "main.c"), "eject_cmake emits main.c for pure .cf");
         auto cmake_txt = test_consistency_docs_detail::read_file_str(out_dir / "CMakeLists.txt");
-        require(!cmake_txt.empty() && cmake_txt.contains("CMAKE_CXX_STANDARD 23"),
-            "eject_cmake generates C++23 CMakeLists.txt");
+        require(!cmake_txt.empty() && cmake_txt.contains("CMAKE_C_STANDARD 11") && cmake_txt.contains("CMAKE_CXX_STANDARD 23"),
+            "eject_cmake generates adaptive C11/C++23 CMakeLists.txt");
     }
 
     // ---: Local header edit invalidates build cache ---

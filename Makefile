@@ -23,6 +23,7 @@ PREFIX   ?= /usr/local
 CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/codegen/declaration_emitter.cpp \
               src/codegen/c11_emitter.cpp \
+              src/codegen/llvm_emitter.cpp \
               src/sema/statement_checker.cpp \
               src/parser.cpp \
               src/lsp/server_command.cpp \
@@ -74,6 +75,8 @@ RT_MODULE_SRCS   := runtime/src/haptics.cpp \
                     runtime/src/os.cpp \
                     runtime/src/keychain.cpp \
                     runtime/src/sqlite.cpp \
+                    runtime/src/json.cpp \
+                    runtime/src/collections.cpp \
                     runtime/src/ssh.cpp \
                     runtime/src/audio.cpp \
                     runtime/src/net_url.cpp \
@@ -100,7 +103,7 @@ RT_TSAN_LIB      := .cfire_rt_build/libcfire_rt_tsan.a
 
 all: build
 
-HEADERS := runtime/cfire_abi.h runtime/cfire_web_host.h $(wildcard src/*.hpp src/*/*.hpp runtime/*.hpp runtime/abi/*.h runtime/abi/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
+HEADERS := runtime/cfire_abi.h runtime/cfire_c11_rt.h runtime/cfire_web_host.h $(wildcard src/*.hpp src/*/*.hpp runtime/*.hpp runtime/abi/*.h runtime/abi/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
 
 .cfire_rt_build/host/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
 	@mkdir -p $(@D)

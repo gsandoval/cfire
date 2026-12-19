@@ -216,7 +216,12 @@ public:
                 }
                 case TokenKind::CppBlock: {
                     Token cpp_tok = advance();
-                    record_error(SourceError{std::string(file_), static_cast<int>(cpp_tok.line), static_cast<int>(cpp_tok.col), std::format("top-level 'cpp {{ ... }}' blocks are not supported in cfire; use 'import cpp \"header.h\"' for headers or place 'cpp {{ ... }}' inside a 'fn' body")});
+                    record_error(SourceError{
+                        std::string(file_),
+                        static_cast<int>(cpp_tok.line),
+                        static_cast<int>(cpp_tok.col),
+                        "inline 'cpp { ... }' blocks have been removed from cfire; move C/C++ code into a '.c'/'.cpp'/'.mm' file via 'build.CC' and import its header with 'import c \"header.h\"', or use 'import cpp \"header.hpp\"' for direct C++ headers",
+                        "cfire/SYNTAX"});
                     if (!resilient_) return make_parse_result(std::move(f), std::move(errors_));
                     break;
                 }
@@ -497,6 +502,9 @@ private:
         if (cur().kind == TokenKind::KwCpp) {
             advance();
             imp.is_cpp = true;
+        } else if (cur().kind == TokenKind::Ident && cur().lexeme == "c" && peek(1).kind == TokenKind::String) {
+            advance();
+            imp.is_c = true;
         }
         auto path_tok = expect(TokenKind::String);
         if (!path_tok) return std::unexpected(path_tok.error());
@@ -1331,6 +1339,21 @@ private:
                 advance();
                 continue;
             }
+            if (cur().kind == TokenKind::CppBlock) {
+                Token cpp_tok = advance();
+                SourceError err{
+                    std::string(file_),
+                    static_cast<int>(cpp_tok.line),
+                    static_cast<int>(cpp_tok.col),
+                    "inline 'cpp { ... }' blocks have been removed from cfire; move C/C++ code into a '.c'/'.cpp'/'.mm' file via 'build.CC' and import its header with 'import c \"header.h\"', or use 'import cpp \"header.hpp\"' for direct C++ headers",
+                    "cfire/SYNTAX"};
+                if (!resilient_) return std::unexpected(err);
+                record_error(err);
+                while (cur().kind == TokenKind::Semicolon) {
+                    advance();
+                }
+                continue;
+            }
             auto st = parse_stmt();
             if (!st) {
                 if (!resilient_) return std::unexpected(st.error());
@@ -1424,8 +1447,13 @@ private:
         }
         switch (tok.kind) {
             case TokenKind::CppBlock: {
-                advance();
-                return make_stmt(CppBlockStmt{tok.lexeme, tok.line}, tok.line);
+                Token cpp_tok = advance();
+                return std::unexpected(SourceError{
+                    std::string(file_),
+                    static_cast<int>(cpp_tok.line),
+                    static_cast<int>(cpp_tok.col),
+                    "inline 'cpp { ... }' blocks have been removed from cfire; move C/C++ code into a '.c'/'.cpp'/'.mm' file via 'build.CC' and import its header with 'import c \"header.h\"', or use 'import cpp \"header.hpp\"' for direct C++ headers",
+                    "cfire/SYNTAX"});
             }
             case TokenKind::KwDefer: {
                 advance();

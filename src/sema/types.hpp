@@ -1226,7 +1226,6 @@ struct DeclVisInfo {
 
 struct UsageLedger {
     std::unordered_map<std::string, std::unordered_set<std::string>> used_qualifiers_by_file{};
-    std::unordered_set<std::string> files_with_cpp_block{};
     std::unordered_set<std::string> used_types{};   // "pkg::orig_name"
     std::unordered_set<std::string> used_fns{};     // "pkg::fn_name"
     std::unordered_set<std::string> used_globals{}; // "pkg::gv_name"
@@ -1259,8 +1258,15 @@ struct CheckedFile {
     std::unordered_map<std::string, std::vector<std::string>> cpp_fn_params{}; // C/C++ fn -> param QualTypes
     std::unordered_map<std::string, std::string> cpp_fn_returns{}; // C/C++ fn -> return QualType
     mutable bool has_cpp_interop{false};
+    mutable bool has_c_interop{false};
     std::unordered_set<std::string> cpp_qualifiers{}; // "cpp" or aliases from `import cpp "..." as alias`
     std::unordered_map<std::string, std::string> cpp_alias_to_header{}; // alias -> header path
+    std::unordered_set<std::string> c_qualifiers{}; // "c" or aliases from `import c "..." as alias`
+    std::unordered_map<std::string, std::string> c_alias_to_header{}; // alias -> header path
+
+    [[nodiscard]] auto is_foreign_qualifier(std::string_view q) const -> bool {
+        return cpp_qualifiers.contains(std::string(q)) || c_qualifiers.contains(std::string(q));
+    }
     std::unordered_map<std::string, std::string> core_aliases{}; // alias -> canonical_ns ("s" -> "str")
     std::unordered_map<std::string, std::string> vendor_aliases{}; // alias -> vendor name
     std::unordered_map<std::string, std::string> shadowed_default_qualifiers{}; // default ns -> active alias ("str" -> "s")
@@ -1355,7 +1361,7 @@ struct CheckedFile {
         std::string nf = normalize_file_key(file);
         const auto& imps = !ast.file_imports.empty() ? ast.file_imports : ast.imports;
         for (const auto& imp : imps) {
-            if (imp.is_cpp) continue;
+            if (imp.is_foreign()) continue;
             std::string imp_file = normalize_file_key(
                 imp.source_path.empty() ? std::string_view(ast.path) : std::string_view(imp.source_path));
             if (imp_file != nf) continue;
@@ -1363,10 +1369,6 @@ struct CheckedFile {
                 mark_qualifier_used(file, !imp.alias.empty() ? imp.alias : imp.resolved_pkg_name);
             }
         }
-    }
-
-    void mark_file_cpp_block(std::string_view file) const {
-        usage.files_with_cpp_block.insert(normalize_file_key(file));
     }
 
     void mark_type_used(std::string_view decl_pkg, std::string_view name) const {

@@ -110,8 +110,6 @@ inline void dump_stmt(std::ostringstream& os, const IrProgram& prog, const IrStm
         } else if constexpr (std::is_same_v<T, IrAsyncScope>) {
             os << std::format("async.scope {} workers={}\n", st.scope_var, dump_expr_summary(prog, st.workers));
             for (const auto& b : st.body) dump_stmt(os, prog, b, depth + 1);
-        } else if constexpr (std::is_same_v<T, IrForeignBlock>) {
-            os << "cpp { ... }\n";
         }
     }, s->node);
 }

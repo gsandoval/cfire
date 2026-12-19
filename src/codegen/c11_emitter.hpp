@@ -6,6 +6,8 @@
 #include <expected>
 #include <string>
 
+#include <vector>
+
 #ifdef CFIRE_SPLIT_TUS
 #define CFIRE_C11_INLINE
 #else
@@ -17,12 +19,14 @@ namespace cfire::codegen {
 struct C11Eligibility {
     bool eligible = false;
     std::string reason{};
+    std::vector<std::string> reasons{};
 };
 
 [[nodiscard]] CFIRE_C11_INLINE auto check_c11_eligibility(
     const cfire::ir::IrProgram& hir,
     const cfire::ir::MirProgram& mir,
-    const cfire::build::BuildPlan& plan
+    const cfire::build::BuildPlan& plan,
+    bool collect_all = false
 ) -> C11Eligibility;
 
 [[nodiscard]] CFIRE_C11_INLINE auto emit_c11(

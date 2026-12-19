@@ -10,7 +10,7 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
             .args = "",
             .expected_stdout = {
                 "Recorded #1 -> [INFO] boot sequence complete",
-                "[native C++23] vector capacity >= true",
+                "Entries tracked: 1",
                 "Audit session closed (1 entries).",
             },
             .expected_cpp = {
@@ -191,6 +191,14 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
     ScopedTempDir tmp_dir_scope("cfire_tmp_dir");  // hermetic, mkdtemp-backed
     auto tmp_dir = tmp_dir_scope.path / "cfire_conformance_bins";
     std::filesystem::create_directories(tmp_dir);
+
+    std::string saved_backend_mode = cfire::build::g_backend_mode;
+    struct BackendModeGuard {
+        std::string saved;
+        ~BackendModeGuard() { cfire::build::g_backend_mode = saved; }
+    } _bm_guard{saved_backend_mode};
+    // This suite explicitly verifies C++23 codegen snippets and PCH usage.
+    cfire::build::g_backend_mode = "cpp";
 
     for (const auto& tc : cases) {
         std::println("=== RUN   test_end_to_end_canonical_examples/{}", tc.name);

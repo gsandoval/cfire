@@ -64,7 +64,7 @@ inline auto is_sanitizer_build() -> bool {
 void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_single_pass_in_memory_check");
 
-    // 1. needs_cpp_syntax_check classification (pure .cf vs import cpp vs nested cpp { ... })
+    // 1. needs_cpp_syntax_check classification (pure .cf and import c vs import cpp; inline cpp {} removed)
     {
         auto pure_ast = cfire::frontend::parse_source("pure.cf",
             "package main\n"
@@ -77,6 +77,14 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         require(!cfire::analysis::needs_cpp_syntax_check(*pure_ast),
             "pure .cf must NOT require C++ syntax check");
 
+        auto imp_c_ast = cfire::frontend::parse_source("c_imp.cf",
+            "package main\n"
+            "import c \"math.h\"\n"
+            "fn main() {}\n");
+        require(imp_c_ast.has_value(), "parse import c");
+        require(!cfire::analysis::needs_cpp_syntax_check(*imp_c_ast),
+            "import c must NOT require C++ syntax check");
+
         auto imp_cpp_ast = cfire::frontend::parse_source("cimp.cf",
             "package main\n"
             "import cpp \"math.h\"\n"
@@ -85,7 +93,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         require(cfire::analysis::needs_cpp_syntax_check(*imp_cpp_ast),
             "import cpp must require C++ syntax check");
 
-        auto nested_cpp_ast = cfire::frontend::parse_source("nested.cf",
+        auto removed_cpp_ast = cfire::frontend::parse_source("nested.cf",
             "package main\n"
             "fn run_cb(cb: fn()) { cb() }\n"
             "fn main() {\n"
@@ -95,9 +103,9 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             "        })\n"
             "    }\n"
             "}\n");
-        require(nested_cpp_ast.has_value(), "parse nested cpp {}");
-        require(cfire::analysis::needs_cpp_syntax_check(*nested_cpp_ast),
-            "nested cpp {} inside if/closure must require C++ syntax check");
+        require(!removed_cpp_ast.has_value() &&
+                removed_cpp_ast.error().contains("inline 'cpp { ... }' blocks have been removed"),
+            "inline cpp {} inside if/closure must be rejected with migration diagnostic");
     }
 
     // 2. Stale-disk vs in-memory content & multi-file source_overlays regression
@@ -112,9 +120,9 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         std::filesystem::create_directories(pkg_dir, ec);
         auto mod_cf = pkg_dir / "mathutil.cf";
 
-        // 2a. Disk has broken C++ block, in-memory buffer is valid pure .cf -> 0 diagnostics, 0 Clang spawns
+        // 2a. Disk has broken import cpp header, in-memory buffer is valid pure .cf -> 0 diagnostics, 0 Clang spawns
         require(cfire::fs::write_text(main_cf,
-            "package main\nfn main() { cpp { SYNTAX@@@ERROR } }\n").has_value(),
+            "package main\nimport cpp \"missing_disk_hdr.h\"\nfn main() {}\n").has_value(),
             "write broken disk file");
         cfire::analysis::CheckOptions opts;
         opts.runtime_dir = rt_dir;
@@ -125,18 +133,18 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         require(d_valid_mem.empty(),
             std::format("valid in-memory buffer must ignore broken disk file, got {} diag(s)", d_valid_mem.size()));
         require(!std::filesystem::exists(trace_file, ec),
-            "pure .cf in-memory check must spawn 0 Clang processes even when disk has cpp {}");
+            "pure .cf in-memory check must spawn 0 Clang processes even when disk has import cpp");
         require(!std::filesystem::exists(dir.path / ".cfire", ec),
             "check_source must not create <proj>/.cfire");
 
-        // 2b. Disk is valid pure .cf, in-memory buffer has broken cpp {} -> cfire/TYPE-ERROR on main.cf (never <stdin>)
+        // 2b. Disk is valid pure .cf, in-memory buffer has missing import cpp header -> cfire/TYPE-ERROR on main.cf (never <stdin>)
         require(cfire::fs::write_text(main_cf,
             "package main\nfn main() {\n    println(\"ok\")\n}\n").has_value(),
             "write clean disk file");
         std::filesystem::remove(trace_file, ec);
         auto d_bad_mem = cfire::analysis::check_source(
             main_cf.string(),
-            "package main\nfn main() {\n    cpp {\n        int broken_in_memory = \"not_an_int\";\n    }\n}\n",
+            "package main\nimport cpp \"missing_in_memory_hdr.hpp\"\nfn main() {}\n",
             opts);
         bool saw_type_err = false;
         bool saw_stdin_leak = false;
@@ -144,7 +152,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             if (d.code == "cfire/TYPE-ERROR") saw_type_err = true;
             if (d.file.contains("<stdin>") || d.file.contains("_check.cpp")) saw_stdin_leak = true;
         }
-        require(saw_type_err, "broken in-memory cpp {} must report cfire/TYPE-ERROR even when disk is valid");
+        require(saw_type_err, "broken in-memory import cpp must report cfire/TYPE-ERROR even when disk is valid");
         require(!saw_stdin_leak, "stdin Clang diagnostics must never leak <stdin> filename");
         require(!std::filesystem::exists(dir.path / ".cfire", ec),
             "stdin Clang check must create 0 <proj>/.cfire artifacts");
@@ -285,13 +293,12 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         }
         std::filesystem::remove(trace_file, ec);
 
-        // 5a. didChange with both cpp {} bug AND sema error -> reports sema error quickly, 0 Clang spawns
+        // 5a. didChange with sema error -> reports sema error quickly, 0 Clang spawns
         {
             const std::string changed_src =
                 "package main\n"
                 "fn main() {\n"
                 "    missing_in_memory_fn()\n"
-                "    cpp { int broken = \"bad\"; }\n"
                 "}\n";
             std::stringstream in, out;
             in << test_single_pass_detail::lsp_frame(std::format(
@@ -316,7 +323,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             require(resp.contains("textDocument/publishDiagnostics") && resp.contains("missing_in_memory_fn"),
                 std::format("LSP didChange must publish Sema diagnostics, got: {}", resp));
             require(!std::filesystem::exists(trace_file, ec),
-                "LSP didChange must spawn 0 Clang processes even with cpp {}");
+                "LSP didChange must spawn 0 Clang processes");
 #if defined(_WIN32)
             double lsp_budget = test_single_pass_detail::is_sanitizer_build() ? 200.0 : 150.0;
 #else
@@ -326,16 +333,13 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
                 std::format("LSP didChange stream took {:.2f}ms (budget {:.1f}ms)", elapsed_ms, lsp_budget));
         }
 
-        // 5b. didSave with valid Sema + broken cpp {} -> runs stdin Clang check & publishes cfire/TYPE-ERROR
+        // 5b. didSave with valid Sema + missing import cpp header -> runs stdin Clang check & publishes cfire/TYPE-ERROR
         {
             std::filesystem::remove(trace_file, ec);
             const std::string saved_src =
                 "package main\n"
-                "fn main() {\n"
-                "    cpp {\n"
-                "        int broken = \"bad\";\n"
-                "    }\n"
-                "}\n";
+                "import cpp \"missing_lsp_hdr.hpp\"\n"
+                "fn main() {}\n";
             require(cfire::fs::write_text(main_cf, saved_src).has_value(), "write saved main.cf");
 
             std::stringstream in, out;
@@ -353,7 +357,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
 
             std::string resp = out.str();
             require(!cfire::fs::read_text(trace_file).value_or("").empty(),
-                "LSP didSave with cpp {} must trigger stdin Clang check");
+                "LSP didSave with import cpp must trigger stdin Clang check");
             require(resp.contains("textDocument/publishDiagnostics") && resp.contains("cfire/TYPE-ERROR"),
                 std::format("LSP didSave must publish cfire/TYPE-ERROR from stdin Clang, got: {}", resp));
             require(!std::filesystem::exists(ws.path / ".cfire", ec),

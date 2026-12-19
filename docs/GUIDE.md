@@ -649,7 +649,7 @@ There are no raw pointers in `cfire` code: no `*T` type, no `&x`, no `*p`, and n
 - **Let parallel tasks write results**: return them from the task (`results := async.scope ...`), or give each task its own element with `scope.spawn |mut xs[i]| { ... }` (Chapter 10).
 - **Share or own heap data**: `own[T]` / `shared[T]`, reached through their fields (`pkt.sequence`).
 - **Read a locked value**: `guard.value` on a `sync.MutexGuard[T]` (Chapter 10).
-- **C++ interop**: raw pointers exist only there. A `[]T` or `str` passed to an `import cpp` function becomes its buffer pointer automatically, `own[T]` crosses the boundary with `.release()` / `own[T].from_raw(p)`, and anything else goes in a `cpp { ... }` block (Chapter 11).
+- **C/C++ interop**: raw pointers exist only at the foreign boundary. A `[]T` or `str` passed to an `import c` or `import cpp` function becomes its buffer pointer automatically, `own[T]` crosses the boundary with `.release()` / `own[T].from_raw(p)`, and custom C/C++ helpers live in `.c`/`.cpp`/`.mm` files compiled via `build.CC` (Chapter 11).
 
 Each old spelling is a compile error that names the replacement (`cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`; `cfire fix` rewrites `x: &T` / `x: &mut T` parameters).
 
@@ -816,7 +816,7 @@ If you tried to read `view[0]` *after* `nums.push(40)`, the compiler immediately
 | `cfire/MUT-ALIAS` | Passing the same variable twice in one call when at least one arg is `mut`. | Pass distinct variables (`transfer(mut a, mut b)`). |
 | `cfire/USE-AFTER-MOVE` | Reading a variable after `move x` transferred ownership on an earlier path. | Read before `move x`, or pass by `mut` borrow. |
 | `cfire/USE-AFTER-FREE` | Reading a view (`s[a..b]`, `xs[a..b]`) after `.push()`, `.clear()`, `move`, or reassignment mutated the owner. | Finish reading the view before mutating the container, or re-slice after `.push()`. |
-| `cfire/RAW-POINTER` | `*T`, `&x`, `*p` or `.data()` outside C++ interop. | Use a view parameter, `mut`, an index, `own[T]`/`shared[T]`, or a `cpp { }` block. |
+| `cfire/RAW-POINTER` | `*T`, `&x`, `*p` or `.data()` outside C/C++ interop. | Use a view parameter, `mut`, an index, `own[T]`/`shared[T]`, or a `build.CC` helper with `import c`. |
 | `cfire/REFERENCE-TYPE` | A `&T` / `&mut T` type. | Write `x: T` (a view) or `mut x: T`; `cfire fix` rewrites it. |
 | `cfire/ITERATOR-INVALIDATION` | Mutating a collection (`.push()`, `.clear()`, `.remove()`, `move`) inside `for x in col`. | Collect mutations in a separate slice and apply them after the loop. |
 
@@ -1750,50 +1750,37 @@ cancelled=true result= aborted:deadline exceeded
 
 ## Chapter 11: C/C++ Interop & Native Dependencies
 
-### Zero-Wrapper Interop: Inline `cpp` Blocks & ABI Coercion
-Because `cfire` compiles to ISO C++23, calling C or C++ libraries requires **zero dynamic FFI marshaling, zero wrapper generators (SWIG/bindgen), and zero ABI thunks**. Every `.cf` type lowers to a standard C++23 layout:
+### Zero-Wrapper Interop: `import c`, `import cpp` & ABI Coercion
+Because `cfire` compiles to flat C11 (`PureBackend`) and ISO C++23 (`--backend=cpp`), calling C or C++ libraries requires **zero dynamic FFI marshaling, zero wrapper generators (SWIG/bindgen), and zero ABI thunks**. Every `.cf` type lowers to a standard C/C++ layout:
 
 | `.cf` Type / Expression | C / C++23 Parameter Type | Boundary Conversion Performed by `cfire` |
 | :--- | :--- | :--- |
-| `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool` | `int8_t`..`int64_t`, `uint8_t`..`uint64_t`, `float`, `double`, `bool` | Identical C++23 scalar type (0-cost pass-through) |
-| `str` passed to `const char*` | `const char*` | Automatic `cfire::c_arg(s)` (`.c_str()`, 0 allocation) |
-| read-only `str` parameter, `s[a..b]` | `cfire::str_ref` (derives from `std::string_view`) | 0-copy pointer + length view (no `.c_str()` member inside `cpp {}` blocks; pass `cfire::c_str(s)` which wipes its temporary buffer on destruction) |
-| `[]T` / `[N]T` / `str` passed to a pointer parameter (`T*`, `const T*`, `void*`) | `T*` | The buffer pointer (`cfire::c_ptr`); byte-sized element types convert (`[]byte` to `char*`) |
-| `mut x: T` parameter | `T&` | A mutable reference; C out-pointers (`int*` written by the callee) go through a `cpp { ... }` block |
+| `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool` | `int8_t`..`int64_t`, `uint8_t`..`uint64_t`, `float`, `double`, `bool` | Identical scalar type (0-cost pass-through) |
+| `str` passed to `const char*` | `const char*` | Automatic NUL-terminated pointer coercion (materialized copy when slicing a borrowed view) |
+| `[]T` / `[N]T` / `str` passed to a pointer parameter (`T*`, `const T*`, `void*`) | `T*` | The buffer pointer; byte-sized element types convert (`[]byte` to `char*`) |
+| `mut x: T` passed to scalar out-pointer (`int*`, `double*`) | `T*` | Automatic `&x` out-pointer coercion on `import c` calls; `T&` on `import cpp` |
 | `own[T]` | `T*` via `.release()`, back with `own[T].from_raw(p)` | Hands ownership across the boundary |
 
-When you need platform `#ifdef` intrinsics or direct C++ statements inside a `.cf` function, open a `cpp { ... }` block—all local `.cf` parameters and variables are directly in scope:
+Inline `cpp { ... }` blocks have been removed from `cfire`. When you need platform `#ifdef` intrinsics, C++ libraries, or Objective-C++ bridges, place that code in a `.c`, `.cpp`, or `.mm` file, declare it in `build.cf` via `build.CC`, and expose a clean C header imported with `import c "<header.h>"` (stays on the fast Flat-C11 `PureBackend`!):
+
+```c
+// bridge.h
+#pragma once
+#include <stdint.h>
+int32_t host_arch_bits(void);
+int32_t host_worker_slots(int32_t multiplier);
+```
 
 ```cfire
 package main
 
-fn hardware_concurrency_and_arch(multiplier: i32) -> (str, i32) {
-    mut threads: i32 = 1
-    mut arch := "unknown"
-
-    cpp {
-        #if defined(__aarch64__) || defined(_M_ARM64)
-            arch = "arm64";
-        #elif defined(__x86_64__) || defined(_M_X64)
-            arch = "x86_64";
-        #elif defined(__wasm__)
-            arch = "wasm32";
-        #endif
-        threads = static_cast<std::int32_t>(std::thread::hardware_concurrency()) * multiplier;
-        if (threads <= 0) threads = multiplier;
-    }
-
-    return (arch, threads)
-}
+import c "bridge.h"
 
 fn main() {
-    (arch, slots) := hardware_concurrency_and_arch(2)
-    println("arch_detected={} worker_slots>={}", arch.length() > 0, slots >= 2)
+    bits := c.host_arch_bits()
+    slots := c.host_worker_slots(2)
+    println("arch_bits={} worker_slots>={}", bits, slots >= 2)
 }
-```
-```text
-# Output:
-arch_detected=true worker_slots>=true
 ```
 
 ### Importing C Headers & Using Bitwise Flag Enums (`import cpp`)
@@ -2050,7 +2037,7 @@ cfire bench --bench-time 250 --filter "hex encode"
 ```
 
 ### Source-Mapped Sanitizers (`--sanitize`) & Auto-Remediation (`cfire fix`)
-When your project mixes `.cf` code with raw `import cpp` headers or `cpp { ... }` blocks, pass `--sanitize` to `cfire test` or `cfire run`. The compiler links AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) with `#line` directives so any C buffer overflow, use-after-free, or signed integer overflow points directly to the offending `.cf` line:
+When your project mixes `.cf` code with `import c` / `import cpp` headers or `build.CC` native bridges, pass `--sanitize` to `cfire test` or `cfire run`. The compiler links AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) with `#line` directives so any C buffer overflow, use-after-free, or signed integer overflow points directly to the offending `.cf` line:
 
 ```bash
 cfire test --sanitize
@@ -2080,7 +2067,7 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/DEPRECATED-DISCARD` | Migration | `_ := expr` is not a discard form; write `_ = expr`. |
 | `cfire/DEPRECATED-IN-PARAM` | Migration | Explicit `in` intent; parameters are read-only by default. |
 | `cfire/DEPRECATED-INTENT-POS` | Migration | `x: mut T` intent placement; write `mut x: T`. |
-| `cfire/DEPRECATED-MAP-TYPE` | Migration | Raw `map[K]V` type syntax is rejected outside `cpp { ... }` blocks; use `make(collections.Map[K, V])` (`cfire fix` migrates automatically). |
+| `cfire/DEPRECATED-MAP-TYPE` | Migration | Raw `map[K]V` type syntax is rejected; use `make(collections.Map[K, V])` (`cfire fix` migrates automatically). |
 | `cfire/DEPRECATED-SEPARATOR` | Syntax | `::` used where `.` is required (only enum variants use `::`). |
 | `cfire/DIVIDE-BY-ZERO` | Detailed rule | Compile-Time Division or Modulo by Constant Zero |
 | `cfire/DUPLICATE-DECLARATION` | Declarations | Two declarations of the same type, function, method, parameter, or local variable in the same scope. |

@@ -770,6 +770,7 @@ namespace detail {
             .abi_header = "cfire_abi.h",
             .units = {
                 RuntimeArchiveUnit{.rel_path = "src/rt_core.cpp", .lang = RuntimeArchiveLang::Cxx},
+                RuntimeArchiveUnit{.rel_path = "src/c11_rt_abi.c", .lang = RuntimeArchiveLang::C},
             },
             .deps = {},
         },
@@ -927,6 +928,27 @@ namespace detail {
             .always_defines = {"-DCFIRE_USE_SQLITE=1"},
             .forwarded_defines = {"-DSQLITE_HAS_CODEC=1"},
             .forward_include_cflags = true,
+        },
+        RuntimeArchiveSpec{
+            .id = "json",
+            .archive_file = "libcfire_json.a",
+            .abi_header = "abi/cfire_json_abi.h",
+            .units = {
+                RuntimeArchiveUnit{.rel_path = "src/json.cpp", .lang = RuntimeArchiveLang::Cxx},
+            },
+            .deps = {"rt_core"},
+            .always_defines = {"-DCFIRE_USE_SIMDJSON=1", "-DSIMDJSON_DEVELOPMENT_CHECKS=0"},
+            .extra_include_subdirs = {"vendor/simdjson"},
+            .forward_include_cflags = true,
+        },
+        RuntimeArchiveSpec{
+            .id = "collections",
+            .archive_file = "libcfire_collections.a",
+            .abi_header = "abi/cfire_collections_abi.h",
+            .units = {
+                RuntimeArchiveUnit{.rel_path = "src/collections.cpp", .lang = RuntimeArchiveLang::Cxx},
+            },
+            .deps = {"rt_core"},
         },
         RuntimeArchiveSpec{
             .id = "ssh",
@@ -1409,7 +1431,7 @@ namespace detail {
 
         std::string cmd = (u->lang == RuntimeArchiveLang::C) ? c_compiler : cxx_compiler;
         if (u->lang == RuntimeArchiveLang::C) {
-            cmd += " -std=c17";
+            cmd += " -std=c11 -Wno-unused-function";
         } else if (u->lang == RuntimeArchiveLang::ObjCxx) {
             cmd += " -std=c++2b -x objective-c++ -fobjc-arc";
         } else {

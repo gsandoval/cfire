@@ -701,6 +701,15 @@ void cfire_webui_close(cfire_webui_app_t app) {
     if (!app || !app->state) return;
     app->state->closed.store(true, std::memory_order_relaxed);
     cfire_webui_quit(app);
+    decltype(app->state->rpc_handlers) dead_rpc;
+    decltype(app->state->async_rpc_handlers) dead_async_rpc;
+    decltype(app->state->event_listeners) dead_events;
+    {
+        std::lock_guard<std::recursive_mutex> lock(app->state->mtx);
+        dead_rpc.swap(app->state->rpc_handlers);
+        dead_async_rpc.swap(app->state->async_rpc_handlers);
+        dead_events.swap(app->state->event_listeners);
+    }
 }
 
 cfire_owned_str cfire_webui_open_file_dialog(cfire_webui_app_t app, cfire_str_view dialog_title) {

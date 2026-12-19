@@ -155,7 +155,7 @@ namespace cfire::build {
     };
     auto record_pkg_nonlocal = [&](const std::string& importer_pkg, const frontend::ImportDecl& imp) {
         const std::string pkg = importer_pkg.empty() ? default_pkg : importer_pkg;
-        auto& dst = imp.is_cpp ? root_ast.pkg_cpp_imports[pkg] : root_ast.pkg_nonlocal_imports[pkg];
+        auto& dst = imp.is_foreign() ? root_ast.pkg_cpp_imports[pkg] : root_ast.pkg_nonlocal_imports[pkg];
         if (std::find(dst.begin(), dst.end(), imp.path) == dst.end()) {
             dst.push_back(imp.path);
         }
@@ -268,7 +268,7 @@ namespace cfire::build {
         const auto& imp = item.imp;
         const auto& base_dir = item.base_dir;
 
-        if (!imp.is_cpp && (imp.path.starts_with("./") || imp.path.starts_with("../"))) {
+        if (!imp.is_foreign() && (imp.path.starts_with("./") || imp.path.starts_with("../"))) {
             std::filesystem::path target = base_dir / imp.path;
             std::vector<std::filesystem::path> cf_files;
             std::filesystem::path pkg_dir;
@@ -527,7 +527,7 @@ namespace cfire::build {
                     root_ast.tests.push_back(std::move(td));
                 }
             }
-        } else if (!imp.is_cpp && (imp.path.starts_with("core:") || imp.path.starts_with("ext:")) &&
+        } else if (!imp.is_foreign() && (imp.path.starts_with("core:") || imp.path.starts_with("ext:")) &&
                    cfire::StdlibRegistry::instance().is_cf_implemented(imp.path)) {
             const auto* std_entry = cfire::StdlibRegistry::instance().find(imp.path);
             if (!std_entry) {
@@ -619,13 +619,13 @@ namespace cfire::build {
         } else {
             record_pkg_nonlocal(item.importer_pkg, imp);
             // Deduplicate non-local imports (C++ or core imports), preserving & merging attributes
-            std::string imp_key = (imp.is_cpp ? "cpp:" : "cf:") + imp.path + (imp.alias.empty() ? "" : ":" + imp.alias);
+            std::string imp_key = (imp.is_cpp ? "cpp:" : (imp.is_c ? "c:" : "cf:")) + imp.path + (imp.alias.empty() ? "" : ":" + imp.alias);
             if (!seen_non_local_imports.contains(imp_key)) {
                 seen_non_local_imports.insert(imp_key);
                 kept_imports.push_back(imp);
             } else {
                 for (auto& existing : kept_imports) {
-                    if (existing.is_cpp == imp.is_cpp && existing.path == imp.path && existing.alias == imp.alias) {
+                    if (existing.is_cpp == imp.is_cpp && existing.is_c == imp.is_c && existing.path == imp.path && existing.alias == imp.alias) {
                         for (const auto& attr : imp.attrs) {
                             bool dup_attr = false;
                             for (const auto& ea : existing.attrs) {

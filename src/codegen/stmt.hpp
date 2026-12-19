@@ -571,16 +571,6 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_m
             }
             --indent_;
             writeln("}");
-        } else if constexpr (std::is_same_v<T, cfire::ir::IrForeignBlock>) {
-            writeln("{");
-            ++indent_;
-            std::istringstream iss(trim_str(st.raw_code));
-            std::string line;
-            while (std::getline(iss, line)) {
-                writeln(trim_str(line));
-            }
-            --indent_;
-            writeln("}");
         } else if constexpr (std::is_same_v<T, cfire::ir::IrBreak>) {
             writeln("break;");
         } else if constexpr (std::is_same_v<T, cfire::ir::IrContinue>) {

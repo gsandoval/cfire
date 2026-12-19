@@ -24,7 +24,7 @@ public:
         : cf_(cf), test_mode_(test_mode), cur_source_(cf.ast.path) {
         default_pkg_ = cf_.ast.package_name.empty() ? std::string("main") : cf_.ast.package_name;
         for (const auto& imp : cf_.ast.imports) {
-            if (!imp.is_cpp && (imp.path.starts_with("core:") || imp.path.starts_with("ext:"))) {
+            if (!imp.is_foreign() && (imp.path.starts_with("core:") || imp.path.starts_with("ext:"))) {
                 auto [ns_alias, is_vendor] = cfire::modules::canonical_ns_for_import(imp.path);
                 if (is_vendor) {
                     if (!imp.alias.empty()) ext_ns_in_scope_.insert(imp.alias);
@@ -173,8 +173,14 @@ private:
         return false;
     }
 
+    [[nodiscard]] auto is_c_qual(std::string_view q) const -> bool {
+        return cf_.c_qualifiers.contains(std::string(q));
+    }
     [[nodiscard]] auto is_cpp_qual(std::string_view q) const -> bool {
         return q == "cpp" || cf_.cpp_qualifiers.contains(std::string(q));
+    }
+    [[nodiscard]] auto is_foreign_qual(std::string_view q) const -> bool {
+        return is_cpp_qual(q) || is_c_qual(q);
     }
     [[nodiscard]] auto is_vendor_alias(std::string_view q) const -> bool {
         return cf_.vendor_aliases.contains(std::string(q)) || ext_ns_in_scope_.contains(std::string(q));
@@ -798,8 +804,6 @@ private:
                 }
                 out->span.col = st.col;
                 return ms;
-            } else if constexpr (std::is_same_v<T, frontend::CppBlockStmt>) {
-                return IrForeignBlock{st.raw_code};
             } else if constexpr (std::is_same_v<T, frontend::AsyncScopeStmt>) {
                 IrAsyncScope sc;
                 sc.workers = lower_expr(st.workers);
@@ -973,21 +977,23 @@ private:
                         return IrEnumVariantRef{res.owner_type, ex.name, has_p};
                     }
                     if (res.kind == frontend::SymbolKind::CoreNamespace) {
-                        if (res.canonical_name == "cpp" || is_cpp_qual(res.canonical_name)) {
+                        if (res.canonical_name == "cpp" || is_foreign_qual(res.canonical_name)) {
+                            const bool is_c_ns = is_c_qual(res.canonical_name) && !cf_.cpp_qualifiers.contains(res.canonical_name);
                             out->type = frontend::TypeId::Foreign();
-                            return IrForeignExpr{ex.name, true, false, nullptr, "", true};
+                            return IrForeignExpr{ex.name, true, false, nullptr, "", true, is_c_ns};
                         }
                         return IrGlobalRef{ex.name, res.canonical_name, res.package_name};
                     }
                 }
                 if (ex.name.starts_with("cpp.") || ex.name.starts_with("cpp::")) {
                     out->type = frontend::TypeId::Foreign();
-                    return IrForeignExpr{ex.name, true, false, nullptr, "", false};
+                    return IrForeignExpr{ex.name, true, false, nullptr, "", false, false};
                 }
                 std::string head = ex.name.substr(0, std::min(ex.name.find('.'), ex.name.find("::")));
-                if (is_cpp_qual(head) || is_vendor_alias(head)) {
+                if (is_foreign_qual(head) || is_vendor_alias(head)) {
+                    const bool is_c_ns = is_c_qual(head) && !cf_.cpp_qualifiers.contains(head) && head != "cpp";
                     out->type = frontend::TypeId::Foreign();
-                    return IrForeignExpr{ex.name, true, false, nullptr, "", false};
+                    return IrForeignExpr{ex.name, true, false, nullptr, "", false, is_c_ns};
                 }
                 if (auto pos = ex.name.find("::"); pos != std::string::npos) {
                     std::string en = ex.name.substr(0, pos);
@@ -999,6 +1005,27 @@ private:
                     }
                 }
                 if (!is_local(ex.name)) {
+                    const frontend::GlobalVarDecl* matched_gv = nullptr;
+                    for (const auto& gv : cf_.ast.global_vars) {
+                        if (gv.name == ex.name) {
+                            if (!matched_gv || cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(cur_pkg_)) {
+                                matched_gv = &gv;
+                                if (cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(cur_pkg_)) break;
+                            }
+                        }
+                    }
+                    if (matched_gv) {
+                        std::string cpp_sym;
+                        if (matched_gv->is_stdlib && !matched_gv->package_name.empty()) {
+                            cpp_sym = std::format("cfire_std_{}__{}", matched_gv->package_name, frontend::sanitize_cpp_ident(matched_gv->name));
+                        } else if (!matched_gv->package_name.empty() && cf_.colliding_gv_names.contains(matched_gv->name)) {
+                            cpp_sym = std::format("cfire_pkg_{}__{}", matched_gv->package_name, frontend::sanitize_cpp_ident(matched_gv->name));
+                        } else {
+                            cpp_sym = frontend::sanitize_cpp_ident(matched_gv->name);
+                        }
+                        out->value_kind = mut_place ? IrValueKind::MutPlace : IrValueKind::LValue;
+                        return IrGlobalRef{ex.name, cpp_sym, matched_gv->package_name};
+                    }
                     if (cf_.fn_sigs.contains(ex.name) || (!cur_pkg_.empty() && cf_.fn_sigs.contains(cur_pkg_ + "." + ex.name))) {
                         return IrFnRef{ex.name, frontend::sanitize_cpp_ident(ex.name), cur_pkg_};
                     }
@@ -1202,8 +1229,12 @@ private:
                         ((otd.kind == frontend::TypeKind::Borrow || otd.kind == frontend::TypeKind::MutBorrow) && otd.elem_type == frontend::TypeId::Str());
                 }
                 if (fa.object && fa.object->type == frontend::TypeId::Foreign()) {
+                    bool is_c_obj = false;
+                    if (const auto* fe = std::get_if<IrForeignExpr>(&fa.object->node)) {
+                        is_c_obj = fe->is_c_import;
+                    }
                     out->type = frontend::TypeId::Foreign();
-                    return IrForeignExpr{ex.field, false, true, std::move(fa.object), ex.field, ex.is_namespace};
+                    return IrForeignExpr{ex.field, false, true, std::move(fa.object), ex.field, ex.is_namespace, is_c_obj};
                 }
                 return fa;
             } else if constexpr (std::is_same_v<T, frontend::IndexExpr>) {
@@ -1627,13 +1658,17 @@ private:
                     return ev;
                 }
             }
-            if (id->name.starts_with("cpp.") || id->name.starts_with("cpp::") ||
-                is_cpp_qual(id->name.substr(0, std::min(id->name.find('.'), id->name.find("::")))) ||
-                is_vendor_alias(id->name.substr(0, std::min(id->name.find('.'), id->name.find("::"))))) {
-                ensure_type(frontend::TypeId::Foreign());
-                const bool is_v = !id->name.starts_with("cpp.") && !id->name.starts_with("cpp::") &&
-                    !is_cpp_qual(id->name.substr(0, std::min(id->name.find('.'), id->name.find("::"))));
-                return lower_foreign_call(id->name, call, is_v);
+            {
+                std::string head = id->name.substr(0, std::min(id->name.find('.'), id->name.find("::")));
+                if (id->name.starts_with("cpp.") || id->name.starts_with("cpp::") ||
+                    is_foreign_qual(head) || is_vendor_alias(head)) {
+                    ensure_type(frontend::TypeId::Foreign());
+                    const bool is_c_imp = !id->name.starts_with("cpp.") && !id->name.starts_with("cpp::") &&
+                        is_c_qual(head) && !cf_.cpp_qualifiers.contains(head);
+                    const bool is_v = !id->name.starts_with("cpp.") && !id->name.starts_with("cpp::") &&
+                        !is_foreign_qual(head);
+                    return lower_foreign_call(id->name, call, is_v, is_c_imp);
+                }
             }
             if (call.callee) {
                 if (auto lowered_callee = lower_expr(call.callee)) {
@@ -1694,10 +1729,11 @@ private:
                     fc.args = build_normalized_call_args<IrFnCall::Arg>(nullptr, call, fc.block_arg);
                     return fc;
                 }
-                if (!is_local(oid->name) && (is_cpp_qual(oid->name) || is_vendor_alias(oid->name))) {
+                if (!is_local(oid->name) && (is_foreign_qual(oid->name) || is_vendor_alias(oid->name))) {
                     ensure_type(frontend::TypeId::Foreign());
-                    const bool is_v = !is_cpp_qual(oid->name) && oid->name != "cpp";
-                    return lower_foreign_call(oid->name + "." + mem->field, call, is_v);
+                    const bool is_c_imp = is_c_qual(oid->name) && !cf_.cpp_qualifiers.contains(oid->name) && oid->name != "cpp";
+                    const bool is_v = !is_foreign_qual(oid->name) && oid->name != "cpp";
+                    return lower_foreign_call(oid->name + "." + mem->field, call, is_v, is_c_imp);
                 }
             }
             {
@@ -2076,12 +2112,28 @@ private:
         return cc;
     }
 
-    [[nodiscard]] auto lower_foreign_call(std::string raw_callee, const frontend::CallExpr& call, bool is_vendor) -> IrForeignCall {
+    [[nodiscard]] auto lower_foreign_call(std::string raw_callee, const frontend::CallExpr& call, bool is_vendor, bool is_c_import = false) -> IrForeignCall {
         IrForeignCall fc;
         fc.raw_callee_cpp = std::move(raw_callee);
         fc.raw_callee = lower_expr(call.callee);
         fc.type_args = call.type_args;
         fc.is_vendor = is_vendor;
+        fc.is_c_import = is_c_import;
+        if (is_c_import) {
+            std::string fn_name = fc.raw_callee_cpp;
+            if (auto p = fn_name.rfind("::"); p != std::string::npos) fn_name = fn_name.substr(p + 2);
+            else if (auto d = fn_name.rfind('.'); d != std::string::npos) fn_name = fn_name.substr(d + 1);
+            if (auto it = cf_.cpp_fn_params.find(fc.raw_callee_cpp); it != cf_.cpp_fn_params.end()) {
+                fc.cpp_param_types = it->second;
+            } else if (auto it2 = cf_.cpp_fn_params.find(fn_name); it2 != cf_.cpp_fn_params.end()) {
+                fc.cpp_param_types = it2->second;
+            }
+            if (auto rit = cf_.cpp_fn_returns.find(fc.raw_callee_cpp); rit != cf_.cpp_fn_returns.end()) {
+                fc.c_return_type = rit->second;
+            } else if (auto rit2 = cf_.cpp_fn_returns.find(fn_name); rit2 != cf_.cpp_fn_returns.end()) {
+                fc.c_return_type = rit2->second;
+            }
+        }
         for (const auto& a : call.args) {
             fc.args.push_back({a.intent, a.label, lower_expr(a.value, a.intent == "mut" || a.intent == "out")});
         }
@@ -2096,6 +2148,25 @@ private:
         mk.make_from_value = call.make_from_value;
         if (!ta.smart_wrap.empty()) {
             mk.kind = (ta.smart_wrap == "own") ? IrMakeKind::Own : IrMakeKind::Shared;
+            if (!call.make_from_value) {
+                const frontend::TypeRef& inner_tr = ta.elem_type ? *ta.elem_type : (!ta.type_args.empty() ? ta.type_args[0] : ta);
+                std::string leaf = inner_tr.name;
+                if (auto d = leaf.rfind('.'); d != std::string::npos) leaf = leaf.substr(d + 1);
+                if (auto c = leaf.rfind("::"); c != std::string::npos) leaf = leaf.substr(c + 2);
+                const frontend::FnDecl* ctor_sig = nullptr;
+                for (const auto& k : {
+                         !cur_pkg_.empty() ? cur_pkg_ + ".cfire_ctor_" + leaf : std::string(),
+                         std::string("cfire_ctor_") + leaf}) {
+                    if (k.empty()) continue;
+                    if (auto it = cf_.fn_sigs.find(k); it != cf_.fn_sigs.end()) {
+                        ctor_sig = &it->second;
+                        break;
+                    }
+                }
+                if (ctor_sig) {
+                    mk.cpp_ctor_symbol = emitted_fn_symbol(*ctor_sig);
+                }
+            }
         } else if (ta.is_slice) {
             mk.kind = IrMakeKind::Slice;
         } else if (ta.is_array) {
