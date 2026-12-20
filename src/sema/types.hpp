@@ -1459,4 +1459,46 @@ struct CheckedFile {
     return std::string(sv);
 }
 
+struct AnalyzeOptions {
+    bool skip_stdlib_bodies = false;
+    const std::unordered_set<std::string>* only_check_fn_keys = nullptr;
+    const std::unordered_set<std::size_t>* only_check_test_indices = nullptr;
+    bool run_unused_audits = true;
+};
+
+[[nodiscard]] inline auto sema_typeref_key(const TypeRef& tr) -> std::string {
+    std::string out = tr.name;
+    if (tr.is_slice) out = "[]" + out;
+    if (tr.is_array) out = std::format("[{}]{}", tr.array_len, out);
+    if (tr.is_ptr) out = "*" + out;
+    if (tr.is_mut_ptr) out = "*mut " + out;
+    if (tr.is_optional) out += "?";
+    if (tr.is_fallible) out += "!";
+    if (!tr.type_args.empty()) {
+        out += "[";
+        for (std::size_t i = 0; i < tr.type_args.size(); ++i) {
+            if (i > 0) out += ",";
+            out += sema_typeref_key(tr.type_args[i]);
+        }
+        out += "]";
+    }
+    return out;
+}
+
+[[nodiscard]] inline auto sema_fn_body_key(const FnDecl& fn, std::string_view fallback_path) -> std::string {
+    std::string_view sp = fn.source_path.empty() ? fallback_path : std::string_view(fn.source_path);
+    std::string norm_sp(sp);
+    std::replace(norm_sp.begin(), norm_sp.end(), '\\', '/');
+    std::string recv_k = fn.receiver ? (fn.receiver->intent + ":" + sema_typeref_key(fn.receiver->type)) : "";
+    std::string params_k;
+    for (std::size_t i = 0; i < fn.params.size(); ++i) {
+        if (i > 0) params_k += ",";
+        params_k += fn.params[i].intent;
+        params_k += ":";
+        params_k += sema_typeref_key(fn.params[i].type);
+    }
+    return std::format("{}::{}::{}::{}::{}::({})",
+        norm_sp, fn.package_name, fn.ctor_type, recv_k, fn.name, params_k);
+}
+
 } // namespace cfire::frontend

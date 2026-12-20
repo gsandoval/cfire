@@ -247,6 +247,85 @@ void test_ide_configuration_setup([[maybe_unused]] const std::filesystem::path& 
         auto resp_llm = mcp_srv.handle_jsonrpc(R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cfire_doc_llm","arguments":{}}})");
         require(resp_llm.contains("Memory Safety, Loan Tracking"), "MCP cfire_doc_llm returns LLM reference sheet");
 
+        // Phase 9A: MCP parity — tools/list (12 tools), cfire_fix, cfire_build, cfire_emit_ir
+        {
+            auto resp_list = mcp_srv.handle_jsonrpc(R"({"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}})");
+            for (const char* tname : {
+                    "cfire_stdlib_list", "cfire_stdlib_lookup", "cfire_check", "cfire_eval",
+                    "cfire_outline", "cfire_test", "cfire_inspect", "cfire_rename",
+                    "cfire_fix", "cfire_build", "cfire_emit_ir", "cfire_doc_llm"}) {
+                require(resp_list.contains(std::format("\"{}\"", tname)),
+                    std::format("MCP tools/list includes '{}'", tname));
+            }
+
+            // cfire_fix (dry_run then apply)
+            auto fix_cf = tmp_ide_ws.file("mcp_fix_demo.cf", "package main\n\nimport \"core:math\"\n\nfn main() {\n    println(\"ok\")\n}\n");
+            auto fix_dry = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"cfire_fix","arguments":{{"path":"{}","dry_run":true}}}}}})",
+                cfire::lsp::detail::json_escape(fix_cf.string())));
+            require(!fix_dry.contains("\"isError\":true") && fix_dry.contains("math"),
+                std::format("MCP cfire_fix dry_run reports unused import edit: {}", fix_dry));
+            auto still_has_import = cfire::build::read_file_text(fix_cf);
+            require(still_has_import && still_has_import->contains("core:math"),
+                "MCP cfire_fix dry_run does not modify file");
+
+            auto fix_apply = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{{"name":"cfire_fix","arguments":{{"path":"{}","dry_run":false}}}}}})",
+                cfire::lsp::detail::json_escape(fix_cf.string())));
+            require(!fix_apply.contains("\"isError\":true"),
+                std::format("MCP cfire_fix apply succeeds: {}", fix_apply));
+            auto after_fix = cfire::build::read_file_text(fix_cf);
+            require(after_fix && !after_fix->contains("core:math"),
+                std::format("MCP cfire_fix apply removed unused import:\n{}", after_fix.value_or("")));
+
+            // cfire_build (backend=llvm inside root + escape rejection)
+            auto build_out = tmp_ide_ws.path / "mcp_fix_demo_bin";
+            auto build_ok = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"cfire_build","arguments":{{"path":"{}","output":"{}","backend":"llvm","explain_backend":true}}}}}})",
+                cfire::lsp::detail::json_escape(fix_cf.string()),
+                cfire::lsp::detail::json_escape(build_out.string())));
+            require(!build_ok.contains("\"isError\":true") && std::filesystem::exists(build_out),
+                std::format("MCP cfire_build llvm succeeds: {}", build_ok));
+
+            auto build_esc = mcp_srv.handle_jsonrpc(
+                R"({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"cfire_build","arguments":{"path":"../escape.cf"}}})");
+            require(build_esc.contains("\"isError\":true") && build_esc.contains("outside the MCP workspace root"),
+                std::format("MCP cfire_build rejects escaped path: {}", build_esc));
+
+            auto build_esc_out = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{{"name":"cfire_build","arguments":{{"path":"{}","output":"../escape_bin"}}}}}})",
+                cfire::lsp::detail::json_escape(fix_cf.string())));
+            require(build_esc_out.contains("\"isError\":true") && build_esc_out.contains("outside the MCP workspace root"),
+                std::format("MCP cfire_build rejects escaped output: {}", build_esc_out));
+
+            // cfire_emit_ir across hir, mir-3c, c, llvm, cpp, and invalid stage
+            const std::string ir_snip = cfire::lsp::detail::json_escape("package main\nfn add(a: i64, b: i64) -> i64 { return a + b }\nfn main() { println(\"{}\", add(2, 3)) }\n");
+            auto ir_hir = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"hir"}}}}}})", ir_snip));
+            require(!ir_hir.contains("\"isError\":true") && ir_hir.contains("add"),
+                std::format("MCP cfire_emit_ir hir: {}", ir_hir));
+            auto ir_mir = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"mir-3c"}}}}}})", ir_snip));
+            require(!ir_mir.contains("\"isError\":true") && ir_mir.contains("fn "),
+                std::format("MCP cfire_emit_ir mir-3c: {}", ir_mir));
+            auto ir_c = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"c","explain_backend":true}}}}}})", ir_snip));
+            require(!ir_c.contains("\"isError\":true") && ir_c.contains("cfire_c11_rt.h") && ir_c.contains("eligible=true"),
+                std::format("MCP cfire_emit_ir c: {}", ir_c));
+            auto ir_ll = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"llvm","explain_backend":true}}}}}})", ir_snip));
+            require(!ir_ll.contains("\"isError\":true") && ir_ll.contains("define ") && ir_ll.contains("eligible=true"),
+                std::format("MCP cfire_emit_ir llvm: {}", ir_ll));
+            auto ir_cpp = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"cpp"}}}}}})", ir_snip));
+            require(!ir_cpp.contains("\"isError\":true") && ir_cpp.contains("cfire_prelude.hpp"),
+                std::format("MCP cfire_emit_ir cpp: {}", ir_cpp));
+            auto ir_bad = mcp_srv.handle_jsonrpc(std::format(
+                R"({{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{{"name":"cfire_emit_ir","arguments":{{"code":"{}","stage":"bogus"}}}}}})", ir_snip));
+            require(ir_bad.contains("\"isError\":true") && ir_bad.contains("invalid stage"),
+                std::format("MCP cfire_emit_ir rejects invalid stage: {}", ir_bad));
+        }
+
         // E1: Verify MCP cfire_check reports undefined symbol inside fn main()
         auto bad_main_cf = tmp_ide_ws.file("bad_main_mcp.cf", R"(package main
 fn main() {

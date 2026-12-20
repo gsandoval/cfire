@@ -198,6 +198,10 @@ Tools exposed by `cfire mcp`:
 | `cfire_eval` | `{"code": "str"}` | Compiles and executes a `.cf` snippet in a temporary sandbox and returns combined stdout/stderr. |
 | `cfire_outline` | `{"path"?: "str"}` | Returns a token-compressed structural AST outline of packages, structs, enums, interfaces, functions, and test blocks. |
 | `cfire_inspect` | `{"target": "str"}` | Inspects a stdlib module/symbol, compiler diagnostic rule (`cfire/MUT-CALLSITE`), or foreign C/C++ header (`cpp <header.h>`). |
+| `cfire_rename` | `{"target": "str", "new_name": "str", "dry_run"?: bool}` | Semantically renames a symbol across the workspace (including inside `{...}` interpolations). |
+| `cfire_fix` | `{"path"?: "str", "dry_run"?: bool, "only"?: "str", "json"?: bool}` | Runs `cfire fix` to preview or apply deterministic auto-fixes (`cfire/UNUSED-IMPORT`, `cfire/RETIRED-API`, etc.). |
+| `cfire_build` | `{"path": "str", "output"?: "str", "backend"?: "auto\|c\|llvm\|cpp", "target"?: "str", "release"?: bool, "explain_backend"?: bool, "no_cache"?: bool}` | Compiles a `.cf` file, package directory, or `build.cf` manifest inside the workspace root. |
+| `cfire_emit_ir` | `{"path"?: "str", "code"?: "str", "stage"?: "str", "target"?: "str", "explain_backend"?: bool}` | Emits HIR, MIR (`3a`/`3b`/`3c`), Flat-C11 (`c`), LLVM IR (`llvm`), or C++23 (`cpp`) for a file or inline snippet. |
 | `cfire_doc_llm` | `{}` | Returns the complete LLM & AI Agent language reference sheet (`LLMS.txt`). |
 
 #### Editor Syntax & LSP Setup (`cfire ide` & `cfire lsp`)

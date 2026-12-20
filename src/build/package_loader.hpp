@@ -33,7 +33,8 @@ namespace cfire::build {
     BuildPlan& plan,
     const std::filesystem::path& runtime_dir = {},
     bool test_mode = false,
-    const std::unordered_map<std::string, std::string>* source_overlays = nullptr
+    const std::unordered_map<std::string, std::string>* source_overlays = nullptr,
+    bool strip_external_pkg_bodies = false
 ) -> std::expected<void, std::string>;
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto is_ios_target(std::string_view target) noexcept -> bool;
@@ -125,13 +126,108 @@ namespace cfire::build {
     return read_file_text(p);
 }
 
+struct BodyStrippedAstEntry {
+    std::uint64_t content_hash = 0;
+    std::int64_t mtime_ns = 0;
+    std::uint64_t file_size = 0;
+    bool from_overlay = false;
+    frontend::FileAST stripped_ast{};
+};
+
+inline auto body_stripped_ast_cache_mutex() -> std::mutex& {
+    static std::mutex m;
+    return m;
+}
+
+inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStrippedAstEntry>& {
+    static std::unordered_map<std::string, BodyStrippedAstEntry> c;
+    return c;
+}
+
+[[nodiscard]] inline auto parse_or_get_stripped_ast(
+    const std::filesystem::path& fpath,
+    const std::string& canon,
+    const std::unordered_map<std::string, std::string>* overlays,
+    bool strip_bodies
+) -> std::expected<frontend::FileAST, std::string> {
+    if (!strip_bodies) {
+        auto raw = read_file_or_overlay(fpath, overlays);
+        if (!raw) return std::unexpected(raw.error());
+        return frontend::parse_source(fpath.string(), *raw);
+    }
+
+    const std::string* ov = nullptr;
+    if (overlays && !overlays->empty()) {
+        if (auto it = overlays->find(fpath.string()); it != overlays->end()) ov = &it->second;
+        else if (auto it2 = overlays->find(fpath.lexically_normal().string()); it2 != overlays->end()) ov = &it2->second;
+        else if (auto it3 = overlays->find(canon); it3 != overlays->end()) ov = &it3->second;
+    }
+
+    if (ov != nullptr) {
+        const std::uint64_t h = static_cast<std::uint64_t>(std::hash<std::string_view>{}(*ov));
+        {
+            std::lock_guard<std::mutex> lk(body_stripped_ast_cache_mutex());
+            auto& cache = body_stripped_ast_cache();
+            if (auto it = cache.find(canon); it != cache.end() && it->second.from_overlay && it->second.content_hash == h) {
+                return it->second.stripped_ast;
+            }
+        }
+        auto parsed = frontend::parse_source(fpath.string(), *ov);
+        if (!parsed) return std::unexpected(parsed.error());
+        for (auto& fn : parsed->functions) { fn.body.clear(); fn.body_stripped = true; }
+        parsed->tests.clear();
+        for (auto& gv : parsed->global_vars) {
+            if (gv.type.has_value()) gv.value = nullptr;
+        }
+        frontend::FileAST copy = *parsed;
+        {
+            std::lock_guard<std::mutex> lk(body_stripped_ast_cache_mutex());
+            auto& cache = body_stripped_ast_cache();
+            if (cache.size() > 512) cache.erase(cache.begin());
+            cache[canon] = BodyStrippedAstEntry{h, 0, ov->size(), true, std::move(*parsed)};
+        }
+        return copy;
+    }
+
+    std::error_code ec;
+    const auto fsize = std::filesystem::file_size(fpath, ec);
+    const auto mtime = std::filesystem::last_write_time(fpath, ec);
+    const std::int64_t mtime_ns = ec ? 0 : static_cast<std::int64_t>(mtime.time_since_epoch().count());
+    if (!ec) {
+        std::lock_guard<std::mutex> lk(body_stripped_ast_cache_mutex());
+        auto& cache = body_stripped_ast_cache();
+        if (auto it = cache.find(canon); it != cache.end() && !it->second.from_overlay &&
+            it->second.mtime_ns == mtime_ns && it->second.file_size == fsize) {
+            return it->second.stripped_ast;
+        }
+    }
+    auto raw = read_file_text(fpath);
+    if (!raw) return std::unexpected(raw.error());
+    auto parsed = frontend::parse_source(fpath.string(), *raw);
+    if (!parsed) return std::unexpected(parsed.error());
+    for (auto& fn : parsed->functions) { fn.body.clear(); fn.body_stripped = true; }
+    parsed->tests.clear();
+    for (auto& gv : parsed->global_vars) {
+        if (gv.type.has_value()) gv.value = nullptr;
+    }
+    frontend::FileAST copy = *parsed;
+    {
+        std::lock_guard<std::mutex> lk(body_stripped_ast_cache_mutex());
+        auto& cache = body_stripped_ast_cache();
+        if (cache.size() > 512) cache.erase(cache.begin());
+        cache[canon] = BodyStrippedAstEntry{0, mtime_ns, fsize, false, std::move(*parsed)};
+    }
+    return copy;
+}
+
 [[nodiscard]] CFIRE_INFRA_INLINE auto resolve_local_cf_imports(
     const std::filesystem::path& root_base_dir,
     frontend::FileAST& root_ast,
     BuildPlan& plan,
     const std::filesystem::path& runtime_dir,
     bool test_mode,
-    const std::unordered_map<std::string, std::string>* source_overlays) -> std::expected<void, std::string> {
+    const std::unordered_map<std::string, std::string>* source_overlays,
+    bool strip_external_pkg_bodies) -> std::expected<void, std::string> {
     if (!runtime_dir.empty()) {
         cfire::StdlibRegistry::instance().init(runtime_dir);
     } else {
@@ -408,15 +504,17 @@ namespace cfire::build {
                     continue;
                 }
 
-                auto raw = read_file_or_overlay(fpath, source_overlays);
-                if (!raw) return std::unexpected(raw.error());
-                auto sub_ast = frontend::parse_source(fpath.string(), *raw);
+                const bool try_strip_local = strip_external_pkg_bodies && !item.is_auto_sibling && !is_test_entry;
+                std::expected<frontend::FileAST, std::string> sub_ast = try_strip_local
+                    ? parse_or_get_stripped_ast(fpath, canon, source_overlays, true)
+                    : parse_or_get_stripped_ast(fpath, canon, source_overlays, false);
                 if (!sub_ast) {
                     if (item.is_auto_sibling) {
+                        auto raw = read_file_or_overlay(fpath, source_overlays);
                         // Only skip if the sibling belongs to a different package; if it shares
                         // package_name or is a *_test.cf file, surface the syntax error!
                         std::string pkg_prefix = "package " + root_ast.package_name;
-                        if (!fpath.string().ends_with("_test.cf") &&
+                        if (raw && !fpath.string().ends_with("_test.cf") &&
                             raw->find(pkg_prefix) == std::string::npos) {
                             continue;
                         }
@@ -424,7 +522,9 @@ namespace cfire::build {
                     return std::unexpected(sub_ast.error());
                 }
                 if (is_test_entry) {
-                    frontend::append_doctests(fpath.string(), *raw, *sub_ast);
+                    if (auto raw = read_file_or_overlay(fpath, source_overlays)) {
+                        frontend::append_doctests(fpath.string(), *raw, *sub_ast);
+                    }
                 }
 
                 if (item.is_auto_sibling) {
@@ -554,9 +654,7 @@ namespace cfire::build {
                 auto canon_p = std::filesystem::weakly_canonical(fpath, fec);
                 std::string canon = (!fec && !canon_p.empty()) ? canon_p.string() : fpath.string();
                 if (visited_files.contains(canon)) continue;
-                auto raw = read_file_or_overlay(fpath, source_overlays);
-                if (!raw) return std::unexpected(raw.error());
-                auto sub_ast = frontend::parse_source(fpath.string(), *raw);
+                auto sub_ast = parse_or_get_stripped_ast(fpath, canon, source_overlays, strip_external_pkg_bodies);
                 if (!sub_ast) return std::unexpected(sub_ast.error());
                 visited_files.insert(canon);
                 file_canon_to_pkg_tag[canon] = target_pkg;

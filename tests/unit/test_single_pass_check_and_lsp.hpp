@@ -365,5 +365,149 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         }
     }
 
+    // 6. Phase 9B: Incremental LSP body-level diagnostic caching, line shifting, interface/dep invalidation & focused hover
+    {
+        ScopedTempDir ws("cfire_lsp_incremental_p9");
+        std::error_code ec;
+        std::filesystem::create_directory(ws.path / ".git", ec);
+        std::filesystem::create_directories(ws.path / "pkg" / "dep", ec);
+        auto dep_cf = ws.path / "pkg" / "dep" / "dep.cf";
+        require(cfire::fs::write_text(dep_cf, "package dep\npub fn value() -> i64 { return 42 }\n").has_value(), "write dep.cf");
+
+        auto main_cf = ws.path / "main.cf";
+        const std::string v1 =
+            "package main\n"
+            "import \"./pkg/dep\"\n"
+            "fn a() -> i64 {\n"
+            "    return missing_in_a()\n"
+            "}\n"
+            "fn b() -> i64 {\n"
+            "    local_num := dep.value()\n"
+            "    return local_num\n"
+            "}\n"
+            "fn c() -> i64 {\n"
+            "    return missing_in_c()\n"
+            "}\n"
+            "fn main() {}\n";
+        require(cfire::fs::write_text(main_cf, v1).has_value(), "write main.cf v1");
+        std::string uri = cfire::lsp::detail::path_to_uri(main_cf);
+        cfire::lsp::Server srv(10);
+        srv.set_workspace_root(ws.path.string());
+
+        // 6a. Initial interactive check populates IncrementalDiagCache
+        auto d1 = srv.compute_diagnostics_for_doc(uri, v1, false);
+        bool has_a = false, has_b = false;
+        int c_line_v1 = -1;
+        for (const auto& d : d1) {
+            if (d.message.contains("missing_in_a")) has_a = true;
+            if (d.message.contains("missing_in_b")) has_b = true;
+            if (d.message.contains("missing_in_c")) c_line_v1 = d.line;
+        }
+        require(has_a && !has_b && c_line_v1 == 10,
+            std::format("Phase 9B 6a: expected missing_in_a and missing_in_c@10, got a={} b={} c={}", has_a, has_b, c_line_v1));
+
+        // 6b. Edit ONLY fn b() (insert 2 extra lines + introduce missing_in_b)
+        const std::string v2 =
+            "package main\n"
+            "import \"./pkg/dep\"\n"
+            "fn a() -> i64 {\n"
+            "    return missing_in_a()\n"
+            "}\n"
+            "fn b() -> i64 {\n"
+            "    local_num := dep.value()\n"
+            "    _ = 1\n"
+            "    _ = 2\n"
+            "    return missing_in_b() + local_num\n"
+            "}\n"
+            "fn c() -> i64 {\n"
+            "    return missing_in_c()\n"
+            "}\n"
+            "fn main() {}\n";
+        auto d2 = srv.compute_diagnostics_for_doc(uri, v2, false);
+        bool v2_a = false, v2_b = false;
+        int c_line_v2 = -1;
+        for (const auto& d : d2) {
+            if (d.message.contains("missing_in_a")) v2_a = true;
+            if (d.message.contains("missing_in_b")) v2_b = true;
+            if (d.message.contains("missing_in_c")) c_line_v2 = d.line;
+        }
+        require(v2_a && v2_b && c_line_v2 == 12,
+            std::format("Phase 9B 6b: incremental body edit must preserve a, add b, shift c->12 (got a={} b={} c={})",
+                v2_a, v2_b, c_line_v2));
+
+        // 6c. Interface change invalidation (fn b return type i64 -> str breaks caller in c)
+        const std::string v3 =
+            "package main\n"
+            "import \"./pkg/dep\"\n"
+            "fn a() -> i64 {\n"
+            "    return 1\n"
+            "}\n"
+            "fn b() -> str {\n"
+            "    return \"hi\"\n"
+            "}\n"
+            "fn c() -> i64 {\n"
+            "    return b()\n"
+            "}\n"
+            "fn main() { _ = a() + dep.value() }\n";
+        auto d3 = srv.compute_diagnostics_for_doc(uri, v3, false);
+        bool saw_mismatch = false;
+        for (const auto& d : d3) {
+            if (d.severity == 1 && (d.message.contains("str") || d.message.contains("i64") || d.code == "cfire/TYPE-MISMATCH" || d.code == "cfire/TYPE-ERROR")) {
+                saw_mismatch = true;
+            }
+        }
+        require(saw_mismatch, "Phase 9B 6c: interface change in fn b() must invalidate cache and flag return mismatch in fn c()");
+
+        // 6d. Dependency invalidation (changing dep.value() return type i64 -> str invalidates main.cf cache)
+        const std::string v4 =
+            "package main\n"
+            "import \"./pkg/dep\"\n"
+            "fn a() -> i64 { return 1 }\n"
+            "fn b() -> i64 {\n"
+            "    local_num := dep.value()\n"
+            "    return local_num\n"
+            "}\n"
+            "fn main() { _ = a() + b() }\n";
+        auto d4_ok = srv.compute_diagnostics_for_doc(uri, v4, false);
+        bool d4_err_before = false;
+        for (const auto& d : d4_ok) if (d.severity == 1) d4_err_before = true;
+        require(!d4_err_before, "Phase 9B 6d: v4 cleanly checks before dep edit");
+
+        // Feed dep change via overlay in docs_ via didOpen so we don't depend on coarse filesystem mtime granularity
+        std::string dep_uri = cfire::lsp::detail::path_to_uri(dep_cf);
+        const std::string dep_v2 = "package dep\npub fn value() -> str { return \"oops\" }\n";
+        require(cfire::fs::write_text(dep_cf, dep_v2).has_value(), "write dep.cf v2");
+        {
+            std::stringstream dep_in, dep_out;
+            dep_in << test_single_pass_detail::lsp_frame(std::format(
+                R"({{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"cfire","version":1,"text":"{}"}}}}}})",
+                cfire::lsp::detail::json_escape(dep_uri), cfire::lsp::detail::json_escape(dep_v2)));
+            dep_in << test_single_pass_detail::lsp_frame(R"({"jsonrpc":"2.0","id":1,"method":"shutdown","params":null})");
+            dep_in << test_single_pass_detail::lsp_frame(R"({"jsonrpc":"2.0","method":"exit","params":null})");
+            srv.handle_stream(dep_in, dep_out);
+        }
+        auto d4_after = srv.compute_diagnostics_for_doc(uri, v4, false);
+        bool d4_err_after = false;
+        for (const auto& d : d4_after) if (d.severity == 1) d4_err_after = true;
+        require(d4_err_after, "Phase 9B 6d: editing imported local package file must invalidate cache and surface type error");
+
+        // 6e. Focused hover inside fn b() works cleanly
+        {
+            std::stringstream hov_in, hov_out;
+            hov_in << test_single_pass_detail::lsp_frame(std::format(
+                R"({{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"cfire","version":1,"text":"{}"}}}}}})",
+                cfire::lsp::detail::json_escape(uri), cfire::lsp::detail::json_escape(v1)));
+            hov_in << test_single_pass_detail::lsp_frame(std::format(
+                R"({{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":6,"character":6}}}}}})",
+                cfire::lsp::detail::json_escape(uri)));
+            hov_in << test_single_pass_detail::lsp_frame(R"({"jsonrpc":"2.0","id":3,"method":"shutdown","params":null})");
+            hov_in << test_single_pass_detail::lsp_frame(R"({"jsonrpc":"2.0","method":"exit","params":null})");
+            srv.handle_stream(hov_in, hov_out);
+            std::string hresp = hov_out.str();
+            require(hresp.contains("local_num") && hresp.contains("i64"),
+                std::format("Phase 9B 6e: focused hover inside fn b() should resolve local_num: i64, got: {}", hresp));
+        }
+    }
+
     std::println("--- PASS: test_single_pass_in_memory_check");
 }

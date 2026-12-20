@@ -130,7 +130,43 @@ private:
         std::size_t pkg_hash = 0;
         bool clean = false;
         int recovery_line = -1;
+        std::string focus_key{};
         CheckedDocResult result{};
+    };
+
+    struct CachedBuildCfCflags {
+        std::int64_t mtime_ns = 0;
+        std::vector<std::string> cflags{};
+    };
+
+    struct CachedWorkspaceCtx {
+        std::size_t imports_sig_hash = 0;
+        std::size_t deps_hash = 0;
+        detail::WorkspaceContext ws{};
+    };
+
+    struct CachedFnDiags {
+        std::size_t body_hash = 0;
+        int start_line = 0; // 0-based
+        int end_line = 0;   // 0-based
+        std::vector<detail::DiagnosticEntry> diags{};
+    };
+
+    struct CachedTestDiags {
+        std::size_t body_hash = 0;
+        int start_line = 0; // 0-based
+        int end_line = 0;   // 0-based
+        std::vector<detail::DiagnosticEntry> diags{};
+    };
+
+    struct IncrementalDiagCache {
+        std::size_t interface_hash = 0;
+        std::size_t deps_hash = 0;
+        std::vector<std::string> dep_files{};
+        std::vector<detail::DiagnosticEntry> header_diags{};
+        std::unordered_map<std::string, CachedFnDiags> fn_diags{};
+        std::vector<CachedTestDiags> test_diags{};
+        bool valid = false;
     };
 
     std::mutex docs_mutex_;
@@ -138,11 +174,16 @@ private:
     std::mutex cpp_cache_mutex_;
     std::mutex file_ast_cache_mutex_;
     std::mutex checked_cache_mutex_;
+    std::mutex ws_cache_mutex_;
+    std::mutex inc_diag_cache_mutex_;
 
     std::unordered_map<std::string, std::string> docs_;
     std::unordered_map<std::string, std::vector<detail::DiagnosticEntry>> last_diagnostics_;
     std::unordered_map<std::string, cfire::bridge::HeaderIndex> cpp_header_cache_;
+    std::unordered_map<std::string, CachedBuildCfCflags> build_cf_cflags_cache_;
     std::unordered_map<std::string, std::pair<std::size_t, cfire::frontend::FileAST>> file_ast_cache_;
+    std::unordered_map<std::string, CachedWorkspaceCtx> workspace_ctx_cache_;
+    std::unordered_map<std::string, IncrementalDiagCache> incremental_diag_cache_;
     std::unordered_map<std::string, cfire::frontend::FileAST> last_good_ast_;
     std::unordered_map<std::string, detail::WorkspaceContext> last_good_ws_;
     std::unordered_map<std::string, CachedCheckedDoc> checked_doc_cache_;
@@ -410,6 +451,14 @@ CFIRE_LSP_SERVER_INLINE bool Server::handle_message_impl(std::string_view msg, s
             checked_doc_cache_.erase(uri);
             last_good_checked_.erase(uri);
         }
+        {
+            std::lock_guard<std::mutex> lock(ws_cache_mutex_);
+            workspace_ctx_cache_.erase(uri);
+        }
+        {
+            std::lock_guard<std::mutex> lock(inc_diag_cache_mutex_);
+            incremental_diag_cache_.erase(uri);
+        }
         // Clear published diagnostics in client
         send_rpc(out, std::format(
             R"({{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{}","diagnostics":[]}}}})",
@@ -425,6 +474,7 @@ CFIRE_LSP_SERVER_INLINE bool Server::handle_message_impl(std::string_view msg, s
         {
             std::lock_guard<std::mutex> lock(cpp_cache_mutex_);
             cpp_header_cache_.clear();
+            build_cf_cflags_cache_.clear();
         }
         {
             std::lock_guard<std::mutex> lock(file_ast_cache_mutex_);
@@ -434,6 +484,14 @@ CFIRE_LSP_SERVER_INLINE bool Server::handle_message_impl(std::string_view msg, s
             std::lock_guard<std::mutex> lock(checked_cache_mutex_);
             checked_doc_cache_.clear();
             last_good_checked_.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lock(ws_cache_mutex_);
+            workspace_ctx_cache_.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lock(inc_diag_cache_mutex_);
+            incremental_diag_cache_.clear();
         }
         last_good_ast_.clear();
         last_good_ws_.clear();
@@ -776,10 +834,64 @@ CFIRE_LSP_SERVER_INLINE auto Server::get_doc_text(const std::string& uri) -> std
 }
 
 CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, const cfire::frontend::FileAST& ast) -> detail::WorkspaceContext {
-    detail::WorkspaceContext ws;
+    auto hash_combine = [](std::size_t& h, std::size_t v) {
+        h ^= v + 0x9e3779b9 + (h << 6) + (h >> 2);
+    };
     std::filesystem::path file_path = detail::uri_to_path(uri);
     std::filesystem::path base_dir = file_path.parent_path();
     if (base_dir.empty()) base_dir = std::filesystem::current_path();
+
+    // Fast path: cache full WorkspaceContext keyed by (imports signature + sibling/dep mtimes/overlays)
+    std::size_t imports_sig = std::hash<std::string>{}(ast.package_name);
+    for (const auto& imp : ast.imports) {
+        hash_combine(imports_sig, std::hash<std::string>{}(imp.path));
+        hash_combine(imports_sig, std::hash<std::string>{}(imp.alias));
+        hash_combine(imports_sig, static_cast<std::size_t>((imp.is_c ? 1 : 0) | (imp.is_cpp ? 2 : 0)));
+    }
+    auto compute_ws_deps_hash = [&](const detail::WorkspaceContext& wctx) -> std::size_t {
+        std::size_t dh = 0;
+        for (const auto& pkg : wctx.local_packages) {
+            hash_combine(dh, std::hash<std::string>{}(pkg.uri));
+            std::string doc_txt;
+            bool in_docs = false;
+            {
+                std::lock_guard<std::mutex> lock(docs_mutex_);
+                if (auto dit = docs_.find(pkg.uri); dit != docs_.end()) {
+                    doc_txt = dit->second;
+                    in_docs = true;
+                }
+            }
+            if (in_docs) {
+                hash_combine(dh, std::hash<std::string>{}(doc_txt));
+            } else {
+                std::error_code ec;
+                auto fsz = std::filesystem::file_size(pkg.file_path, ec);
+                auto mt = std::filesystem::last_write_time(pkg.file_path, ec);
+                if (!ec) {
+                    hash_combine(dh, static_cast<std::size_t>(fsz));
+                    hash_combine(dh, static_cast<std::size_t>(mt.time_since_epoch().count()));
+                }
+            }
+        }
+        return dh;
+    };
+    {
+        std::optional<CachedWorkspaceCtx> cached_ws;
+        {
+            std::lock_guard<std::mutex> lock(ws_cache_mutex_);
+            if (auto it = workspace_ctx_cache_.find(uri); it != workspace_ctx_cache_.end() &&
+                it->second.imports_sig_hash == imports_sig) {
+                cached_ws = it->second;
+            }
+        }
+        if (cached_ws) {
+            if (compute_ws_deps_hash(cached_ws->ws) == cached_ws->deps_hash) {
+                return cached_ws->ws;
+            }
+        }
+    }
+
+    detail::WorkspaceContext ws;
 
     auto collect_imports = [&](const cfire::frontend::FileAST& src_ast, const std::filesystem::path& src_dir) {
         for (const auto& imp : src_ast.imports) {
@@ -834,48 +946,70 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
             } else if (imp.is_foreign()) {
                 cfire::build::BuildPlan lsp_plan;
                 lsp_plan.cflags = {imp.is_c ? "-std=c11" : "-std=c++2b", "-I" + src_dir.string()};
+                std::vector<std::string> cached_cflags;
+                bool got_cflags = false;
                 // Check sibling or parent `build.cf` for local C/C++ include directories, deps, defines, and PkgConfig
                 std::filesystem::path search_dir = src_dir;
                 for (int depth = 0; depth < 6 && !search_dir.empty(); ++depth) {
                     auto bcf = search_dir / "build.cf";
                     std::error_code ec;
                     if (std::filesystem::exists(bcf, ec)) {
-                        if (auto parsed = cfire::build::parse_build_cf(bcf)) {
-                            cfire::build::apply_manifest_pkg_fields(
-                                lsp_plan, search_dir, parsed->pkg_config, parsed->libraries, parsed->frameworks, parsed->includes, parsed->defines, parsed->cflags, parsed->ldflags);
-                            for (const auto& ex : parsed->executables) {
-                                cfire::build::apply_manifest_pkg_fields(
-                                    lsp_plan, search_dir, ex.pkg_config, ex.libraries, ex.frameworks, ex.includes, ex.defines, ex.cflags, ex.ldflags);
+                        auto bcf_canon = std::filesystem::weakly_canonical(bcf, ec);
+                        std::string bcf_key = (!ec && !bcf_canon.empty()) ? bcf_canon.string() : bcf.string();
+                        auto bcf_mt = std::filesystem::last_write_time(bcf, ec);
+                        std::int64_t bcf_mt_ns = ec ? 0 : static_cast<std::int64_t>(bcf_mt.time_since_epoch().count());
+                        {
+                            std::lock_guard<std::mutex> lock(cpp_cache_mutex_);
+                            if (auto cit = build_cf_cflags_cache_.find(bcf_key);
+                                cit != build_cf_cflags_cache_.end() && cit->second.mtime_ns == bcf_mt_ns) {
+                                cached_cflags = cit->second.cflags;
+                                got_cflags = true;
                             }
-                            for (const auto& dep : parsed->external_deps) {
-                                if (!dep.source.empty()) {
-                                    auto inc_dir = search_dir / dep.source;
-                                    if (std::filesystem::exists(inc_dir, ec)) {
-                                        lsp_plan.cflags.push_back("-I" + inc_dir.string());
-                                        if (std::filesystem::is_directory(inc_dir / "include", ec)) {
-                                            lsp_plan.cflags.push_back("-I" + (inc_dir / "include").string());
+                        }
+                        if (!got_cflags) {
+                            if (auto parsed = cfire::build::parse_build_cf(bcf)) {
+                                cfire::build::apply_manifest_pkg_fields(
+                                    lsp_plan, search_dir, parsed->pkg_config, parsed->libraries, parsed->frameworks, parsed->includes, parsed->defines, parsed->cflags, parsed->ldflags);
+                                for (const auto& ex : parsed->executables) {
+                                    cfire::build::apply_manifest_pkg_fields(
+                                        lsp_plan, search_dir, ex.pkg_config, ex.libraries, ex.frameworks, ex.includes, ex.defines, ex.cflags, ex.ldflags);
+                                }
+                                for (const auto& dep : parsed->external_deps) {
+                                    if (!dep.source.empty()) {
+                                        auto inc_dir = search_dir / dep.source;
+                                        if (std::filesystem::exists(inc_dir, ec)) {
+                                            lsp_plan.cflags.push_back("-I" + inc_dir.string());
+                                            if (std::filesystem::is_directory(inc_dir / "include", ec)) {
+                                                lsp_plan.cflags.push_back("-I" + (inc_dir / "include").string());
+                                            }
+                                        }
+                                    }
+                                    for (const auto& dinc : dep.includes) {
+                                        auto p = std::filesystem::path(dinc);
+                                        if (p.is_relative() && !dep.source.empty()) p = search_dir / dep.source / p;
+                                        else if (p.is_relative()) p = search_dir / p;
+                                        if (std::filesystem::exists(p, ec)) {
+                                            lsp_plan.cflags.push_back("-I" + p.string());
                                         }
                                     }
                                 }
-                                for (const auto& dinc : dep.includes) {
-                                    auto p = std::filesystem::path(dinc);
-                                    if (p.is_relative() && !dep.source.empty()) p = search_dir / dep.source / p;
-                                    else if (p.is_relative()) p = search_dir / p;
-                                    if (std::filesystem::exists(p, ec)) {
-                                        lsp_plan.cflags.push_back("-I" + p.string());
-                                    }
-                                }
                             }
+                            auto rt_dir = cfire::build::locate_toolchain_layout().runtime_dir;
+                            (void)cfire::build::resolve_plan_pkg_configs(lsp_plan, rt_dir);
+                            (void)cfire::build::resolve_plan_defines(lsp_plan);
+                            cached_cflags = lsp_plan.cflags;
+                            {
+                                std::lock_guard<std::mutex> lock(cpp_cache_mutex_);
+                                build_cf_cflags_cache_[bcf_key] = CachedBuildCfCflags{bcf_mt_ns, cached_cflags};
+                            }
+                            got_cflags = true;
                         }
-                        auto rt_dir = cfire::build::locate_toolchain_layout().runtime_dir;
-                        (void)cfire::build::resolve_plan_pkg_configs(lsp_plan, rt_dir);
-                        (void)cfire::build::resolve_plan_defines(lsp_plan);
                         break;
                     }
                     if (search_dir == search_dir.parent_path()) break;
                     search_dir = search_dir.parent_path();
                 }
-                const auto& cflags = lsp_plan.cflags;
+                const auto& cflags = got_cflags ? cached_cflags : lsp_plan.cflags;
                 std::string cache_key = imp.path;
                 for (const auto& f : cflags) cache_key += "|" + f;
                 {
@@ -926,16 +1060,32 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
                 if (already_added) continue;
                 std::string sub_uri = detail::path_to_uri(entry.path());
                 std::string sub_text = get_doc_text(sub_uri);
-                if (auto sub_ast = cfire::frontend::parse_source(entry.path().string(), sub_text)) {
-                    if (sub_ast->package_name == ast.package_name) {
-                        detail::ImportedPkgFile pkg;
-                        pkg.alias = sub_ast->package_name;
-                        pkg.import_path = "./" + fname;
-                        pkg.file_path = entry.path().string();
-                        pkg.uri = sub_uri;
-                        pkg.ast = std::move(*sub_ast);
-                        ws.local_packages.push_back(std::move(pkg));
+                std::size_t sub_hash = std::hash<std::string>{}(sub_text);
+                std::optional<cfire::frontend::FileAST> sub_ast;
+                {
+                    std::lock_guard<std::mutex> lock(file_ast_cache_mutex_);
+                    if (auto it = file_ast_cache_.find(sub_uri); it != file_ast_cache_.end() && it->second.first == sub_hash) {
+                        sub_ast = it->second.second;
                     }
+                }
+                if (!sub_ast) {
+                    if (auto parsed = cfire::frontend::parse_source(entry.path().string(), sub_text)) {
+                        sub_ast = std::move(*parsed);
+                        std::lock_guard<std::mutex> lock(file_ast_cache_mutex_);
+                        if (file_ast_cache_.size() > 200) {
+                            file_ast_cache_.erase(file_ast_cache_.begin());
+                        }
+                        file_ast_cache_[sub_uri] = {sub_hash, *sub_ast};
+                    }
+                }
+                if (sub_ast && sub_ast->package_name == ast.package_name) {
+                    detail::ImportedPkgFile pkg;
+                    pkg.alias = sub_ast->package_name;
+                    pkg.import_path = "./" + fname;
+                    pkg.file_path = entry.path().string();
+                    pkg.uri = sub_uri;
+                    pkg.ast = std::move(*sub_ast);
+                    ws.local_packages.push_back(std::move(pkg));
                 }
             }
         }
@@ -946,6 +1096,14 @@ CFIRE_LSP_SERVER_INLINE auto Server::resolve_workspace(const std::string& uri, c
     for (std::size_t i = 0; i < pkg_count; ++i) {
         std::filesystem::path pkg_dir = std::filesystem::path(ws.local_packages[i].file_path).parent_path();
         collect_imports(ws.local_packages[i].ast, pkg_dir);
+    }
+    {
+        std::size_t dh = compute_ws_deps_hash(ws);
+        std::lock_guard<std::mutex> lock(ws_cache_mutex_);
+        if (workspace_ctx_cache_.size() > 64) {
+            workspace_ctx_cache_.erase(workspace_ctx_cache_.begin());
+        }
+        workspace_ctx_cache_[uri] = CachedWorkspaceCtx{imports_sig, dh, ws};
     }
     return ws;
 }
@@ -1131,7 +1289,58 @@ CFIRE_LSP_SERVER_INLINE auto Server::get_or_check_doc(const std::string& uri, co
     auto [ast_res, ws] = get_or_parse_ast(uri, text, line, col);
     if (!ast_res) return std::nullopt;
 
-    if (ast_res->arena) {
+    // Identify focused function or test covering `line` (for fast single-body checking)
+    std::string focus_key;
+    std::unordered_set<std::string> focus_fns;
+    std::unordered_set<std::size_t> focus_tests;
+    bool has_focus = false;
+    if (line >= 0) {
+        auto lines_vec = detail::split_lines(text);
+        int one_based = line + 1;
+        std::string fallback_p = ast_res->path.empty() ? detail::uri_to_path(uri) : ast_res->path;
+        for (const auto& fn : ast_res->functions) {
+            int fn_end = detail::get_block_end_line(fn.body, lines_vec, fn.line);
+            if (one_based >= fn.line && one_based <= fn_end) {
+                std::string fk = cfire::frontend::sema_fn_body_key(fn, fallback_p);
+                focus_key = "fn:" + fk;
+                focus_fns.insert(std::move(fk));
+                has_focus = true;
+                break;
+            }
+        }
+        if (!has_focus) {
+            for (std::size_t ti = 0; ti < ast_res->tests.size(); ++ti) {
+                const auto& td = ast_res->tests[ti];
+                int t_end = detail::get_block_end_line(td.body, lines_vec, td.line);
+                if (one_based >= td.line && one_based <= t_end) {
+                    focus_key = std::format("test:{}", ti);
+                    focus_tests.insert(ti);
+                    has_focus = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Re-check cache with focus_key (a full cached entry with empty focus_key satisfies any focus_key)
+    {
+        std::optional<CachedCheckedDoc> cached;
+        {
+            std::lock_guard<std::mutex> lock(checked_cache_mutex_);
+            if (auto it = checked_doc_cache_.find(uri); it != checked_doc_cache_.end()) {
+                if (it->second.text_hash == text_hash &&
+                    (it->second.clean || it->second.recovery_line == line) &&
+                    (it->second.focus_key.empty() || it->second.focus_key == focus_key)) {
+                    cached = it->second;
+                }
+            }
+        }
+        if (cached && compute_pkg_hash(cached->result.ws) == cached->pkg_hash) {
+            return cached->result;
+        }
+    }
+
+    if (ast_res->arena && !has_focus) {
         std::lock_guard<std::mutex> lock(checked_cache_mutex_);
         if (auto it = last_good_checked_.find(uri); it != last_good_checked_.end()) {
             if (it->second.checked && it->second.checked->ast.arena.get() == ast_res->arena.get()) {
@@ -1213,9 +1422,25 @@ CFIRE_LSP_SERVER_INLINE auto Server::get_or_check_doc(const std::string& uri, co
         }
     }
 
+    cfire::frontend::AnalyzeOptions sema_opts;
+    sema_opts.skip_stdlib_bodies = true;
+    sema_opts.run_unused_audits = !has_focus;
+    if (has_focus) {
+        if (!focus_fns.empty()) sema_opts.only_check_fn_keys = &focus_fns;
+        if (!focus_tests.empty()) sema_opts.only_check_test_indices = &focus_tests;
+        else {
+            static const std::unordered_set<std::size_t> kEmptyTests{};
+            sema_opts.only_check_test_indices = &kEmptyTests;
+        }
+        if (focus_fns.empty()) {
+            static const std::unordered_set<std::string> kEmptyFns{};
+            sema_opts.only_check_fn_keys = &kEmptyFns;
+        }
+    }
+
     auto checked = std::make_shared<cfire::frontend::CheckedFile>(
-        cfire::frontend::analyze_resilient(
-            std::move(merged_ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns)));
+        cfire::frontend::analyze_resilient_ex(
+            std::move(merged_ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns), sema_opts));
 
     CheckedDocResult res{
         std::move(checked),
@@ -1238,8 +1463,8 @@ CFIRE_LSP_SERVER_INLINE auto Server::get_or_check_doc(const std::string& uri, co
         if (checked_doc_cache_.size() > 64) {
             checked_doc_cache_.erase(checked_doc_cache_.begin());
         }
-        checked_doc_cache_[uri] = CachedCheckedDoc{text_hash, pkg_hash, clean, line, res};
-        if (clean) {
+        checked_doc_cache_[uri] = CachedCheckedDoc{text_hash, pkg_hash, clean, line, focus_key, res};
+        if (clean && !has_focus) {
             last_good_checked_[uri] = res;
         }
     }
@@ -1250,6 +1475,10 @@ CFIRE_LSP_SERVER_INLINE auto Server::compute_diagnostics_for_doc(const std::stri
     std::string file_path = detail::uri_to_path(uri);
     cfire::analysis::CheckOptions opts;
     opts.verify_cpp_backend = allow_cpp_fallback;
+    opts.verify_ir = allow_cpp_fallback;
+    opts.skip_stdlib_bodies = !allow_cpp_fallback;
+    opts.strip_external_pkg_bodies = !allow_cpp_fallback;
+    opts.run_unused_audits = allow_cpp_fallback;
     auto layout = cfire::build::locate_toolchain_layout(nullptr);
     opts.runtime_dir = layout.runtime_dir;
     {
@@ -1267,19 +1496,342 @@ CFIRE_LSP_SERVER_INLINE auto Server::compute_diagnostics_for_doc(const std::stri
         }
     }
 
-    auto diags = cfire::analysis::check_source(file_path, text, opts);
-    std::vector<detail::DiagnosticEntry> entries;
-    entries.reserve(diags.size());
-    for (const auto& d : diags) {
-        entries.push_back(detail::DiagnosticEntry{
-            std::max(0, d.line - 1),
-            std::max(0, d.col - 1),
-            d.code,
-            d.message,
-            (d.severity == "warning") ? 2 : 1,
-            d.facts
-        });
+    auto hash_combine = [](std::size_t& h, std::size_t v) {
+        h ^= v + 0x9e3779b9 + (h << 6) + (h >> 2);
+    };
+    auto compute_interface_hash = [&](const cfire::frontend::FileAST& ast) -> std::size_t {
+        std::size_t h = std::hash<std::string>{}(ast.package_name);
+        for (const auto& imp : ast.imports) {
+            hash_combine(h, std::hash<std::string>{}(imp.path));
+            hash_combine(h, std::hash<std::string>{}(imp.alias));
+            hash_combine(h, static_cast<std::size_t>((imp.is_c ? 1 : 0) | (imp.is_cpp ? 2 : 0)));
+        }
+        for (const auto& st : ast.structs) {
+            hash_combine(h, std::hash<std::string>{}(st.name));
+            hash_combine(h, st.is_pub ? 1u : 0u);
+            for (const auto& f : st.fields) {
+                hash_combine(h, std::hash<std::string>{}(f.name));
+                hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(f.type)));
+                hash_combine(h, std::hash<std::string>{}(f.raw_tag));
+                hash_combine(h, f.default_val ? 1u : 0u);
+            }
+        }
+        for (const auto& en : ast.enums) {
+            hash_combine(h, std::hash<std::string>{}(en.name));
+            hash_combine(h, en.is_pub ? 1u : 0u);
+            for (const auto& v : en.variants) {
+                hash_combine(h, std::hash<std::string>{}(v.name));
+                for (const auto& pt : v.payload_types) {
+                    hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(pt)));
+                }
+            }
+        }
+        for (const auto& ifc : ast.interfaces) {
+            hash_combine(h, std::hash<std::string>{}(ifc.name));
+            for (const auto& m : ifc.methods) {
+                hash_combine(h, std::hash<std::string>{}(m.name));
+                hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(m.return_type)));
+                hash_combine(h, m.is_mut_receiver ? 1u : 0u);
+                for (const auto& pt : m.param_types) {
+                    hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(pt)));
+                }
+            }
+        }
+        for (const auto& ta : ast.type_aliases) {
+            hash_combine(h, std::hash<std::string>{}(ta.name));
+            hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(ta.target)));
+        }
+        for (const auto& gv : ast.global_vars) {
+            hash_combine(h, std::hash<std::string>{}(gv.name));
+            hash_combine(h, static_cast<std::size_t>((gv.is_pub ? 1 : 0) | (gv.is_mut ? 2 : 0)));
+            if (gv.type) hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(*gv.type)));
+        }
+        for (const auto& fn : ast.functions) {
+            hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_fn_body_key(fn, file_path)));
+            hash_combine(h, std::hash<std::string>{}(cfire::frontend::sema_typeref_key(fn.return_type)));
+            hash_combine(h, static_cast<std::size_t>((fn.is_pub ? 1 : 0) | (fn.is_extern_c ? 2 : 0) | (fn.is_static_method ? 4 : 0)));
+            for (const auto& tp : fn.type_params) hash_combine(h, std::hash<std::string>{}(tp.name));
+            for (const auto& p : fn.params) hash_combine(h, std::hash<std::string>{}(p.name));
+            if (fn.receiver) hash_combine(h, std::hash<std::string>{}(fn.receiver->name));
+        }
+        return h;
+    };
+    auto compute_dep_files = [&](const cfire::frontend::FileAST& ast) -> std::vector<std::string> {
+        std::vector<std::string> out_deps;
+        std::unordered_set<std::string> seen;
+        std::filesystem::path fpath(file_path);
+        std::filesystem::path base_dir = fpath.parent_path().empty() ? std::filesystem::path(".") : fpath.parent_path();
+        std::error_code ec;
+        auto self_cp = std::filesystem::weakly_canonical(fpath, ec);
+        std::string self_canon = (!ec && !self_cp.empty()) ? self_cp.string() : fpath.string();
+        auto add_dep = [&](const std::filesystem::path& p) {
+            auto cp = std::filesystem::weakly_canonical(p, ec);
+            std::string ks = (!ec && !cp.empty()) ? cp.string() : p.string();
+            if (ks == self_canon) return;
+            if (seen.insert(ks).second) out_deps.push_back(std::move(ks));
+        };
+        for (const auto& imp : ast.imports) {
+            if (imp.is_foreign() || (!imp.path.starts_with("./") && !imp.path.starts_with("../"))) continue;
+            std::filesystem::path target = base_dir / imp.path;
+            if (std::filesystem::is_directory(target, ec)) {
+                for (const auto& ent : std::filesystem::directory_iterator(target, ec)) {
+                    if (ent.is_regular_file() && ent.path().extension() == ".cf") add_dep(ent.path());
+                }
+            } else if (std::filesystem::exists(target.string() + ".cf", ec)) {
+                add_dep(target.string() + ".cf");
+            } else if (std::filesystem::exists(target, ec)) {
+                add_dep(target);
+            }
+        }
+        if (!ast.package_name.empty() && std::filesystem::is_directory(base_dir, ec)) {
+            auto canon_dir = std::filesystem::weakly_canonical(base_dir, ec);
+            auto canon_tmp = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path(ec), ec);
+            if (canon_dir != canon_tmp && base_dir != "/tmp" && base_dir != "/private/tmp") {
+                for (const auto& ent : std::filesystem::directory_iterator(base_dir, ec)) {
+                    if (!ent.is_regular_file() || ent.path().extension() != ".cf") continue;
+                    if (ent.path().filename() == "build.cf") continue;
+                    add_dep(ent.path());
+                }
+            }
+        }
+        std::sort(out_deps.begin(), out_deps.end());
+        return out_deps;
+    };
+    auto hash_dep_files = [&](const std::vector<std::string>& deps) -> std::size_t {
+        std::size_t h = deps.size();
+        for (const auto& d : deps) {
+            hash_combine(h, std::hash<std::string>{}(d));
+            if (auto oit = opts.source_overlays.find(d); oit != opts.source_overlays.end()) {
+                hash_combine(h, std::hash<std::string>{}(oit->second));
+            } else {
+                std::error_code ec;
+                auto fsz = std::filesystem::file_size(d, ec);
+                auto mt = std::filesystem::last_write_time(d, ec);
+                if (!ec) {
+                    hash_combine(h, static_cast<std::size_t>(fsz));
+                    hash_combine(h, static_cast<std::size_t>(mt.time_since_epoch().count()));
+                }
+            }
+        }
+        return h;
+    };
+    auto hash_lines = [&](const std::vector<std::string>& lns, int s0, int e0) -> std::size_t {
+        std::size_t h = 0;
+        if (lns.empty()) return 0;
+        int lo = std::clamp(s0, 0, static_cast<int>(lns.size()) - 1);
+        int hi = std::clamp(e0, lo, static_cast<int>(lns.size()) - 1);
+        for (int i = lo; i <= hi; ++i) {
+            hash_combine(h, std::hash<std::string>{}(lns[static_cast<std::size_t>(i)]));
+        }
+        return h;
+    };
+
+    auto to_entries = [](const std::vector<cfire::analysis::Diagnostic>& diags) -> std::vector<detail::DiagnosticEntry> {
+        std::vector<detail::DiagnosticEntry> entries;
+        entries.reserve(diags.size());
+        for (const auto& d : diags) {
+            entries.push_back(detail::DiagnosticEntry{
+                std::max(0, d.line - 1),
+                std::max(0, d.col - 1),
+                d.code,
+                d.message,
+                (d.severity == "warning") ? 2 : 1,
+                d.facts
+            });
+        }
+        return entries;
+    };
+
+    // Fast incremental body-level diagnostic path on interactive `didChange`,
+    // and cache population on both `didChange` and clean `didOpen`/`didSave`.
+    {
+        auto pres = cfire::frontend::parse_source_resilient(file_path, text);
+        if (pres.ok()) {
+            auto lines_vec = detail::split_lines(text);
+            const std::size_t cur_iface = compute_interface_hash(pres.ast);
+            std::vector<std::string> cur_deps = compute_dep_files(pres.ast);
+            const std::size_t cur_deps_h = hash_dep_files(cur_deps);
+
+            if (!allow_cpp_fallback) {
+                std::optional<IncrementalDiagCache> prev_cache;
+                {
+                    std::lock_guard<std::mutex> lock(inc_diag_cache_mutex_);
+                    if (auto it = incremental_diag_cache_.find(uri); it != incremental_diag_cache_.end() && it->second.valid) {
+                        prev_cache = it->second;
+                    }
+                }
+
+                if (prev_cache && prev_cache->interface_hash == cur_iface && prev_cache->deps_hash == cur_deps_h &&
+                    prev_cache->test_diags.size() == pres.ast.tests.size()) {
+                    struct FnSpanInfo { std::string key; int s0; int e0; std::size_t body_hash; };
+                    std::vector<FnSpanInfo> fn_spans;
+                    fn_spans.reserve(pres.ast.functions.size());
+                    std::unordered_set<std::string> dirty_fns;
+                    for (const auto& fn : pres.ast.functions) {
+                        int s0 = std::max(0, fn.line - 1);
+                        int e0 = std::max(s0, detail::get_block_end_line(fn.body, lines_vec, fn.line) - 1);
+                        std::string fkey = cfire::frontend::sema_fn_body_key(fn, file_path);
+                        std::size_t bh = hash_lines(lines_vec, s0, e0);
+                        auto pit = prev_cache->fn_diags.find(fkey);
+                        if (pit == prev_cache->fn_diags.end() || pit->second.body_hash != bh) {
+                            dirty_fns.insert(fkey);
+                        }
+                        fn_spans.push_back(FnSpanInfo{std::move(fkey), s0, e0, bh});
+                    }
+                    struct TestSpanInfo { int s0; int e0; std::size_t body_hash; };
+                    std::vector<TestSpanInfo> test_spans;
+                    test_spans.reserve(pres.ast.tests.size());
+                    std::unordered_set<std::size_t> dirty_tests;
+                    for (std::size_t ti = 0; ti < pres.ast.tests.size(); ++ti) {
+                        const auto& td = pres.ast.tests[ti];
+                        int s0 = std::max(0, td.line - 1);
+                        int e0 = std::max(s0, detail::get_block_end_line(td.body, lines_vec, td.line) - 1);
+                        std::size_t bh = hash_lines(lines_vec, s0, e0);
+                        if (prev_cache->test_diags[ti].body_hash != bh) {
+                            dirty_tests.insert(ti);
+                        }
+                        test_spans.push_back(TestSpanInfo{s0, e0, bh});
+                    }
+
+                    const std::size_t total_items = fn_spans.size() + test_spans.size();
+                    if (total_items > 0 && (dirty_fns.size() + dirty_tests.size()) < total_items) {
+                        std::vector<detail::DiagnosticEntry> fresh_entries;
+                        if (!dirty_fns.empty() || !dirty_tests.empty()) {
+                            opts.only_check_fn_keys = &dirty_fns;
+                            opts.only_check_test_indices = &dirty_tests;
+                            opts.run_unused_audits = false;
+                            auto fresh_diags = cfire::analysis::check_source(file_path, text, opts);
+                            fresh_entries = to_entries(fresh_diags);
+                        }
+
+                        IncrementalDiagCache next_cache;
+                        next_cache.valid = true;
+                        next_cache.interface_hash = cur_iface;
+                        next_cache.deps_hash = cur_deps_h;
+                        next_cache.dep_files = std::move(cur_deps);
+                        next_cache.header_diags = prev_cache->header_diags;
+                        next_cache.test_diags.resize(test_spans.size());
+
+                        std::vector<detail::DiagnosticEntry> merged = next_cache.header_diags;
+                        for (const auto& fs : fn_spans) {
+                            CachedFnDiags entry{fs.body_hash, fs.s0, fs.e0, {}};
+                            if (dirty_fns.contains(fs.key)) {
+                                for (const auto& d : fresh_entries) {
+                                    if (d.line >= fs.s0 && d.line <= fs.e0) {
+                                        entry.diags.push_back(d);
+                                        merged.push_back(d);
+                                    }
+                                }
+                            } else {
+                                const auto& prev_fn = prev_cache->fn_diags.at(fs.key);
+                                int delta = fs.s0 - prev_fn.start_line;
+                                for (auto d : prev_fn.diags) {
+                                    d.line = std::max(0, d.line + delta);
+                                    entry.diags.push_back(d);
+                                    merged.push_back(d);
+                                }
+                            }
+                            next_cache.fn_diags[fs.key] = std::move(entry);
+                        }
+                        for (std::size_t ti = 0; ti < test_spans.size(); ++ti) {
+                            const auto& ts = test_spans[ti];
+                            CachedTestDiags entry{ts.body_hash, ts.s0, ts.e0, {}};
+                            if (dirty_tests.contains(ti)) {
+                                for (const auto& d : fresh_entries) {
+                                    if (d.line >= ts.s0 && d.line <= ts.e0) {
+                                        entry.diags.push_back(d);
+                                        merged.push_back(d);
+                                    }
+                                }
+                            } else {
+                                const auto& prev_t = prev_cache->test_diags[ti];
+                                int delta = ts.s0 - prev_t.start_line;
+                                for (auto d : prev_t.diags) {
+                                    d.line = std::max(0, d.line + delta);
+                                    entry.diags.push_back(d);
+                                    merged.push_back(d);
+                                }
+                            }
+                            next_cache.test_diags[ti] = std::move(entry);
+                        }
+
+                        {
+                            std::lock_guard<std::mutex> lock(inc_diag_cache_mutex_);
+                            incremental_diag_cache_[uri] = std::move(next_cache);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(diag_store_mutex_);
+                            last_diagnostics_[uri] = merged;
+                        }
+                        return merged;
+                    }
+                }
+            }
+
+            // Full check & populate IncrementalDiagCache
+            auto diags = cfire::analysis::check_source(file_path, text, opts);
+            auto entries = to_entries(diags);
+            IncrementalDiagCache new_cache;
+            new_cache.valid = true;
+            new_cache.interface_hash = cur_iface;
+            new_cache.deps_hash = cur_deps_h;
+            new_cache.dep_files = std::move(cur_deps);
+
+            struct FnRec { std::string key; int s0; int e0; };
+            std::vector<FnRec> fn_recs;
+            for (const auto& fn : pres.ast.functions) {
+                int s0 = std::max(0, fn.line - 1);
+                int e0 = std::max(s0, detail::get_block_end_line(fn.body, lines_vec, fn.line) - 1);
+                std::string fkey = cfire::frontend::sema_fn_body_key(fn, file_path);
+                new_cache.fn_diags[fkey] = CachedFnDiags{hash_lines(lines_vec, s0, e0), s0, e0, {}};
+                fn_recs.push_back(FnRec{std::move(fkey), s0, e0});
+            }
+            new_cache.test_diags.resize(pres.ast.tests.size());
+            for (std::size_t ti = 0; ti < pres.ast.tests.size(); ++ti) {
+                const auto& td = pres.ast.tests[ti];
+                int s0 = std::max(0, td.line - 1);
+                int e0 = std::max(s0, detail::get_block_end_line(td.body, lines_vec, td.line) - 1);
+                new_cache.test_diags[ti] = CachedTestDiags{hash_lines(lines_vec, s0, e0), s0, e0, {}};
+            }
+            for (const auto& d : entries) {
+                bool placed = false;
+                for (const auto& fr : fn_recs) {
+                    if (d.line >= fr.s0 && d.line <= fr.e0) {
+                        new_cache.fn_diags[fr.key].diags.push_back(d);
+                        placed = true;
+                        break;
+                    }
+                }
+                if (!placed) {
+                    for (std::size_t ti = 0; ti < new_cache.test_diags.size(); ++ti) {
+                        if (d.line >= new_cache.test_diags[ti].start_line && d.line <= new_cache.test_diags[ti].end_line) {
+                            new_cache.test_diags[ti].diags.push_back(d);
+                            placed = true;
+                            break;
+                        }
+                    }
+                }
+                if (!placed) {
+                    new_cache.header_diags.push_back(d);
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(inc_diag_cache_mutex_);
+                if (incremental_diag_cache_.size() > 64) {
+                    incremental_diag_cache_.erase(incremental_diag_cache_.begin());
+                }
+                incremental_diag_cache_[uri] = std::move(new_cache);
+            }
+            {
+                std::lock_guard<std::mutex> lock(diag_store_mutex_);
+                last_diagnostics_[uri] = entries;
+            }
+            return entries;
+        }
     }
+
+    auto diags = cfire::analysis::check_source(file_path, text, opts);
+    auto entries = to_entries(diags);
     {
         std::lock_guard<std::mutex> lock(diag_store_mutex_);
         last_diagnostics_[uri] = entries;

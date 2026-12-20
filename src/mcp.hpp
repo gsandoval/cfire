@@ -60,6 +60,28 @@ struct TestInput {
     std::uint64_t seed{0};
     int bench_time{200};
 };
+struct FixInput {
+    std::string path{};
+    bool dry_run{false};
+    std::string only{};
+    bool json{true};
+};
+struct BuildInput {
+    std::string path{};
+    std::string output{};
+    std::string backend{};
+    std::string target{};
+    bool release{false};
+    bool explain_backend{false};
+    bool no_cache{false};
+};
+struct EmitIrInput {
+    std::string path{};
+    std::string code{};
+    std::string stage{"mir-3c"};
+    std::string target{};
+    bool explain_backend{false};
+};
 
 [[nodiscard]] inline auto format_builtin_receivers(std::uint8_t recv) -> std::string {
     std::vector<std::string_view> names;
@@ -297,6 +319,87 @@ inline auto parse_input<TestInput>(const JsonVal& obj) -> std::expected<TestInpu
     auto bt = get_opt_i64(obj, "bench_time");
     if (!bt) return std::unexpected(bt.error());
     if (*bt) out.bench_time = static_cast<int>(**bt);
+    return out;
+}
+
+template <>
+inline auto schema_for<FixInput>() -> std::string {
+    return R"JSON({"type":"object","properties":{"path":{"type":"string","description":"Path to a .cf file or workspace directory to auto-fix (defaults to '.')"},"dry_run":{"type":"boolean","description":"Preview fixes without modifying files on disk"},"only":{"type":"string","description":"Comma-separated diagnostic codes to fix (e.g. 'cfire/UNUSED-IMPORT,cfire/RETIRED-API')"},"json":{"type":"boolean","description":"Emit structured JSON fix report (default true)"}},"additionalProperties":false})JSON";
+}
+
+template <>
+inline auto parse_input<FixInput>(const JsonVal& obj) -> std::expected<FixInput, cfire::Error> {
+    FixInput out;
+    auto p = get_opt_str(obj, "path");
+    if (!p) return std::unexpected(p.error());
+    if (*p) out.path = std::move(**p);
+    auto dr = get_opt_bool(obj, "dry_run");
+    if (!dr) return std::unexpected(dr.error());
+    if (*dr) out.dry_run = **dr;
+    auto o = get_opt_str(obj, "only");
+    if (!o) return std::unexpected(o.error());
+    if (*o) out.only = std::move(**o);
+    auto j = get_opt_bool(obj, "json");
+    if (!j) return std::unexpected(j.error());
+    if (*j) out.json = **j;
+    return out;
+}
+
+template <>
+inline auto schema_for<BuildInput>() -> std::string {
+    return R"JSON({"type":"object","properties":{"path":{"type":"string","description":"Path to a .cf file, package directory, or build.cf manifest to build"},"output":{"type":"string","description":"Optional output binary path (confined to MCP workspace root)"},"backend":{"type":"string","enum":["auto","c","llvm","cpp"],"description":"Compiler backend selection (default 'auto')"},"target":{"type":"string","description":"Optional target triple (e.g. 'wasm32-unknown-unknown', 'arm64-apple-ios17.0-simulator')"},"release":{"type":"boolean","description":"Build with release optimizations"},"explain_backend":{"type":"boolean","description":"Include backend selection / fallback reason diagnostics"},"no_cache":{"type":"boolean","description":"Bypass binary cache"}},"required":["path"],"additionalProperties":false})JSON";
+}
+
+template <>
+inline auto parse_input<BuildInput>(const JsonVal& obj) -> std::expected<BuildInput, cfire::Error> {
+    BuildInput out;
+    auto p = get_req_str(obj, "path");
+    if (!p) return std::unexpected(p.error());
+    out.path = std::move(*p);
+    auto o = get_opt_str(obj, "output");
+    if (!o) return std::unexpected(o.error());
+    if (*o) out.output = std::move(**o);
+    auto b = get_opt_str(obj, "backend");
+    if (!b) return std::unexpected(b.error());
+    if (*b) out.backend = std::move(**b);
+    auto t = get_opt_str(obj, "target");
+    if (!t) return std::unexpected(t.error());
+    if (*t) out.target = std::move(**t);
+    auto rel = get_opt_bool(obj, "release");
+    if (!rel) return std::unexpected(rel.error());
+    if (*rel) out.release = **rel;
+    auto ex = get_opt_bool(obj, "explain_backend");
+    if (!ex) return std::unexpected(ex.error());
+    if (*ex) out.explain_backend = **ex;
+    auto nc = get_opt_bool(obj, "no_cache");
+    if (!nc) return std::unexpected(nc.error());
+    if (*nc) out.no_cache = **nc;
+    return out;
+}
+
+template <>
+inline auto schema_for<EmitIrInput>() -> std::string {
+    return R"JSON({"type":"object","properties":{"path":{"type":"string","description":"Path to a .cf file (confined to MCP workspace root)"},"code":{"type":"string","description":"Inline cfire (.cf) source code snippet to lower"},"stage":{"type":"string","enum":["hir","mir","mir-3a","mir-3b","mir-3c","3a","3b","3c","c","llvm","cpp"],"description":"IR or target stage to emit (default 'mir-3c')"},"target":{"type":"string","description":"Optional target triple"},"explain_backend":{"type":"boolean","description":"Include backend eligibility details when emitting 'c' or 'llvm'"}},"additionalProperties":false})JSON";
+}
+
+template <>
+inline auto parse_input<EmitIrInput>(const JsonVal& obj) -> std::expected<EmitIrInput, cfire::Error> {
+    EmitIrInput out;
+    auto p = get_opt_str(obj, "path");
+    if (!p) return std::unexpected(p.error());
+    if (*p) out.path = std::move(**p);
+    auto c = get_opt_str(obj, "code");
+    if (!c) return std::unexpected(c.error());
+    if (*c) out.code = std::move(**c);
+    auto s = get_opt_str(obj, "stage");
+    if (!s) return std::unexpected(s.error());
+    if (*s) out.stage = std::move(**s);
+    auto t = get_opt_str(obj, "target");
+    if (!t) return std::unexpected(t.error());
+    if (*t) out.target = std::move(**t);
+    auto ex = get_opt_bool(obj, "explain_backend");
+    if (!ex) return std::unexpected(ex.error());
+    if (*ex) out.explain_backend = **ex;
     return out;
 }
 
@@ -1037,6 +1140,137 @@ struct McpOptions {
                 << "` (" << res.total_occurrences << " occurrence(s) across " << res.modifications.size() << " file(s)).\n\n"
                 << "```diff\n" << diff << "```\n";
             return oss.str();
+        }
+    );
+
+    srv.register_tool<FixInput>(
+        "cfire_fix",
+        "Run `cfire fix` on a .cf file or directory to apply deterministic auto-fixes (unused imports, retired API migrations, mutability/syntax fixes).",
+        [runtime_dir, mcp_opts](FixInput in) -> std::expected<std::string, cfire::Error> {
+            auto cfire_bin = cfire::lsp::resolve_cfire_binary(runtime_dir.parent_path());
+            auto confined = resolve_in_root(mcp_opts, in.path.empty() ? "." : in.path);
+            if (!confined) return std::unexpected(confined.error());
+            std::vector<std::string> argv = {cfire_bin, "fix", confined->string()};
+            if (in.dry_run) argv.push_back("--dry-run");
+            if (in.json) argv.push_back("--json");
+            if (!in.only.empty()) {
+                argv.push_back("--only");
+                argv.push_back(in.only);
+            }
+            int rc = 0;
+            bool timed_out = false;
+            std::string output = run_process_argv_timeout(argv, 60, rc, timed_out);
+            if (timed_out) {
+                return cfire::make_error("cfire_fix timed out after 60 seconds");
+            }
+            if (rc != 0) {
+                return cfire::make_error(output.empty() ? std::format("cfire fix failed with exit code {}", rc) : output);
+            }
+            return output;
+        }
+    );
+
+    srv.register_tool<BuildInput>(
+        "cfire_build",
+        "Build a .cf file, package directory, or build.cf manifest via `cfire build` with optional backend ('auto'|'c'|'llvm'|'cpp'), target triple, and --explain-backend diagnostics.",
+        [runtime_dir, mcp_opts](BuildInput in) -> std::expected<std::string, cfire::Error> {
+            if (!in.backend.empty() && in.backend != "auto" && in.backend != "c" &&
+                in.backend != "llvm" && in.backend != "cpp") {
+                return cfire::make_error(std::format(
+                    "invalid backend '{}': expected one of 'auto', 'c', 'llvm', 'cpp'", in.backend));
+            }
+            auto confined = resolve_in_root(mcp_opts, in.path);
+            if (!confined) return std::unexpected(confined.error());
+            std::optional<std::filesystem::path> confined_out;
+            if (!in.output.empty()) {
+                auto co = resolve_in_root(mcp_opts, in.output);
+                if (!co) return std::unexpected(co.error());
+                confined_out = *co;
+            }
+            auto cfire_bin = cfire::lsp::resolve_cfire_binary(runtime_dir.parent_path());
+            std::vector<std::string> argv = {cfire_bin, "build", confined->string()};
+            if (confined_out) {
+                argv.push_back("-o");
+                argv.push_back(confined_out->string());
+            }
+            if (!in.backend.empty()) {
+                argv.push_back("--backend=" + in.backend);
+            }
+            if (!in.target.empty()) {
+                argv.push_back("--target=" + in.target);
+            }
+            if (in.release) argv.push_back("--release");
+            if (in.explain_backend) argv.push_back("--explain-backend");
+            if (in.no_cache) argv.push_back("--no-cache");
+            int rc = 0;
+            bool timed_out = false;
+            std::string output = run_process_argv_timeout(argv, 120, rc, timed_out);
+            if (timed_out) {
+                return cfire::make_error("cfire_build timed out after 120 seconds");
+            }
+            if (rc != 0) {
+                return cfire::make_error(output.empty() ? std::format("cfire build failed with exit code {}", rc) : output);
+            }
+            return output;
+        }
+    );
+
+    srv.register_tool<EmitIrInput>(
+        "cfire_emit_ir",
+        "Lower a .cf file or inline snippet and emit HIR, MIR (3a/3b/3c), Flat-C11 ('c'), LLVM IR ('llvm'), or C++23 ('cpp').",
+        [runtime_dir, mcp_opts](EmitIrInput in) -> std::expected<std::string, cfire::Error> {
+            if (in.path.empty() && in.code.empty()) {
+                return cfire::make_error("cfire_emit_ir requires either 'path' or 'code'");
+            }
+            std::string norm_stage = in.stage.empty() ? "3c" : in.stage;
+            if (norm_stage == "mir-3a") norm_stage = "3a";
+            else if (norm_stage == "mir-3b") norm_stage = "3b";
+            else if (norm_stage == "mir-3c") norm_stage = "3c";
+            if (norm_stage != "hir" && norm_stage != "mir" && norm_stage != "3a" &&
+                norm_stage != "3b" && norm_stage != "3c" && norm_stage != "c" &&
+                norm_stage != "llvm" && norm_stage != "cpp") {
+                return cfire::make_error(std::format(
+                    "invalid stage '{}': expected one of 'hir', 'mir', 'mir-3a', 'mir-3b', 'mir-3c', '3a', '3b', '3c', 'c', 'llvm', 'cpp'",
+                    in.stage));
+            }
+
+            std::optional<cfire::detail::SecureTempDir> tmp_dir;
+            std::filesystem::path cf_file;
+            if (!in.path.empty()) {
+                auto confined = resolve_in_root(mcp_opts, in.path);
+                if (!confined) return std::unexpected(confined.error());
+                cf_file = *confined;
+            } else {
+                tmp_dir.emplace("cfire_mcp_emit_ir");
+                if (!tmp_dir->ok()) {
+                    return cfire::make_error("cfire_emit_ir: could not create a private temporary directory");
+                }
+                cf_file = tmp_dir->path() / "main.cf";
+                std::ofstream ofs(cf_file);
+                if (!ofs) {
+                    return cfire::make_error("cfire_emit_ir: failed to write temporary main.cf");
+                }
+                ofs << in.code;
+            }
+
+            auto res = (norm_stage == "cpp")
+                ? cfire::build::analyze_and_emit(cf_file, runtime_dir, false, false, in.target)
+                : cfire::build::analyze_and_emit_ir(
+                    cf_file, runtime_dir, false, false, in.target, "", "auto", "auto",
+                    false, {}, {}, {}, {}, norm_stage);
+            if (!res) {
+                return cfire::make_error(res.error());
+            }
+            if (in.explain_backend && (norm_stage == "c" || norm_stage == "llvm")) {
+                std::string header = std::format("; [cfire_emit_ir] stage={} target={} eligible=true\n",
+                    norm_stage, in.target.empty() ? "host" : in.target);
+                if (norm_stage == "c") {
+                    header = std::format("// [cfire_emit_ir] stage=c target={} eligible=true\n",
+                        in.target.empty() ? "host" : in.target);
+                }
+                return header + res->first;
+            }
+            return std::move(res->first);
         }
     );
 

@@ -903,6 +903,7 @@ struct FnDecl {
     std::string extern_link_name{};
     std::string doc{};
     bool is_stdlib = false;
+    bool body_stripped = false;
 };
 
 struct GlobalVarDecl {

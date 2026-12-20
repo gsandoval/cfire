@@ -17,6 +17,13 @@
 
 namespace cfire::frontend {
 
+[[nodiscard]] auto analyze_resilient_ex(
+    FileAST ast,
+    std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params,
+    std::unordered_map<std::string, std::string> pre_cpp_fn_returns,
+    const AnalyzeOptions& opts
+) -> CheckedFile;
+
 [[nodiscard]] auto analyze_resilient(
     FileAST ast,
     std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params = {},

@@ -47,9 +47,15 @@ using FixIt = cfire::diag::FixItEdit;
 struct CheckOptions {
     std::filesystem::path runtime_dir{};
     bool verify_cpp_backend = true;
+    bool verify_ir = true;
     bool force_cpp_verify = false;
     bool prefer_dev_debug = true;
     bool resolve_sibling_packages = true;
+    bool skip_stdlib_bodies = false;
+    bool strip_external_pkg_bodies = false;
+    bool run_unused_audits = true;
+    const std::unordered_set<std::string>* only_check_fn_keys = nullptr;
+    const std::unordered_set<std::size_t>* only_check_test_indices = nullptr;
     std::string target_triple{};
     std::string sysroot{};
     std::vector<std::string> extra_includes{};
@@ -232,7 +238,7 @@ struct ScopedDevDebugGuard {
             diags.push_back(std::move(d));
         }
         auto resolved = cfire::build::resolve_local_cf_imports(
-            parent_dir, merged_ast, local_plan, rt_dir, is_test_f, &overlays);
+            parent_dir, merged_ast, local_plan, rt_dir, is_test_f, &overlays, opts.strip_external_pkg_bodies);
         // Surface missing local packages as a cfire diagnostic instead of letting clang report
         // "no member named '<pkg>' in namespace 'cfire'".
         constexpr std::string_view kNotFound = "local package import not found: ";
@@ -326,7 +332,13 @@ struct ScopedDevDebugGuard {
     }
 
     // 4. Single-pass resilient semantic analysis
-    auto chk = cfire::frontend::analyze_resilient(std::move(merged_ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns));
+    cfire::frontend::AnalyzeOptions sema_opts;
+    sema_opts.skip_stdlib_bodies = opts.skip_stdlib_bodies;
+    sema_opts.only_check_fn_keys = opts.only_check_fn_keys;
+    sema_opts.only_check_test_indices = opts.only_check_test_indices;
+    sema_opts.run_unused_audits = opts.run_unused_audits && !opts.strip_external_pkg_bodies;
+    auto chk = cfire::frontend::analyze_resilient_ex(
+        std::move(merged_ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns), sema_opts);
     // Sema diagnostics are structured at detection; here they only get exact ranges and fix-its.
     // Diagnostics from sibling package files keep their own file; ranges are resolved against this file only.
     for (auto d : chk.diagnostics) {
@@ -341,8 +353,8 @@ struct ScopedDevDebugGuard {
         diags.push_back(std::move(d));
     }
 
-    // 5. Always verify HIR + MIR invariants; conditionally run single-pass C++23 backend syntax check over stdin
-    if (chk.errors.empty() && !unresolved_local_package) {
+    // 5. Always verify HIR + MIR invariants (unless skipped on interactive LSP keystrokes); conditionally run single-pass C++23 backend syntax check over stdin
+    if (opts.verify_ir && chk.errors.empty() && !unresolved_local_package) {
         auto ir_prog = cfire::ir::lower_to_ir(chk, is_test_f);
         auto verrs = cfire::ir::verify_ir(ir_prog);
         if (verrs.empty()) {

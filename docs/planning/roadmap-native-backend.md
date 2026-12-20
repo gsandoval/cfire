@@ -111,11 +111,22 @@
      - **Linux VM:** `test_phase8_llvm` **PASS** in both `check` (`53.79s`) and `check-deep` ASan/LSan (`31.45s`), `0` C++ warnings. *(Pre-existing non-LLVM Linux follow-ups outside Phase 8: `test_toolchain_pch_and_binary_caching` `CF-269`, `test_net_websocket`, `test_sharded_cpp_codegen`, `test_language_ergonomics`, `test_end_to_end_canonical_examples`, and C11 LSan in `test_phase5_mir_c11`.)*
      - **Windows VM:** `build` (`0` warnings), `single-tu-build` (`0` warnings), `doctor`, `fmt`, `doc`, `stdlib-suite`, **`test_phase8_llvm`**, and **`test_phase5_mir_c11`** **PASS**. *(Pre-existing non-LLVM Windows follow-ups outside Phase 8: `runtime/std/core/os/os.cf:396` `return ExecResult{` affecting 19 conformance + 4 unit tests, plus `CF-269`.)*
 
-### Phase 9 — MCP Tool Parity & Incremental LSP Caching (`Q85`)
-1. **MCP Parity (`src/mcp.hpp`):**
-   - Add `cfire_fix`, `cfire_build`, and `cfire_emit_ir` tools alongside the existing 9 MCP tools.
-2. **Incremental LSP Query Caching (`src/lsp/`):**
-   - Add module- and function-body-level AST/Sema dependency caching in `cfire lsp` to bring large-app interactive diagnostics/hover (~482 ms on `keyr/src/main.cf`) down to sub-50 ms.
+### Phase 9 — MCP Tool Parity & Incremental LSP Caching (`Q85`) *(COMPLETE — Waves 9A & 9B)*
+1. **MCP Parity (`src/mcp.hpp`, `src/buildsys.hpp`) — COMPLETE (Wave 9A):**
+   - Added `--stage=c` emission to `analyze_and_emit_ir(...)` in [`src/buildsys.hpp`](../../src/buildsys.hpp) with `check_c11_eligibility(..., true)` diagnostics.
+   - Added `cfire_fix`, `cfire_build`, and `cfire_emit_ir` (with `resolve_in_root` workspace confinement on all file/output paths, invalid backend/stage validation, and full `hir`/`mir`/`3a`/`3b`/`3c`/`c`/`llvm`/`cpp` stage parity) alongside the existing 9 MCP tools (`12` total in `tools/list`).
+   - Updated [`docs/GUIDE.md`](../GUIDE.md) MCP tools table (regenerated via `cfire doc`, verified `cfire doc --check`) and added end-to-end unit tests in [`tests/unit/test_stdlib_tooling_fuzz_bench.hpp`](../../tests/unit/test_stdlib_tooling_fuzz_bench.hpp).
+2. **Incremental LSP Query Caching (`src/sema/`, `src/build/package_loader.hpp`, `src/analysis.hpp`, `src/lsp/server.hpp`) — COMPLETE (Wave 9B):**
+   - Added `AnalyzeOptions`, `sema_typeref_key`, `sema_fn_body_key`, and `analyze_resilient_ex(...)` supporting `skip_stdlib_bodies`, `only_check_fn_keys`, `only_check_test_indices`, and `run_unused_audits`.
+   - Added `FnDecl::body_stripped` in [`src/ast.hpp`](../../src/ast.hpp) and thread-safe `BodyStrippedAstCache` in [`src/build/package_loader.hpp`](../../src/build/package_loader.hpp) so external/stdlib `FileAST`s are cached strictly with cleared bodies (zero shared `rewrite_expr` mutation and zero false `UNUSED-PARAM`/`MISSING-RETURN` diagnostics).
+   - Added `build_cf_cflags_cache_`, `workspace_ctx_cache_`, sibling AST caching, function/test-body `IncrementalDiagCache` (with self-exclusion, line shifting, interface invalidation, and dependency overlay/mtime invalidation), and focused single-body checking in `get_or_check_doc(...)`.
+   - Added Section 6 unit tests in [`tests/unit/test_single_pass_check_and_lsp.hpp`](../../tests/unit/test_single_pass_check_and_lsp.hpp) (`6a`–`6e`).
+   - **Measured live `cfire lsp` latency on `keyr` (0 bogus diagnostics):**
+     - `keyr/src/main.cf` (42 lines, full app): cold `didOpen→diag` **`484.08 ms`**, warm `didChange→diag` **`~29.24 ms`** excl. 150 ms debounce (**16.6× faster**), hover **`16.00 ms` cold / `6.87 ms` post-edit / `1.97 ms` cached**.
+     - `keyr/pkg/app/ui_render.cf` (2,056 lines): cold `didOpen→diag` **`327.28 ms`**, warm `didChange→diag` **`~28.16 ms`** excl. 150 ms debounce (**11.6× faster**), hover **`11.41 ms` cold / `9.64 ms` post-edit / `3.45 ms` cached**.
+3. **Cross-Platform VM Re-Check (Commit `e95c9b0` via `make check-platforms`):**
+   - **Windows VM:** `rc=0` — `build` (`0` warnings), `single-tu-build` (`0` warnings), `doctor`, `fmt`, `doc`, `stdlib-suite` (`13/13`), unit (**`75/75`**), conformance (**`311/311`**) all PASS.
+   - **Linux VM:** **`125/126`** PASS in both `check` and `check-deep` (all 5 previously failing Linux suites + `test_phase8_llvm` PASS; only the pre-existing 16-byte C11 LSan leak in `test_phase5_mir_c11` remains across the 8 stdlib-importing tests).
 
 ---
 

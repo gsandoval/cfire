@@ -1786,7 +1786,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         return std::make_pair(cfire::ir::dump_mir(mir), std::move(plan));
     }
-    if (ir_stage == "3c" || ir_stage == "mono" || ir_stage == "mir" || ir_stage == "llvm") {
+    if (ir_stage == "3c" || ir_stage == "mono" || ir_stage == "mir" || ir_stage == "llvm" || ir_stage == "c") {
         auto mir = cfire::ir::lower_mir_3a(ir_prog);
         if (auto m3a_diags = cfire::ir::verify_mir_3a(mir); !m3a_diags.empty()) {
             return std::unexpected(format_diags(m3a_diags));
@@ -1798,6 +1798,20 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         cfire::ir::lower_mir_3c(mir, ir_prog, cfire::ir::mir_target_abi_from_triple(plan.target_triple));
         if (auto m3c_diags = cfire::ir::verify_mir_3c(mir); !m3c_diags.empty()) {
             return std::unexpected(format_diags(m3c_diags));
+        }
+        if (ir_stage == "c") {
+            auto elig = cfire::codegen::check_c11_eligibility(ir_prog, mir, plan, true);
+            if (!elig.eligible) {
+                std::string msg = std::format("error: '--stage=c' cannot emit '{}': {}", cf_file.string(), elig.reason);
+                if (elig.reasons.size() > 1) {
+                    msg = std::format("error: '--stage=c' cannot emit '{}' ({} reasons):", cf_file.string(), elig.reasons.size());
+                    for (const auto& r : elig.reasons) msg += std::format("\n  - {}", r);
+                }
+                return std::unexpected(std::move(msg));
+            }
+            auto c_code = cfire::codegen::emit_c11(ir_prog, mir, plan);
+            if (!c_code) return std::unexpected(c_code.error());
+            return std::make_pair(std::move(*c_code), std::move(plan));
         }
         if (ir_stage == "llvm") {
             auto elig = cfire::codegen::check_llvm_eligibility(ir_prog, mir, plan, true);

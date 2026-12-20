@@ -26,6 +26,13 @@
 
 namespace cfire::frontend {
 
+[[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze_resilient_ex(
+    FileAST ast,
+    std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params,
+    std::unordered_map<std::string, std::string> pre_cpp_fn_returns,
+    const AnalyzeOptions& opts
+) -> CheckedFile;
+
 [[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze_resilient(
     FileAST ast,
     std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params = {},
@@ -39,10 +46,11 @@ namespace cfire::frontend {
 ) -> std::expected<CheckedFile, std::string>;
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_SEMA_STMT_IMPL)
-[[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze_resilient(
+[[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze_resilient_ex(
     FileAST ast,
     std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params,
-    std::unordered_map<std::string, std::string> pre_cpp_fn_returns
+    std::unordered_map<std::string, std::string> pre_cpp_fn_returns,
+    const AnalyzeOptions& opts
 ) -> CheckedFile {
     CheckedFile cf;
     cf.ast = std::move(ast);
@@ -1300,8 +1308,15 @@ namespace cfire::frontend {
     }
 
     // 4. Validate Function & Method Bodies
+    const bool root_is_stdlib = CheckedFile::is_stdlib_source_path(cf.ast.path);
     for (const auto& fn : cf.ast.functions) {
+        if (fn.body_stripped) continue;
         if (fn.is_extern_c && fn.body.empty()) continue;
+        if (opts.skip_stdlib_bodies && fn.is_stdlib && !root_is_stdlib) continue;
+        if (opts.only_check_fn_keys != nullptr) {
+            std::string fkey = sema_fn_body_key(fn, cf.ast.path);
+            if (!opts.only_check_fn_keys->contains(fkey)) continue;
+        }
         std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
         SemaFnChecker checker(fn_path, fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
         for (const auto& st : fn.body) {
@@ -1324,6 +1339,7 @@ namespace cfire::frontend {
 
     // 5. Validate Test, Fuzz, and Bench Declarations
     for (std::size_t idx = 0; idx < cf.ast.tests.size(); ++idx) {
+        if (opts.only_check_test_indices != nullptr && !opts.only_check_test_indices->contains(idx)) continue;
         auto& td = cf.ast.tests[idx];
         std::string_view td_path = td.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(td.source_path);
         {
@@ -1350,6 +1366,9 @@ namespace cfire::frontend {
     }
 
     // 6. Post-Pass Audits: Per-File Unused Imports & Unused Private Top-Level Symbols
+    if (!opts.run_unused_audits) {
+        return cf;
+    }
     auto is_external_or_manifest = [](std::string_view sp) -> bool {
         if (sp.empty()) return false;
         std::string s = std::filesystem::path(sp).generic_string();
@@ -1528,6 +1547,14 @@ namespace cfire::frontend {
     }
 
     return cf;
+}
+
+[[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze_resilient(
+    FileAST ast,
+    std::unordered_map<std::string, std::vector<std::string>> pre_cpp_fn_params,
+    std::unordered_map<std::string, std::string> pre_cpp_fn_returns
+) -> CheckedFile {
+    return analyze_resilient_ex(std::move(ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns), {});
 }
 
 [[nodiscard]] CFIRE_SEMA_ANALYZE_INLINE auto analyze(
