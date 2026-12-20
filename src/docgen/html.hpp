@@ -48,6 +48,10 @@ namespace cfire::doc {
     std::vector<std::string> cflags = {"-std=c++2b"};
     if (!rt_dir.empty()) {
         cflags.push_back("-I" + std::filesystem::absolute(rt_dir).string());
+        auto fixture_cinterop = std::filesystem::absolute(rt_dir).parent_path() / "tests" / "fixtures" / "cinterop";
+        if (std::filesystem::exists(fixture_cinterop / "fast_hash.h")) {
+            cflags.push_back("-I" + fixture_cinterop.string());
+        }
     }
     auto cache_dir = cfire::detail::user_cache_dir("doc");  // per-user, never a shared temp-dir name
     if (cache_dir.empty()) {
@@ -96,26 +100,26 @@ namespace cfire::doc {
     return std::format(R"HTML(  <!-- Metrics Ribbon -->
   <div class="stats-ribbon">
     <div class="stat-pill">
-      <div class="stat-val">ISO C++23</div>
-      <div class="stat-lbl">Pedantic-Clean Output</div>
+      <div class="stat-val">LLVM + C11</div>
+      <div class="stat-lbl">Native MIR Backends</div>
     </div>
     <div class="stat-pill">
-      <div class="stat-val">1-to-1</div>
-      <div class="stat-lbl">Line-Mapped Lowering</div>
+      <div class="stat-val">C &amp; C++ AST</div>
+      <div class="stat-lbl">Zero-Wrapper Interop</div>
     </div>
     <div class="stat-pill">
       <div class="stat-val">{} Rules</div>
-      <div class="stat-lbl">Static Intent &amp; Match Checks</div>
+      <div class="stat-lbl">Static Intent &amp; Safety Checks</div>
     </div>
     <div class="stat-pill">
-      <div class="stat-val">Core + Ext</div>
-      <div class="stat-lbl">{} Tiered Stdlib Modules</div>
+      <div class="stat-val">{} Modules</div>
+      <div class="stat-lbl">Core + Opt-In Ext Stdlib</div>
     </div>
     <div class="stat-pill">
       <div class="stat-val">cfire eject</div>
-      <div class="stat-lbl">Standalone CMake Exit</div>
+      <div class="stat-lbl">Adaptive C11 / C++23 + CMake</div>
     </div>
-  </div>)HTML", diagnostics_catalog().size(), stdlib_catalog().size());
+  </div>)HTML", diagnostic_code_registry().size(), stdlib_catalog().size());
 }
 
 [[nodiscard]] inline auto generate_reproducible_showcase() -> std::string {
@@ -260,7 +264,7 @@ fn main() {
     schema := json.schema[QueryPlan]()
 
     // 2. Zero-dependency document & slide extraction (.pdf, .pptx, .docx, .odt, .epub, .md)
-    doc := try ai.parse_document("# Transpiler\ncfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.", "arch.md")
+    doc := try ai.parse_document("# Native Compiler\ncfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.", "arch.md")
     chunks := ai.chunk_document(doc, 512, 64)
 
     // 3. Embedded SQLite with AVX2/NEON SIMD vector similarity & stateful on-device Client
@@ -274,7 +278,7 @@ fn main() {
     }
 
     // 4. In-database semantic search
-    qvec := try client.embed("modern C++23 compiler")
+    qvec := try client.embed("native MIR compiler")
     hits := try db.query[DocEntry]("SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1", qvec)
     if hits.length() > 0 {
         println("Match [{}]: {}", hits[0].title, hits[0].snippet)
@@ -318,8 +322,8 @@ fn main() {
 
     std::string out;
     out += R"HTML(  <!-- Interactive Live Rosetta Showcase -->
-  <h2 class="section-title">See the Lowering: Live <code>.cf</code> &rarr; ISO C++23</h2>
-  <p class="section-subtitle">Select any systems pattern below to inspect the clean, idiomatic ISO C++23 code emitted by the compiler.</p>
+  <h2 class="section-title">Inspect the Output: Live <code>.cf</code> &rarr; Ejected ISO C++23</h2>
+  <p class="section-subtitle">cfire compiles natively via typed MIR to LLVM IR and Flat-C11—and lowers cleanly to pedantic ISO C++23 for C++ interop and zero-lock-in inspection. Select any pattern below to inspect live compiler output.</p>
 
   <div class="tabs">
     <button class="tab-btn active" onclick="showTab('tab-intents', this)">1. Intents &amp; Smart Pointers</button>
@@ -360,7 +364,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">b=42 p=100</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -394,7 +398,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">result: alpha..(1)..gamma</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -428,7 +432,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">received: ping-payload</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -462,7 +466,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">service=auth latency=1.42ms</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -496,7 +500,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">fnv1a hash: 0x268ccafd</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -530,7 +534,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rms=0.24 peak=0.40</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -563,8 +567,8 @@ fn main() {
       </div>
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
-        <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">Match [Transpiler]: cfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">Match [Native Compiler]: cfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.</strong></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -598,7 +602,7 @@ fn main() {
       <div class="telemetry-body">
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rpc={"message":"Hello, Ada!","count":2} events=1</strong></span>
-        <span class="telemetry-stat">Standard: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
+        <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
         <span class="telemetry-stat">Static Checks: <span class="telemetry-val">)HTML" + std::format("{0}/{0}", diagnostic_code_registry().size()) + R"HTML( cfire/* rules</span></span>
       </div>
     </div>
@@ -619,7 +623,7 @@ fn main() {
 
     if (tmpl.empty()) {
         tmpl = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n"
-               "  <title>cfire — Systems Language (pronounced sapphire)</title>\n" + detail::icon_font_head_links() + "  <style>" + detail::shared_css() + "</style>\n"
+               "  <title>cfire — Native Systems Programming Language</title>\n" + detail::icon_font_head_links() + "  <style>" + detail::shared_css() + "</style>\n"
                "</head>\n<body>\n" + detail::navbar_html("index") +
                "<div class=\"container\">\n  <!-- REPRODUCIBLE_METRICS -->\n  <!-- REPRODUCIBLE_ROSETTA_SHOWCASE -->\n</div>\n"
                "</body>\n</html>\n";
@@ -661,7 +665,8 @@ fn main() {
     out += "  <meta charset=\"UTF-8\" />\n";
     out += "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n";
     out += "  <title>Stdlib &amp; Diagnostics Reference — cfire</title>\n";
-    out += "  <link rel=\"icon\" type=\"image/png\" href=\"assets/cfire_logo_emblem.png\" />\n";
+    out += "  <link rel=\"icon\" type=\"image/svg+xml\" href=\"assets/cfire_logo_emblem.svg\" />\n";
+    out += "  <link rel=\"alternate icon\" type=\"image/png\" href=\"assets/cfire_logo_emblem.png\" />\n";
     out += detail::icon_font_head_links();
     out += "  <style>" + detail::shared_css() + "</style>\n";
     out += "</head>\n<body>\n";

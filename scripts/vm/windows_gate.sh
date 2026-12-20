@@ -56,11 +56,11 @@ step build bash -c '
   [ $r -eq 0 ] && [ $wr -eq 0 ] || tail -30 build.log
   [ $r -eq 0 ] && [ $wr -eq 0 ]
 '
-step single-tu-build bash -c 'clang++ -std=c++2b -Wall -Wextra -Wno-parentheses-equality -fsyntax-only -Iruntime -DCFIRE_GIT_SHA=\"vm\" src/main.cpp 2> single_build.err; r=$?; w=$(grep -c "warning:" single_build.err); echo "C++ warnings: $w"; grep -m10 -E "error|warning:" single_build.err; [ $r -eq 0 ] && [ "$w" -eq 0 ]'
+step single-tu-build bash -c 'clang++ -std=c++2b -O2 -Wall -Wextra -Wno-parentheses-equality -static -DCFIRE_GIT_SHA=\"vm\" -Iruntime src/main.cpp runtime/src/rt_core.cpp -o cfire_single.exe -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid 2> single_build.err; r=$?; w=$(grep -c "warning:" single_build.err); echo "C++ warnings: $w"; grep -m10 -E "error|warning:" single_build.err; rm -f cfire_single.exe; [ $r -eq 0 ] && [ "$w" -eq 0 ]'
 step doctor bash -c './cfire.exe --version && ./cfire.exe doctor'
 step fmt ./cfire.exe fmt --check examples/
 step doc ./cfire.exe doc --check
 step stdlib-suite ./cfire.exe test tests/stdlib_suite_test.cf
 step unit bash -c './.cfire_test_runner.exe unit --jobs "$JOBS" > unit.log 2>&1; r=$?; if [ $r -ne 0 ]; then grep -aE -A 8 "\[FAIL\]|^FAIL" unit.log | head -120; else grep -aE "PASS \(all|^\[PASS\]" unit.log | tail -40; fi; exit $r'
-step conformance bash -c './.cfire_test_runner.exe conformance --cfire ./cfire.exe --jobs "$JOBS" > conf.log 2>&1; r=$?; if [ $r -ne 0 ]; then grep -E -A 8 "^FAIL" conf.log | head -120; fi; grep -E "^Conformance:|^note:" conf.log; exit $r'
+step conformance bash -c './.cfire_test_runner.exe conformance --strict --cfire ./cfire.exe --jobs "$JOBS" > conf.log 2>&1; r=$?; if [ $r -ne 0 ]; then grep -E -A 8 "^FAIL" conf.log | head -120; fi; grep -E "^Conformance:|^note:" conf.log; exit $r'
 exit $FAILED

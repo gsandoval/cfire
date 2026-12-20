@@ -252,10 +252,6 @@ public:
 
     auto resolve_workspace_root(const std::string& uri) -> WorkspaceRoot;
 
-    auto get_workspace_root_for_uri(const std::string& uri) -> std::filesystem::path {
-        return resolve_workspace_root(uri).path;
-    }
-
     static constexpr std::size_t kMaxWorkspaceFiles = 5000;
 
     auto discover_workspace_cf_files(const std::string& current_uri) -> std::vector<std::string>;

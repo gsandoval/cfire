@@ -132,6 +132,23 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
             },
         },
         {
+            .name = "11-http-server-router",
+            .cf_path = "examples/11-http-server-router/main.cf",
+            .args = "",
+            .expected_stdout = {
+                "GET /items/42 -> status: 200, body: Item lookup: id=42",
+                "POST /items -> status: 201",
+                "Client GET /health -> status: 200",
+                "Client GET /items/999 -> status: 200",
+                "Client POST /items -> status: 201",
+            },
+            .expected_cpp = {
+                "http::Router",
+                "http::HttpServer",
+                "router.dispatch(",
+            },
+        },
+        {
             .name = "14-ai-rag-sqlite",
             .cf_path = "examples/14-ai-rag-sqlite/main.cf",
             .args = "",

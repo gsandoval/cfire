@@ -884,11 +884,9 @@ CFIRE_INFRA_INLINE void save_cached_index(const std::filesystem::path& cache_fil
     auto build_ast_cmd = [&](std::string_view bin) {
         std::string c = std::string(bin) + (is_c11 ? " -std=c11 -Xclang -ast-dump=json -fsyntax-only"
                                                    : " -std=c++2b -Xclang -ast-dump=json -fsyntax-only");
-#if defined(__linux__)
         if (!is_c11) {
-            c += " -Wno-builtin-macro-redefined -D__cpp_concepts=202002L";
+            c += build::host_cxx_compat_flags_str();
         }
-#endif
         for (const auto& f : cflags) {
             if (is_c11 && (f.starts_with("-std=c++") || f.starts_with("-std=gnu++"))) continue;
             c += " " + shell_quote(f);

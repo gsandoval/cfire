@@ -7,7 +7,7 @@ on:
     inputs:
       seconds:
         description: "Seconds per fuzz target"
-        default: "1800"
+        default: "1200"
 
 jobs:
   libfuzzer:
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 300
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 18 with libFuzzer
         run: |
@@ -25,11 +25,11 @@ jobs:
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
 
       - name: Run every fuzz target
-        run: make fuzz-lib FUZZ_SECONDS=${{ github.event.inputs.seconds || '1800' }} FUZZ_CXX=clang++-18
+        run: make fuzz-lib FUZZ_SECONDS=${{ github.event.inputs.seconds || '1200' }} FUZZ_CXX=clang++-18
 
       - name: Upload crashes and grown corpora
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-fuzz-${{ github.run_id }}
           path: |

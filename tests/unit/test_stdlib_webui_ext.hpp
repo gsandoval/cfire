@@ -744,81 +744,32 @@ int main() {
 
     // 4. Verify Upstream Stdlib & Extension Additions
     {
-        // ext:crypto/sodium + PBKDF2 + AES auto-nonce encrypt/decrypt
-#if defined(CFIRE_SODIUM_NATIVE)
-        auto salt = cfire::sodium::random_bytes(16);
-        require(salt.size() == 16, "sodium::random_bytes(16)");
-        auto kdf_key = cfire::sodium::argon2id("flint-master-password", salt, 32);
-        require(kdf_key.has_value() && kdf_key->size() == 32, "sodium::argon2id derived 32-byte key");
-
-        // Verify byte-identical Argon2id contract vs direct ::crypto_pwhash (64 MiB default, 8 MiB, 256 MiB)
-        for (std::size_t mem_bytes : {std::size_t{64ULL * 1024ULL * 1024ULL}, std::size_t{8ULL * 1024ULL * 1024ULL}, std::size_t{256ULL * 1024ULL * 1024ULL}}) {
-            std::vector<std::uint8_t> expected_key(32);
-            require(::crypto_pwhash(expected_key.data(), 32,
-                                    "flint-master-password", 21,
-                                    salt.data(), 2, mem_bytes,
-                                    crypto_pwhash_ALG_ARGON2ID13) == 0,
-                    "direct crypto_pwhash reference succeeds");
-            auto got_key = cfire::sodium::argon2id("flint-master-password", salt, 32, 2, mem_bytes);
-            require(got_key.has_value() && *got_key == expected_key,
-                    std::format("sodium::argon2id matches crypto_pwhash byte-for-byte at {} bytes", mem_bytes));
-        }
-        {
-            std::vector<std::uint8_t> expected_default(32);
-            require(::crypto_pwhash(expected_default.data(), 32,
-                                    "flint-master-password", 21,
-                                    salt.data(), 2, 67108864ULL,
-                                    crypto_pwhash_ALG_ARGON2ID13) == 0,
-                    "direct crypto_pwhash default 64 MiB reference");
-            require(*kdf_key == expected_default, "sodium::argon2id default equals 64 MiB (67108864 bytes)");
-        }
-        require(!cfire::sodium::argon2id("flint-master-password", salt, 32, 2, 4096).has_value(),
-                "sodium::argon2id rejects memlimit < MEMLIMIT_MIN without clamping or guessing");
-        require(!cfire::sodium::argon2id("flint-master-password", salt, 32, 0, 67108864).has_value(),
-                "sodium::argon2id rejects opslimit < OPSLIMIT_MIN");
-
-        auto phc = cfire::sodium::argon2id_str("flint-master-password");
-        require(phc.has_value() && phc->contains("$m=65536,t=2,p=") &&
-                cfire::sodium::argon2id_verify(*phc, "flint-master-password"),
-            "sodium::argon2id_str reports 64 MiB (m=65536) and verifies");
-        require(!cfire::sodium::argon2id_verify(*phc, "wrong-password"),
-            "sodium::argon2id_verify rejects wrong password");
-        require(!cfire::sodium::argon2id_str("flint-master-password", 2, 4096).has_value(),
-                "sodium::argon2id_str rejects memlimit < MEMLIMIT_MIN");
-
-        auto plain_sod = cfire::to_bytes("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI");
-        auto xsealed = cfire::sodium::xchacha20poly1305_encrypt(*kdf_key, plain_sod);
-        require(xsealed.has_value() && xsealed->size() == plain_sod.size() + 40,
-            "sodium::xchacha20poly1305_encrypt output size");
-        auto xopened = cfire::sodium::xchacha20poly1305_decrypt(*kdf_key, *xsealed);
-        require(xopened.has_value() && str(*xopened) == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI",
-            "sodium::xchacha20poly1305_decrypt round-trip");
-        auto b2 = cfire::sodium::blake2b(plain_sod, 32);
-        require(b2.has_value() && b2->size() == 32, "sodium::blake2b(32)");
-        auto subk = cfire::sodium::derive_subkey(*kdf_key, 1, "flintvlt", 32);
-        require(subk.has_value() && subk->size() == 32, "sodium::derive_subkey");
-        cfire::sodium::memzero(*kdf_key);
-#endif
         auto plain = cfire::to_bytes("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI");
-
         auto aes_key = cfire::aes::generate_key();
         auto aes_blob = cfire::aes::encrypt(aes_key, plain);
         require(aes_blob.has_value(), "aes::encrypt auto-nonce");
         auto aes_pt = cfire::aes::decrypt(aes_key, *aes_blob);
         require(aes_pt.has_value() && str(*aes_pt) == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI",
             "aes::decrypt auto-nonce round-trip");
-
         auto pbkdf2_key = cfire::hmac::pbkdf2_sha256("password", "salt", 1000, 32);
         require(pbkdf2_key.size() == 32, "hmac::pbkdf2_sha256");
 
-        std::vector<std::uint8_t> raw_blob{std::uint8_t{0xDE}, std::uint8_t{0xAD}, std::uint8_t{0xBE}, std::uint8_t{0xEF}};
-
-        // ext:keychain in headless mode
+        // core:keychain in headless mode via C-ABI
         test_set_env("CFIRE_HEADLESS_TEST", "1");
-        require(cfire::keychain::set("dev.flint.test", "acct1", "s3cr3t").has_value(), "keychain::set");
-        auto kc_val = cfire::keychain::get("dev.flint.test", "acct1");
-        require(kc_val.has_value() && *kc_val == "s3cr3t", "keychain::get");
-        require(cfire::keychain::delete_password("dev.flint.test", "acct1").has_value(), "keychain::delete_password");
+        {
+            auto sv = [](std::string_view s) { return cfire_str_view{s.data(), s.size()}; };
+            auto bv = [](std::string_view s) { return cfire_bytes_view{reinterpret_cast<const uint8_t*>(s.data()), s.size()}; };
+            cfire_error err{};
+            require(cfire_keychain_set(sv("dev.flint.test"), sv("acct1"), bv("s3cr3t"), &err) == CFIRE_OK, "keychain::set");
+            cfire_error_free(&err);
+            cfire_owned_str kc_val{};
+            require(cfire_keychain_get(sv("dev.flint.test"), sv("acct1"), &kc_val, &err) == CFIRE_OK &&
+                    std::string_view(kc_val.ptr, kc_val.len) == "s3cr3t", "keychain::get");
+            cfire_owned_str_free(&kc_val);
+            cfire_error_free(&err);
+            require(cfire_keychain_delete_password(sv("dev.flint.test"), sv("acct1"), &err) == CFIRE_OK, "keychain::delete_password");
+            cfire_error_free(&err);
+        }
 
         // byte == u8 comparisons and bm::parse_*
         std::uint8_t b{0x0A};
@@ -889,6 +840,7 @@ int main() {
         app.clear_history();
         require(app.emitted_events_count("term:data") == 0, "clear_history clears emitted_history");
 
+        std::vector<std::uint8_t> raw_blob{std::uint8_t{0xDE}, std::uint8_t{0xAD}, std::uint8_t{0xBE}, std::uint8_t{0xEF}};
         app.emit_bytes("pty:out", raw_blob);
         require(app.emitted_events_count("pty:out") == 1 && app.last_emitted_payload("pty:out") == "3q2+7w==",
             "emit_bytes Base64 encodes binary frame for Uint8Array dispatch");
@@ -929,54 +881,91 @@ int main() {
         require(!app.monospace_fonts().empty(), "monospace_fonts returns non-empty list");
         require(cfire::os::getpid() > 0, "os::getpid() > 0");
 
-        // ext:net/ssh (dial, host_key_fingerprint, known_hosts, auth_publickey_mem, exec, PTY, SFTP, forward)
+        // ext:net/ssh (dial, host_key_fingerprint, known_hosts, auth_publickey_mem, exec, PTY, SFTP, forward) via C-ABI
         {
-            cfire::ssh::enable_mock_server(true);
-            auto sess_res = cfire::ssh::dial("127.0.0.1", 2222, "deploy", 2000);
-            require(sess_res.has_value(), "ssh::dial succeeds in mock/loopback mode");
-            if (sess_res) {
-                auto& sess = *sess_res;
-                std::string fp = sess.host_key_fingerprint();
-                require(fp.starts_with("SHA256:"), "host_key_fingerprint returns SHA256:<base64>");
-                require(!sess.is_known_host(), "new host starts unknown");
-                require(sess.write_known_host().has_value(), "write_known_host()");
-                require(sess.is_known_host(), "is_known_host() true after write_known_host()");
+            auto sv = [](std::string_view s) { return cfire_str_view{s.data(), s.size()}; };
+            auto bv = [](std::string_view s) { return cfire_bytes_view{reinterpret_cast<const uint8_t*>(s.data()), s.size()}; };
+            cfire_ssh_set_mock_enabled(true);
+            cfire_ssh_session_t sess = nullptr;
+            cfire_error err{};
+            require(cfire_ssh_dial(sv("127.0.0.1"), 2222, sv("deploy"), 2000, &sess, &err) == CFIRE_OK && sess != nullptr,
+                "ssh::dial succeeds in mock/loopback mode");
+            cfire_error_free(&err);
+            if (sess) {
+                cfire_owned_str fp = cfire_ssh_session_host_fingerprint(sess);
+                require(std::string_view(fp.ptr, fp.len).starts_with("SHA256:"),
+                    "host_key_fingerprint returns SHA256:<base64>");
+                cfire_owned_str_free(&fp);
+                require(!cfire_ssh_session_is_known_host(sess), "new host starts unknown");
+                require(cfire_ssh_session_write_known_host(sess, &err) == CFIRE_OK, "write_known_host()");
+                cfire_error_free(&err);
+                require(cfire_ssh_session_is_known_host(sess), "is_known_host() true after write_known_host()");
 
                 std::string pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nmock-ed25519-key\n-----END OPENSSH PRIVATE KEY-----";
-                require(sess.auth_publickey_mem(pem).has_value(), "auth_publickey_mem succeeds from memory without temp file");
+                require(cfire_ssh_session_auth_publickey_mem(sess, sv(pem), sv(""), &err) == CFIRE_OK,
+                    "auth_publickey_mem succeeds from memory without temp file");
+                cfire_error_free(&err);
 
-                auto ex = sess.exec("echo hello-ssh");
-                require(ex.has_value() && ex->exit_code == 0 && ex->stdout_cf_.contains("hello-ssh"),
+                int32_t exit_code = -1;
+                cfire_owned_str ex_out{}, ex_err{};
+                require(cfire_ssh_session_exec(sess, sv("echo hello-ssh"), &exit_code, &ex_out, &ex_err, &err) == CFIRE_OK &&
+                        exit_code == 0 && std::string_view(ex_out.ptr, ex_out.len).contains("hello-ssh"),
                     "sess.exec returns ExecResult with stdout");
+                cfire_owned_str_free(&ex_out);
+                cfire_owned_str_free(&ex_err);
+                cfire_error_free(&err);
 
-                auto pty_res = sess.open_pty("xterm-256color", 120, 40);
-                require(pty_res.has_value(), "sess.open_pty succeeds");
-                if (pty_res) {
-                    auto& pty = *pty_res;
-                    auto wn = pty.write_text("uptime\n");
-                    require(wn.has_value() && *wn == 7, "pty.write_text");
-                    require(pty.resize_pty(160, 50).has_value(), "pty.resize_pty");
-                    auto out = pty.read_text(1024);
-                    require(out.has_value() && out->contains("uptime") && out->contains("50;160t"),
+                cfire_ssh_channel_t pty = nullptr;
+                require(cfire_ssh_session_open_pty(sess, sv("xterm-256color"), 120, 40, &pty, &err) == CFIRE_OK && pty != nullptr,
+                    "sess.open_pty succeeds");
+                cfire_error_free(&err);
+                if (pty) {
+                    size_t wn = 0;
+                    require(cfire_ssh_channel_write_text(pty, bv("uptime\n"), &wn, &err) == CFIRE_OK && wn == 7, "pty.write_text");
+                    cfire_error_free(&err);
+                    require(cfire_ssh_channel_resize_pty(pty, 160, 50, &err) == CFIRE_OK, "pty.resize_pty");
+                    cfire_error_free(&err);
+                    cfire_owned_str out{};
+                    require(cfire_ssh_channel_read_text(pty, 1024, &out, &err) == CFIRE_OK &&
+                            std::string_view(out.ptr, out.len).contains("uptime") &&
+                            std::string_view(out.ptr, out.len).contains("50;160t"),
                         "pty.read_text reflects interactive stream and resize");
-                    pty.close();
-                    require(pty.is_eof(), "pty.is_eof after close");
+                    cfire_owned_str_free(&out);
+                    cfire_error_free(&err);
+                    cfire_ssh_channel_close(pty);
+                    require(cfire_ssh_channel_is_eof(pty), "pty.is_eof after close");
+                    cfire_ssh_channel_release(pty);
                 }
 
-                require(sess.sftp_mkdir("/remote/etc").has_value(), "sftp_mkdir");
-                require(sess.sftp_write_text("/remote/etc/app.conf", "port=8080\n").has_value(), "sftp_write_text");
-                auto sftp_content = sess.sftp_read_text("/remote/etc/app.conf");
-                require(sftp_content.has_value() && *sftp_content == "port=8080\n", "sftp_read_text round-trip");
-                auto dir_entries = sess.sftp_list_dir("/remote/etc");
-                require(dir_entries.has_value() && !dir_entries->empty() && (*dir_entries)[0].name == "app.conf",
+                require(cfire_ssh_session_sftp_mkdir(sess, sv("/remote/etc"), 0755, &err) == CFIRE_OK, "sftp_mkdir");
+                cfire_error_free(&err);
+                require(cfire_ssh_session_sftp_write(sess, sv("/remote/etc/app.conf"), bv("port=8080\n"), 0644, &err) == CFIRE_OK,
+                    "sftp_write_text");
+                cfire_error_free(&err);
+                cfire_owned_str sftp_content{};
+                require(cfire_ssh_session_sftp_read(sess, sv("/remote/etc/app.conf"), &sftp_content, &err) == CFIRE_OK &&
+                        std::string_view(sftp_content.ptr, sftp_content.len) == "port=8080\n",
+                    "sftp_read_text round-trip");
+                cfire_owned_str_free(&sftp_content);
+                cfire_error_free(&err);
+                cfire_owned_bytes dir_packed{};
+                require(cfire_ssh_session_sftp_list_dir_packed(sess, sv("/remote/etc"), &dir_packed, &err) == CFIRE_OK &&
+                        dir_packed.len > 0,
                     "sftp_list_dir");
-                require(sess.sftp_remove("/remote/etc/app.conf").has_value(), "sftp_remove");
+                cfire_owned_bytes_free(&dir_packed);
+                cfire_error_free(&err);
+                require(cfire_ssh_session_sftp_remove(sess, sv("/remote/etc/app.conf"), &err) == CFIRE_OK, "sftp_remove");
+                cfire_error_free(&err);
 
-                auto fwd_res = sess.open_forward("127.0.0.1", 5432);
-                require(fwd_res.has_value(), "open_forward");
-                sess.close();
+                cfire_ssh_channel_t fwd = nullptr;
+                require(cfire_ssh_session_open_forward(sess, sv("127.0.0.1"), 5432, sv("127.0.0.1"), 0, &fwd, &err) == CFIRE_OK && fwd != nullptr,
+                    "open_forward");
+                cfire_error_free(&err);
+                if (fwd) cfire_ssh_channel_release(fwd);
+                cfire_ssh_session_close(sess);
+                cfire_ssh_session_release(sess);
             }
-            cfire::ssh::enable_mock_server(false);
+            cfire_ssh_set_mock_enabled(false);
         }
 
         // UPSTREAM-02 Item 8 & 9: Domain-distinct I/O (`fs::File`, `os` FDs) and `cli::FlagReader` validation

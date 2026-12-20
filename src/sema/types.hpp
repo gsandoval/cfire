@@ -683,11 +683,6 @@ public:
         return get(id).kind == TypeKind::Fallible;
     }
 
-    [[nodiscard]] auto is_never_or_error(TypeId id) const -> bool {
-        auto k = get(id).kind;
-        return k == TypeKind::Never || k == TypeKind::Error;
-    }
-
     [[nodiscard]] auto contains_unknown(TypeId id) const -> bool {
         return any_type_part(id, [](TypeId t) { return t.is_unknown(); });
     }
@@ -1250,8 +1245,6 @@ struct CheckedFile {
     std::unordered_map<std::string, std::vector<StructTagInfo>> struct_tags{};
     std::unordered_map<std::string, StructDecl> struct_defs{};
     std::unordered_map<std::string, DeclVisInfo> type_visibility{};
-    std::unordered_map<std::string, DeclVisInfo> fn_visibility{};
-    std::unordered_map<std::string, DeclVisInfo> gv_visibility{};
     mutable UsageLedger usage{};
     mutable std::unordered_set<std::string> reported_private_uses{};
     std::unordered_map<std::string, uint64_t> last_use_move{}; // "fnName:varName" -> expr_id
@@ -1304,11 +1297,6 @@ struct CheckedFile {
         d.severity = "warning";
         warnings.push_back(cfire::diag::render_diagnostic(d));
         diagnostics.push_back(std::move(d));
-    }
-    void add_warning_once(cfire::diag::StructuredDiagnostic d) {
-        std::string key = std::format("{}:{}:{}", d.file, d.line, d.code);
-        if (!seen_warning_keys_.insert(std::move(key)).second) return;
-        add_warning(std::move(d));
     }
 
     [[nodiscard]] static auto strip_pkg_mangle(std::string_view n) -> std::string {

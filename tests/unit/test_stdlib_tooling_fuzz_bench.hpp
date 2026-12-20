@@ -944,8 +944,10 @@ void test_security_and_fuzzing([[maybe_unused]] const std::filesystem::path& rt_
             (void)cfire::base64::decode(m);
             (void)cfire::hex::decode(m);
             (void)cfire::csv::parse(m);
-            (void)cfire::unicode::is_valid_utf8(m);
-            (void)cfire::unicode::runes(m);
+            (void)cfire::utf8::count_chars(m);
+            for (std::size_t ui = 0; ui < m.size(); ) {
+                (void)cfire::utf8::decode_one(m, ui);
+            }
             ++total_fuzz_cases;
         }
 
@@ -1374,6 +1376,74 @@ void test_negative_parser_corpus_and_fuzz_runtime([[maybe_unused]] const std::fi
             auto b_span = cfire::as_u8(std::span(sample.data(), sample.size()));
             auto d_res = cfire::ai::detail::inflate_raw(b_span);
             (void)d_res;
+        }
+    }
+
+    // 6. Guard 2: Centralized host C++23 compatibility flags & forced vendored-lib smoke check
+    {
+        auto linux_flags = cfire::build::cxx_compat_flags_for_host(true, "", false);
+        require(linux_flags.size() == 2 &&
+                    linux_flags[0] == "-Wno-builtin-macro-redefined" &&
+                    linux_flags[1] == "-D__cpp_concepts=202002L",
+                "cxx_compat_flags_for_host returns __cpp_concepts workaround on Linux native");
+        require(cfire::build::cxx_compat_flags_for_host(true, "x86_64-w64-mingw32", false).empty(),
+                "cxx_compat_flags_for_host skips Linux workaround for Windows target");
+        require(cfire::build::cxx_compat_flags_for_host(true, "wasm32-unknown-emscripten", true).empty(),
+                "cxx_compat_flags_for_host skips Linux workaround for wasm target");
+        require(cfire::build::cxx_compat_flags_for_host(false, "", false).empty(),
+                "cxx_compat_flags_for_host is empty on non-Linux hosts");
+
+        // Ensure no compiler source file outside toolchain_config.hpp hardcodes -D__cpp_concepts=
+        std::error_code ec;
+        std::filesystem::path src_root = rt_dir.parent_path() / "src";
+        if (std::filesystem::is_directory(src_root, ec)) {
+            std::filesystem::path allowed = std::filesystem::weakly_canonical(src_root / "build" / "toolchain_config.hpp", ec);
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(src_root, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                auto ext = entry.path().extension();
+                if (ext != ".hpp" && ext != ".cpp" && ext != ".h") continue;
+                if (std::filesystem::weakly_canonical(entry.path(), ec) == allowed) continue;
+                auto txt = cfire::build::read_file_text(entry.path());
+                if (txt && txt->contains("-D__cpp_concepts=")) {
+                    require(false, std::format("hardcoded -D__cpp_concepts= found outside toolchain_config.hpp: {}",
+                                               entry.path().string()));
+                }
+            }
+        }
+
+        // Force vendored amalgamation resolution when runtime/vendor/{simdjson,sqlite3} are present.
+        bool has_vendor_simd = std::filesystem::is_regular_file(rt_dir / "vendor" / "simdjson" / "simdjson.cpp", ec);
+        bool has_vendor_sq = std::filesystem::is_regular_file(rt_dir / "vendor" / "sqlite3" / "sqlite3.c", ec);
+        if (has_vendor_simd && has_vendor_sq) {
+            ScopedTempDir vdir("force_vendor_libs");
+            auto main_cf = vdir.file("main.cf", R"CF(package main
+import "core:json"
+import "ext:db/sqlite"
+type Item struct {
+    name: str `json:"name" sql:"name"`
+}
+fn main() {
+    it := try json.parse[Item](`{"name":"ok"}`)
+    mut db := try sqlite.open(":memory:")
+    try db.exec("CREATE TABLE t (name TEXT)")
+    try db.exec("INSERT INTO t VALUES (?1)", it.name)
+    rows := try db.query[Item]("SELECT name FROM t")
+    println("vendor={}", rows[0].name)
+}
+)CF");
+            auto cache_dir = vdir.path / "cache";
+            std::filesystem::create_directories(cache_dir, ec);
+#if !defined(_WIN32)
+            int env_rc = 0;
+            std::string env_out = cfire::bridge::run_command_capture(
+                std::format("CFIRE_FORCE_VENDOR_LIBS=1 CFIRE_CACHE_DIR={} {} run --no-cache {} 2>&1",
+                            cfire::bridge::shell_quote(cache_dir.string()),
+                            cfire_exe(),
+                            cfire::bridge::shell_quote(main_cf.string())),
+                env_rc);
+            require(env_rc == 0 && env_out.contains("vendor=ok"),
+                    std::format("CFIRE_FORCE_VENDOR_LIBS=1 smoke check failed (rc={}): {}", env_rc, env_out));
+#endif
         }
     }
 

@@ -76,7 +76,6 @@ struct DiagnosticCodeDoc {
 #endif
 
 [[nodiscard]] CFIRE_CATALOG_INLINE auto stdlib_catalog() -> const std::vector<StdModuleDoc>&;
-[[nodiscard]] CFIRE_CATALOG_INLINE auto manual_stdlib_import_paths() -> const std::vector<std::string>&;
 [[nodiscard]] CFIRE_CATALOG_INLINE auto diagnostics_catalog() -> const std::vector<DiagnosticDoc>&;
 [[nodiscard]] CFIRE_CATALOG_INLINE auto diagnostic_code_registry() -> const std::vector<DiagnosticCodeDoc>&;
 

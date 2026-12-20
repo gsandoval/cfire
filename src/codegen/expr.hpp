@@ -1284,7 +1284,23 @@ inline void parse_fmt_pattern_chunks(
             }
             if (ex.uses_checked_cmp) {
                 const char* fn = ex.op == "<" ? "lt" : ex.op == "<=" ? "le" : ex.op == ">" ? "gt" : ex.op == ">=" ? "ge" : ex.op == "==" ? "eq" : "ne";
-                return std::format("cfire::cmp_{}({}, {})", fn, emit_expr(ex.left), emit_expr(ex.right));
+                std::string lhs = emit_expr(ex.left);
+                std::string rhs = emit_expr(ex.right);
+                auto materialize_braced = [&](std::string& s, const cfire::ir::IrExprPtr& other) {
+                    if (!s.starts_with("{") || !other || !other->type.is_valid()) return;
+                    TypeId ot = other->type;
+                    const auto& otd = cf_.type_table.get(ot);
+                    if (otd.kind == TypeKind::Borrow) ot = otd.elem_type;
+                    if (cf_.type_table.get(ot).kind == TypeKind::SeqView) {
+                        ot = cf_.type_table.make_slice(cf_.type_table.get(ot).elem_type);
+                    }
+                    if (auto ty_cpp = lower_type_id(ot, LowerContext::Value)) {
+                        s = std::format("{}{}", *ty_cpp, s);
+                    }
+                };
+                materialize_braced(lhs, ex.right);
+                materialize_braced(rhs, ex.left);
+                return std::format("cfire::cmp_{}({}, {})", fn, lhs, rhs);
             }
             if (is_int_const_ir_expr(ex.left) && is_int_const_ir_expr(ex.right) &&
                 std::holds_alternative<cfire::ir::IrLiteral>(ex.left->node)) {

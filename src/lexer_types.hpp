@@ -111,10 +111,6 @@ struct Token {
     int col = 1;
 };
 
-[[nodiscard]] inline auto make_tok(TokenKind k, std::string_view lx, int l, int c) -> Token {
-    return Token{k, std::string(lx), l, c};
-}
-
 [[nodiscard]] inline auto token_kind_name(TokenKind k) -> std::string_view {
     switch (k) {
         case TokenKind::Eof: return "EOF";

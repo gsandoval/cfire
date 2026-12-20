@@ -108,20 +108,6 @@ struct RuntimeArchiveSpec {
     const BuildPlan& plan
 ) -> std::expected<std::filesystem::path, std::string>;
 
-[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_apple_runtime_swift_obj(
-    const std::filesystem::path& swift_file,
-    std::string_view module_name,
-    BuildPlan& plan,
-    bool append_to_ldflags = true
-) -> std::expected<std::filesystem::path, std::string>;
-
-[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_apple_runtime_metallib_obj(
-    const std::filesystem::path& metal_file,
-    std::string_view symbol_prefix,
-    BuildPlan& plan,
-    bool append_to_ldflags = true
-) -> std::expected<std::filesystem::path, std::string>;
-
 [[nodiscard]] CFIRE_INFRA_INLINE auto runtime_archive_specs() -> const std::vector<RuntimeArchiveSpec>&;
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto find_runtime_archive_spec(std::string_view id) -> const RuntimeArchiveSpec*;
@@ -560,41 +546,6 @@ namespace detail {
 
 } // namespace detail
 
-[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_apple_runtime_swift_obj(
-    const std::filesystem::path& swift_file,
-    std::string_view module_name,
-    BuildPlan& plan,
-    bool append_to_ldflags
-) -> std::expected<std::filesystem::path, std::string> {
-    auto obj_res = detail::compile_swift_runtime_object_impl(swift_file, module_name, plan);
-    if (!obj_res) return std::unexpected(obj_res.error());
-    append_swift_runtime_ldflags(plan);
-    if (append_to_ldflags) {
-        std::string obj_str = obj_res->string();
-        if (std::find(plan.ldflags.begin(), plan.ldflags.end(), obj_str) == plan.ldflags.end()) {
-            plan.ldflags.push_back(std::move(obj_str));
-        }
-    }
-    return obj_res;
-}
-
-[[nodiscard]] CFIRE_INFRA_INLINE auto ensure_apple_runtime_metallib_obj(
-    const std::filesystem::path& metal_file,
-    std::string_view symbol_prefix,
-    BuildPlan& plan,
-    bool append_to_ldflags
-) -> std::expected<std::filesystem::path, std::string> {
-    auto obj_res = detail::compile_metallib_runtime_object_impl(metal_file, symbol_prefix, plan);
-    if (!obj_res) return std::unexpected(obj_res.error());
-    if (append_to_ldflags) {
-        std::string obj_str = obj_res->string();
-        if (std::find(plan.ldflags.begin(), plan.ldflags.end(), obj_str) == plan.ldflags.end()) {
-            plan.ldflags.push_back(std::move(obj_str));
-        }
-    }
-    return obj_res;
-}
-
 [[nodiscard]] CFIRE_INFRA_INLINE auto compute_vendored_archive_path(
     const std::filesystem::path& runtime_dir,
     const BuildPlan& plan,
@@ -666,6 +617,7 @@ namespace detail {
     } else {
         if (spec.is_cpp) {
             out_cflags = {"-std=c++2b", "-O2", "-DNDEBUG", "-DSIMDJSON_DEVELOPMENT_CHECKS=0"};
+            append_host_cxx_compat_flags(out_cflags, plan.target_triple, is_wasm);
             if (!is_win) out_cflags.push_back("-fPIC");
             if (!is_win && !is_apple) out_cflags.push_back("-pthread");
         } else {
@@ -1436,6 +1388,7 @@ namespace detail {
             cmd += " -std=c++2b -x objective-c++ -fobjc-arc";
         } else {
             cmd += " -std=c++2b";
+            cmd += host_cxx_compat_flags_str(plan.target_triple, is_wasm);
         }
         for (const auto& f : base_cflags) {
             cmd += " ";

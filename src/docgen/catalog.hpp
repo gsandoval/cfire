@@ -151,61 +151,7 @@ struct DiscoveredModule {
     std::vector<DiscoveredModule> discovered;
     std::error_code ec;
 
-    // 1. Scan runtime/core
-    auto core_dir = runtime_dir / "core";
-    if (std::filesystem::exists(core_dir, ec)) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(core_dir, ec)) {
-            if (!entry.is_regular_file() || entry.path().extension() != ".hpp") continue;
-            auto rel = std::filesystem::relative(entry.path(), core_dir).string();
-            if (rel == "cli.hpp") discovered.push_back({"core:cli", "core/" + rel, false});
-            else if (rel == "compress.hpp") discovered.push_back({"ext:compress/zstd", "core/" + rel, false});
-            else if (rel == "fs.hpp") discovered.push_back({"core:fs", "core/" + rel, false});
-            else if (rel == "json.hpp") discovered.push_back({"core:json", "core/" + rel, false});
-            else if (rel == "log.hpp") discovered.push_back({"core:log", "core/" + rel, false});
-            else if (rel == "net.hpp") discovered.push_back({"core:net", "core/" + rel, false});
-            else if (rel == "net/http.hpp") discovered.push_back({"core:net/http", "core/" + rel, false});
-            else if (rel == "net/ipc.hpp") discovered.push_back({"core:net/ipc", "core/" + rel, false});
-            else if (rel == "net/tls.hpp") discovered.push_back({"core:net/tls", "core/" + rel, false});
-            else if (rel == "net/url.hpp") discovered.push_back({"core:net/url", "core/" + rel, false});
-            else if (rel == "net/websocket.hpp") discovered.push_back({"core:net/websocket", "core/" + rel, false});
-            else if (rel == "ssh.hpp") discovered.push_back({"ext:net/ssh", "core/" + rel, false});
-            else if (rel == "os.hpp") discovered.push_back({"core:os", "core/" + rel, false});
-            else if (rel == "regex.hpp") discovered.push_back({"core:regex", "core/" + rel, false});
-            else if (rel == "sqlite.hpp") discovered.push_back({"ext:db/sqlite", "core/" + rel, false});
-            else if (rel == "time.hpp") discovered.push_back({"core:time", "core/" + rel, false});
-            else if (rel == "unicode.hpp") discovered.push_back({"core:unicode", "core/" + rel, false});
-            else if (rel == "audio.hpp") discovered.push_back({"ext:audio", "core/" + rel, false});
-            else if (rel == "haptics.hpp") discovered.push_back({"ext:haptics", "core/" + rel, false});
-            else if (rel == "platform.hpp") discovered.push_back({"ext:platform", "core/" + rel, false});
-            else if (rel == "gfx/raster.hpp" || rel == "gfx\\raster.hpp") discovered.push_back({"ext:gfx/raster", "core/gfx/raster.hpp", false});
-            else if (rel == "gfx/surface.hpp" || rel == "gfx\\surface.hpp") discovered.push_back({"ext:gfx/surface", "core/gfx/surface.hpp", false});
-            else if (rel == "tako.hpp") discovered.push_back({"ext:tako", "core/" + rel, false});
-            else if (rel == "ai.hpp") discovered.push_back({"ext:ai", "core/" + rel, false});
-            else if (rel == "webui.hpp") discovered.push_back({"ext:webui", "core/" + rel, false});
-            else if (rel == "sodium.hpp") discovered.push_back({"ext:crypto/sodium", "core/" + rel, false});
-            else if (rel == "keychain.hpp") discovered.push_back({"core:keychain", "core/" + rel, false});
-            else if (rel == "crypto.hpp") {
-                discovered.push_back({"core:crypto/sha256", "core/" + rel, false});
-                discovered.push_back({"core:crypto/hmac", "core/" + rel, false});
-                discovered.push_back({"core:crypto/aes", "core/" + rel, false});
-                discovered.push_back({"core:crypto/blake3", "core/" + rel, false});
-            } else if (rel == "encoding.hpp") {
-                discovered.push_back({"core:encoding/base64", "core/" + rel, false});
-                discovered.push_back({"core:encoding/hex", "core/" + rel, false});
-                discovered.push_back({"core:encoding/csv", "core/" + rel, false});
-            } else if (rel == "math.hpp") {
-                discovered.push_back({"core:math", "core/" + rel, false});
-                discovered.push_back({"core:rand", "core/" + rel, false});
-            } else if (rel == "collections.hpp") {
-                discovered.push_back({"core:collections", "core/" + rel, false});
-            } else if (rel == "sync.hpp") {
-                discovered.push_back({"core:sync", "core/" + rel, false});
-                discovered.push_back({"core:sync/context", "core/" + rel, false});
-            }
-        }
-    }
-
-    // 2. Scan runtime/vendor
+    // 1. Scan runtime/vendor
     auto vendor_dir = runtime_dir / "vendor";
     if (std::filesystem::exists(vendor_dir, ec)) {
         for (const auto& entry : std::filesystem::directory_iterator(vendor_dir, ec)) {
@@ -215,33 +161,17 @@ struct DiscoveredModule {
         }
     }
 
+    // 2. Discover all stdlib modules from runtime/std/
     cfire::StdlibRegistry::instance().init(runtime_dir);
-    std::vector<DiscoveredModule> filtered;
-    filtered.reserve(discovered.size());
-    for (auto& d : discovered) {
-        if (!d.is_vendor && cfire::StdlibRegistry::instance().find(d.import_path) != nullptr) {
-            continue;
-        }
-        filtered.push_back(std::move(d));
-    }
     for (const auto& entry : cfire::StdlibRegistry::instance().all_entries()) {
-        filtered.push_back({entry.import_path, std::format("std/{}", entry.std_dir.filename().string()), false});
+        discovered.push_back({entry.import_path, std::format("std/{}", entry.std_dir.filename().string()), false});
     }
-    return filtered;
+    return discovered;
 }
 
 [[nodiscard]] inline auto audit_documentation_catalog(const std::filesystem::path& runtime_dir) -> std::expected<void, std::string> {
     auto discovered = discover_runtime_modules(runtime_dir);
     const auto& catalog = stdlib_catalog();
-
-    // Dual-catalog conflict check: a module cannot live in BOTH manual catalog_entries and runtime/std/
-    for (const auto& mp : manual_stdlib_import_paths()) {
-        if (cfire::StdlibRegistry::instance().find(mp) != nullptr) {
-            return std::unexpected(std::format(
-                "Documentation audit failure: dual-catalog conflict for '{}' (exists in both src/docgen/stdlib_catalog_entries.hpp and runtime/std/). Remove the manual entry.",
-                mp));
-        }
-    }
 
     // 0. Verify stdlib_catalog is strictly sorted alphabetically by import_path
     for (size_t i = 1; i < catalog.size(); ++i) {

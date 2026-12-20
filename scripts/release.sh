@@ -160,8 +160,8 @@ if [ "${CFIRE_RELEASE_SKIP_BUILD:-0}" != "1" ]; then
     ./cfire doc
 
     # 3. Rebuild cfire so any updated runtime header stamps are compiled in, then run full quality gate
-    echo "==> Running full conformance and documentation synchronization gates (make review-check)..."
-    make review-check
+    echo "==> Running full conformance and documentation synchronization gates (make check)..."
+    make check
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -170,12 +170,8 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 # 4. Commit and tag release if working tree has changes or tag does not exist yet
-VSCODE_MANIFEST=""
-if git ls-files --error-unmatch .vscode/extensions/cfire.cfire-lang/package.json >/dev/null 2>&1; then
-    VSCODE_MANIFEST=".vscode/extensions/cfire.cfire-lang/package.json"
-fi
-if ! git diff --quiet HEAD -- VERSION src/version.hpp runtime/cfire_prelude.hpp docs/ .claude-plugin/ $VSCODE_MANIFEST; then
-    git add VERSION .gitattributes src/version.hpp runtime/cfire_prelude.hpp docs/ .claude-plugin/ $VSCODE_MANIFEST
+if ! git diff --quiet HEAD -- VERSION src/version.hpp runtime/cfire_prelude.hpp docs/ .claude-plugin/; then
+    git add VERSION src/version.hpp runtime/cfire_prelude.hpp docs/ .claude-plugin/
     git commit -m "chore(release): v${NEW_VER}"
     echo "✓ Created release commit for v${NEW_VER}"
 fi

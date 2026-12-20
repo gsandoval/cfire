@@ -268,20 +268,12 @@ inline void set_build_profile(BuildProfile profile) {
             ln.starts_with("#include \"detail/cfire_") ||
             ln == "#include \"core/builtin_methods.hpp\"" ||
             ln == "#include \"core/collections.hpp\"" ||
-            ln == "#include \"core/math.hpp\"" ||
             ln == "#include \"core/sync.hpp\"" ||
-            ln == "#include \"core/haptics.hpp\"" ||
-            ln == "#include \"core/compress.hpp\"" ||
             ln == "#include \"core/crypto.hpp\"" ||
-            ln == "#include \"core/sodium.hpp\"" ||
             ln == "#include \"core/fs.hpp\"" ||
-            ln == "#include \"core/platform.hpp\"" ||
             ln == "#include \"core/time.hpp\"" ||
             ln == "#include \"core/os.hpp\"" ||
-            ln == "#include \"core/keychain.hpp\"" ||
             ln == "#include \"core/sqlite.hpp\"" ||
-            ln == "#include \"core/ssh.hpp\"" ||
-            ln == "#include \"core/audio.hpp\"" ||
             ln == "#include \"core/net/url.hpp\"" ||
             ln == "#include \"core/net/poller.hpp\"" ||
             ln == "#include \"core/net/tcp.hpp\"" ||
@@ -290,8 +282,6 @@ inline void set_build_profile(BuildProfile profile) {
             ln == "#include \"core/net/http.hpp\"" ||
             ln == "#include \"core/net/websocket.hpp\"" ||
             ln == "#include \"core/net.hpp\"" ||
-            ln == "#include \"core/gfx/raster.hpp\"" ||
-            ln == "#include \"core/gfx/surface.hpp\"" ||
             ln == "#include \"core/webui.hpp\"" ||
             ln == "#include \"core/ai.hpp\"" ||
             ln == "#include \"tako.hpp\"" ||
@@ -353,13 +343,6 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     bool test_mode,
     bool with_pthread
 ) -> std::pair<std::string, std::vector<std::string>>;
-
-[[nodiscard]] CFIRE_INFRA_INLINE auto prelude_pch_path(
-    const std::filesystem::path& runtime_dir,
-    bool sanitize,
-    bool test_mode = false,
-    bool with_pthread = false
-) -> std::filesystem::path;
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto ensure_prelude_pch(
     const std::filesystem::path& runtime_dir,
@@ -846,9 +829,8 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     bool with_pthread
 ) -> std::pair<std::string, std::vector<std::string>> {
     std::vector<std::string> cflags = {"-std=c++2b", "-Wno-c++11-narrowing", "-DSIMDJSON_DEVELOPMENT_CHECKS=0", "-I" + runtime_dir.string()};
+    append_host_cxx_compat_flags(cflags);
 #if defined(__linux__)
-    cflags.push_back("-Wno-builtin-macro-redefined");
-    cflags.push_back("-D__cpp_concepts=202002L");
     cflags.push_back("-pthread");
     (void)with_pthread;
 #else
@@ -878,16 +860,6 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         ? sanitizer_opt_flags()
         : (is_dev_debug_profile() ? "-O0 -g" : (test_mode ? "-O2 -g" : "-O2"));
     return {std::move(opt_flags), std::move(cflags)};
-}
-
-[[nodiscard]] CFIRE_INFRA_INLINE auto prelude_pch_path(
-    const std::filesystem::path& runtime_dir,
-    bool sanitize,
-    bool test_mode,
-    bool with_pthread) -> std::filesystem::path {
-    auto [opt_flags, cflags] = build_default_pch_cflags(runtime_dir, sanitize, test_mode, with_pthread);
-    std::string umb = "#pragma once\n#include \"cfire_prelude.hpp\"\n";
-    return pch_cache_dir() / (compute_composite_pch_stem(runtime_dir, umb, opt_flags, cflags) + ".pch");
 }
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto ensure_prelude_pch(

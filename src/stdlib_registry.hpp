@@ -418,15 +418,6 @@ public:
         return nullptr;
     }
 
-    [[nodiscard]] auto find_by_ns(std::string_view ns) -> const StdlibModuleEntry* {
-        ensure_initialized();
-        std::lock_guard<std::mutex> lk(mu_);
-        if (auto it = by_ns_.find(std::string(ns)); it != by_ns_.end()) {
-            return &entries_[it->second];
-        }
-        return nullptr;
-    }
-
     [[nodiscard]] auto is_cf_implemented(std::string_view import_path) -> bool {
         const auto* e = find(import_path);
         return e != nullptr &&

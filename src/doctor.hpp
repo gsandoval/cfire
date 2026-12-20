@@ -146,8 +146,9 @@ struct CheckItem {
             if (rc == 0) {
                 (void)bridge::run_command_capture(
                     std::format(
-                        "{} -std=c++2b -Wno-builtin-macro-redefined -D__cpp_concepts=202002L -fsyntax-only {}",
+                        "{} -std=c++2b{} -fsyntax-only {}",
                         run_cxx,
+                        build::host_cxx_compat_flags_str(),
                         bridge::shell_quote(probe_cpp.string())),
                     rc
                 );

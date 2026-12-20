@@ -54,7 +54,7 @@ jobs:
       sha: ${{ steps.meta.outputs.sha }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'push' && github.ref || 'main' }}
           fetch-depth: 0
@@ -112,9 +112,7 @@ jobs:
           }
           if [ -z "$LATEST_VER" ] || semver_gt "$FILE_VER" "$LATEST_VER"; then
             echo "Honoring pre-bumped VERSION=${FILE_VER} (latest tag: ${LATEST_TAG:-none})"
-            make build
-            ./cfire doc --check
-            make review-check
+            make check
             if ! git rev-parse "v${FILE_VER}" >/dev/null 2>&1; then
               git tag -a "v${FILE_VER}" -m "cfire v${FILE_VER}"
             fi
@@ -159,7 +157,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
@@ -233,7 +231,7 @@ jobs:
           "$SMOKE_DIR/smoke_app" | grep -Fx "cfire:ok"
 
       - name: Upload Artifact (${{ matrix.target }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: cfire-v*-${{ matrix.target }}.tar.gz
@@ -257,7 +255,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
@@ -303,7 +301,7 @@ jobs:
         if: matrix.smoke_native == '1'
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 brew install libsodium libssh zstd
-          make review-check
+          make check
 
       - name: Clean-Room Unpacked Smoke Test (macos-arm64)
         if: matrix.smoke_native == '1'
@@ -340,7 +338,7 @@ jobs:
           "$SMOKE_DIR/smoke_app" | grep -Fx "cfire:ok"
 
       - name: Upload Artifact (${{ matrix.target }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: cfire-v*-${{ matrix.target }}.tar.gz
@@ -360,7 +358,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
@@ -458,7 +456,7 @@ jobs:
           "$SMOKE_DIR/smoke_app.exe" | grep -Fx "cfire:ok"
 
       - name: Upload Artifact (${{ matrix.target }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: cfire-v*-${{ matrix.target }}.zip
@@ -468,7 +466,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download All Release Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -482,7 +480,7 @@ jobs:
           test "$(wc -l < SHA256SUMS.txt)" -eq 6
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
@@ -497,16 +495,16 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - name: Checkout Release Tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
 
       - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload Pages Artifact
         id: upload
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: 'docs'
 
@@ -546,4 +544,4 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

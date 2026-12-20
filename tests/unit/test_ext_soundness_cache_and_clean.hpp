@@ -119,9 +119,9 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
     // 2. ext:net/ssh fail-closed behavior & compile-time rejection without libssh outside CFIRE_TEST_MODE
     {
         test_ext_soundness_detail::ScopedEnv unset_headless("CFIRE_HEADLESS_TEST", "", false);
-        cfire::ssh::enable_mock_server(false);
-        require(!cfire::ssh::detail::is_mock_mode(),
-            "ssh::detail::is_mock_mode() is false without enable_mock_server() or CFIRE_HEADLESS_TEST");
+        cfire_ssh_set_mock_enabled(false);
+        require(!cfire_ssh_is_mock_mode(),
+            "cfire_ssh_is_mock_mode() is false without mock enabled or CFIRE_HEADLESS_TEST");
 
         std::uint16_t closed_port = 1;
         {
@@ -129,8 +129,11 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
             if (ln) closed_port = ln->port();
         }
 
-        auto conn = cfire::ssh::connect("127.0.0.1", closed_port, "deploy", 400);
-        require(!conn.has_value(), "ssh::connect to closed port fails closed with Err (never a mock session)");
+        cfire_ssh_session_t conn = nullptr;
+        cfire_error err{};
+        auto st = cfire_ssh_dial(cfire_str_view{"127.0.0.1", 9}, closed_port, cfire_str_view{"deploy", 6}, 400, &conn, &err);
+        require(st != CFIRE_OK && conn == nullptr, "ssh::connect to closed port fails closed with Err (never a mock session)");
+        cfire_error_free(&err);
 
         if (!conformance::host_has_optional_lib("libssh")) {
             ScopedTempDir ssh_dir("cfire_ssh_nolib");

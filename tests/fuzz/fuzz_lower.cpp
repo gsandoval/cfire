@@ -1,10 +1,12 @@
-// Parse + Sema + Typed HIR Lowering + HIR Verifier + C++ Emission fuzzer.
+// Parse + Sema + Typed HIR/MIR Lowering + Verifier + C++23 / C11 / LLVM IR Emission fuzzer.
 #include "../../src/sema.hpp"
 #include "../../src/ir/lower.hpp"
 #include "../../src/ir/verify.hpp"
 #include "../../src/ir/mir_lower.hpp"
 #include "../../src/ir/mir_verify.hpp"
 #include "../../src/codegen.hpp"
+#include "../../src/codegen/c11_emitter.hpp"
+#include "../../src/codegen/llvm_emitter.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -55,5 +57,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     auto cpp = cfire::frontend::emit_cpp(prog);
     (void)cpp;
+    if (prog.mir) {
+        cfire::build::BuildPlan fuzz_plan{};
+        if (cfire::codegen::check_c11_eligibility(prog, *prog.mir, fuzz_plan).eligible) {
+            auto c11 = cfire::codegen::emit_c11(prog, *prog.mir, fuzz_plan);
+            (void)c11;
+        }
+        if (cfire::codegen::check_llvm_eligibility(prog, *prog.mir, fuzz_plan).eligible) {
+            auto ll = cfire::codegen::emit_llvm_ir(prog, *prog.mir, fuzz_plan);
+            (void)ll;
+        }
+    }
     return 0;
 }

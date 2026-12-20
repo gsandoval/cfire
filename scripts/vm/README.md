@@ -36,7 +36,7 @@ Example: `CFIRE_VM_LINUX=ubuntu make test-vm-linux`.
 - It starts the VM if needed, waits for its guest agent, and launches the job with `utmctl exec`. That call can return
   before a guest command finishes, so every job uploads its log and exit code to the file server instead, and the
   driver waits for them, printing the log and exiting with the guest's exit code.
-- In the Linux guest the job runs `linux_gate.sh` (`make check`). In the Windows guest it runs `windows_gate.sh` under
+- In the Linux guest the job runs `linux_gate.sh` (`make check` + incremental `make check-deep`). In the Windows guest it runs `windows_gate.sh` under
   MSYS2 CLANG64 as a scheduled task, because a child of the guest-agent call is killed when that call returns. Each
   job gets its own task (`cfire_vm_<job>`), which deletes itself and reports whether it is gone.
 - Only one run per OS at a time: a run holds `<share>/.running_<os>` (with its PID) until it exits, on every exit

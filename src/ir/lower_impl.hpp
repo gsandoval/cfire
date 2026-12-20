@@ -532,7 +532,7 @@ private:
             d.cpp_param_names.push_back(cname);
             if (p.name != "_") {
                 scope_stack_.back().insert(p.name);
-                if (p.intent != "mut" && p.intent != "out" && p.intent != "move" &&
+                if (p.intent != "mut" && p.intent != "move" &&
                     eff_tr.is_slice && eff_tr.elem_type && !eff_tr.is_optional && !eff_tr.is_fallible &&
                     eff_tr.smart_wrap.empty() && eff_tr.elem_type->name != "bool") {
                     view_slice_params_.insert(p.name);
@@ -574,7 +574,7 @@ private:
             d.param_defaults.push_back(p.default_val ? lower_expr(p.default_val) : nullptr);
             if (p.name != "_") {
                 scope_stack_.back().insert(p.name);
-                if (p.intent != "mut" && p.intent != "out" && p.intent != "move" &&
+                if (p.intent != "mut" && p.intent != "move" &&
                     p.type.is_slice && p.type.elem_type && !p.type.is_optional && !p.type.is_fallible &&
                     p.type.smart_wrap.empty() && p.type.elem_type->name != "bool") {
                     view_slice_params_.insert(p.name);
@@ -1414,7 +1414,7 @@ private:
         std::vector<IrExprPtr> args;
         args.reserve(call.args.size());
         for (const auto& a : call.args) {
-            args.push_back(lower_expr(a.value, a.intent == "mut" || a.intent == "out"));
+            args.push_back(lower_expr(a.value, a.intent == "mut"));
         }
         return args;
     }
@@ -1429,7 +1429,7 @@ private:
         if (!sig) {
             for (std::size_t i = 0; i < call.args.size(); ++i) {
                 const auto& a = call.args[i];
-                auto val = lower_expr(a.value, a.intent == "mut" || a.intent == "out");
+                auto val = lower_expr(a.value, a.intent == "mut");
                 const bool coll = val && val->type.is_valid() &&
                     cf_.type_table.get(val->type).kind == frontend::TypeKind::SeqView &&
                     call_param_expects_slice(call, i, a.label);
@@ -1448,7 +1448,7 @@ private:
             return p.type.is_slice || (p.type.is_optional && p.type.elem_type && p.type.elem_type->is_slice);
         };
         auto param_expects_bytes = [](const frontend::ParamDecl& p) -> bool {
-            return p.intent != "mut" && p.intent != "out" && p.intent != "move" &&
+            return p.intent != "mut" && p.intent != "move" &&
                    p.type.is_slice && p.type.elem_type &&
                    (p.type.elem_type->name == "byte" || p.type.elem_type->name == "u8");
         };
@@ -1462,7 +1462,7 @@ private:
             return false;
         };
         auto make_arg_entry = [&](const frontend::ParamDecl& p, const std::string& label, const std::string& intent, IrExprPtr val) -> ArgT {
-            if (sig->is_stdlib && p.intent != "mut" && p.intent != "out" &&
+            if (sig->is_stdlib && p.intent != "mut" &&
                 !p.type.is_slice && !p.type.is_optional && p.type.name == "str" &&
                 val && val->type.is_valid() && cf_.type_table.to_string(val->type) == "path" &&
                 (sig->package_name == "core:fs" || sig->package_name == "fs" ||
@@ -1488,7 +1488,7 @@ private:
 
         std::size_t next_pos = 0;
         for (const auto& a : call.args) {
-            const bool is_mut = (a.intent == "mut" || a.intent == "out");
+            const bool is_mut = (a.intent == "mut");
             auto val = lower_expr(a.value, is_mut);
             if (!a.label.empty()) {
                 for (std::size_t k = 0; k < fixed_count; ++k) {
@@ -1678,7 +1678,7 @@ private:
                         IrClosureCall cc;
                         cc.callee = std::move(lowered_callee);
                         for (const auto& a : call.args) {
-                            cc.args.push_back({a.intent, lower_expr(a.value, a.intent == "mut" || a.intent == "out")});
+                            cc.args.push_back({a.intent, lower_expr(a.value, a.intent == "mut")});
                         }
                         if (call.block_arg) cc.block_arg = lower_closure_expr(*call.block_arg);
                         return cc;
@@ -1994,7 +1994,7 @@ private:
                         ? std::string("cfire::bm::join")
                         : std::format("cfire::{}_{}", oid->name, mem->field);
                     for (const auto& a : call.args) {
-                        fc.args.push_back({a.label, a.intent, lower_expr(a.value, a.intent == "mut" || a.intent == "out"), false});
+                        fc.args.push_back({a.label, a.intent, lower_expr(a.value, a.intent == "mut"), false});
                     }
                     return fc;
                 }
@@ -2106,7 +2106,7 @@ private:
         IrClosureCall cc;
         cc.callee = lower_expr(call.callee);
         for (const auto& a : call.args) {
-            cc.args.push_back({a.intent, lower_expr(a.value, a.intent == "mut" || a.intent == "out")});
+            cc.args.push_back({a.intent, lower_expr(a.value, a.intent == "mut")});
         }
         if (call.block_arg) cc.block_arg = lower_closure_expr(*call.block_arg);
         return cc;
@@ -2135,7 +2135,7 @@ private:
             }
         }
         for (const auto& a : call.args) {
-            fc.args.push_back({a.intent, a.label, lower_expr(a.value, a.intent == "mut" || a.intent == "out")});
+            fc.args.push_back({a.intent, a.label, lower_expr(a.value, a.intent == "mut")});
         }
         if (call.block_arg) fc.block_arg = lower_closure_expr(*call.block_arg);
         return fc;
@@ -2228,7 +2228,7 @@ private:
             else if (a.label == "less") mk.has_less = true;
             else if (a.label == "by") mk.has_by = true;
             else if (a.label == "unique_by") mk.has_unique_by = true;
-            mk.args.push_back({a.label, a.intent, lower_expr(a.value, a.intent == "mut" || a.intent == "out")});
+            mk.args.push_back({a.label, a.intent, lower_expr(a.value, a.intent == "mut")});
         }
         return mk;
     }

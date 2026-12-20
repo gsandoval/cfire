@@ -246,14 +246,6 @@ public:
         return make_parse_result(std::move(f), std::move(errors_));
     }
 
-    [[nodiscard]] auto parse_file() -> std::expected<FileAST, SourceError> {
-        auto res = parse_file_result();
-        if (!res.ok()) {
-            return std::unexpected(res.source_errors.front());
-        }
-        return std::move(res.ast);
-    }
-
     [[nodiscard]] auto parse_standalone_expr() -> std::expected<ExprPtr, SourceError> {
         auto ex = parse_expr();
         if (!ex) {

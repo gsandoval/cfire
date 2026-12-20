@@ -48,9 +48,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     curl \
     ca-certificates \
-    libsimdjson-dev \
     libzstd-dev \
-    libsqlite3-dev \
+    libsodium-dev \
+    libssh-dev \
+    libgtk-3-dev \
+    libwebkit2gtk-4.1-dev \
     libssl-dev \
     libasound2-dev \
     && rm -rf /var/lib/apt/lists/*

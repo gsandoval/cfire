@@ -2105,7 +2105,7 @@ tr:hover td { background: var(--bg-table-hover); }
 let currentAiGoal = 'explain';
 
 const CFIRE_GRAMMAR_PRIMER = [
-  '## cfire Language Quick Reference (ISO C++23 Transpiler)',
+  '## cfire Language Quick Reference (Native Systems Language)',
   '- File header: `package main` and `import "core:fs"`, `import "ext:webui"` (note: string/slice/map helpers are methods like `s.trim()`, `xs.sort()`, `m.keys()`).',
   '- Bindings: `x := 42` (immutable by default), `mut count := 0` (mutable). Struct fields use `snake_case`; enum variants use `Enum::Variant`.',
   '- Functions & Intents: `fn update(mut s: State, cfg: Config, move buf: []byte) -> i32!`. Callers MUST annotate `mut` or `move` at the call site: `update(mut s, cfg, move buf)`.',
@@ -2250,9 +2250,9 @@ function copyAiRichPrompt() {
 <nav class="navbar">
   <div class="navbar-inner">
     <a class="brand" href="index.html">
-      <img src="assets/cfire_logo_emblem.png" alt="cfire logo" class="brand-icon" />
+      <img src="assets/cfire_logo_emblem.svg" alt="cfire logo" class="brand-icon" />
       <span class="brand-text">c<span class="fire">fire</span></span>
-      <span class="brand-badge">ISO C++23</span>
+      <span class="brand-badge">NATIVE SYSTEMS</span>
     </a>
     <div class="nav-links">
       <a href="index.html" class="{0}">Overview</a>

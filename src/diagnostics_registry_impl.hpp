@@ -251,18 +251,6 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
         return;
     }
 
-    if (d.code == "cfire/OUT-CALLSITE") {
-        FixItEdit edit;
-        edit.title = "Insert 'out ' at call site (cfire/OUT-CALLSITE)";
-        edit.start_line = d.line;
-        edit.start_col = d.col;
-        edit.end_line = d.line;
-        edit.end_col = d.col;
-        edit.replacement = "out ";
-        d.fixits.push_back(std::move(edit));
-        return;
-    }
-
     if (d.code == "cfire/MOVE-CALLSITE") {
         FixItEdit edit;
         edit.title = "Insert 'move ' at call site (cfire/MOVE-CALLSITE)";

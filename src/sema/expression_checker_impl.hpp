@@ -4001,7 +4001,7 @@
         cl.resolved_param_types.reserve(cl.params.size());
         for (std::size_t i = 0; i < cl.params.size(); ++i) {
             bool is_mut = (i < cl.param_intents.size()) &&
-                          (cl.param_intents[i] == "mut" || cl.param_intents[i] == "out");
+                          cl.param_intents[i] == "mut";
             bind_scoped_var(cl.params[i], is_mut, line, col, /*track=*/false);
             register_tracked_binding(cl.params[i], line, col, /*is_param=*/true, /*is_mut_param=*/is_mut, /*is_self=*/false);
             TypeId pt = TypeId::Unknown();

@@ -103,9 +103,10 @@ RT_TSAN_LIB      := .cfire_rt_build/libcfire_rt_tsan.a
 
 all: build
 
-HEADERS := runtime/cfire_abi.h runtime/cfire_c11_rt.h runtime/cfire_web_host.h $(wildcard src/*.hpp src/*/*.hpp runtime/*.hpp runtime/abi/*.h runtime/abi/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
+RT_HEADERS := runtime/cfire_abi.h runtime/cfire_c11_rt.h runtime/cfire_web_host.h $(wildcard runtime/*.hpp runtime/abi/*.h runtime/abi/*.hpp runtime/*/*.hpp runtime/*/*/*.hpp)
+HEADERS := $(RT_HEADERS) $(wildcard src/*.hpp src/*/*.hpp src/*/*/*.hpp tests/*.hpp tests/unit/*.hpp tools/*/*.hpp)
 
-.cfire_rt_build/host/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+.cfire_rt_build/host/%.o: runtime/src/%.cpp $(RT_HEADERS)
 	@mkdir -p $(@D)
 	@$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
 
@@ -175,9 +176,6 @@ ifneq ($(EXE),)
 .PHONY: .cfire_test_runner
 .cfire_test_runner: .cfire_test_runner$(EXE)
 endif
-
-%.o: %.cpp $(HEADERS)
-	@$(CXX) $(CXXFLAGS) -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
 
 # --- The three test tiers (plus check-fast for sandbox-safe inner-loop compiler checks). See docs/planning/README.md:
 #   make check-fast       sandbox-safe compiler/Sema/fmt/doc checks (no loopback TCP suites)
@@ -300,7 +298,7 @@ ASAN_LDFLAGS  := -fsanitize=address,undefined -fno-sanitize-recover=undefined $(
 .cfire_test_asan.pch: tests/test_pch.hpp .cfire_gitsha
 	$(CXX) $(ASAN_CXXFLAGS) $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test_asan.pch.d -x c++-header tests/test_pch.hpp -o $@
 
-.cfire_rt_build/asan/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+.cfire_rt_build/asan/%.o: runtime/src/%.cpp $(RT_HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -324,7 +322,7 @@ test-asan:
 
 TSAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) -Iruntime -Isrc
 
-.cfire_rt_build/tsan/%.o: runtime/src/%.cpp $(HEADERS) .cfire_gitsha
+.cfire_rt_build/tsan/%.o: runtime/src/%.cpp $(RT_HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -349,7 +347,7 @@ fuzz: build .cfire_test_runner$(EXE)
 # --- Structural fuzz targets (tests/fuzz/fuzz_*.cpp) ---
 FUZZ_TARGETS   := parser sema lower fmt http url websocket json_rpc deflate
 FUZZ_REPLAY_BINS := $(addprefix .fuzz_replay_,$(FUZZ_TARGETS))
-FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail scripts/audit/probes tests/fuzz/corpus/sema_crashes
+FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail tests/fuzz/corpus/sema_crashes
 FUZZ_SECONDS   ?= 60
 FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++ /usr/lib/llvm-*/bin/clang++) clang++)
 
@@ -373,9 +371,9 @@ fuzz-lib: $(RT_ASAN_LIB)
 	@set -e; for t in $(FUZZ_TARGETS); do \
 		echo "=== fuzz-lib $$t ($(FUZZ_SECONDS)s)"; \
 		mkdir -p .fuzz_corpus/$$t .fuzz_crashes; \
-		$(FUZZ_CXX) -std=c++2b -O1 -g -fsanitize=fuzzer,address,undefined $(LINUX_CXXFLAGS) -Iruntime -Isrc tests/fuzz/fuzz_$$t.cpp $(RT_ASAN_LIB) $(LDFLAGS) -o .fuzz_$$t; \
+		$(FUZZ_CXX) -std=c++2b -O1 -g -fsanitize=fuzzer,address,undefined -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) -Iruntime -Isrc tests/fuzz/fuzz_$$t.cpp $(RT_ASAN_LIB) $(LDFLAGS) -o .fuzz_$$t; \
 		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
-		./.fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=65536 -artifact_prefix=.fuzz_crashes/$$t- .fuzz_corpus/$$t $$seeds; \
+		CFIRE_FUZZ_STRICT_IR=1 ./.fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=65536 -artifact_prefix=.fuzz_crashes/$$t- .fuzz_corpus/$$t $$seeds; \
 		rm -f .fuzz_$$t; \
 	done
 
@@ -407,6 +405,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
 
 -include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d

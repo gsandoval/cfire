@@ -105,21 +105,6 @@ enum class StdContainerKind {
     return StdContainerKind::None;
 }
 
-[[nodiscard]] inline auto std_container_canonical_base(StdContainerKind k) -> std::string_view {
-    switch (k) {
-        case StdContainerKind::Set: return "collections.Set";
-        case StdContainerKind::SortedSet: return "collections.SortedSet";
-        case StdContainerKind::Map: return "collections.Map";
-        case StdContainerKind::SortedMap: return "collections.SortedMap";
-        case StdContainerKind::Deque: return "collections.Deque";
-        case StdContainerKind::PriorityQueue: return "collections.PriorityQueue";
-        case StdContainerKind::MinQueue: return "collections.MinQueue";
-        case StdContainerKind::Channel: return "sync.Channel";
-        case StdContainerKind::None: return "";
-    }
-    return "";
-}
-
 struct StdlibCatalogIndex {
     std::unordered_map<std::string, std::string> ns_to_import{}; // "os" -> "core:os"
     std::unordered_map<std::string, std::unordered_map<std::string, StdFnSigInfo>> ns_fns{}; // "os" -> ("read_stdin_lines" -> sig)
@@ -394,9 +379,6 @@ struct StdlibCatalogIndex {
                 } else if (lhs.starts_with("move ")) {
                     pinfo.intent = "move";
                     pinfo.name = trim_str(std::string_view(lhs).substr(5));
-                } else if (lhs.starts_with("out ")) {
-                    pinfo.intent = "out";
-                    pinfo.name = trim_str(std::string_view(lhs).substr(4));
                 } else {
                     if (lhs.starts_with("...")) lhs.erase(0, 3);
                     pinfo.name = std::move(lhs);

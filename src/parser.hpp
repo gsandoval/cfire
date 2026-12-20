@@ -31,14 +31,6 @@ struct ParseResult {
     return r;
 }
 
-[[nodiscard]] inline auto is_make_ident(const ExprPtr& callee) -> bool {
-    if (!callee) return false;
-    if (const auto* id = std::get_if<IdentExpr>(&callee->node)) {
-        return id->name == "make";
-    }
-    return false;
-}
-
 struct InterpPlaceholder {
     std::size_t start_pos = 0;   // index of '{' in string
     std::size_t end_pos = 0;     // index of '}' in string (inclusive)

@@ -3,6 +3,7 @@
 
 #include "../../runtime/cfire_prelude.hpp"
 #include "../../runtime/detail/cfire_cache_paths.hpp"
+#include "../../runtime/detail/cfire_encoding_util.hpp"
 
 #include <algorithm>
 #include <array>
@@ -46,24 +47,6 @@ inline std::filesystem::path user_home_dir() {
         return std::filesystem::path(home);
     }
     return {};
-}
-
-inline std::string current_user_tag() {
-#if defined(_WIN32)
-    if (const char* u = std::getenv("USERNAME"); u && *u) {
-        std::string sanitized;
-        for (char c : std::string_view(u)) {
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                (c >= '0' && c <= '9') || c == '_' || c == '-') {
-                sanitized.push_back(c);
-            }
-        }
-        if (!sanitized.empty()) return sanitized;
-    }
-    return "user";
-#else
-    return std::to_string(static_cast<unsigned long long>(::getuid()));
-#endif
 }
 
 inline uint64_t current_pid() {
@@ -220,27 +203,7 @@ inline bool atomic_write_text_file(
 }
 
 inline std::string json_escape_str(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    out += std::format("\\u{:04x}", static_cast<unsigned int>(c));
-                } else {
-                    out.push_back(static_cast<char>(c));
-                }
-                break;
-        }
-    }
-    return out;
+    return cfire::detail::json_escape(s);
 }
 
 inline void skip_json_ws(std::string_view src, size_t& pos) {
@@ -284,16 +247,7 @@ inline bool parse_json_string_literal(std::string_view src, size_t& pos, std::st
                         else if (h >= 'A' && h <= 'F') cp |= static_cast<uint32_t>(h - 'A' + 10);
                         else return false;
                     }
-                    if (cp < 0x80) {
-                        out.push_back(static_cast<char>(cp));
-                    } else if (cp < 0x800) {
-                        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-                        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                    } else {
-                        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-                        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-                        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                    }
+                    cfire::detail::append_utf8(out, cp);
                     break;
                 }
                 default:

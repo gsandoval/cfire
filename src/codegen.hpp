@@ -337,10 +337,6 @@ public:
         }
     }
 
-    void reset_line_directive() {
-        last_source_line_ = -1;
-    }
-
     void emit_synthetic_line_directive() {
         if (suppress_line_directives_) return;
         if (!source_path_.empty()) {
@@ -754,20 +750,6 @@ public:
                 s == "Deque" || s == "PriorityQueue" || s == "MinQueue");
     }
 
-    [[nodiscard]] auto is_map_like_type_id(TypeId tid) const -> bool {
-        for (int g = 0; g < 4 && tid.is_valid(); ++g) {
-            const auto& td = cf_.type_table.get(tid);
-            if (td.kind == TypeKind::Borrow || td.kind == TypeKind::MutBorrow) {
-                tid = td.elem_type;
-                continue;
-            }
-            if (td.kind == TypeKind::Map) return true;
-            if (td.kind == TypeKind::GenericInst) return is_collections_map_type_name(td.base_name);
-            return false;
-        }
-        return false;
-    }
-
     [[nodiscard]] auto expr_contains_try_or_block_or(const cfire::ir::IrExprPtr& e) const -> bool;
     [[nodiscard]] auto stmt_contains_try_or_block_or(const cfire::ir::IrStmtPtr& s) const -> bool;
     void hoist_subexpr_tries(const cfire::ir::IrExprPtr& e, bool in_main, int stmt_line, bool is_top_handled = false);
@@ -797,11 +779,6 @@ public:
     [[nodiscard]] auto match_lambda_header() const -> std::string;
     TypeId match_expr_result_tid_{TypeId::Unknown()};
 
-    struct InterpolationResult {
-        std::string fmt_str{};
-        std::vector<std::string> args{};
-    };
-
     [[nodiscard]] auto is_local_type(const std::string& name) const -> bool {
         if (json_support::find_struct_decl(cf_, name, cur_pkg_) != nullptr ||
             json_support::find_enum_decl(cf_, name, cur_pkg_) != nullptr) {
@@ -809,42 +786,6 @@ public:
         }
         if (cf_.type_aliases.contains(name)) return true;
         if (!cur_pkg_.empty() && cf_.type_aliases.contains(cur_pkg_ + "." + name)) return true;
-        return false;
-    }
-
-    [[nodiscard]] auto is_package_ident(const std::string& ident) const -> bool {
-        if (ident.empty()) return false;
-        std::string prefix = ident + ".";
-        for (const auto& [k, _] : cf_.fn_sigs) {
-            if (k.starts_with(prefix)) return true;
-        }
-        for (const auto& gv : cf_.ast.global_vars) {
-            if (gv.package_name == ident) return true;
-        }
-        for (const auto& st : cf_.ast.structs) {
-            if (st.package_name == ident) return true;
-        }
-        for (const auto& en : cf_.ast.enums) {
-            if (en.package_name == ident) return true;
-        }
-        return false;
-    }
-
-    [[nodiscard]] auto is_ident_in_scope(const std::string& ident) const -> bool {
-        if (cf_.fn_sigs.contains(ident)) return true;
-        if (cf_.fn_sigs.contains(ident)) return true;
-        if (is_core_ns_ident(ident)) return true;
-        if (is_vendor_alias(ident)) return true;
-        if (is_local_type(ident)) return true;
-        if (ident == "i8" || ident == "i16" || ident == "i32" || ident == "i64" ||
-            ident == "u8" || ident == "u16" || ident == "u32" || ident == "u64" ||
-            ident == "usize" || ident == "isize" || ident == "f32" || ident == "f64" ||
-            ident == "bool" || ident == "byte" || ident == "str") {
-            return true;
-        }
-        for (const auto& gv : cf_.ast.global_vars) {
-            if (gv.name == ident) return true;
-        }
         return false;
     }
 
@@ -1200,7 +1141,7 @@ public:
     ) const -> void;
     [[nodiscard]] auto emit_closure(const cfire::ir::IrClosureExpr& cl, int expr_line = -1) -> std::string;
     [[nodiscard]] auto emit_ir_arg(std::string_view intent, const cfire::ir::IrExprPtr& val) -> std::string {
-        std::string v = emit_in_mut_place(val, intent == "mut" || intent == "out");
+        std::string v = emit_in_mut_place(val, intent == "mut");
         if (intent == "move" && !v.starts_with("std::move(")) {
             return std::format("std::move({})", v);
         }
@@ -1229,7 +1170,7 @@ public:
     }
 
     [[nodiscard]] auto lower_param_type(std::string_view intent, const TypeRef& tr) const -> std::string {
-        if (intent == "mut" || intent == "out") return lower_owning_type(tr) + "&";
+        if (intent == "mut") return lower_owning_type(tr) + "&";
         if (intent == "move") return lower_owning_type(tr) + "&&";
         if (tr.is_ptr || tr.is_mut_ptr) return lower_owning_type(tr);
         if (tr.is_mut_borrow) {
@@ -1344,10 +1285,6 @@ public:
         return is_non_value_field_type_impl(tr, cur_pkg_, visiting);
     }
 
-    [[nodiscard]] auto can_emit_json_field_type(const TypeRef& tr, int /*depth*/ = 0) const -> bool {
-        std::unordered_set<std::string> visiting;
-        return json_support::check_json_type_ref(cf_, tr, "", cur_pkg_, visiting, nullptr);
-    }
 };
 
 [[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog) -> std::string;

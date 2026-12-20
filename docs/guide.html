@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Language Guide — cfire (pronounced sapphire)</title>
-  <link rel="icon" type="image/png" href="assets/cfire_logo_emblem.png" />
+  <link rel="icon" type="image/svg+xml" href="assets/cfire_logo_emblem.svg" />
+  <link rel="alternate icon" type="image/png" href="assets/cfire_logo_emblem.png" />
   <script>(function(){var t=localStorage.getItem('cfire-theme')||'light';document.documentElement.setAttribute('data-theme',t);})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1997,9 +1998,9 @@ tr:hover td { background: var(--bg-table-hover); }
 <nav class="navbar">
   <div class="navbar-inner">
     <a class="brand" href="index.html">
-      <img src="assets/cfire_logo_emblem.png" alt="cfire logo" class="brand-icon" />
+      <img src="assets/cfire_logo_emblem.svg" alt="cfire logo" class="brand-icon" />
       <span class="brand-text">c<span class="fire">fire</span></span>
-      <span class="brand-badge">ISO C++23</span>
+      <span class="brand-badge">NATIVE SYSTEMS</span>
     </a>
     <div class="nav-links">
       <a href="index.html" class="">Overview</a>
@@ -2220,8 +2221,8 @@ syncCfireThemeBtn();
 <article class="chapter-pane active" id="chapter-pane-1" data-chapter="1" data-part="Part I: Getting Started &amp; Tooling" data-title="Installation &amp; Platform Setup" data-short-title="Install &amp; Setup">
   <div class="chapter-intro">
 <h1>The <code>cfire</code> Language &amp; Systems Programming Guide</h1>
-<p><strong>cfire</strong> (pronounced <em>sapphire</em> • <code>/ˈsæf.aɪ.ər/</code>) is a systems programming language that compiles 1-to-1 to human-readable ISO C++23. It gives you the ergonomics of a modern language—read-only bindings by default, explicit call-site mutation and move markers (<code>mut</code>, <code>move</code>), value-based error handling (<code>T!</code>), lexical structured concurrency (<code>async.scope</code>), and zero-wrapper C/C++ header ingestion (<code>import cpp</code>)—while compiling down to clean, standard C++23 across native desktop/server (<code>x86_64</code> / <code>arm64</code>), WebAssembly (<code>--web</code>), and native iOS (<code>--ios</code>).</p>
-<p>This guide is written as a hands-on builder's tour rather than a dry language specification. Each chapter walks through real engineering problems step by step—starting with a working example, showing what happens under the hood in emitted ISO C++23, and highlighting how the compiler's 18 static safety checks catch subtle bugs before they ever reach a debugger.</p>
+<p><strong>cfire</strong> (pronounced <em>sapphire</em> • <code>/ˈsæf.aɪ.ər/</code>) is a native systems programming language that lowers through verified typed MIR to direct <strong>LLVM IR</strong> (<code>--backend=llvm</code>), <strong>Flat-C11</strong> (<code>--backend=c</code>), or opt-in <strong>ISO C++23</strong> (<code>import cpp</code> / <code>--backend=cpp</code>). It gives you the ergonomics of a modern language—read-only bindings by default, explicit call-site mutation and move markers (<code>mut</code>, <code>move</code>), value-based error handling (<code>T!</code>), lexical structured concurrency (<code>async.scope</code>), and zero-wrapper C/C++ header ingestion (<code>import c</code> and <code>import cpp</code>)—across macOS, Linux, Windows, WebAssembly (<code>wasm32</code> / Emscripten), and native iOS (<code>--ios</code>).</p>
+<p>This guide is written as a hands-on builder's tour rather than a dry language specification. Each chapter walks through real engineering problems step by step—starting with a working example, showing what happens under the hood, and highlighting how the compiler's named <code>cfire/*</code> static safety checks catch subtle bugs before they ever reach a debugger.</p>
 <hr style="margin: 2.5rem 0; border: none; border-top: 1px solid var(--border);" />
 <hr style="margin: 2.5rem 0; border: none; border-top: 1px solid var(--border);" />
 <div class="part-banner"><span class="part-pill">SECTION</span><h2>Part I: Getting Started &amp; Tooling</h2></div>
@@ -2242,14 +2243,14 @@ syncCfireThemeBtn();
 <p><code>cfire</code> ships as a single self-contained native binary with zero external runtime dependencies. When you run or build a <code>.cf</code> file, the compiler steps through five deterministic stages:</p>
 <ol>
   <li><strong>Lexical &amp; Resilient Syntax Analysis (<code>lexer</code> / <code>parser</code>)</strong>: Tokenizes <code>.cf</code> source files and constructs a typed Abstract Syntax Tree (AST) with statement-level error recovery so your editor and LSP stay responsive while you type.</li>
-  <li><strong>Clang AST Bridge (<code>clang_bridge</code>)</strong>: Whenever it sees <code>import cpp &quot;header.h&quot;</code>, <code>cfire</code> invokes the system Clang frontend (<code>-Xclang -ast-dump=json</code>) to ingest C/C++ function signatures, structs, enums, and macros directly—no manual FFI glue required.</li>
+  <li><strong>Clang AST Bridge (<code>clang_bridge</code>)</strong>: Whenever it sees <code>import c &quot;header.h&quot;</code> or <code>import cpp &quot;header.hpp&quot;</code>, <code>cfire</code> invokes the system Clang frontend (<code>-Xclang -ast-dump=json</code>) to ingest C/C++ function signatures, structs, enums, and macros directly—no manual FFI glue required.</li>
   <li><strong>Semantic, Intent &amp; Loan Verification (<code>sema</code>)</strong>: Resolves package imports, infers types, checks <code>match</code> exhaustiveness and reachability, verifies call-site <code>mut</code>/<code>move</code> markers, tracks slice views against container mutations (<code>cfire/USE-AFTER-FREE</code>, <code>cfire/ITERATOR-INVALIDATION</code>), and keeps raw pointers out of <code>.cf</code> code (<code>cfire/RAW-POINTER</code>; values are never null, absence is <code>T?</code>).</li>
-  <li><strong>ISO C++23 Code Generation (<code>codegen</code>)</strong>: Emits standard ISO C++23 source code annotated with <code>#line</code> directives so <code>lldb</code>, <code>gdb</code>, and AddressSanitizer stack traces point directly to your <code>.cf</code> filenames and line numbers.</li>
-  <li><strong>PCH-Accelerated Backend Compilation (<code>buildsys</code>)</strong>: Compiles the generated C++23 translation unit against a precompiled header (<code>cfire_prelude.hpp.pch</code>) using your host C++23 compiler (<code>clang++</code> 18+ or <code>g++</code> 14+) and links the required system or vendor libraries.</li>
+  <li><strong>Typed HIR &amp; MIR Lowering (<code>ir</code>)</strong>: Lowers validated ASTs through verified typed HIR and MIR (<code>3A</code>/<code>3B</code>), monomorphizes generics, and emits explicit deterministic drop glue before handing off to any backend.</li>
+  <li><strong>Multi-Backend Native Codegen &amp; Precompiled Runtime (<code>codegen</code> / <code>buildsys</code>)</strong>: Emits direct <strong>LLVM IR</strong> (<code>--backend=llvm</code>) or <strong>Flat-C11</strong> (<code>--backend=c</code>) linked against the precompiled C-ABI + self-hosted <code>.cf</code> standard library—or PCH-accelerated <strong>ISO C++23</strong> when <code>import cpp</code> or <code>--backend=cpp</code> is selected.</li>
 </ol>
 <div class="callout callout-note">
   <div class="callout-title">Note</div>
-  <p><strong>Backend Compiler Discovery Order</strong>: <code>cfire</code> locates a C++23-capable compiler by checking: (1) <code>CFIRE_CXX</code>, (2) <code>CXX</code>, (3) <code>clang++-18</code> / <code>clang++</code> (macOS Xcode Command Line Tools or LLVM 18+), and (4) <code>g++-14</code> / <code>g++</code>. Executables produced by <code>cfire build</code> are standalone native Mach-O, ELF, WASM, or iOS <code>.app</code> binaries with no garbage collector or virtual machine.</p>
+  <p><strong>Backend Compiler Discovery Order</strong>: <code>cfire</code> locates Clang/C/C++ tooling by checking: (1) <code>CFIRE_CXX</code>, (2) <code>CXX</code>, (3) <code>clang++-18</code> / <code>clang++</code> (macOS Xcode Command Line Tools or LLVM 18+), and (4) <code>g++-14</code> / <code>g++</code>. Executables produced by <code>cfire build</code> are standalone native Mach-O, ELF, PE/COFF, WASM, or iOS <code>.app</code> binaries with no garbage collector or virtual machine.</p>
 </div>
     <div class="chapter-pager topic-pager">
       <a href="index.html" class="pager-card pager-prev">
@@ -2376,7 +2377,7 @@ cfire doctor
     <div class="code-header"><span class="tag-cf">terminal</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
     <pre><code>wsl --install -d Ubuntu-24.04
 wsl
-sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsimdjson-dev libzstd-dev libsqlite3-dev libssl-dev
+sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libzstd-dev libsodium-dev libssh-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libssl-dev
 </code></pre>
   </li>
 </ul>
@@ -2396,7 +2397,7 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsi
 <p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 40 built-in modules into two explicit namespaces based on external link requirements:</p>
 <ul>
   <li><strong><code>core:*</code> (Foundational &amp; Platform Core — 28 Modules)</strong>: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (<code>core:unicode</code>, <code>core:regex</code>, <code>core:collections</code>, <code>core:math</code>, <code>core:rand</code>, <code>core:json</code>, <code>core:encoding/*</code>, <code>core:fs</code>, <code>core:os</code>, <code>core:time</code>, <code>core:sync</code>, <code>core:sync/context</code>, <code>core:cli</code>, <code>core:log</code>, <code>core:keychain</code>, <code>core:build</code>, <code>core:net</code>, <code>core:net/url</code>, <code>core:net/tls</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:net/websocket</code>, <code>core:crypto/*</code>) with zero external C library setup required. (String and sort helpers live directly as built-in methods on <code>str</code>, <code>[]T</code>, and <code>[N]T</code>, while hash/sorted sets and maps live in <code>core:collections</code>.)</li>
-  <li><strong><code>ext:*</code> (Native C Libraries, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 9 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:haptics</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
+  <li><strong><code>ext:*</code> (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 12 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:haptics</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
   <li><strong>Any other C or C++ library</strong> (raylib, SDL, your own code) is used through <code>import cpp &quot;&lt;header.h&gt;&quot;</code> and, when it needs building, <code>build.CC</code> / <code>build.CMake</code> in <code>build.cf</code> (see Chapter 11). <code>cfire</code> no longer bundles raylib.</li>
 </ul>
 <h4 id="ch1-vendored-first-modules-runtimevendor">Vendored-First Modules (<code>runtime/vendor/</code>)</h4>
@@ -2423,10 +2424,10 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libsi
       <tr><td><code>core:net/tls</code> &amp; <code>core:net/http</code></td><td><code>libssl</code> / <code>libcrypto</code> (<code>pkg-config</code> <code>openssl</code> via dynamic <code>dlopen</code>)</td><td>Apple <code>Foundation</code> <code>NSURLSession</code> on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM</td></tr>
       <tr><td><code>ext:audio</code></td><td><code>AVFAudio</code> / <code>AVAudioEngine</code> (iOS), <code>AudioToolbox.framework</code> (macOS), <code>libasound2</code> (<code>dlopen(&quot;libasound.so.2&quot;)</code>, Linux), Windows WASAPI/WaveOut</td><td><code>WebAudio</code> on WASM; deterministic software mixer in headless environments</td></tr>
       <tr><td><code>ext:haptics</code></td><td><code>CoreHaptics</code> + UIKit (iOS), <code>NSHapticFeedbackManager</code> (macOS)</td><td>Honest <code>is_supported() == false</code> safe no-op on Linux, Windows, and WASM</td></tr>
-      <tr><td><code>core:keychain</code></td><td>macOS/iOS <code>Security.framework</code>; Windows Credential Manager; Linux <code>secret-tool</code> CLI (package <code>libsecret-tools</code>, no <code>pkg-config</code>)</td><td><strong>None.</strong> Any unsupported platform or missing <code>secret-tool</code> returns <code>Err</code>; the in-memory store exists only under <code>CFIRE_TEST_MODE</code> (<code>runtime/core/keychain.hpp</code>).</td></tr>
+      <tr><td><code>core:keychain</code></td><td>macOS/iOS <code>Security.framework</code>; Windows Credential Manager; Linux <code>secret-tool</code> CLI (package <code>libsecret-tools</code>, no <code>pkg-config</code>)</td><td><strong>None.</strong> Any unsupported platform or missing <code>secret-tool</code> returns <code>Err</code>; the in-memory store exists only under <code>CFIRE_TEST_MODE</code> (<code>runtime/src/keychain.cpp</code>).</td></tr>
       <tr><td><code>ext:compress/zstd</code></td><td><code>libzstd</code> (<code>pkg-config</code> <code>libzstd</code>)</td><td>Native <code>libcompression</code> (<code>COMPRESSION_LZFSE</code> / <code>ZLIB</code>) on Apple/iOS; RFC 1951 codec on WASM</td></tr>
-      <tr><td><code>ext:crypto/sodium</code></td><td><code>libsodium</code> (<code>pkg-config</code> <code>libsodium</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libsodium</code> the build fails (<code>#error</code> in <code>runtime/core/sodium.hpp</code>).</td></tr>
-      <tr><td><code>ext:net/ssh</code></td><td><code>libssh</code> (<code>pkg-config</code> <code>libssh</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libssh</code> the build fails (<code>#error</code> in <code>runtime/core/ssh.hpp</code>); <code>ssh.enable_mock_server()</code> is for tests only (<code>CFIRE_TEST_MODE</code>).</td></tr>
+      <tr><td><code>ext:crypto/sodium</code></td><td><code>libsodium</code> (<code>pkg-config</code> <code>libsodium</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libsodium</code> the build fails (<code>runtime/src/sodium.cpp</code>).</td></tr>
+      <tr><td><code>ext:net/ssh</code></td><td><code>libssh</code> (<code>pkg-config</code> <code>libssh</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libssh</code> the build fails (<code>runtime/src/ssh.cpp</code>); <code>ssh.enable_mock_server()</code> is for tests only (<code>CFIRE_TEST_MODE</code>).</td></tr>
       <tr><td><code>ext:ai</code> (OCR &amp; PDF)</td><td><code>Vision</code> / <code>PDFKit</code> / <code>NaturalLanguage</code> (macOS/iOS); <code>libtesseract.so.5</code> &amp; <code>pdftotext</code> (Linux); pure C++23 decoders &amp; SIMD</td><td>Pure C++23 <code>/FlateDecode</code> + <code>/ToUnicode</code> PDF parser, Office/ODF XML extractor, and PNG/BMP/JPEG reader across all targets</td></tr>
       <tr><td><code>ext:webui</code></td><td><code>WKWebView</code> + <code>Cocoa</code> (macOS), <code>WKWebView</code> + <code>UIKit</code> (iOS), <code>WebKitGTK</code> + <code>GTK3</code> (<code>webkit2gtk-4.1</code>, Linux), <code>WebView2</code> + <code>HWND</code> (Windows)</td><td>Deterministic headless RPC/event dispatcher under <code>CFIRE_HEADLESS_TEST=1</code></td></tr>
     </tbody>
@@ -5201,7 +5202,6 @@ cfire fix src/main.cf
       <tr><td><code>cfire/NOT-FORMATTABLE</code></td><td>Formatting</td><td>Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to <code>println</code>, <code>print</code>, <code>format</code>, or <code>{...}</code> string interpolation.</td></tr>
       <tr><td><code>cfire/NULL-DEREF</code></td><td>Detailed rule</td><td>Member Access on an Optional Variable That May Be <code>none</code></td></tr>
       <tr><td><code>cfire/OPTIONAL-OR-ERR</code></td><td>Detailed rule</td><td>Binding Error Variable <code>or err</code> on Optional <code>T?</code></td></tr>
-      <tr><td><code>cfire/OUT-CALLSITE</code></td><td>Migration</td><td>A call-site <code>out</code> marker (retired with the <code>out</code> intent).</td></tr>
       <tr><td><code>cfire/PREFER-ENUM</code></td><td>Style</td><td>A cluster of related integer constants that should be an enum (warning).</td></tr>
       <tr><td><code>cfire/PREFER-MAKE</code></td><td>Migration</td><td>Empty-brace construction of a stdlib container (<code>collections.Set[T]{}</code>); write <code>make(collections.Set[T])</code> (warning; fixed by <code>cfire fix</code>).</td></tr>
       <tr><td><code>cfire/PRIVATE-SYMBOL</code></td><td>Visibility</td><td>Cross-package reference to a non-<code>pub</code> symbol; mark the declaration <code>pub</code> in its owning package.</td></tr>
@@ -6871,8 +6871,8 @@ fn main() -&gt; void! {
       <span class="rail-telemetry-val">Clang 18.1.8</span>
     </div>
     <div class="rail-telemetry-row">
-      <span class="rail-telemetry-label">Target Emit</span>
-      <span class="rail-telemetry-val val-amber">ISO C++23</span>
+      <span class="rail-telemetry-label">Backends</span>
+      <span class="rail-telemetry-val val-amber">LLVM &middot; C11 &middot; C++23</span>
     </div>
     <div class="rail-telemetry-row">
       <span class="rail-telemetry-label">Zero GC</span>
@@ -6946,7 +6946,7 @@ fn main() -&gt; void! {
 let currentAiGoal = 'explain';
 
 const CFIRE_GRAMMAR_PRIMER = [
-  '## cfire Language Quick Reference (ISO C++23 Transpiler)',
+  '## cfire Language Quick Reference (Native Systems Language)',
   '- File header: `package main` and `import "core:fs"`, `import "ext:webui"` (note: string/slice/map helpers are methods like `s.trim()`, `xs.sort()`, `m.keys()`).',
   '- Bindings: `x := 42` (immutable by default), `mut count := 0` (mutable). Struct fields use `snake_case`; enum variants use `Enum::Variant`.',
   '- Functions & Intents: `fn update(mut s: State, cfg: Config, move buf: []byte) -> i32!`. Callers MUST annotate `mut` or `move` at the call site: `update(mut s, cfg, move buf)`.',

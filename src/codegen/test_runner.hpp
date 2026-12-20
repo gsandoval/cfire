@@ -412,9 +412,6 @@ inline void emit_auto_json_and_main_harness(
     if (em.used_core_.contains("sqlite")) {
         em.writeln("(void)cfire_sqlite_warmup();");
     }
-    if (em.used_core_.contains("sodium")) {
-        em.writeln("(void)cfire_sodium_warmup();");
-    }
     if (em.used_core_.contains("tako")) {
         em.writeln("#if defined(CFIRE_HAS_LIBTAKO)");
         em.writeln("tako_c_warmup();");

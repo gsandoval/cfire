@@ -6,7 +6,6 @@
 #include "core/net/tls.hpp"
 #include "../../src/buildsys.hpp"
 #include "../../src/mcp.hpp"
-#include "core/ssh.hpp"
 
 // TLS behavior comes only from typed parameters; `x-cfire-*` headers are never sent or read.
 void test_no_inband_tls_controls([[maybe_unused]] const std::filesystem::path& rt_dir) {
@@ -228,19 +227,28 @@ void test_mcp_workspace_confinement(const std::filesystem::path& rt_dir) {
 void test_secure_runtime_defaults([[maybe_unused]] const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_secure_runtime_defaults");
 #if !defined(_WIN32)
-    cfire::ssh::detail::mock_enabled_flag().store(true);
+    auto sv = [](std::string_view s) { return cfire_str_view{s.data(), s.size()}; };
+    cfire_ssh_set_mock_enabled(true);
     std::string saved_user = std::getenv("USER") ? std::getenv("USER") : "";
     ::setenv("USER", "test-alice", 1);
-    auto s1 = cfire::ssh::dial("127.0.0.1", 2222);
-    require(s1.has_value(), "ssh.dial without a user connects (mock)");
+    cfire_ssh_session_t s1 = nullptr;
+    cfire_error err1{};
+    require(cfire_ssh_dial(sv("127.0.0.1"), 2222, sv(""), 0, &s1, &err1) == CFIRE_OK && s1 != nullptr,
+        "ssh.dial without a user connects (mock)");
+    if (s1) cfire_ssh_session_release(s1);
+    cfire_error_free(&err1);
     ::unsetenv("USER");
     std::string saved_logname = std::getenv("LOGNAME") ? std::getenv("LOGNAME") : "";
     ::unsetenv("LOGNAME");
-    auto s2 = cfire::ssh::dial("127.0.0.1", 2222);
-    require(!s2.has_value() && std::string(s2.error().message()).contains("no user given"),
+    cfire_ssh_session_t s2 = nullptr;
+    cfire_error err2{};
+    auto st2 = cfire_ssh_dial(sv("127.0.0.1"), 2222, sv(""), 0, &s2, &err2);
+    require(st2 != CFIRE_OK && std::string_view(err2.message.ptr, err2.message.len).contains("no user given"),
         "ssh.dial with no user and no login name fails instead of defaulting to root");
+    cfire_error_free(&err2);
+    if (s2) cfire_ssh_session_release(s2);
     if (!saved_user.empty()) ::setenv("USER", saved_user.c_str(), 1);
     if (!saved_logname.empty()) ::setenv("LOGNAME", saved_logname.c_str(), 1);
-    cfire::ssh::detail::mock_enabled_flag().store(false);
+    cfire_ssh_set_mock_enabled(false);
 #endif
 }

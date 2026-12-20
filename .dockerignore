@@ -7,11 +7,20 @@
 .vmtest*
 cfire
 cfire.exe
-cfire_test_runner*
+.cfire_test_runner*
 cfire_wasm_*
 cfire_cross_*
 dist
 docs
+.claude
+.agents
+.vscode
+.zed
+.DS_Store
+tests
+scripts
+tools
+vendor
 *.o
 **/*.o
 *.d
@@ -22,3 +31,5 @@ docs
 **/*.a
 *.pch
 **/*.pch
+*.dSYM
+*.tmp

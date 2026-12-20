@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
         --version)
             shift
             if [ $# -eq 0 ]; then
-                printf "%b\n" "${RED}Error: --version requires a version tag (e.g. v0.11.0).${RESET}" >&2
+                printf "%b\n" "${RED}Error: --version requires a version tag (e.g. v0.15.0).${RESET}" >&2
                 exit 1
             fi
             ARG_VERSION="$1"
@@ -51,7 +51,7 @@ cfire installer
 Options:
   --from-source       Clone/build cfire from source instead of downloading a pre-compiled binary
   --prefix <dir>      Installation prefix (default: ~/.local, or /usr/local as root)
-  --version <ver>     Release tag or version to install (e.g. v0.11.0)
+  --version <ver>     Release tag or version to install (e.g. v0.15.0)
   --setup, --yes, -y  Run 'cfire setup --yes' after installation
 
 Environment overrides:

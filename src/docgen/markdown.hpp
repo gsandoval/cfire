@@ -56,8 +56,6 @@ namespace detail {
 
 [[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto render_guide_markdown(std::string_view md_text) -> std::string;
 
-[[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto generate_guide_markdown(const std::filesystem::path& docs_dir = "docs") -> std::string;
-
 [[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto generate_reference_markdown() -> std::string;
 
 [[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto extract_file_markdown_doc(const std::filesystem::path& cf_file)
@@ -517,7 +515,7 @@ namespace detail {
                 if (rest.find("Quick Installation Script") != std::string_view::npos) {
                     badge = "Recommended for POSIX";
                 } else if (rest.find("Overview & System Requirements") != std::string_view::npos) {
-                    badge = "1-to-1 C++23 LOWERING";
+                    badge = "C++23 LOWERING";
                 } else if (rest.find("WebAssembly") != std::string_view::npos) {
                     badge = "wasm32-emscripten";
                 } else if (rest.find("iOS Native") != std::string_view::npos) {
@@ -1034,8 +1032,8 @@ namespace detail {
       <span class="rail-telemetry-val">Clang 18.1.8</span>
     </div>
     <div class="rail-telemetry-row">
-      <span class="rail-telemetry-label">Target Emit</span>
-      <span class="rail-telemetry-val val-amber">ISO C++23</span>
+      <span class="rail-telemetry-label">Backends</span>
+      <span class="rail-telemetry-val val-amber">LLVM &middot; C11 &middot; C++23</span>
     </div>
     <div class="rail-telemetry-row">
       <span class="rail-telemetry-label">Zero GC</span>
@@ -1060,7 +1058,8 @@ namespace detail {
     out += "  <meta charset=\"UTF-8\" />\n";
     out += "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n";
     out += "  <title>Language Guide — cfire (pronounced sapphire)</title>\n";
-    out += "  <link rel=\"icon\" type=\"image/png\" href=\"assets/cfire_logo_emblem.png\" />\n";
+    out += "  <link rel=\"icon\" type=\"image/svg+xml\" href=\"assets/cfire_logo_emblem.svg\" />\n";
+    out += "  <link rel=\"alternate icon\" type=\"image/png\" href=\"assets/cfire_logo_emblem.png\" />\n";
     out += detail::icon_font_head_links();
     out += "  <style>" + detail::shared_css() + "</style>\n";
     out += "</head>\n<body>\n";
@@ -1470,17 +1469,6 @@ window.addEventListener('hashchange', updateChapterFromHash);
 )JS";
     out += "</body>\n</html>\n";
     return out;
-}
-
-[[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto generate_guide_markdown(const std::filesystem::path& docs_dir) -> std::string {
-    std::filesystem::path guide_path = docs_dir / "GUIDE.md";
-    if (std::filesystem::exists(guide_path)) {
-        std::ifstream ifs(guide_path);
-        std::stringstream ss;
-        ss << ifs.rdbuf();
-        return ss.str();
-    }
-    return "# The `cfire` Language & Systems Programming Guide\n";
 }
 
 [[nodiscard]] CFIRE_DOCGEN_MD_INLINE auto generate_reference_markdown() -> std::string {

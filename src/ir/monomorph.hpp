@@ -257,7 +257,7 @@ private:
         std::string mname = make_mono_sym_name(mir_.sym_name(origin), tt, args);
         SymId inst_sym = mir_.intern_sym(mname);
         emitted_instances_[k] = inst_sym;
-        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, mname, false});
+        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, false});
         work_.push_back(WorkItem{WorkItem::Kind::Struct, tmpl_idx, origin, inst_sym, args, depth, sp});
         return inst_sym;
     }
@@ -272,7 +272,7 @@ private:
         std::string mname = make_mono_sym_name(mir_.sym_name(origin), tt, args);
         SymId inst_sym = mir_.intern_sym(mname);
         emitted_instances_[k] = inst_sym;
-        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, mname, false});
+        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, false});
         work_.push_back(WorkItem{WorkItem::Kind::Enum, tmpl_idx, origin, inst_sym, args, depth, sp});
         return inst_sym;
     }
@@ -287,7 +287,7 @@ private:
         std::string mname = make_mono_sym_name(mir_.sym_name(origin), tt, args);
         SymId inst_sym = mir_.intern_sym(mname);
         emitted_instances_[k] = inst_sym;
-        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, mname, true});
+        mir_.mono_instances.push_back(MirMonoInstance{inst_sym, origin, args, true});
         work_.push_back(WorkItem{WorkItem::Kind::Fn, tmpl_idx, origin, inst_sym, args, depth, sp});
         return inst_sym;
     }

@@ -1,19 +1,19 @@
 # Roadmap: Native Backend, C-ABI Interop & `cpp { ... }` Retirement
 
-**Status:** Active (Continuing from Phases 0–5; Decisions `Q81`–`Q85` locked 2026-12-18)  
+**Status:** Active (Continuing from Phases 0–5; Decisions `Q104`–`Q108` locked 2026-12-18)  
 **Predecessor:** Phases 0–4 (`8a3f4b8`) & Phase 5 (C-ABI Runtime, Self-Hosted `.cf` Stdlib, MIR Stages 3A–3C, and Flat-C11 `PureBackend` Seam)
 
 ---
 
-## 1. Locked Architectural Decisions (`Q81`–`Q85`)
+## 1. Locked Architectural Decisions (`Q104`–`Q108`)
 
 | ID | Decision | Summary |
 | :--- | :--- | :--- |
-| **`Q81`** | **Explicit `import c` vs `import cpp`** | `import c "<header.h>" as alias` parses headers in C11 mode and stays 100% on `PureBackend` (Flat-C11 / `.ll` LLVM IR) with zero C++ toolchain cost. `import cpp "<header.hpp>" as alias` explicitly opts into C++23 codegen (`--backend=cpp`). C++ libraries used on the fast path wrap thin `extern "C"` shims in `.cpp`/`.mm` files compiled via `build.CC` and imported with `import c`. |
-| **`Q82`** | **Hard Removal of Inline `cpp { ... }`** | Once `import c`, `import cpp`, and tested `build.CC` `.cpp`/`.mm` + `extern "C"` bridge workflows land, inline `cpp { ... }` blocks are hard-removed from the grammar/compiler in a single clean cut with a targeted migration diagnostic pointing to `import c` + `build.CC` or `import cpp`. |
-| **`Q83`** | **Adaptive `cfire eject`** | `cfire eject` emits standalone **C11 + CMake** by default (listing any `build.CC` `.cpp`/`.mm` bridge files as normal CMake sources, requiring no C++23 compiler for generated `.cf` code), and emits **C++23 + CMake** only when `import cpp` / `--backend=cpp` is active. |
-| **`Q84`** | **Direct `.ll` LLVM IR Backend** | Emit modern opaque-pointer `.ll` LLVM IR from Stage 3C MIR with native `.cf` DWARF debug info (`--backend=llvm`), compiled and linked via the system `clang`/`lld` already validated by `cfire doctor` against cached `libcfire_*.a` archives. Preserves the ~10 MB portable `cfire` binary across all 6 release targets, iOS, and standalone `wasm32-unknown-unknown`. |
-| **`Q85`** | **Folded-In DX Scope** | Include `--explain-backend` (fallback reason observability), MCP tool parity (`cfire_fix`, `cfire_build`, `cfire_emit_ir`), and module/body-level incremental LSP query caching alongside the core backend milestones. |
+| **`Q104`** | **Explicit `import c` vs `import cpp`** | `import c "<header.h>" as alias` parses headers in C11 mode and stays 100% on `PureBackend` (Flat-C11 / `.ll` LLVM IR) with zero C++ toolchain cost. `import cpp "<header.hpp>" as alias` explicitly opts into C++23 codegen (`--backend=cpp`). C++ libraries used on the fast path wrap thin `extern "C"` shims in `.cpp`/`.mm` files compiled via `build.CC` and imported with `import c`. |
+| **`Q105`** | **Hard Removal of Inline `cpp { ... }`** | Once `import c`, `import cpp`, and tested `build.CC` `.cpp`/`.mm` + `extern "C"` bridge workflows land, inline `cpp { ... }` blocks are hard-removed from the grammar/compiler in a single clean cut with a targeted migration diagnostic pointing to `import c` + `build.CC` or `import cpp`. |
+| **`Q106`** | **Adaptive `cfire eject`** | `cfire eject` emits standalone **C11 + CMake** by default (listing any `build.CC` `.cpp`/`.mm` bridge files as normal CMake sources, requiring no C++23 compiler for generated `.cf` code), and emits **C++23 + CMake** only when `import cpp` / `--backend=cpp` is active. |
+| **`Q107`** | **Direct `.ll` LLVM IR Backend** | Emit modern opaque-pointer `.ll` LLVM IR from Stage 3C MIR with native `.cf` DWARF debug info (`--backend=llvm`), compiled and linked via the system `clang`/`lld` already validated by `cfire doctor` against cached `libcfire_*.a` archives. Preserves the ~10 MB portable `cfire` binary across all 6 release targets, iOS, and standalone `wasm32-unknown-unknown`. |
+| **`Q108`** | **Folded-In DX Scope** | Include `--explain-backend` (fallback reason observability), MCP tool parity (`cfire_fix`, `cfire_build`, `cfire_emit_ir`), and module/body-level incremental LSP query caching alongside the core backend milestones. |
 
 ---
 
@@ -42,23 +42,23 @@
 3. **Close All Remaining `EligibilityChecker` & C11 Emitter Gaps — COMPLETE (Wave 6C):**
    - Expanded statement/expression/type/closure/test-mode lowering across `runtime/cfire_abi.h`, `runtime/cfire_c11_rt.h`, `src/ir/lower_impl.hpp`, `src/ir/mir_lower_3a.hpp`, and `src/codegen/c11_emitter_impl.hpp`.
    - Verified `311/311` conformance tests (`0` skipped, `0` failed), `100/100` `make check-fast` suites (`0` C++ warnings, `fmt --check`, `doc --check`), `173/173` pure single-file conformance programs on Flat-C11 (`0` pure fallbacks; only `import cpp` / `cpp {` / `core:build` fall back to C++), plus `examples/02-log-compressor/main.cf`, `keyr`, `cleave`, and `refract` all building cleanly on Flat-C11 `PureBackend`.
-4. **Adaptive `cfire eject` (`Q83`) — COMPLETE (Wave 6D):**
+4. **Adaptive `cfire eject` (`Q106`) — COMPLETE (Wave 6D):**
    - `cfire eject` emits standalone C11 (`main.c`, `cfire_c11_rt.h`, `CMAKE_C_STANDARD 11`, `$<$<COMPILE_LANGUAGE:C>:-std=c11 -fwrapv>`) + `CMakeLists.txt` by default on `PureBackend` programs (keeping `CMAKE_CXX_STANDARD 23` only for linking C++ runtime archives), and retains `main.cpp` C++23 + CMake eject when `import cpp` / `--backend=cpp` is active.
 
 ### Phase 7 — First-Class `import c` / `import cpp`, `build.CC` Bridges & Hard Removal of `cpp { ... }` *(COMPLETE)*
-1. **Explicit `import c` & `import cpp` (`Q81`) — COMPLETE (Wave 7A):**
+1. **Explicit `import c` & `import cpp` (`Q104`) — COMPLETE (Wave 7A):**
    - Added contextual `import c "<header.h>" [as alias]` across AST/parser, Clang C11 AST inspection (`-std=c11`, distinct `|c11` AST cache key), Sema (`c_qualifiers` separate from `cpp_qualifiers`), HIR/MIR (`is_c_import`), LSP/docs, C++23 emitter, and Flat-C11 `PureBackend` (with automatic `const char*` NUL-termination, slice/array pointer coercions, scalar `mut` out-pointers, `c_void`/`c_char`/`c_int`/`c_long`/`c_ulong`/`c_float`/`c_double`, and `*c_char` → `str` casts).
    - `import cpp "<header.hpp>" [as alias]` remains the explicit `--backend=cpp` opt-in.
 2. **`build.CC` `.cpp` / `.mm` Bridge Workflows — COMPLETE (Wave 7B):**
    - Upgraded `src/build/deps.hpp` and adaptive `CMakeLists.txt` ejection for `.m` / `.mm` (`-fobjc-arc`, `enable_language(OBJCXX)`), allowed `build.CC` external deps on Flat-C11 `PureBackend`, and migrated `examples/08-multi-pkg-cc-build/pkg/checksum/checksum.cf` to `import c "fastcrc.h"`.
    - Verified end-to-end in `test_phase5_mir_c11` Section 18 (`18a` `import c` ASan differential parity, `18b` `.cpp` `build.CC` bridge + standalone C11 CMake eject, `18c` macOS `.mm` ObjC++ Foundation bridge, `18d` `import cpp` opt-in).
-3. **Hard Removal of Inline `cpp { ... }` (`Q82`) — COMPLETE (Wave 7C):**
+3. **Hard Removal of Inline `cpp { ... }` (`Q105`) — COMPLETE (Wave 7C):**
    - Deleted `CppBlockStmt`, `IrForeignBlock`, `MirStmtForeignBlock`, `files_with_cpp_block`, and all Sema/IR/MIR/codegen/analysis/LSP code paths for inline `cpp { ... }`. Balanced-brace scanning remains in `src/lexer_impl.hpp` solely so legacy `cpp { ... }` blocks emit one crisp `cfire/SYNTAX` migration diagnostic pointing to `import c` + `build.CC` or `import cpp` (and resilient parsing preserves following statements).
    - Migrated `examples/01-hello-core/main.cf`, `tests/conformance/` (`retired/cpp_block_removed.cf` replaces `types/cpp_block_legacy_types_ok.cf`), `tests/e2e/test_canonical.cpp`, all 7 unit test files, formatter/LSP/CLI help, `docs/index.template.html`, `docs/GUIDE.md`, and regenerated `docs/` (`cfire doc` / `cfire doc --check`).
    - Verified `100/100` `make check-fast` suites (`0` C++ warnings, `fmt --check`, `doc --check`) and `311/311` conformance tests (`0` skipped, `0` failed).
 
 ### Phase 8 — Direct `.ll` LLVM IR Backend (`--backend=llvm`) & Standalone `wasm32` *(COMPLETE — Waves 8A, 8B-1, 8B-2a–e & 8C)*
-1. **Direct `.ll` LLVM IR Foundation (`--backend=llvm`, `Q84`) — COMPLETE (Wave 8A):**
+1. **Direct `.ll` LLVM IR Foundation (`--backend=llvm`, `Q107`) — COMPLETE (Wave 8A):**
    - Added precompiled pointer-and-scalar C-ABI runtime shim [`runtime/src/c11_rt_abi.c`](../../runtime/src/c11_rt_abi.c) inside cached `libcfire_rt_core.a` (forwarding directly to `runtime/cfire_c11_rt.h` with zero struct-by-value cross-ABI exposure).
    - Added opaque-pointer (`ptr`) direct `.ll` emitter [`src/codegen/llvm_emitter.{hpp,cpp}`](../../src/codegen/llvm_emitter.hpp) / [`src/codegen/llvm_emitter_impl.hpp`](../../src/codegen/llvm_emitter_impl.hpp) with `check_llvm_eligibility(...)`, checked integer overflow intrinsics (`@llvm.{s,u}{add,sub,mul}.with.overflow.*`), structs/tuples/enums/tagged unions/generics, optionals/fallibles/`try`/`or`/`defer`, strings/UTF-8 rune loops/slices/bounds checks, composite format/drop helpers, and valid DWARF `LineTablesOnly` metadata (`!DICompileUnit`, `!DIFile`, `!DISubprogram`, `!DILocation`).
    - Wired `--backend=llvm`, `cfire emit-ir --stage=llvm`, and direct `clang -x ir -Wno-override-module` compilation/linking in [`src/buildsys.hpp`](../../src/buildsys.hpp) and [`src/cli/common_args.hpp`](../../src/cli/common_args.hpp).
@@ -111,7 +111,7 @@
      - **Linux VM:** `test_phase8_llvm` **PASS** in both `check` (`53.79s`) and `check-deep` ASan/LSan (`31.45s`), `0` C++ warnings. *(Pre-existing non-LLVM Linux follow-ups outside Phase 8: `test_toolchain_pch_and_binary_caching` `CF-269`, `test_net_websocket`, `test_sharded_cpp_codegen`, `test_language_ergonomics`, `test_end_to_end_canonical_examples`, and C11 LSan in `test_phase5_mir_c11`.)*
      - **Windows VM:** `build` (`0` warnings), `single-tu-build` (`0` warnings), `doctor`, `fmt`, `doc`, `stdlib-suite`, **`test_phase8_llvm`**, and **`test_phase5_mir_c11`** **PASS**. *(Pre-existing non-LLVM Windows follow-ups outside Phase 8: `runtime/std/core/os/os.cf:396` `return ExecResult{` affecting 19 conformance + 4 unit tests, plus `CF-269`.)*
 
-### Phase 9 — MCP Tool Parity & Incremental LSP Caching (`Q85`) *(COMPLETE — Waves 9A & 9B)*
+### Phase 9 — MCP Tool Parity & Incremental LSP Caching (`Q108`) *(COMPLETE — Waves 9A & 9B)*
 1. **MCP Parity (`src/mcp.hpp`, `src/buildsys.hpp`) — COMPLETE (Wave 9A):**
    - Added `--stage=c` emission to `analyze_and_emit_ir(...)` in [`src/buildsys.hpp`](../../src/buildsys.hpp) with `check_c11_eligibility(..., true)` diagnostics.
    - Added `cfire_fix`, `cfire_build`, and `cfire_emit_ir` (with `resolve_in_root` workspace confinement on all file/output paths, invalid backend/stage validation, and full `hir`/`mir`/`3a`/`3b`/`3c`/`c`/`llvm`/`cpp` stage parity) alongside the existing 9 MCP tools (`12` total in `tools/list`).

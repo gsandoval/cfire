@@ -990,7 +990,7 @@ CFIRE_CG_INLINE void Emitter::emit_match_common(
             }
         }
         if (is_expr || !hoisted_match_dest_.empty()) {
-            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable match\");")
+            write_ln(is_expr ? std::string("cfire::assert_true(false, \"unreachable match\"); std::unreachable();")
                              : std::format("cfire::assert_true({}, \"unreachable match\");", mvar));
         }
         --indent_;

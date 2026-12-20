@@ -651,6 +651,52 @@ CFIRE_INFRA_INLINE std::string compiler_binary_fingerprint(const std::string& co
 
 #endif // !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)
 
+[[nodiscard]] inline auto cxx_compat_flags_for_host(
+    bool host_is_linux,
+    std::string_view target_triple = "",
+    bool is_wasm = false
+) -> std::vector<std::string> {
+    if (!host_is_linux || is_wasm) return {};
+    if (target_triple.contains("windows") || target_triple.contains("mingw") ||
+        target_triple.contains("msvc") || target_triple.contains("wasm")) {
+        return {};
+    }
+    return {"-Wno-builtin-macro-redefined", "-D__cpp_concepts=202002L"};
+}
+
+[[nodiscard]] inline auto host_cxx_compat_flags(
+    std::string_view target_triple = "",
+    bool is_wasm = false
+) -> std::vector<std::string> {
+#if defined(__linux__)
+    return cxx_compat_flags_for_host(true, target_triple, is_wasm);
+#else
+    return cxx_compat_flags_for_host(false, target_triple, is_wasm);
+#endif
+}
+
+inline void append_host_cxx_compat_flags(
+    std::vector<std::string>& cflags,
+    std::string_view target_triple = "",
+    bool is_wasm = false
+) {
+    for (auto& flag : host_cxx_compat_flags(target_triple, is_wasm)) {
+        cflags.push_back(std::move(flag));
+    }
+}
+
+[[nodiscard]] inline auto host_cxx_compat_flags_str(
+    std::string_view target_triple = "",
+    bool is_wasm = false
+) -> std::string {
+    std::string out;
+    for (const auto& flag : host_cxx_compat_flags(target_triple, is_wasm)) {
+        out += ' ';
+        out += flag;
+    }
+    return out;
+}
+
 } // namespace cfire::build
 
 #undef CFIRE_INFRA_INLINE

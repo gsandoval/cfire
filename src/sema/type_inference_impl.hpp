@@ -96,12 +96,6 @@
         : path_(path), pkg_name_(fn.package_name), fn_name_(fn.name), fn_ret_str_(format_type_ref_sema(fn.return_type)),
           cf_(cf), warnings_(warnings), errors_(errors), diags_(diagnostics), resilient_(resilient),
           fn_is_fallible_(fn.return_type.is_fallible || fn.name == "main" || fn.name.starts_with("__cfire_test_")) {
-        for (const auto& imp : cf_.ast.imports) {
-            if (imp.is_cpp) {
-                has_cpp_imports_ = true;
-                break;
-            }
-        }
         auto register_tp = [&](const std::string& name, const std::vector<std::string>& constraints) {
             if (name.empty()) return;
             fn_type_params_.insert(name);
@@ -3699,13 +3693,13 @@
             TypeId want = resolve_param_want(*param);
             if (want.is_unknown()) continue;
             TypeId got = infer_expr_type_id_sema(arg.value);
-            if (sig.is_stdlib && param->intent != "mut" && param->intent != "out" &&
+            if (sig.is_stdlib && param->intent != "mut" &&
                 (param->type.is_slice && (param->type.name == "[]byte" || param->type.name == "[]u8" ||
                  (param->type.elem_type && (param->type.elem_type->name == "byte" || param->type.elem_type->name == "u8")))) &&
                 (got == TypeId::Str() || cf_.type_table.to_string(got) == "&str")) {
                 continue;
             }
-            if (sig.is_stdlib && param->intent != "mut" && param->intent != "out" &&
+            if (sig.is_stdlib && param->intent != "mut" &&
                 want == TypeId::Str() && cf_.type_table.to_string(got) == "path" &&
                 (sig.package_name == "core:fs" || sig.package_name == "fs" ||
                  param->name == "path" || param->name.ends_with("path") ||

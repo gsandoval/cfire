@@ -793,7 +793,6 @@ private:
     std::vector<std::string> fallback_errors_{};
     std::vector<cfire::diag::StructuredDiagnostic> fallback_diags_{};
     bool fn_is_fallible_{false};
-    bool has_cpp_imports_{false};
     std::unordered_set<std::string> fn_type_params_{};  // the function's and its receiver's type parameters
     std::unordered_map<std::string, std::vector<std::string>> fn_type_param_bounds_{};
     std::unordered_map<std::string, TypeId> fn_type_param_ids_{};

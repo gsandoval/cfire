@@ -3445,8 +3445,8 @@ fn main() {
     std::println("--- PASS: test_closure_callbacks_mut_places_and_void_guards");
 }
 
-void test_wave_b1_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_wave_b1_stdlib_foundation_and_gaps");
+void test_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_stdlib_foundation_and_gaps");
     cfire::StdlibRegistry::instance().init(rt_dir);
 
     // G1: extern "C" and abi.* allowed inside runtime/std/, rejected outside, and leaked public abi.* rejected
@@ -3584,11 +3584,11 @@ fn main() {
         .assert_ok("Wave B1 G2/G3/G6/G7 and pure .cf stdlib e2e passed")
         .assert_contains("wave-b1-ok", "stdout confirms Wave B1 checks ran");
 
-    std::println("--- PASS: test_wave_b1_stdlib_foundation_and_gaps");
+    std::println("--- PASS: test_stdlib_foundation_and_gaps");
 }
 
-void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_wave_b2_tier1_cf_stdlib");
+void test_self_hosted_core_stdlib(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_self_hosted_core_stdlib");
     auto& reg = cfire::StdlibRegistry::instance();
     reg.init(rt_dir);
 
@@ -3607,11 +3607,8 @@ void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir) {
         "core:log",
         "core:cli",
     };
-    const auto manual = cfire::doc::manual_stdlib_import_paths();
     for (std::string_view m : tier1_mods) {
         require(reg.is_cf_implemented(m), std::format("{} is implemented in .cf", m));
-        require(std::find(manual.begin(), manual.end(), m) == manual.end(),
-            std::format("{} removed from manual catalog entries (zero dual-catalog conflict)", m));
     }
 
     run_cfire_source(R"CF(package main
@@ -3709,14 +3706,14 @@ fn main() {
         .assert_ok("Wave B2 Tier 1 .cf stdlib suite passed")
         .assert_contains("wave-b2-ok", "stdout confirms Wave B2 checks ran");
 
-    std::println("--- PASS: test_wave_b2_tier1_cf_stdlib");
+    std::println("--- PASS: test_self_hosted_core_stdlib");
 }
 
 #include "test_closed_type_checker.hpp"
 #include "test_pub_and_unused_diagnostics.hpp"
 #include "test_typed_hir.hpp"
 #include "test_mir_lowering.hpp"
-#include "test_phase4_foundation.hpp"
-#include "test_phase5_mir_c11.hpp"
-#include "test_phase8_llvm.hpp"
+#include "test_cabi_runtime_foundation.hpp"
+#include "test_mir_c11_backend.hpp"
+#include "test_llvm_ir_and_wasm_backend.hpp"
 #include "test_self_hosted_stdlib.hpp"

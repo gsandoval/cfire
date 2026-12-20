@@ -1,0 +1,94 @@
+// expect: stdout
+// | core_foundations ok
+package main
+
+import "core:fs"
+import "core:math"
+import "core:os"
+import "core:rand"
+import "core:time"
+
+fn roll_die(mut rng: rand.Rng) -> i64 {
+    return rng.range_i64(1, 6)
+}
+
+fn main() {
+    // 1. os.resource_dir, app_version, app_build
+    res_dir := try os.resource_dir()
+    assert(!res_dir.is_empty())
+    ver := os.app_version()
+    bld := os.app_build()
+    assert(!ver.is_empty() && !bld.is_empty())
+
+    // 2. fs.write_atomic, fs.write_text_atomic, fs.remove_all
+    tmp := try fs.mkdtemp("cfire-p1-")
+    atomic_txt := "{tmp}/nested/cfg.json"
+    try fs.write_text_atomic(atomic_txt, "{\"ok\":1}")
+    assert_eq(try fs.read_text(atomic_txt), "{\"ok\":1}")
+    try fs.write_text_atomic(atomic_txt, "{\"ok\":2}")
+    assert_eq(try fs.read_text(atomic_txt), "{\"ok\":2}")
+    payload := [byte(1), byte(2), byte(3)]
+    try fs.write_atomic("{tmp}/nested/raw.bin", payload)
+    raw := try fs.read_bytes("{tmp}/nested/raw.bin")
+    assert_eq(raw.length(), 3)
+    try fs.remove_all(tmp)
+    assert(!fs.exists(tmp))
+
+    // 3. rand.seeded deterministic PRNG
+    mut r1 := rand.seeded(20261212)
+    mut r2 := rand.seeded(20261212)
+    for _ in 0..8 {
+        assert_eq(r1.u64(), r2.u64())
+        v := r1.range_i64(3, 7)
+        v2 := r2.range_i64(3, 7)
+        assert_eq(v, v2)
+        assert(v >= 3 && v <= 7)
+    }
+    f := r1.f64_unit()
+    f32v := r1.f32_unit()
+    assert(f >= 0.0 && f < 1.0)
+    assert(f32v >= f32(0.0) && f32v < f32(1.0))
+    _ = r1.bool_with(0.5)
+    d_val := roll_die(mut r1)
+    assert(d_val >= 1 && d_val <= 6)
+
+    // 4. math interpolation helpers (f64 and f32)
+    assert((math.lerp(10.0, 20.0, 0.25) - 12.5).abs() < 1e-9)
+    assert((math.inv_lerp(10.0, 20.0, 12.5) - 0.25).abs() < 1e-9)
+    assert_eq(math.inv_lerp(5.0, 5.0, 7.0), 0.0)
+    assert((math.smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-9)
+    assert_eq(math.smoothstep(0.0, 1.0, -1.0), 0.0)
+    assert_eq(math.smoothstep(0.0, 1.0, 2.0), 1.0)
+    assert((math.remap(0.5, 0.0, 1.0, 100.0, 200.0) - 150.0).abs() < 1e-9)
+    assert((math.lerp(f32(0.0), f32(4.0), f32(0.5)) - f32(2.0)).abs() < f32(1e-5))
+
+    // 5. time.from_ymd, weekday, day_of_year, now_us
+    // 2026-12-12 is a Saturday (weekday 6), day 346 of 2026 (non-leap)
+    d := try time.from_ymd(2026, 12, 12)
+    assert_eq(d.year(), 2026)
+    assert_eq(d.month(), 12)
+    assert_eq(d.day(), 12)
+    assert_eq(d.weekday(), 6)
+    assert_eq(d.day_of_year(), 346)
+    leap := try time.from_ymd(2024, 2, 29)
+    assert_eq(leap.month(), 2)
+    assert_eq(leap.day(), 29)
+    mut bad_ymd := false
+    match time.from_ymd(2026, 2, 29) {
+        Ok(_) => assert(false)
+        Err(_) => bad_ymd = true
+    }
+    assert(bad_ymd)
+    t0 := time.now_us()
+    assert(t0 >= 0)
+
+    // 6. value-copy semantics on assignment create independent mutable copy
+    orig := [1, 2, 3]
+    mut copy := orig
+    copy.push(4)
+    assert_eq(orig.length(), 3)
+    assert_eq(copy.length(), 4)
+    assert_eq(copy[3], 4)
+
+    println("core_foundations ok")
+}

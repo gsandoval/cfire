@@ -11,15 +11,9 @@ namespace cfire::doc {
 #define CFIRE_CATALOG_IMPL_INLINE inline
 #endif
 
-inline auto manual_paths_storage() -> std::vector<std::string>& {
-    static std::vector<std::string> paths;
-    return paths;
-}
-
 [[nodiscard]] CFIRE_CATALOG_IMPL_INLINE auto stdlib_catalog() -> const std::vector<StdModuleDoc>& {
     static const std::vector<StdModuleDoc> catalog = []() {
         std::vector<StdModuleDoc> cat;
-        manual_paths_storage().clear();
         for (auto& cf_doc : cfire::StdlibRegistry::instance().all_cf_docs()) {
             cat.push_back(std::move(cf_doc));
         }
@@ -29,11 +23,6 @@ inline auto manual_paths_storage() -> std::vector<std::string>& {
         return cat;
     }();
     return catalog;
-}
-
-[[nodiscard]] CFIRE_CATALOG_IMPL_INLINE auto manual_stdlib_import_paths() -> const std::vector<std::string>& {
-    (void)stdlib_catalog();
-    return manual_paths_storage();
 }
 
 [[nodiscard]] CFIRE_CATALOG_IMPL_INLINE auto diagnostic_code_registry() -> const std::vector<DiagnosticCodeDoc>& {
@@ -73,7 +62,6 @@ inline auto manual_paths_storage() -> std::vector<std::string>& {
             {"cfire/MOVE-REQUIRED", "Ownership", "Copying a move-only `own[T]` value or struct containing `own[T]` without `move`."},
             {"cfire/NON-BOOL-CONDITION", "Types", "A condition (`if`, `for`, `&&`, `||`, `!`) that is not `bool`."},
             {"cfire/NOT-FORMATTABLE", "Formatting", "Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to `println`, `print`, `format`, or `{...}` string interpolation."},
-            {"cfire/OUT-CALLSITE", "Migration", "A call-site `out` marker (retired with the `out` intent)."},
             {"cfire/PREFER-ENUM", "Style", "A cluster of related integer constants that should be an enum (warning)."},
             {"cfire/PREFER-MAKE", "Migration", "Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`)."},
             {"cfire/PRIVATE-SYMBOL", "Visibility", "Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package."},

@@ -509,5 +509,37 @@ fn main() {
         .assert_ok("hoist + match regression binary exited cleanly")
         .assert_contains("hoist-match-ok=47", "all hoist + match regressions evaluated to 47");
 
+    // Regression: IrDiscardRef / unresolved fallthrough in MIR 3A lower_expr_to_op <-> lower_expr_rvalue must not recurse infinitely
+    {
+        constexpr std::string_view discard_src = R"CF(package main
+type Box enum { Empty, Val(i64) }
+fn main() {
+    x := 1
+    _ = x
+    _ = Box::Empty
+}
+)CF";
+        auto parsed = cfire::frontend::parse_source("discard_reg.cf", discard_src);
+        require(parsed.has_value(), "discard_reg parse");
+        auto chk = cfire::frontend::analyze(std::move(*parsed));
+        require(chk.has_value(), "discard_reg sema");
+        auto hir = cfire::ir::lower_to_ir(*chk, false);
+        // Inject a synthetic IrDiscardRef expression in value position to prove lower_expr_to_op never ping-pongs.
+        if (!hir.functions.empty()) {
+            auto d_expr = std::make_unique<cfire::ir::IrExpr>();
+            d_expr->node = cfire::ir::IrDiscardRef{};
+            d_expr->type = cfire::frontend::TypeId::Unknown();
+            cfire::ir::IrExprStmt es;
+            es.expr = std::move(d_expr);
+            auto st = std::make_unique<cfire::ir::IrStmt>();
+            st->node = std::move(es);
+            hir.functions[0].body.push_back(std::move(st));
+        }
+        auto m3a = cfire::ir::lower_mir_3a(hir);
+        cfire::ir::lower_mir_3b(m3a, hir);
+        cfire::ir::lower_mir_3c(m3a, hir);
+        require(m3a.stage == cfire::ir::MirStage::Stage3C, "discard_reg reached Stage 3C without stack overflow");
+    }
+
     std::println("--- PASS: test_mir_stage_3a_and_3b");
 }

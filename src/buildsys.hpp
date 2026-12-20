@@ -294,10 +294,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     plan.static_link = g_static_mode;
     plan.universal = g_universal_mode;
     plan.macos_min = resolve_effective_macos_min(plan.target_triple, plan.is_ios, is_wasm);
+    append_host_cxx_compat_flags(plan.cflags, plan.target_triple, is_wasm);
 #if defined(__linux__)
     if (!is_wasm && !is_windows_target(plan.target_triple)) {
-        plan.cflags.push_back("-Wno-builtin-macro-redefined");
-        plan.cflags.push_back("-D__cpp_concepts=202002L");
         plan.cflags.push_back("-pthread");
         plan.ldflags.push_back("-pthread");
     }
@@ -703,6 +702,10 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         (void)resolve_plan_pkg_configs(plan, runtime_dir, pc, false);
     };
 
+    const bool force_vendor_libs = []() {
+        const char* v = std::getenv("CFIRE_FORCE_VENDOR_LIBS");
+        return v && std::string_view(v) == "1";
+    }();
     auto request_sqlite3_dep = [&]() {
         if (has_sqlcipher()) {
             add_pc("sqlcipher");
@@ -710,11 +713,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             return;
         }
         bool overridden =
-            has_explicit_pkg_override("sqlite3") ||
-            has_dep_or_link_override("sqlite") ||
-            has_local_prefix_lib({"sqlite3.h"},
-                                 {"libsqlite3.a", "libsqlite3.so", "libsqlite3.dylib",
-                                  "libsqlite3.dll.a", "sqlite3.lib"});
+            !force_vendor_libs &&
+            (has_explicit_pkg_override("sqlite3") ||
+             has_dep_or_link_override("sqlite") ||
+             has_local_prefix_lib({"sqlite3.h"},
+                                  {"libsqlite3.a", "libsqlite3.so", "libsqlite3.dylib",
+                                   "libsqlite3.dll.a", "sqlite3.lib"}));
         if (!overridden && !plan.use_vendored_sqlite3) {
             std::error_code vec;
             auto v_sqlite_dir = runtime_dir / "vendor" / "sqlite3";
@@ -731,11 +735,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     auto request_simdjson_dep = [&]() {
         if (plan.use_vendored_simdjson) return;
         bool explicit_override =
-            has_explicit_pkg_override("simdjson") ||
-            has_dep_or_link_override("simdjson") ||
-            has_local_prefix_lib({"simdjson.h"},
-                                 {"libsimdjson.a", "libsimdjson_static.a", "libsimdjson.so",
-                                  "libsimdjson.dylib", "libsimdjson.dll.a", "simdjson.lib"});
+            !force_vendor_libs &&
+            (has_explicit_pkg_override("simdjson") ||
+             has_dep_or_link_override("simdjson") ||
+             has_local_prefix_lib({"simdjson.h"},
+                                  {"libsimdjson.a", "libsimdjson_static.a", "libsimdjson.so",
+                                   "libsimdjson.dylib", "libsimdjson.dll.a", "simdjson.lib"}));
         if (!explicit_override) {
             std::error_code vec;
             auto v_simd_dir = runtime_dir / "vendor" / "simdjson";
@@ -1630,19 +1635,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (plan.resolved_backend != "c" && plan.resolved_backend != "llvm" && sharded_out) {
             for (const auto& u : sharded_out->units) {
                 if (u.cpp.contains("detail/cfire_async.hpp")) add_req("async");
-                if (u.cpp.contains("core/haptics.hpp")) add_req("haptics");
-                if (u.cpp.contains("core/compress.hpp")) add_req("compress");
                 if (u.cpp.contains("core/crypto.hpp")) add_req("crypto");
-                if (u.cpp.contains("core/sodium.hpp")) add_req("sodium");
-                if (u.cpp.contains("core/fs.hpp") || u.cpp.contains("core/encoding.hpp") || u.cpp.contains("core/gfx/raster.hpp")) add_req("fs");
-                if (u.cpp.contains("core/platform.hpp")) add_req("platform");
-                if (u.cpp.contains("core/time.hpp") || u.cpp.contains("core/log.hpp")) add_req("time");
+                if (u.cpp.contains("core/fs.hpp") || u.cpp.contains("core/encoding.hpp")) add_req("fs");
+                if (u.cpp.contains("core/time.hpp")) add_req("time");
                 if (u.cpp.contains("core/sync.hpp")) add_req("sync");
                 if (u.cpp.contains("core/os.hpp")) add_req("os");
-                if (u.cpp.contains("core/keychain.hpp")) add_req("keychain");
                 if (u.cpp.contains("core/sqlite.hpp")) add_req("sqlite");
-                if (u.cpp.contains("core/ssh.hpp")) add_req("ssh");
-                if (u.cpp.contains("core/audio.hpp")) add_req("audio");
                 if (u.cpp.contains("core/net/url.hpp")) add_req("net_url");
                 if (u.cpp.contains("core/net/tcp.hpp") || u.cpp.contains("core/net/poller.hpp")) add_req("net_tcp");
                 if (u.cpp.contains("core/net/tls.hpp")) add_req("net_tls");
@@ -1654,13 +1652,6 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                     add_req("net_tls");
                     add_req("net_tcp");
                     add_req("net_url");
-                }
-                if (u.cpp.contains("core/gfx/raster.hpp")) {
-                    add_req("gfx_raster");
-                }
-                if (u.cpp.contains("core/gfx/surface.hpp")) {
-                    add_req("gfx_surface");
-                    add_req("sync");
                 }
                 if (u.cpp.contains("core/webui.hpp")) {
                     add_req("webui");

@@ -644,7 +644,7 @@ private:
                     std::string fname = cap.debug_name.empty() ? std::format("_c{}", ci) : cap.debug_name;
                     cap_map[cap.inner_local] = {ci, fname};
                     env_def.fields.push_back(MirClosureEnvDef::Field{
-                        std::move(fname), cap.type, cap.is_mut && !materialize && !handle_val_cap, materialize});
+                        std::move(fname), cap.type, cap.is_mut && !materialize && !handle_val_cap});
                 }
 
                 // Rewrite pc.body_fn to accept `_env` as param 0 and read/write captures via `_env.*`.

@@ -278,16 +278,7 @@ private:
                         unsigned int cp = 0;
                         auto [ptr, ec] = std::from_chars(hex_str.data(), hex_str.data() + 4, cp, 16);
                         if (ec != std::errc()) return cfire::make_error("invalid unicode escape");
-                        if (cp < 0x80) {
-                            s.push_back(static_cast<char>(cp));
-                        } else if (cp < 0x800) {
-                            s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-                            s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                        } else {
-                            s.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-                            s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-                            s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                        }
+                        cfire::detail::append_utf8(s, cp);
                         break;
                     }
                     default:

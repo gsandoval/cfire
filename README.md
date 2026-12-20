@@ -1,39 +1,39 @@
 <p align="center">
-  <img src="docs/assets/cfire_logo_horizontal.png" alt="cfire logo" width="280" />
+  <img src="docs/assets/cfire_logo_horizontal.svg" alt="cfire logo" width="280" />
 </p>
 
 <h1 align="center"><code>cfire</code> (<code>.cf</code>)</h1>
 
 <p align="center">
-  <strong>Pronounced <em>sapphire</em> (/ˈsæf.aɪ.ər/). C Systems Heritage. Blazing Modern Velocity.</strong><br/>
-  <em>Write clean, Go/Odin-inspired code. Lower 1:1 to zero-overhead ISO C++23.</em>
+  <strong>Clean systems programming. Native speed. Zero lock-in.</strong><br/>
+  <em>Typed MIR &rarr; LLVM IR, Flat-C11, or ISO C++23 &bull; Direct C/C++ AST interop &bull; 40-module stdlib &bull; macOS, Linux, Windows, iOS &amp; wasm32.</em>
 </p>
 
 ---
 
-`cfire` is a high-productivity systems programming language and unified C/C++ build toolchain—**implemented in 100% pure ISO C++23**—that transpiles 1:1 to human-readable, standard **C++23** with zero runtime overhead.
+`cfire` (pronounced *sapphire*) is a high-productivity systems programming language and unified native build toolchain—**implemented in pure ISO C++23**—that lowers through verified typed MIR to direct **LLVM IR** (`--backend=llvm`), **Flat-C11** (`--backend=c`), or opt-in **ISO C++23** (`import cpp` / `--backend=cpp`), backed by a precompiled C-ABI + self-hosted `.cf` standard library and adaptive `cfire eject` to standalone C11 or C++23 + CMake.
 
 ### What's in the Name?
-**`cfire`** (pronounced like **"sapphire"**, or phonetically **"C-fire"**) brings together two core ideas:
-- **`C`**: The bedrock of systems programming—direct mechanical sympathy, raw execution speed, and standard ISO C++23 precision.
-- **`fire`**: In modern developer parlance, *it's fire*—blazing fast, lightweight, and genuinely fun to write without forty years of ceremonial baggage.
+**`cfire`** (pronounced **"sapphire"**) captures the balance at the core of the language:
+- **`C`**: Bedrock systems control—direct mechanical sympathy, native C/C++ ABI compatibility, and deterministic resource management with zero GC.
+- **`fire`**: Fast developer velocity—clean Go/Odin-inspired syntax, a 40-module batteries-included stdlib, and quick incremental builds without forty years of ceremony.
 
-The phonetic homophone to **sapphire** captures the visual identity: crystalline, structured rigor on the inside, fueled by a blazing developer workflow on the outside.
+The phonetic homophone to **sapphire**—and the **sea of fire** emblem—captures that duality: cool, crystalline rigor beneath a blazing, low-friction workflow.
 
 ## Core Pillars
-1. **TypeScript's Approach to C++23:** A clean, ergonomic structural skin that lowers directly to native C++23 (`std::expected`, `std::variant`, `std::span`, `std::string_view`, `std::format`, C++20 `concept`s) without a garbage collector or runtime reflection overhead.
-2. **Pure ISO C++23 Compiler & Runtime:** All compiler and toolchain subsystems (`src/*.hpp`, `src/main.cpp`) and the modular `core:*` runtime (`runtime/core/*.hpp`) are authored in clean, zero-dependency ISO C++23.
-3. **Explicit `core:*` & `ext:*` Package Namespaces:** Import zero-setup foundational & baseline OS primitives (`core:unicode`, `core:fs`, `core:sync`, `core:cli`, `core:json`, `core:net/http`, `core:keychain`), opt-in native C library / platform / engine extensions (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:net/ssh`, `ext:tako`, `ext:webui`), and `cfire` automatically includes and links the underlying libraries (`libzstd`, `libsodium`, `sqlite3`, `libssh`). Any other C or C++ library (raylib, SDL, your own) comes in through `import cpp "<header.h>"` with native flags declared in `build.cf`.
-4. **Clang AST C/C++ Interop + Unified `build.cf` Build System:** Import any C/C++ header (`import cpp "<header.h>"`) or build local/external `build.CC` and `build.CMake` dependencies into cached static archives (`.cfire/cache/lib/*.a`) with automatic `str` $\rightarrow$ `const char*` boundary coercion (`cfire::c_str`).
+1. **Typed MIR with Direct Native Backends (LLVM IR, Flat-C11 & C++23):** Programs lower through verified typed MIR (`hir` → `3a` → `3b` → monomorphized `mir`) to **LLVM IR** (`--backend=llvm`), **Flat-C11** (`--backend=c`), or opt-in **ISO C++23** (`import cpp`)—with deterministic drop glue, zero garbage collector, and adaptive `cfire eject` to standalone C11 or C++23 + CMake.
+2. **Pure ISO C++23 Compiler & Precompiled C-ABI Runtime:** The compiler and toolchain subsystems (`src/`) are authored in clean, zero-dependency ISO C++23, backed by precompiled C-ABI runtime modules (`runtime/src/`) and a self-hosted `.cf` standard library (`runtime/std/`).
+3. **Explicit `core:*` & `ext:*` Package Namespaces:** Import zero-setup foundational & baseline OS primitives (`core:unicode`, `core:fs`, `core:sync`, `core:cli`, `core:json`, `core:net/http`, `core:keychain`), opt-in native C library / platform / engine extensions (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`), and `cfire` automatically links the underlying libraries (`libzstd`, `libsodium`, `sqlite3`, `libssh`). Any other C or C++ library comes in through `import c "<header.h>"` (fast C11 / LLVM IR path) or `import cpp "<header.hpp>"` (C++23 path) with native flags declared in `build.cf`.
+4. **Clang AST C/C++ Interop + Unified `build.cf` Build System:** Import any C/C++ header (`import c "<header.h>"` or `import cpp "<header.hpp>"`) or build local/external `build.CC` and `build.CMake` dependencies into cached static archives (`.cfire/cache/lib/*.a`) with automatic `str` $\rightarrow$ `const char*` boundary coercion (`cfire::c_str`).
 5. **Intent Over Ceremony:** Replace `const T&`, `T&&`, `std::move`, `std::string_view`, and pointer hazards with read-only view parameters (default), `mut`, `move` (with definite last-use move insertion), multi-return tuples `(T1, T2)`, unified `str`/`path`/`bytes`, `own[T]`/`shared[T]`, `T!`, `defer`, `match`, and `test "..." { ... }` blocks.
 
-## 2-Namespace `core:*` & `ext:*` Standard Library Catalog (36 Modules)
+## 2-Namespace `core:*` & `ext:*` Standard Library Catalog (40 Modules)
 
 To keep the core language surface clear while providing batteries-included productivity, the standard library is separated into two explicit package namespaces based on external link requirements:
 - **`core:*` — Foundational & Platform Core (28 Modules, Zero External Setup):** Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`). String and sort operations live directly as built-in methods on `str`, `[]T`, `[N]T`, and `map[K]V`.
-- **`ext:*` — Native C Libraries, Audio, Cloud, WebUI & AI Extensions (8 Opt-In Modules):** Specialized engines requiring external C libraries, hardware audio/GUI toolkits, cloud SDKs, or AI/OCR engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:net/ssh`, `ext:tako`, `ext:webui`) that are only included and linked when explicitly imported.
+- **`ext:*` — Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI & AI Extensions (12 Opt-In Modules):** Specialized engines requiring external C libraries, hardware audio/graphics/haptics/GUI toolkits, cloud SDKs, or AI/OCR engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`) that are only included and linked when explicitly imported.
 
-| Import Path | Native Engine / C++23 Lowering | Auto-Linked Flags |
+| Import Path | Native Engine / Implementation | Auto-Linked Flags |
 | :--- | :--- | :--- |
 | `core:build` | Declarative `build.cf` build-graph API (`Package`, `Executable`, `App`, `Library`, `Step`, `CC`, `CMake`, `Make`, `Ninja`, `Git`, `Archive`, `PkgConfig`, `Libraries`, `Includes`, `Frameworks`) | *(header-only)* |
 | `core:fs` | `<filesystem>` + OS descriptor I/O (`read_bytes`, `write_bytes`, `read_text`, `write_text`, `create_new`, `stat`, `realpath`, streaming `open`/`File` with `sync`, `dirname`, `basename`, `extension`, `exists`, `mkdir_all`, `remove`, `list_dir`) | *(header-only)* |
@@ -68,7 +68,11 @@ To keep the core language surface clear while providing batteries-included produ
 | `ext:compress/zstd` | Facebook `libzstd` (`<zstd.h>`) frame compressor & decompressor (`compress`, `decompress`) | `-lzstd` |
 | `ext:crypto/sodium` | Modern `libsodium` cryptography (`aead_encrypt`, `sign_detached`, `box_seal`, `pwhash_str`) | `-lsodium` |
 | `ext:db/sqlite` | `sqlite3` (`<sqlite3.h>`) WAL connection (`open`, `exec`, `query[T]`, `tx`) via `sql:"..."` struct tags + `AVX2`/`ARM NEON` SIMD vector SQL functions (`vec_cosine_similarity`, `vec_cosine_distance`, `vec_l2_distance`) | *(vendored `sqlite3` 3.54.1 amalgamation cached on demand; optional `sqlcipher` override)* |
+| `ext:gfx/raster` | Portable RGBA8 CPU 2D SDF drawing, UTF-8 typography with `FontRole` OS defaults + embedded fallback font, and PNG/JPEG image codecs | *(vendored `stb_image` / `stb_truetype`)* |
+| `ext:gfx/surface` | Immediate-mode native GPU 2D SDF surface with adaptive 0/30/120 Hz display loop and CPU parity fallback via `ext:gfx/raster` | *(Metal / WGL GL 3.3 / GLX GL 3.3 / WebGL2)* |
+| `ext:haptics` | Cross-platform tactile haptics & detent engine | *(CoreHaptics / UIKit / graceful fallback)* |
 | `ext:net/ssh` | First-class `libssh` client (`connect`, `exec`, `sftp_read`, `sftp_write`, `forward_local`) | `-lssh` |
+| `ext:platform` | Native OS share sheets & file reveal integration (`UIActivityViewController`, `NSSharingServicePicker`) | *(c-abi + `.cf` stdlib)* |
 | `ext:tako` | Local AWS-compatible cloud service primitives (IAM, S3, DynamoDB, SQS, Secrets Manager, CloudWatch) | *(header-only)* |
 | `ext:webui` | Native desktop/mobile hybrid WebView (`WKWebView` / `WebKitGTK`) with `app://localhost/` VFS and typed RPC | *(WebKit / GTK3)* |
 

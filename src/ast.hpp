@@ -336,7 +336,7 @@ struct ReceiverDecl {
 };
 
 struct ParamDecl {
-    std::string intent = "in"; // "in", "mut", "out", "move"
+    std::string intent = "in"; // "in", "mut", "move"
     std::string name{};
     TypeRef type{};
     int line = 1;
@@ -358,7 +358,6 @@ enum class SymbolKind {
     EnumVariant,
     Field,
     Method,
-    Package,
     CoreNamespace
 };
 
@@ -369,7 +368,6 @@ struct Resolution {
     std::string owner_type{};       // for Field, Method, EnumVariant (e.g. "Point", "Shape")
     std::string package_name{};     // for package-scoped symbols
     int decl_line = 0;              // 1-based declaration line
-    int decl_col = 0;               // 1-based declaration column
     bool is_mut = false;
     bool is_optional = false;
     bool is_smart_ptr = false;
@@ -480,7 +478,7 @@ struct ClosureExpr {
 };
 
 struct CallArg {
-    std::string intent{}; // "", "mut", "out", "move"
+    std::string intent{}; // "", "mut", "move"
     std::string label{};  // optional named arg `level: 3`
     ExprPtr value{};
     int line = 1;

@@ -230,19 +230,6 @@ struct TargetPlatform {
     return false;
 }
 
-inline void cleanup_stale_old_binary(const std::filesystem::path& exe_path) {
-#if defined(_WIN32)
-    if (exe_path.empty()) return;
-    std::error_code ec;
-    std::filesystem::path old_bin(exe_path.wstring() + L".old");
-    if (std::filesystem::exists(old_bin, ec)) {
-        std::filesystem::remove(old_bin, ec);
-    }
-#else
-    (void)exe_path;
-#endif
-}
-
 [[nodiscard]] inline auto ps_single_quote(std::string_view s) -> std::string {
     std::string out = "'";
     out.reserve(s.size() + 8);

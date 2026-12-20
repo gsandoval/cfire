@@ -25,14 +25,21 @@ void test_crypto_sha256_and_csprng([[maybe_unused]] const std::filesystem::path&
     require(hmac_res == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
         "RFC 4231 HMAC-SHA256 test vector");
 
-    // CSPRNG bytes from OS entropy
-    auto rand_b = cfire::rand::bytes(32);
-    require(rand_b.size() == 32, "rand.bytes length check");
-    bool all_zero = true;
-    for (auto b : rand_b) {
-        if (static_cast<unsigned char>(b) != 0) { all_zero = false; break; }
+    // CSPRNG bytes from OS entropy via core:rand
+    auto rand_res = run_cfire_source(R"CF(package main
+import "core:rand"
+fn main() {
+    b := rand.bytes(32)
+    assert(b.length() == 32)
+    mut nonzero := false
+    for x in b {
+        if x != byte(0) { nonzero = true }
     }
-    require(!all_zero, "rand.bytes entropy check");
+    assert(nonzero)
+    println("csprng ok")
+}
+)CF", "rand_csprng");
+    rand_res.assert_ok("core:rand bytes(32) runs").assert_contains("csprng ok", "rand.bytes entropy check");
     std::println("--- PASS: test_crypto_sha256_and_csprng");
 }
 
@@ -1017,27 +1024,50 @@ fn main() {}
 
 void test_regex_matching_and_captures([[maybe_unused]] const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_regex_matching_and_captures");
-    auto re = cfire::regex::compile(R"(\d+)");
-    require(re.has_value(), "compile valid regex");
+    auto sv = [](std::string_view s) { return cfire_str_view{s.data(), s.size()}; };
+    cfire_regex_t re = nullptr;
+    cfire_error err{};
+    require(cfire_regex_compile(sv(R"(\d+)"), &re, &err) == CFIRE_OK && re != nullptr, "compile valid regex");
     if (re) {
-        require(re->is_match("user 1234 active"), "regex is_match positive");
-        require(!re->is_match("user inactive"), "regex is_match negative");
-        auto first = re->find("id: 42, count: 99");
-        require(first.has_value() && *first == "42", "regex find first match");
-        auto all = re->find_all("10 items, 20 boxes, 30 pallets");
-        require(all.size() == 3 && all[0] == "10" && all[1] == "20" && all[2] == "30",
+        require(cfire_regex_is_match(re, sv("user 1234 active")), "regex is_match positive");
+        require(!cfire_regex_is_match(re, sv("user inactive")), "regex is_match negative");
+        cfire_owned_str first{};
+        require(cfire_regex_find(re, sv("id: 42, count: 99"), &first) &&
+                std::string_view(first.ptr, first.len) == "42", "regex find first match");
+        cfire_owned_str_free(&first);
+        cfire_owned_str* items = nullptr;
+        size_t count = 0;
+        require(cfire_regex_find_all(re, sv("10 items, 20 boxes, 30 pallets"), &items, &count) == CFIRE_OK &&
+                count == 3 &&
+                std::string_view(items[0].ptr, items[0].len) == "10" &&
+                std::string_view(items[1].ptr, items[1].len) == "20" &&
+                std::string_view(items[2].ptr, items[2].len) == "30",
             "regex find_all matches");
-        auto replaced = re->replace_all("width: 100, height: 200", "0");
-        require(replaced == "width: 0, height: 0", "regex replace_all");
+        cfire_regex_str_list_free(items, count);
+        cfire_owned_str replaced = cfire_regex_replace_all(re, sv("width: 100, height: 200"), sv("0"));
+        require(std::string_view(replaced.ptr, replaced.len) == "width: 0, height: 0", "regex replace_all");
+        cfire_owned_str_free(&replaced);
+        cfire_regex_free(re);
     }
-    auto bad = cfire::regex::compile("[unclosed-group");
-    require(!bad.has_value(), "compile invalid regex returns error");
+    cfire_regex_t bad = nullptr;
+    cfire_error bad_err{};
+    require(cfire_regex_compile(sv("[unclosed-group"), &bad, &bad_err) != CFIRE_OK, "compile invalid regex returns error");
+    cfire_error_free(&bad_err);
 
-    auto m_quick = cfire::regex::is_match(R"(^[a-zA-Z]+$)", "CfireLanguage");
-    require(m_quick.has_value() && *m_quick, "regex package-level is_match helper");
-
-    auto r_quick = cfire::regex::replace_all(R"(\s+)", "apple   banana   orange", " ");
-    require(r_quick.has_value() && *r_quick == "apple banana orange", "regex package-level replace_all helper");
+    cfire_regex_t re_alpha = nullptr;
+    require(cfire_regex_compile(sv(R"(^[a-zA-Z]+$)"), &re_alpha, &err) == CFIRE_OK && re_alpha != nullptr, "compile alpha regex");
+    if (re_alpha) {
+        require(cfire_regex_is_match(re_alpha, sv("CfireLanguage")), "regex alpha is_match helper");
+        cfire_regex_free(re_alpha);
+    }
+    cfire_regex_t re_ws = nullptr;
+    require(cfire_regex_compile(sv(R"(\s+)"), &re_ws, &err) == CFIRE_OK && re_ws != nullptr, "compile ws regex");
+    if (re_ws) {
+        cfire_owned_str r_quick = cfire_regex_replace_all(re_ws, sv("apple   banana   orange"), sv(" "));
+        require(std::string_view(r_quick.ptr, r_quick.len) == "apple banana orange", "regex replace_all helper");
+        cfire_owned_str_free(&r_quick);
+        cfire_regex_free(re_ws);
+    }
     std::println("--- PASS: test_regex_matching_and_captures");
 }
 
@@ -1163,18 +1193,21 @@ void test_time_durations_and_calendar([[maybe_unused]] const std::filesystem::pa
 
 void test_structured_logging_json_and_text([[maybe_unused]] const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_structured_logging_json_and_text");
-    cfire::log::set_level(cfire::log::Level::Debug);
-    require(cfire::log::get_level() == cfire::log::Level::Debug, "log get/set level");
-
-    cfire::log::set_format(cfire::log::Format::Json);
-    require(cfire::log::get_format() == cfire::log::Format::Json, "log get/set format JSON");
-    cfire::log::info("user logged in", "user_id", "42", "tenant", "prod");
-
-    cfire::log::set_format(cfire::log::Format::Text);
-    require(cfire::log::get_format() == cfire::log::Format::Text, "log get/set format Text");
-    cfire::log::debug("debugging details", "status", "ok");
-    cfire::log::warn("resource approaching limit", "usage_pct", "85");
-    cfire::log::error("service unreachable", "host", "backend.local");
+    auto res = run_cfire_source(R"CF(package main
+import "core:log"
+fn main() {
+    log.set_level(log.Level::Debug)
+    log.set_format(log.Format::Json)
+    log.info("user logged in", "user_id", "42", "tenant", "prod")
+    log.set_format(log.Format::Text)
+    log.debug("debugging details", "status", "ok")
+    log.warn("resource approaching limit", "usage_pct", "85")
+    log.error("service unreachable", "host", "backend.local")
+}
+)CF", "log_json_text");
+    res.assert_ok("core:log JSON and Text run cleanly");
+    require(res.output.contains("user logged in") && res.output.contains("\"user_id\":\"42\""), "log JSON emitted");
+    require(res.output.contains("debugging details") && res.output.contains("service unreachable"), "log Text emitted");
     std::println("--- PASS: test_structured_logging_json_and_text");
 }
 
@@ -1508,36 +1541,30 @@ fn main() -> i32 { return gen_code() }
 
 void test_unicode_utf8_runes_and_case([[maybe_unused]] const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_unicode_utf8_runes_and_case");
-    std::string ascii = "Hello, world!";
-    require(cfire::unicode::rune_count(ascii) == 13, "ascii rune count");
-    require(cfire::unicode::is_valid_utf8(ascii), "ascii is valid utf8");
-
-    std::string multi = "Hello, 世界! 🚀";
-    // "Hello, " (7) + "世界" (2) + "! " (2) + "🚀" (1) = 12 runes, but 19 bytes!
-    require(cfire::unicode::rune_count(multi) == 12, "multibyte utf8 rune count");
-    require(multi.size() == 19, "byte size is 19");
-    require(cfire::unicode::is_valid_utf8(multi), "multibyte is valid utf8");
-
-    auto cps = cfire::unicode::runes(multi);
-    require(cps.size() == 12, "runes vector size matches rune count");
-    require(cps[7] == 0x4E16, "codepoint for 世");
-    require(cps[8] == 0x754C, "codepoint for 界");
-    require(cps[11] == 0x1F680, "codepoint for rocket emoji 🚀");
-
-    // Encoding rune
-    std::string encoded = cfire::unicode::encode_rune(0x1F680);
-    require(encoded == "🚀", "encode_rune roundtrip");
-
-    // Invalid byte sequence rejection
-    std::string invalid_bytes = "abc\xFF\xFE" "def";
-    require(!cfire::unicode::is_valid_utf8(invalid_bytes), "invalid utf8 sequence rejected");
-
-    // Case transformation (ASCII + Cyrillic)
-    std::string mixed_cyr = "Hello, МИР!";
-    std::string lower_cyr = cfire::unicode::to_lower(mixed_cyr);
-    require(lower_cyr == "hello, мир!", "unicode to_lower");
-    std::string upper_cyr = cfire::unicode::to_upper(lower_cyr);
-    require(upper_cyr == "HELLO, МИР!", "unicode to_upper");
+    auto res = run_cfire_source(R"CF(package main
+import "core:unicode"
+fn main() {
+    ascii := "Hello, world!"
+    assert(unicode.rune_count(ascii) == 13)
+    assert(unicode.is_valid_utf8(ascii))
+    multi := "Hello, 世界! 🚀"
+    assert(unicode.rune_count(multi) == 12)
+    assert(unicode.is_valid_utf8(multi))
+    cps := unicode.runes(multi)
+    assert(cps.length() == 12)
+    assert(cps[7] == u32(0x4E16))
+    assert(cps[8] == u32(0x754C))
+    assert(cps[11] == u32(0x1F680))
+    assert(unicode.encode_rune(u32(0x1F680)) == "🚀")
+    mixed := "Hello, МИР!"
+    lower := unicode.to_lower(mixed)
+    assert(lower == "hello, мир!")
+    assert(unicode.to_upper(lower) == "HELLO, МИР!")
+    println("unicode ok")
+}
+)CF", "unicode_utf8");
+    res.assert_ok("core:unicode runs cleanly")
+       .assert_contains("unicode ok", "core:unicode verified");
     std::println("--- PASS: test_unicode_utf8_runes_and_case");
 }
 

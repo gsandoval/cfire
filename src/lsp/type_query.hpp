@@ -433,7 +433,7 @@ struct StrippedTypeInfo {
     if (t.is_optional) base = std::format("std::optional<{}>", base);
     if (t.is_fallible) base = std::format("std::expected<{}, cfire::Error>", base);
     if (is_param) {
-        if (intent == "mut" || intent == "out") return base + "&";
+        if (intent == "mut") return base + "&";
         if (intent == "move") return base + "&&";
         if (!base.starts_with("std::string_view") && !base.starts_with("std::span") &&
             (t.is_array || t.is_map || (!t.smart_wrap.empty()) || base == t.name)) {

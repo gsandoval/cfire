@@ -1638,12 +1638,10 @@
                 const auto& mparam = *matched_target_params[i];
                 const auto& expected = mparam.intent;
                 expected_is_move = (expected == "move");
-                if ((expected == "mut" || expected == "out" || expected == "move") && arg.intent != expected) {
-                    std::string_view rule = (expected == "out")
-                        ? "cfire/OUT-CALLSITE"
-                        : (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
+                if ((expected == "mut" || expected == "move") && arg.intent != expected) {
+                    std::string_view rule = (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
                     if (auto r = emit_error(diag_at(arg.line, arg.col, rule, std::format("parameter '{}' of {} requires explicit '{}' annotation at call-site", mparam.name, target_sig->name, expected), {{"keyword", expected}})); !r) return r;
-                } else if (expected == "in" && (arg.intent == "mut" || arg.intent == "out")) {
+                } else if (expected == "in" && arg.intent == "mut") {
                     if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("parameter '{}' of '{}' has 'in' intent; remove redundant '{}' annotation at call-site", mparam.name, target_sig->name, arg.intent), {{"keyword", arg.intent}})); !r) return r;
                 }
                 const auto& pt = mparam.type;
@@ -1662,26 +1660,22 @@
                 const std::string pname = (i < iface_sig->param_names.size() && !iface_sig->param_names[i].empty())
                     ? iface_sig->param_names[i] : std::format("#{}", i + 1);
                 expected_is_move = (expected == "move");
-                if ((expected == "mut" || expected == "out" || expected == "move") && arg.intent != expected) {
-                    std::string_view rule = (expected == "out")
-                        ? "cfire/OUT-CALLSITE"
-                        : (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
+                if ((expected == "mut" || expected == "move") && arg.intent != expected) {
+                    std::string_view rule = (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
                     if (auto r = emit_error(diag_at(arg.line, arg.col, rule, std::format("parameter '{}' of {} requires explicit '{}' annotation at call-site", pname, iface_sig->name, expected), {{"keyword", expected}})); !r) return r;
-                } else if (expected == "in" && (arg.intent == "mut" || arg.intent == "out")) {
+                } else if (expected == "in" && arg.intent == "mut") {
                     if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("parameter '{}' of '{}' has 'in' intent; remove redundant '{}' annotation at call-site", pname, iface_sig->name, arg.intent), {{"keyword", arg.intent}})); !r) return r;
                 }
             } else if (std_sig && i < matched_std_params.size() && matched_std_params[i]) {
                 const auto& expected = matched_std_params[i]->intent;
                 expected_is_move = (expected == "move");
-                if ((expected == "mut" || expected == "out" || expected == "move") && arg.intent != expected) {
-                    std::string_view rule = (expected == "out")
-                        ? "cfire/OUT-CALLSITE"
-                        : (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
+                if ((expected == "mut" || expected == "move") && arg.intent != expected) {
+                    std::string_view rule = (expected == "move" ? "cfire/MOVE-CALLSITE" : "cfire/MUT-CALLSITE");
                     if (auto r = emit_error(diag_at(arg.line, arg.col, rule, std::format("parameter '{}' of {}.{} requires explicit '{}' annotation at call-site", matched_std_params[i]->name, std_sig->ns_alias, std_sig->name, expected), {{"keyword", expected}})); !r) return r;
-                } else if (expected == "in" && (arg.intent == "mut" || arg.intent == "out")) {
+                } else if (expected == "in" && arg.intent == "mut") {
                     if (auto r = emit_error(diag_at(arg.line, arg.col, "cfire/REDUNDANT-CALLSITE-INTENT", std::format("parameter '{}' of '{}.{}' has 'in' intent; remove redundant '{}' annotation at call-site", matched_std_params[i]->name, std_sig->ns_alias, std_sig->name, arg.intent))); !r) return r;
                 }
-            } else if ((arg.intent == "mut" || arg.intent == "out") && call.callee) {
+            } else if (arg.intent == "mut" && call.callee) {
                 if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node)) {
                     if (!is_ident_in_scope_sema(cid->name) &&
                         (cid->name == "print" || cid->name == "println" || cid->name == "assert" ||
@@ -1707,7 +1701,7 @@
                     if (auto r = check_move_only_copy(arg.value, "'append'", arg.line, arg.col); !r) return r;
                 }
             }
-            const bool is_mut_or_out = (arg.intent == "mut" || arg.intent == "out");
+            const bool is_mut_or_out = (arg.intent == "mut");
             if (is_mut_or_out) {
                 if (auto r = check_mutable_place(arg.value, "cfire/IMMUTABLE-MUT-ARG", std::format("pass as '{}' argument", arg.intent), arg.line, arg.col); !r) return r;
             }

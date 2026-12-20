@@ -135,8 +135,6 @@ struct IrStructLit {
     std::string type_name{};
     std::string cpp_type{};
     std::vector<frontend::TypeRef> type_args{};
-    bool is_stdlib_struct = false;
-    std::vector<std::string> stdlib_decl_order{};
     struct Field {
         std::string name{};
         IrExprPtr value{};
@@ -256,8 +254,7 @@ enum class IrMakeKind : std::uint8_t {
     Own,
     Shared,
     UserCtor,
-    StdlibCtor,
-    ForeignCtor
+    StdlibCtor
 };
 
 struct IrMake {

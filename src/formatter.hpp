@@ -239,38 +239,6 @@ struct StructFieldLine {
     std::string comment;
 };
 
-[[nodiscard]] inline auto find_comment_start(std::string_view s) -> std::string_view::size_type {
-    bool in_str = false;
-    bool in_tag = false;
-    for (std::size_t i = 0; i < s.size(); ++i) {
-        char c = s[i];
-        if (in_str) {
-            if (c == '\\' && i + 1 < s.size()) {
-                ++i;
-            } else if (c == '"') {
-                in_str = false;
-            }
-            continue;
-        }
-        if (in_tag) {
-            if (c == '`') in_tag = false;
-            continue;
-        }
-        if (c == '"') {
-            in_str = true;
-            continue;
-        }
-        if (c == '`') {
-            in_tag = true;
-            continue;
-        }
-        if (c == '/' && i + 1 < s.size() && s[i + 1] == '/') {
-            return i;
-        }
-    }
-    return std::string_view::npos;
-}
-
 [[nodiscard]] inline auto try_parse_struct_field_line(const std::string& trimmed, StructFieldLine& out) -> bool {
     if (trimmed.empty() || trimmed == "}") return false;
     std::vector<cfire::frontend::CommentSpan> f_comments;
@@ -328,54 +296,6 @@ struct StructFieldLine {
 
     out = StructFieldLine{false, toks[0].lexeme, std::move(type_and_default), std::move(tag), std::move(comment)};
     return true;
-}
-
-// Net `{([` minus `})]` on a line, skipping strings, char literals, comments and raw strings (LSP on-type indent).
-[[nodiscard]] inline auto scan_line_brace_delta(std::string_view line, std::size_t start_idx, bool& in_raw_string) -> int {
-    bool in_str = false;
-    int net_delta = 0;
-    for (std::size_t k = start_idx; k < line.size(); ++k) {
-        char c = line[k];
-        if (in_str) {
-            if (c == '\\' && k + 1 < line.size()) {
-                ++k;
-            } else if (c == '"') {
-                in_str = false;
-            }
-            continue;
-        }
-        if (c == '/' && k + 1 < line.size() && line[k + 1] == '/') {
-            break;
-        }
-        if (c == '"') {
-            in_str = true;
-            continue;
-        }
-        if (c == '\'') {
-            // Char literal (e.g. '{', '\'', '\x7b')
-            if (k + 2 < line.size() && line[k + 1] != '\\' && line[k + 2] == '\'') {
-                k += 2;
-                continue;
-            }
-            if (k + 3 < line.size() && line[k + 1] == '\\' && line[k + 3] == '\'') {
-                k += 3;
-                continue;
-            }
-        }
-        if (c == '`') {
-            auto next_bt = line.find('`', k + 1);
-            if (next_bt != std::string_view::npos) {
-                k = next_bt;
-                continue;
-            } else {
-                in_raw_string = true;
-                break;
-            }
-        }
-        if (c == '{' || c == '(' || c == '[') ++net_delta;
-        else if (c == '}' || c == ')' || c == ']') --net_delta;
-    }
-    return net_delta;
 }
 
 // Column-aligns the fields of every `type X struct { ... }` block whose body is only fields and comments.

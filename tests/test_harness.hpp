@@ -23,6 +23,12 @@
 #endif
 
 #include "../src/analysis.hpp"
+#include "abi/cfire_keychain_abi.h"
+#include "abi/cfire_regex_abi.h"
+#include "abi/cfire_ssh_abi.h"
+#include <algorithm>
+#include <cmath>
+#include <numeric>
 #include "../src/buildsys.hpp"
 #include "../src/docgen.hpp"
 #include "../src/formatter.hpp"
@@ -199,13 +205,9 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
     ScopedTempDir dir(test_name);
     auto cpp_file = dir.file("test.cpp", cpp_source);
     auto bin_file = dir.path / "test_bin";
-    std::string linux_flags;
+    std::string linux_flags = cfire::build::host_cxx_compat_flags_str();
     std::vector<std::string> pch_cflags = {"-std=c++2b", "-I" + rt_dir.string()};
-#if defined(__linux__)
-    linux_flags = " -Wno-builtin-macro-redefined -D__cpp_concepts=202002L";
-    pch_cflags.push_back("-Wno-builtin-macro-redefined");
-    pch_cflags.push_back("-D__cpp_concepts=202002L");
-#endif
+    cfire::build::append_host_cxx_compat_flags(pch_cflags);
     const std::string cxx_bin = cfire::build::resolve_cxx_compiler();
     const std::string umb = cfire::build::extract_pch_umbrella_header(cpp_source);
     std::string pch_path;
@@ -219,12 +221,9 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
         if (cond) req_ars.emplace_back(id);
     };
     add_ar_if(cpp_source.contains("detail/cfire_async.hpp") || cpp_source.contains("cfire::async::"), "async");
-    add_ar_if(cpp_source.contains("core/haptics.hpp"), "haptics");
-    add_ar_if(cpp_source.contains("core/compress.hpp"), "compress");
     add_ar_if(cpp_source.contains("core/crypto.hpp"), "crypto");
     add_ar_if(cpp_source.contains("core/sodium.hpp"), "sodium");
     add_ar_if(cpp_source.contains("core/fs.hpp") || cpp_source.contains("cfire::fs::"), "fs");
-    add_ar_if(cpp_source.contains("core/platform.hpp"), "platform");
     add_ar_if(cpp_source.contains("core/time.hpp") || cpp_source.contains("cfire::time::"), "time");
     add_ar_if(cpp_source.contains("core/regex.hpp") || cpp_source.contains("cfire_regex_"), "regex");
     add_ar_if(cpp_source.contains("core/sync.hpp") || cpp_source.contains("cfire::sync::"), "sync");
@@ -232,9 +231,8 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
     add_ar_if(cpp_source.contains("core/keychain.hpp"), "keychain");
     add_ar_if(cpp_source.contains("core/sqlite.hpp"), "sqlite");
     add_ar_if(cpp_source.contains("core/ssh.hpp"), "ssh");
-    add_ar_if(cpp_source.contains("core/audio.hpp"), "audio");
-    add_ar_if(cpp_source.contains("core/gfx/raster.hpp"), "gfx_raster");
-    add_ar_if(cpp_source.contains("core/gfx/surface.hpp"), "gfx_surface");
+    add_ar_if(cpp_source.contains("core/json.hpp") || cpp_source.contains("cfire_json_"), "json");
+    add_ar_if(cpp_source.contains("core/collections.hpp") || cpp_source.contains("cfire_col_"), "collections");
     if (cpp_source.contains("core/webui.hpp")) {
         const bool inline_webui =
             cpp_source.contains("CFIRE_TEST_LINUX_WEBKITGTK_BACKEND") ||
@@ -252,6 +250,7 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
     add_ar_if(cpp_source.contains("core/net/tls.hpp"), "net_tls");
     add_ar_if(cpp_source.contains("core/net/ipc.hpp"), "net_ipc");
     add_ar_if(cpp_source.contains("core/net/http.hpp") || cpp_source.contains("core/net/websocket.hpp"), "net_http");
+    add_ar_if(cpp_source.contains("core/net/websocket.hpp") || cpp_source.contains("cfire_ws_"), "net_websocket");
     if (cpp_source.contains("core/net.hpp")) {
         add_ar_if(true, "net_url");
         add_ar_if(true, "net_tcp");
@@ -272,11 +271,6 @@ inline auto compile_and_run_cpp(std::string_view cpp_source, const std::filesyst
             (void)spec;
 #endif
             extra_rt_links += " " + cfire::bridge::shell_quote(ar_res->string());
-        }
-    }
-    if (cpp_source.contains("core/gfx/raster.hpp") || cpp_source.contains("core/gfx/surface.hpp")) {
-        if (auto stb_res = cfire::build::ensure_vendored_stb_archive(rt_dir, rt_plan)) {
-            extra_rt_links += " " + cfire::bridge::shell_quote(stb_res->string());
         }
     }
 
@@ -500,11 +494,11 @@ void test_closure_callbacks_mut_places_and_void_guards();
 void test_pub_and_unused_diagnostics(const std::filesystem::path& rt_dir);
 void test_typed_hir_lowering_and_verifier();
 void test_mir_stage_3a_and_3b(const std::filesystem::path& rt_dir);
-void test_wave_b1_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir);
-void test_wave_b2_tier1_cf_stdlib(const std::filesystem::path& rt_dir);
-void test_phase4_foundation(const std::filesystem::path& rt_dir);
-void test_phase5_mir_c11(const std::filesystem::path& rt_dir);
-void test_phase8_llvm(const std::filesystem::path& rt_dir);
+void test_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir);
+void test_self_hosted_core_stdlib(const std::filesystem::path& rt_dir);
+void test_cabi_runtime_foundation(const std::filesystem::path& rt_dir);
+void test_mir_c11_backend(const std::filesystem::path& rt_dir);
+void test_llvm_ir_and_wasm_backend(const std::filesystem::path& rt_dir);
 void test_self_hosted_stdlib(const std::filesystem::path& rt_dir);
 
 // E2E Suites

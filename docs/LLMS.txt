@@ -1712,7 +1712,6 @@ Functions & Methods:
 - `cfire/NOT-FORMATTABLE` (Formatting): Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to `println`, `print`, `format`, or `{...}` string interpolation.
 - `cfire/NULL-DEREF` (Detailed rule): Member Access on an Optional Variable That May Be `none`
 - `cfire/OPTIONAL-OR-ERR` (Detailed rule): Binding Error Variable `or err` on Optional `T?`
-- `cfire/OUT-CALLSITE` (Migration): A call-site `out` marker (retired with the `out` intent).
 - `cfire/PREFER-ENUM` (Style): A cluster of related integer constants that should be an enum (warning).
 - `cfire/PREFER-MAKE` (Migration): Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`).
 - `cfire/PRIVATE-SYMBOL` (Visibility): Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package.

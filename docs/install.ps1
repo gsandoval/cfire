@@ -2,7 +2,7 @@
 # Usage:
 #   irm https://cfire.memo.engineer/install.ps1 | iex
 # Optional environment variables:
-#   $env:CFIRE_VERSION          - Specific tag (e.g. "v0.11.0")
+#   $env:CFIRE_VERSION          - Specific tag (e.g. "v0.15.0")
 #   $env:CFIRE_INSTALL_DIR      - Custom install directory (default: $env:LOCALAPPDATA\Programs\cfire)
 #   $env:CFIRE_RELEASE_BASE_URL - Custom mirror or local file:// release base URL
 #   $env:CFIRE_SETUP            - Set to "1" to run 'cfire setup --yes' after installation
@@ -85,7 +85,7 @@ if (-not $Tag) {
     }
 }
 if (-not $Tag) {
-    throw "Could not resolve latest cfire release version. Set `$env:CFIRE_VERSION = 'v0.11.0' and retry."
+    throw "Could not resolve latest cfire release version. Set `$env:CFIRE_VERSION = 'v0.15.0' and retry."
 }
 if (-not $Tag.StartsWith("v")) {
     $Tag = "v$Tag"

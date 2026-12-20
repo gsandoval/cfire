@@ -12,21 +12,11 @@ Welcome to the `cfire` codebase. These guidelines are permanent repository-level
   - `lexer_types.hpp`, `lexer.hpp` — Token definitions and scanner.
   - `ast.hpp`, `parser.hpp` — `AstArena` bump allocator, AST definitions, and recursive-descent parser.
   - `sema.hpp` — Semantic analysis, CFG move/divergence checking, and parameter intent enforcement.
-  - `codegen.hpp` — Zero-overhead ISO C++23 emitter.
-  - `buildsys.hpp` — Native live multi-driver build engine (C/C++, CMake, Make, Ninja, in-process SHA-256 caching, CMake ejection).
-  - `clang_bridge.hpp` — Clang JSON AST header inspection bridge.
-  - `lsp.hpp` (`src/lsp/{json_rpc,ide_setup,server}.hpp`) — High-performance JSON-RPC 2.0 language server & multi-IDE setup (`cfire ide`).
-  - `formatter.hpp` — Canonical code formatter (`cfire fmt`).
-  - `refactor.hpp` — AST-backed cross-workspace symbol rename engine (`cfire refactor`).
-  - `docgen.hpp` (`src/docgen/{catalog,styles,markdown,html}.hpp`) — Single-source metadata catalog and HTML/Markdown generator (`cfire doc`).
-  - `main.cpp` — Standalone CLI driver entrypoint.
-- `runtime/` — Modular ISO C++23 runtime & 36 built-in `core:*` / `ext:*` modules:
-  - `cfire_prelude.hpp` — Core primitives (`Error`, `slice`, `async.scope`, `own[T]`, `shared[T]`).
-  - `cfire_core_stdlib.hpp` & `runtime/core/*.hpp` (`runtime/core/net/{tcp,url,http,ipc,websocket}.hpp`) — Modular header implementations for all 30 `core:*` and 6 `ext:*` standard library packages.
+  - `cfire` compiler & toolchain subsystems live in `src/` (see subdirectories `build/`, `cli/`, `codegen/`, `docgen/`, `ir/`, `lsp/`, `sema/`).
+  - `runtime/` — Modular ISO C++23 runtime, C-ABI modules (`runtime/src/`, `runtime/cfire_abi.h`, `runtime/cfire_c11_rt.h`), and self-hosted `.cf` standard library (`runtime/std/`).
 - `docs/planning/README.md` — The authoritative operational protocol and validation process guidelines.
-- `docs/planning/` — The project backlog, active development tasks, and architectural evaluations.
-- `docs/planning/audit/PLAYBOOK.md` — Repeatable language audit procedure. When asked to "audit the language" or "re-run the audit", follow it end to end (read-only, no commits). It uses `scripts/audit/` (`run_probes.py`, `mutfuzz.py`, `lsp_smoke.py`, `probes/*.cf`).
-- `tests/` — Modular conformance test suite (`tests/unit/`, `tests/e2e/`, `tests/test_main.cpp`, `tests/test_harness.hpp`).
+- `docs/planning/` — The project backlog, active development tasks, and architectural roadmap (`roadmap-native-backend.md`).
+- `tests/` — Modular conformance test suite (`tests/unit/`, `tests/e2e/`, `tests/conformance/`, `tests/test_main.cpp`, `tests/test_harness.hpp`).
 - `examples/` — Canonical verified examples (`01-hello-core` through `17-webui-studio`).
 
 ---

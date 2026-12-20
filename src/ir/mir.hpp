@@ -377,7 +377,6 @@ struct MirCallDirect {
 struct MirCallMethod {
     std::string name{};
     std::optional<MirOperand> receiver{};
-    bool is_mut_recv = false;
     frontend::TypeId owner_type{};
     std::vector<frontend::TypeId> type_args{};
 };
@@ -548,7 +547,6 @@ struct MirClosureEnvDef {
         std::string name{};
         frontend::TypeId type{};
         bool is_mut_ref = false;
-        bool materialized_owned = false;
     };
     std::vector<Field> fields{};
 };
@@ -690,7 +688,6 @@ struct MirMonoInstance {
     SymId instance_sym = kInvalidId;
     SymId origin_sym = kInvalidId;
     std::vector<frontend::TypeId> type_args{};
-    std::string mangled_name{};
     bool is_fn = true;
 };
 

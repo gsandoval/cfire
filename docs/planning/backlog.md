@@ -2,7 +2,7 @@
 
 This document tracks the interactively triaged and architecturally audited backlog for `cfire` (`CF-001` – `CF-197`; architectural decisions `Q1` – `Q54`).
 
-> **Topic Backlogs**: Compiler/build performance, progressive `.o` compilation, caching, cross-platform binary distribution, and Wave B5 consistency are tracked in [`backlog-build-distribution.md`](./backlog-build-distribution.md) (`CF-198` – `CF-210`, `CF-240` – `CF-246`; decisions `Q55` – `Q61`, `Q70` – `Q74`). Downstream security, compiler, stdlib, IPC, and desktop refinements from Flint are tracked in [`flint.md`](./flint.md) (`CF-211` – `CF-239`; decisions `Q62` – `Q69`). iOS ship-readiness, 4-OS desktop WebUI parity, and stdlib taxonomy (`28 core:* + 8 ext:*`) are tracked in [`backlog-ios-desktop-webui.md`](./backlog-ios-desktop-webui.md) (`CF-247` – `CF-254`; decisions `Q75` – `Q80`). Tooling/LSP items below own `CF-255` – `CF-256` (`Q81`–`Q85`), Closed Type Checker & Typed Codegen waves own `CF-257` – `CF-258` (`Q86`–`Q91`), Unified Stdlib Failure/Absence & Wrapper Bridge owns `CF-259` – `CF-260` (`Q92`–`Q93`), Flint Wave 2 / 1:1 TU Sharding owns `CF-262` – `CF-273` (`Q95`–`Q99`), Expression-Bodied Closures owns `CF-274` (`Q100`), and Advent of Code 2026 Ergonomics Wave owns `CF-275` – `CF-277` (`Q101`–`Q103`); start any new backlog items at **`CF-278`** and new ADRs at **`Q104`**.
+> **Topic Backlogs**: Compiler/build performance, progressive `.o` compilation, caching, cross-platform binary distribution, and Wave B5 consistency are tracked in [`backlog-build-distribution.md`](./backlog-build-distribution.md) (`CF-198` – `CF-210`, `CF-240` – `CF-246`; decisions `Q55` – `Q61`, `Q70` – `Q74`). Downstream security, compiler, stdlib, IPC, and desktop refinements from Flint are tracked in [`flint.md`](./flint.md) (`CF-211` – `CF-239`; decisions `Q62` – `Q69`). iOS ship-readiness, 4-OS desktop WebUI parity, and stdlib taxonomy (`28 core:* + 8 ext:*`) are tracked in [`backlog-ios-desktop-webui.md`](./backlog-ios-desktop-webui.md) (`CF-247` – `CF-254`; decisions `Q75` – `Q80`). Tooling/LSP items below own `CF-255` – `CF-256` (`Q81`–`Q85`), Closed Type Checker & Typed Codegen waves own `CF-257` – `CF-258` (`Q86`–`Q91`), Unified Stdlib Failure/Absence & Wrapper Bridge owns `CF-259` – `CF-260` (`Q92`–`Q93`), Flint Wave 2 / 1:1 TU Sharding owns `CF-262` – `CF-273` (`Q95`–`Q99`), Expression-Bodied Closures owns `CF-274` (`Q100`), and Advent of Code 2026 Ergonomics Wave owns `CF-275` – `CF-277` (`Q101`–`Q103`); start any new backlog items at **`CF-278`** and new ADRs at **`Q109`** (after `roadmap-native-backend.md` `Q104`–`Q108`).
 
 ---
 
@@ -126,15 +126,15 @@ flowchart TD
 | 1 | `CF-140` | A0 | **P0** | S | `src/sema/`, `src/lsp/server.hpp`, `src/mcp.hpp` | **Sema Checked Lookups & Tool Exception Barriers**: No `.at()` crashes; LSP/MCP survive any request | A1 | None | `[DONE]` |
 | 2 | `CF-161` | A0 | **P0** | M | `tests/conformance/`, `tests/test_harness.hpp`, `Makefile` | **Language Conformance Corpus & Directive Runner**: One `.cf` per expectation, `xfail` for known holes | E2, E6, §Corpus | None | `[DONE]` |
 | 3 | `CF-157` | A0 | **P0** | S | `src/codegen/test_runner.hpp`, `src/main.cpp` | **Test-Runner Trap & Crash Reporting**: Name the failing test and location on SIGTRAP/SIGILL/SIGSEGV | C4 | None | `[DONE]` |
-| 4 | `CF-141` | A0 | **P0** | S | `tests/fuzz/`, `Makefile`, `.github/` | **libFuzzer Wiring & Sema Fuzz Target**: Build and run the 6 existing targets, add parse+analyze target | E1 | `CF-140` | `[DONE — CI pending]` |
-| 5 | `CF-159` | A0 | **P0** | M | `.github/workflows/`, `Makefile`, `.githooks/` | **CI Sanitizer Matrix & Gate Hygiene**: ASan all suites + Linux, TSan job, full Windows runner, non-phony build, no auto-staging hook | E3, E4, C6, E7 | None | `[DONE — CI pending]` |
+| 4 | `CF-141` | A0 | **P0** | S | `tests/fuzz/`, `Makefile`, `.github/` | **libFuzzer Wiring & Sema Fuzz Target**: Build and run the 6 existing targets, add parse+analyze target | E1 | `CF-140` | `[DONE]` |
+| 5 | `CF-159` | A0 | **P0** | M | `.github/workflows/`, `Makefile`, `.githooks/` | **CI Sanitizer Matrix & Gate Hygiene**: ASan all suites + Linux, TSan job, full Windows runner, non-phony build, no auto-staging hook | E3, E4, C6, E7 | None | `[DONE]` |
 | 5a | `CF-177` | A0 | **P0** | S | `runtime/core/sync.hpp` | **`sync.context` Reference Cycle & Cancelled-Parent Deadlock**: Children leaked through their parent (and timer threads were never joined); `with_cancel` on a cancelled parent self-deadlocked | Found by the `CF-159` TSan job | `CF-159` | `[DONE]` |
 | 6 | `CF-143` | A1 | **P0** | M | `src/sema/fn_checker.hpp`, `src/sema/stdlib_index.hpp` | **Closed Builtin Method Surface (`Q14`)**: Reject raw C++ members, close `push_back` loan bypass | B1, A2 | `CF-161` | `[DONE]` |
 | 7 | `CF-144` | A1 | **P0** | L | `src/sema/fn_checker.hpp` | **Loan Provenance**: Through returns, temporaries, struct fields, map element refs | A3–A6 | `CF-161` | `[DONE]` |
 | 8 | `CF-164` | A1 | **P0** | M | `src/sema/`, `src/buildsys.hpp`, `src/build/pch.hpp` | **Spawn Capture Thread-Safety & `--sanitize=thread`**: Reject racy pointer/view captures | G1, G3 | `CF-161`, `CF-159` | `[DONE]` |
 | 9 | `CF-165` | A1 | **P0** | M | `src/sema/`, `src/codegen/expr.hpp`, `runtime/cfire_prelude.hpp` | **Checked Numeric Conversions & Literal Ranges (`Q9`)**: No UB float→int, no silent narrowing | A8, §Numbers | `CF-161` | `[DONE]` |
 | 10 | `CF-166` | A1 | **P0** | S | `src/sema/`, `src/codegen/expr.hpp`, `runtime/cfire_prelude.hpp` | **Defined Shift Semantics (`Q11`)**: Out-of-range shifts error/panic; `wrapping_shl`/`checked_shl` | §Numbers | `CF-161` | `[DONE]` |
-| 10a | `CF-179` | A1 | **P0** | S | `runtime/cfire_prelude.hpp` | **UB in Bitmask-Enum Operators (*needs decision*)**: `~FLAG` on an unscoped C enum without a fixed underlying type yields an out-of-range enum value (UBSan: `load of value 4294967293 ... not a valid value for type 'TestBitmask'`); then make UBSan fatal in `test-asan` | Found by the `CF-159` full-suite ASan/UBSan run | `CF-159` | `[DONE — CI pending]` |
+| 10a | `CF-179` | A1 | **P0** | S | `runtime/cfire_prelude.hpp` | **UB in Bitmask-Enum Operators (*needs decision*)**: `~FLAG` on an unscoped C enum without a fixed underlying type yields an out-of-range enum value (UBSan: `load of value 4294967293 ... not a valid value for type 'TestBitmask'`); then make UBSan fatal in `test-asan` | Found by the `CF-159` full-suite ASan/UBSan run | `CF-159` | `[DONE]` |
 | 11 | `CF-147` | A1 | **P1** | S | `runtime/cfire_prelude.hpp`, `src/sema/` | **Slice Range Semantics (`Q12`)**: Panic on invalid ranges; UTF-8 boundary check on `str` | B2 | `CF-161` | `[DONE]` |
 | 12 | `CF-150` | A2 | **P1** | M | `runtime/core/net/http.hpp`, `runtime/core/net/tcp.hpp` | **HTTP Server Hardening**: Deadlines, worker pool, strict framing, peer address, IPv6 | D1, D7 | `CF-161` | `[DONE]` |
 | 13 | `CF-151` | A2 | **P1** | S | `runtime/core/net/http.hpp` | **Typed TLS `RequestOptions`**: Remove in-band `x-cfire-tls-*` header controls | D2 | None | `[DONE]` |
@@ -242,7 +242,7 @@ The work proceeds in **waves**. A wave starts only when the previous wave's exit
 - **Acceptance Criteria**: Every crashing test reports its name, cause, and `.cf` location.
 - **Delivered (W0)**: `testing_detail::begin_test`/`end_test`/`install_crash_handlers` (async-signal-safe `write`, exit 1) in `runtime/cfire_test_runtime.hpp`, emitted around every test, bench, and auto-JSON test. Output: `--- FAIL: <name> (<file>:<line>: test crashed: <cause>)`. Conformance: `arith/006`. *Deferred*: `--isolate` fork mode, and the in-test source line (it reports the test's declaration line).
 
-#### `CF-141` — libFuzzer Wiring & Sema Fuzz Target `[DONE — CI pending]`
+#### `CF-141` — libFuzzer Wiring & Sema Fuzz Target `[DONE]`
 - **Problem & Evidence**: The six `tests/fuzz/*.cpp` targets aren't referenced by the Makefile, CI, or any script. A naive mutation fuzz found `CF-140` within minutes, and parse-only fuzzing would have missed it.
 - **Implementation**:
   1. Add a `make fuzz-lib` target that uses `$(LLVM_CLANG)` (Homebrew LLVM on macOS, system clang on Linux).
@@ -258,7 +258,7 @@ The work proceeds in **waves**. A wave starts only when the previous wave's exit
   - CI: a `fuzz-smoke` job, plus `.github/workflows/fuzz-nightly.yml`.
   - *Unverified locally*: `fuzz-lib` (Apple clang has no libFuzzer). It's verified by the first Linux CI run.
 
-#### `CF-159` — CI Sanitizer Matrix & Gate Hygiene `[DONE — CI pending]`
+#### `CF-159` — CI Sanitizer Matrix & Gate Hygiene `[DONE]`
 - **Problem & Evidence**:
   - `test-asan` runs only the `unit` suite, and only on macOS.
   - There's no TSan job.

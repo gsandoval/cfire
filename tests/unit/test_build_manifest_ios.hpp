@@ -188,52 +188,63 @@ inline void check_os_dirs_and_open_url() {
 }
 
 inline void check_keychain_biometric() {
-    auto empty_reason = cfire::keychain::authenticate_biometric("");
-    require(!empty_reason.has_value(), "keychain.authenticate_biometric rejects empty reason");
+    auto sv = [](std::string_view s) { return cfire_str_view{s.data(), s.size()}; };
+    bool ok = false;
+    cfire_error err{};
+    require(cfire_keychain_authenticate_biometric(sv(""), true, &ok, &err) != CFIRE_OK,
+        "keychain.authenticate_biometric rejects empty reason");
+    cfire_error_free(&err);
 
     {
         ScopedEnvGuard headless_guard("CFIRE_HEADLESS_TEST", "1");
         ScopedEnvGuard mock_env_guard("CFIRE_MOCK_BIOMETRIC", std::nullopt);
-        auto bio_clean = cfire::scope_exit([] { cfire::keychain::detail::clear_mock_biometric(); });
+        auto bio_clean = cfire::scope_exit([] { cfire_keychain_clear_mock_biometric(); });
 
-        cfire::keychain::detail::clear_mock_biometric();
-        auto r_default = cfire::keychain::authenticate_biometric("Unlock vault");
-        require(r_default.has_value() && *r_default == true,
+        cfire_keychain_clear_mock_biometric();
+        ok = false;
+        require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), true, &ok, &err) == CFIRE_OK && ok,
             "headless biometric defaults to Ok(true)");
+        cfire_error_free(&err);
 
-        cfire::keychain::detail::set_mock_biometric("0");
-        auto r_false = cfire::keychain::authenticate_biometric("Unlock vault");
-        require(r_false.has_value() && *r_false == false,
+        cfire_keychain_set_mock_biometric(sv("0"));
+        ok = true;
+        require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), true, &ok, &err) == CFIRE_OK && !ok,
             "set_mock_biometric('0') returns Ok(false)");
+        cfire_error_free(&err);
 
-        cfire::keychain::detail::set_mock_biometric("1");
-        auto r_true = cfire::keychain::authenticate_biometric("Unlock vault", false);
-        require(r_true.has_value() && *r_true == true,
+        cfire_keychain_set_mock_biometric(sv("1"));
+        ok = false;
+        require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), false, &ok, &err) == CFIRE_OK && ok,
             "set_mock_biometric('1') returns Ok(true)");
+        cfire_error_free(&err);
 
-        cfire::keychain::detail::set_mock_biometric("err");
-        auto r_err = cfire::keychain::authenticate_biometric("Unlock vault");
-        require(!r_err.has_value(), "set_mock_biometric('err') returns Err");
+        cfire_keychain_set_mock_biometric(sv("err"));
+        require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), true, &ok, &err) != CFIRE_OK,
+            "set_mock_biometric('err') returns Err");
+        cfire_error_free(&err);
 
-        cfire::keychain::detail::clear_mock_biometric();
+        cfire_keychain_clear_mock_biometric();
         {
             ScopedEnvGuard mock0("CFIRE_MOCK_BIOMETRIC", "0");
-            auto r_env0 = cfire::keychain::authenticate_biometric("Unlock vault");
-            require(r_env0.has_value() && *r_env0 == false,
+            ok = true;
+            require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), true, &ok, &err) == CFIRE_OK && !ok,
                 "CFIRE_MOCK_BIOMETRIC=0 returns Ok(false)");
+            cfire_error_free(&err);
         }
         {
             ScopedEnvGuard mock_err("CFIRE_MOCK_BIOMETRIC", "err");
-            auto r_enverr = cfire::keychain::authenticate_biometric("Unlock vault");
-            require(!r_enverr.has_value(), "CFIRE_MOCK_BIOMETRIC=err returns Err");
+            require(cfire_keychain_authenticate_biometric(sv("Unlock vault"), true, &ok, &err) != CFIRE_OK,
+                "CFIRE_MOCK_BIOMETRIC=err returns Err");
+            cfire_error_free(&err);
         }
     }
 
 #if !defined(__APPLE__)
     ScopedEnvGuard no_hl("CFIRE_HEADLESS_TEST", "0");
-    auto r_unsupported = cfire::keychain::authenticate_biometric("Check fallback");
-    require(!r_unsupported.has_value() && r_unsupported.error().message().contains("not supported"),
+    auto st_unsup = cfire_keychain_authenticate_biometric(sv("Check fallback"), true, &ok, &err);
+    require(st_unsup != CFIRE_OK && std::string_view(err.message.ptr, err.message.len).contains("not supported"),
         "non-Apple authenticate_biometric returns clean not-supported Err");
+    cfire_error_free(&err);
 #endif
 }
 

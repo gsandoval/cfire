@@ -669,12 +669,19 @@ fn main() {
         require(cfire::bm::contains("cfire language", "fire"), "cfire::bm::contains check");
         require(!cfire::bm::contains("cfire language", "rust"), "cfire::bm::contains false check");
         require(cfire::bm::replace("hello world", "world", "cfire") == "hello cfire", "cfire::bm::replace check");
-        require(cfire::math::clamp_f64(1.5, 0.0, 1.0) == 1.0, "cfire::math::clamp_f64 check");
-        require(cfire::math::sqrt(16.0) == 4.0, "cfire::math::sqrt check");
-        auto r_u64 = cfire::rand::u64();
-        auto r_unit = cfire::rand::f64_unit();
-        require(r_unit >= 0.0 && r_unit <= 1.0, "cfire::rand::f64_unit check");
-        (void)r_u64;
+        require(std::clamp(1.5, 0.0, 1.0) == 1.0, "clamp_f64 check");
+        require(std::sqrt(16.0) == 4.0, "sqrt check");
+        auto rand_res = run_cfire_source(R"CF(package main
+import "core:rand"
+fn main() {
+    u := rand.u64()
+    f := rand.f64_unit()
+    assert(f >= 0.0 && f <= 1.0)
+    _ = u
+    println("rand ok")
+}
+)CF", "rand_smoke");
+        rand_res.assert_ok("core:rand smoke check").assert_contains("rand ok", "rand.f64_unit check");
 
         ScopedTempDir test_tmp_file_scope("cfire_test_tmp_file");  // hermetic, mkdtemp-backed
         auto test_tmp_file = test_tmp_file_scope.path / "cfire_io_test.bin";
@@ -802,8 +809,8 @@ ok
                 "docs/index.html Tab 5 emits cfire::c_str(msg) coercion via Clang AST bridge");
             require(idx_html.contains("fnv1a hash: 0x268ccafd"),
                 "docs/index.html Tab 5 displays verified FNV-1a digest 0x268ccafd");
-            require(idx_html.contains("Match [Transpiler]: cfire lowers 1-to-1 to ISO C++23 with zero runtime overhead."),
-                "docs/index.html Tab 7 displays matching [Transpiler] title and section text");
+            require(idx_html.contains("Match [Native Compiler]: cfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23."),
+                "docs/index.html Tab 7 displays matching [Native Compiler] title and section text");
             require(!idx_html.contains("4.2k"),
                 "docs/index.html does not contain hardcoded 4.2k star count");
             require(idx_html.contains("https://cfire.memo.engineer/install.sh") &&
@@ -861,7 +868,7 @@ import "ext:ai" as ai
 import "ext:db/sqlite" as sqlite
 import "core:json" as json
 fn main() {
-    doc := try ai.parse_document("# Transpiler\ncfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.", "arch.md")
+    doc := try ai.parse_document("# Native Compiler\ncfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.", "arch.md")
     println("{}", doc.sections[0].title)
 }
 )CF");
@@ -901,15 +908,22 @@ fn main() {
             .assert_ok("Showcase Tab 2 runs cleanly")
             .assert_contains("result: alpha..(1)..gamma", "Showcase Tab 2 output matches telemetry");
 
-        run_cfire_source(R"(package main
+        {
+            ScopedTempDir tab5_dir("showcase_tab5");
+            std::filesystem::copy_file(
+                rt_dir.parent_path() / "tests" / "fixtures" / "cinterop" / "fast_hash.h",
+                tab5_dir.path / "fast_hash.h");
+            auto tab5_cf = tab5_dir.file("main.cf", R"(package main
 import cpp "fast_hash.h"
 fn main() {
     msg := "cfire systems programming"
     hash := cpp.fh_fnv1a(msg, msg.length())
     println("fnv1a hash: 0x{:x}", hash)
-})", "showcase_tab5")
-            .assert_ok("Showcase Tab 5 runs cleanly")
-            .assert_contains("fnv1a hash: 0x268ccafd", "Showcase Tab 5 output matches telemetry");
+})");
+            run_cfire(std::format("run --no-cache \"{}\"", tab5_cf.string()))
+                .assert_ok("Showcase Tab 5 runs cleanly")
+                .assert_contains("fnv1a hash: 0x268ccafd", "Showcase Tab 5 output matches telemetry");
+        }
 
         run_cfire_source(R"CF(package main
 import "ext:ai" as ai
@@ -926,7 +940,7 @@ type DocEntry struct {
 }
 fn main() {
     schema := json.schema[QueryPlan]()
-    doc := try ai.parse_document("# Transpiler\ncfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.", "arch.md")
+    doc := try ai.parse_document("# Native Compiler\ncfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.", "arch.md")
     chunks := ai.chunk_document(doc, 512, 64)
     client := ai.local()
     mut db := try sqlite.open(":memory:")
@@ -935,7 +949,7 @@ fn main() {
         vec := try client.embed(ch.text)
         try db.exec("INSERT INTO docs VALUES (?1, ?2, ?3, ?4)", ch.index, ch.title, ch.text, vec)
     }
-    qvec := try client.embed("modern C++23 compiler")
+    qvec := try client.embed("native MIR compiler")
     hits := try db.query[DocEntry]("SELECT id, title, snippet FROM docs ORDER BY vec_cosine_similarity(embedding, ?1) DESC LIMIT 1", qvec)
     if hits.length() > 0 {
         println("Match [{}]: {}", hits[0].title, hits[0].snippet)
@@ -943,7 +957,7 @@ fn main() {
 }
 )CF", "showcase_tab7")
             .assert_ok("Showcase Tab 7 runs cleanly")
-            .assert_contains("Match [Transpiler]: cfire lowers 1-to-1 to ISO C++23 with zero runtime overhead.",
+            .assert_contains("Match [Native Compiler]: cfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.",
                 "Showcase Tab 7 output matches telemetry");
     }
 

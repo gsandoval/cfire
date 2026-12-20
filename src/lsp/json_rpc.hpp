@@ -180,8 +180,6 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
     const cfire::frontend::TypeTable* sema_types = nullptr
 );
 
-CFIRE_LSP_RPC_INLINE void walk_expr_calls(const cfire::frontend::ExprPtr& expr, const std::function<void(const cfire::frontend::CallExpr&)>& visitor);
-
 CFIRE_LSP_RPC_INLINE void walk_stmts_calls(const std::vector<cfire::frontend::StmtPtr>& stmts, const std::function<void(const cfire::frontend::CallExpr&)>& visitor);
 
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto build_scope_bindings(
@@ -282,21 +280,7 @@ namespace detail {
 }
 
 CFIRE_LSP_RPC_INLINE void append_utf8(std::string& out, uint32_t cp) {
-    if (cp <= 0x7F) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FF) {
-        out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0xFFFF) {
-        out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0x10FFFF) {
-        out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
+    cfire::detail::append_utf8(out, cp);
 }
 
 [[nodiscard]] CFIRE_LSP_RPC_INLINE auto json_unescape(std::string_view sv) -> std::string {
@@ -1801,7 +1785,7 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                     pinfo.name = pname;
                     pinfo.is_param = true;
                     pinfo.intent = (pi < cl->param_intents.size() && !cl->param_intents[pi].empty()) ? cl->param_intents[pi] : "in";
-                    pinfo.is_mut = (pinfo.intent == "mut" || pinfo.intent == "out");
+                    pinfo.is_mut = (pinfo.intent == "mut");
                     pinfo.decl_line = cl_start;
                     if (pi < cl->param_types.size() && cl->param_types[pi]) {
                         pinfo.cf_type = cfire::fmt::format_type_ref(*cl->param_types[pi]);
@@ -1874,7 +1858,7 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
                             pinfo.name = pname;
                             pinfo.is_param = true;
                             pinfo.intent = (pi < cl->param_intents.size() && !cl->param_intents[pi].empty()) ? cl->param_intents[pi] : "in";
-                            pinfo.is_mut = (pinfo.intent == "mut" || pinfo.intent == "out");
+                            pinfo.is_mut = (pinfo.intent == "mut");
                             pinfo.decl_line = vd->line;
                             if (pi < cl->param_types.size() && cl->param_types[pi]) {
                                 pinfo.cf_type = cfire::fmt::format_type_ref(*cl->param_types[pi]);
@@ -2285,14 +2269,6 @@ CFIRE_LSP_RPC_INLINE void collect_stmt_bindings(
     collect_stmt_bindings(stmts, ast, ws, lines, 0, env, ordered_out, sema_types);
 }
 
-CFIRE_LSP_RPC_INLINE void walk_expr_calls(const cfire::frontend::ExprPtr& expr, const std::function<void(const cfire::frontend::CallExpr&)>& visitor) {
-    walk_exprs(expr, [&](const cfire::frontend::ExprPtr& ex) {
-        if (const auto* c = std::get_if<cfire::frontend::CallExpr>(&ex->node)) {
-            visitor(*c);
-        }
-    });
-}
-
 CFIRE_LSP_RPC_INLINE void walk_stmts_calls(const std::vector<cfire::frontend::StmtPtr>& stmts, const std::function<void(const cfire::frontend::CallExpr&)>& visitor) {
     walk_stmt_exprs(stmts, [&](const cfire::frontend::ExprPtr& ex) {
         if (const auto* c = std::get_if<cfire::frontend::CallExpr>(&ex->node)) {
@@ -2333,7 +2309,7 @@ CFIRE_LSP_RPC_INLINE void walk_stmts_calls(const std::vector<cfire::frontend::St
                 pi.name = p.name;
                 pi.cf_type = cfire::fmt::format_type_ref(p.type);
                 pi.cpp_type = lower_type_preview(p.type, true, p.intent);
-                pi.is_mut = (p.intent == "mut" || p.intent == "out");
+                pi.is_mut = (p.intent == "mut");
                 pi.is_param = true;
                 pi.intent = p.intent;
                 pi.decl_line = p.line;

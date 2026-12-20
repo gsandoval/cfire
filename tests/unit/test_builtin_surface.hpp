@@ -4,7 +4,6 @@
 #include "../test_harness.hpp"
 #include "../../src/sema/builtin_methods.hpp"
 #include "core/builtin_methods.hpp"
-#include "core/math.hpp"
 
 // `cfire fix --only cfire/RETIRED-API` rewrites every retired spelling into the new API, and nothing else.
 void test_retired_api_migration_rewrites([[maybe_unused]] const std::filesystem::path& rt_dir) {
@@ -364,7 +363,7 @@ fn run_pipe(xs: []i64) -> i64 {
         }
     }
     // math module.
-    require(cfire::math::gcd(12, 18) == 6 && cfire::math::lcm(4, 6) == 12 && cfire::math::gcd(0, 0) == 0, "gcd / lcm");
+    require(std::gcd(12, 18) == 6 && std::lcm(4, 6) == 12 && std::gcd(0, 0) == 0, "gcd / lcm");
     // Every table row that names a receiver kind has a summary and an example (the reference is generated from it),
     // and every example must parse cleanly and round-trip through the formatter (preventing doc-syntax drift).
     for (const auto& m2 : cfire::frontend::kBuiltinMethods) {

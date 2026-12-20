@@ -8,10 +8,7 @@ void test_self_hosted_stdlib(const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_self_hosted_stdlib");
     cfire::StdlibRegistry::instance().init(rt_dir);
 
-    // 1. Zero manual stdlib catalog entries remain; every module comes from runtime/std/**/*.cf.
-    const auto& manual = cfire::doc::manual_stdlib_import_paths();
-    require(manual.empty(), std::format("expected 0 manual stdlib catalog entries, got {}", manual.size()));
-
+    // 1. Every stdlib module comes from runtime/std/**/*.cf.
     const auto& catalog = cfire::doc::stdlib_catalog();
     require(catalog.size() >= 40, std::format("expected >= 40 stdlib modules in catalog, got {}", catalog.size()));
 

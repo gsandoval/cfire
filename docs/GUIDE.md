@@ -1,8 +1,8 @@
 # The `cfire` Language & Systems Programming Guide
 
-**cfire** (pronounced *sapphire* • `/ˈsæf.aɪ.ər/`) is a systems programming language that compiles 1-to-1 to human-readable ISO C++23. It gives you the ergonomics of a modern language—read-only bindings by default, explicit call-site mutation and move markers (`mut`, `move`), value-based error handling (`T!`), lexical structured concurrency (`async.scope`), and zero-wrapper C/C++ header ingestion (`import cpp`)—while compiling down to clean, standard C++23 across native desktop/server (`x86_64` / `arm64`), WebAssembly (`--web`), and native iOS (`--ios`).
+**cfire** (pronounced *sapphire* • `/ˈsæf.aɪ.ər/`) is a native systems programming language that lowers through verified typed MIR to direct **LLVM IR** (`--backend=llvm`), **Flat-C11** (`--backend=c`), or opt-in **ISO C++23** (`import cpp` / `--backend=cpp`). It gives you the ergonomics of a modern language—read-only bindings by default, explicit call-site mutation and move markers (`mut`, `move`), value-based error handling (`T!`), lexical structured concurrency (`async.scope`), and zero-wrapper C/C++ header ingestion (`import c` and `import cpp`)—across macOS, Linux, Windows, WebAssembly (`wasm32` / Emscripten), and native iOS (`--ios`).
 
-This guide is written as a hands-on builder's tour rather than a dry language specification. Each chapter walks through real engineering problems step by step—starting with a working example, showing what happens under the hood in emitted ISO C++23, and highlighting how the compiler's 18 static safety checks catch subtle bugs before they ever reach a debugger.
+This guide is written as a hands-on builder's tour rather than a dry language specification. Each chapter walks through real engineering problems step by step—starting with a working example, showing what happens under the hood, and highlighting how the compiler's named `cfire/*` static safety checks catch subtle bugs before they ever reach a debugger.
 
 ---
 
@@ -14,13 +14,13 @@ This guide is written as a hands-on builder's tour rather than a dry language sp
 `cfire` ships as a single self-contained native binary with zero external runtime dependencies. When you run or build a `.cf` file, the compiler steps through five deterministic stages:
 
 1. **Lexical & Resilient Syntax Analysis (`lexer` / `parser`)**: Tokenizes `.cf` source files and constructs a typed Abstract Syntax Tree (AST) with statement-level error recovery so your editor and LSP stay responsive while you type.
-2. **Clang AST Bridge (`clang_bridge`)**: Whenever it sees `import cpp "header.h"`, `cfire` invokes the system Clang frontend (`-Xclang -ast-dump=json`) to ingest C/C++ function signatures, structs, enums, and macros directly—no manual FFI glue required.
+2. **Clang AST Bridge (`clang_bridge`)**: Whenever it sees `import c "header.h"` or `import cpp "header.hpp"`, `cfire` invokes the system Clang frontend (`-Xclang -ast-dump=json`) to ingest C/C++ function signatures, structs, enums, and macros directly—no manual FFI glue required.
 3. **Semantic, Intent & Loan Verification (`sema`)**: Resolves package imports, infers types, checks `match` exhaustiveness and reachability, verifies call-site `mut`/`move` markers, tracks slice views against container mutations (`cfire/USE-AFTER-FREE`, `cfire/ITERATOR-INVALIDATION`), and keeps raw pointers out of `.cf` code (`cfire/RAW-POINTER`; values are never null, absence is `T?`).
-4. **ISO C++23 Code Generation (`codegen`)**: Emits standard ISO C++23 source code annotated with `#line` directives so `lldb`, `gdb`, and AddressSanitizer stack traces point directly to your `.cf` filenames and line numbers.
-5. **PCH-Accelerated Backend Compilation (`buildsys`)**: Compiles the generated C++23 translation unit against a precompiled header (`cfire_prelude.hpp.pch`) using your host C++23 compiler (`clang++` 18+ or `g++` 14+) and links the required system or vendor libraries.
+4. **Typed HIR & MIR Lowering (`ir`)**: Lowers validated ASTs through verified typed HIR and MIR (`3A`/`3B`), monomorphizes generics, and emits explicit deterministic drop glue before handing off to any backend.
+5. **Multi-Backend Native Codegen & Precompiled Runtime (`codegen` / `buildsys`)**: Emits direct **LLVM IR** (`--backend=llvm`) or **Flat-C11** (`--backend=c`) linked against the precompiled C-ABI + self-hosted `.cf` standard library—or PCH-accelerated **ISO C++23** when `import cpp` or `--backend=cpp` is selected.
 
 > [!NOTE]
-> **Backend Compiler Discovery Order**: `cfire` locates a C++23-capable compiler by checking: (1) `CFIRE_CXX`, (2) `CXX`, (3) `clang++-18` / `clang++` (macOS Xcode Command Line Tools or LLVM 18+), and (4) `g++-14` / `g++`. Executables produced by `cfire build` are standalone native Mach-O, ELF, WASM, or iOS `.app` binaries with no garbage collector or virtual machine.
+> **Backend Compiler Discovery Order**: `cfire` locates Clang/C/C++ tooling by checking: (1) `CFIRE_CXX`, (2) `CXX`, (3) `clang++-18` / `clang++` (macOS Xcode Command Line Tools or LLVM 18+), and (4) `g++-14` / `g++`. Executables produced by `cfire build` are standalone native Mach-O, ELF, PE/COFF, WASM, or iOS `.app` binaries with no garbage collector or virtual machine.
 
 ### Quick Installation Script (macOS, Linux & Windows)
 Install the pre-compiled `cfire` binary (SHA-256 verified) and standard `runtime/` headers:
@@ -115,13 +115,13 @@ docker run --rm cfire:latest run examples/01-hello-core/main.cf
    ```bash
    wsl --install -d Ubuntu-24.04
    wsl
-   sudo apt-get update && sudo apt-get install -y clang-18 pkg-config libsimdjson-dev libzstd-dev libsqlite3-dev libssl-dev
+   sudo apt-get update && sudo apt-get install -y clang-18 pkg-config libzstd-dev libsodium-dev libssh-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libssl-dev
    ```
 
 ### Understanding the Two Stdlib Namespaces (`core:*`, `ext:*`)
 One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. `cfire` keeps dependency boundaries honest by organizing its 40 built-in modules into two explicit namespaces based on external link requirements:
 - **`core:*` (Foundational & Platform Core — 28 Modules)**: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`) with zero external C library setup required. (String and sort helpers live directly as built-in methods on `str`, `[]T`, and `[N]T`, while hash/sorted sets and maps live in `core:collections`.)
-- **`ext:*` (Native C Libraries, Audio, Haptics, Cloud, WebUI & AI Extensions — 9 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:haptics`, `ext:net/ssh`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:haptics`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
+- **`ext:*` (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI & AI Extensions — 12 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:haptics`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
 - **Any other C or C++ library** (raylib, SDL, your own code) is used through `import cpp "<header.h>"` and, when it needs building, `build.CC` / `build.CMake` in `build.cf` (see Chapter 11). `cfire` no longer bundles raylib.
 
 #### Vendored-First Modules (`runtime/vendor/`)
@@ -138,10 +138,10 @@ One of the biggest pain points in systems programming is pulling in a seemingly 
 | `core:net/tls` & `core:net/http` | `libssl` / `libcrypto` (`pkg-config` `openssl` via dynamic `dlopen`) | Apple `Foundation` `NSURLSession` on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM |
 | `ext:audio` | `AVFAudio` / `AVAudioEngine` (iOS), `AudioToolbox.framework` (macOS), `libasound2` (`dlopen("libasound.so.2")`, Linux), Windows WASAPI/WaveOut | `WebAudio` on WASM; deterministic software mixer in headless environments |
 | `ext:haptics` | `CoreHaptics` + UIKit (iOS), `NSHapticFeedbackManager` (macOS) | Honest `is_supported() == false` safe no-op on Linux, Windows, and WASM |
-| `core:keychain` | macOS/iOS `Security.framework`; Windows Credential Manager; Linux `secret-tool` CLI (package `libsecret-tools`, no `pkg-config`) | **None.** Any unsupported platform or missing `secret-tool` returns `Err`; the in-memory store exists only under `CFIRE_TEST_MODE` (`runtime/core/keychain.hpp`). |
+| `core:keychain` | macOS/iOS `Security.framework`; Windows Credential Manager; Linux `secret-tool` CLI (package `libsecret-tools`, no `pkg-config`) | **None.** Any unsupported platform or missing `secret-tool` returns `Err`; the in-memory store exists only under `CFIRE_TEST_MODE` (`runtime/src/keychain.cpp`). |
 | `ext:compress/zstd` | `libzstd` (`pkg-config` `libzstd`) | Native `libcompression` (`COMPRESSION_LZFSE` / `ZLIB`) on Apple/iOS; RFC 1951 codec on WASM |
-| `ext:crypto/sodium` | `libsodium` (`pkg-config` `libsodium`, **required**) | **None.** Without `libsodium` the build fails (`#error` in `runtime/core/sodium.hpp`). |
-| `ext:net/ssh` | `libssh` (`pkg-config` `libssh`, **required**) | **None.** Without `libssh` the build fails (`#error` in `runtime/core/ssh.hpp`); `ssh.enable_mock_server()` is for tests only (`CFIRE_TEST_MODE`). |
+| `ext:crypto/sodium` | `libsodium` (`pkg-config` `libsodium`, **required**) | **None.** Without `libsodium` the build fails (`runtime/src/sodium.cpp`). |
+| `ext:net/ssh` | `libssh` (`pkg-config` `libssh`, **required**) | **None.** Without `libssh` the build fails (`runtime/src/ssh.cpp`); `ssh.enable_mock_server()` is for tests only (`CFIRE_TEST_MODE`). |
 | `ext:ai` (OCR & PDF) | `Vision` / `PDFKit` / `NaturalLanguage` (macOS/iOS); `libtesseract.so.5` & `pdftotext` (Linux); pure C++23 decoders & SIMD | Pure C++23 `/FlateDecode` + `/ToUnicode` PDF parser, Office/ODF XML extractor, and PNG/BMP/JPEG reader across all targets |
 | `ext:webui` | `WKWebView` + `Cocoa` (macOS), `WKWebView` + `UIKit` (iOS), `WebKitGTK` + `GTK3` (`webkit2gtk-4.1`, Linux), `WebView2` + `HWND` (Windows) | Deterministic headless RPC/event dispatcher under `CFIRE_HEADLESS_TEST=1` |
 
@@ -2118,7 +2118,6 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/NOT-FORMATTABLE` | Formatting | Passing a non-formattable value (closure, raw pointer, function, or opaque handle) to `println`, `print`, `format`, or `{...}` string interpolation. |
 | `cfire/NULL-DEREF` | Detailed rule | Member Access on an Optional Variable That May Be `none` |
 | `cfire/OPTIONAL-OR-ERR` | Detailed rule | Binding Error Variable `or err` on Optional `T?` |
-| `cfire/OUT-CALLSITE` | Migration | A call-site `out` marker (retired with the `out` intent). |
 | `cfire/PREFER-ENUM` | Style | A cluster of related integer constants that should be an enum (warning). |
 | `cfire/PREFER-MAKE` | Migration | Empty-brace construction of a stdlib container (`collections.Set[T]{}`); write `make(collections.Set[T])` (warning; fixed by `cfire fix`). |
 | `cfire/PRIVATE-SYMBOL` | Visibility | Cross-package reference to a non-`pub` symbol; mark the declaration `pub` in its owning package. |

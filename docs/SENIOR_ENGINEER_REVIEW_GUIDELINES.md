@@ -107,26 +107,13 @@ Reviewers must inspect and verify the following criteria for all proposed code c
 
 | Trigger Event | Required Tier | Action Items |
 | :--- | :---: | :--- |
-| **Every local code change** | **Tier 1** | Run `make review-check`. |
+| **Every local code change** | **Tier 1** | Run `make check`. |
 | **Pull Request / Pre-Merge** | **Tier 1 + 2** | Execute the Senior Engineer Review Checklist; inspect git diff for code smells or unnecessary allocations. |
 | **Standard Library Expansion** | **Tier 2** | Verify C++ lowering, error expected return (`T!`), POSIX / platform safety, and add conformance tests in `tests/`. |
 | **Milestone Completion** | **Tier 3** | Conduct deep architectural audit against `docs/planning/backlog.md`; measure compile time deltas. |
 
 ---
 
-## 4. Enforcement Script (`make review-check`)
+## 4. Enforcement Target (`make check`)
 
-The `review-check` target in `Makefile` automates the verification gate:
-
-```makefile
-review-check: build
-	@echo "=== [1/3] Checking Canonical Code Formatting ==="
-	./cfire fmt --check examples/
-	@echo "✓ Canonical code formatting verified"
-	@echo "=== [2/3] Checking Documentation Synchronization ==="
-	./cfire doc --check
-	@echo "✓ Documentation guides and stdlib references synchronized"
-	@echo "=== [3/3] Running Full Conformance Test Suite ==="
-	$(MAKE) test
-	@echo "✓ Conformance test suites passed"
-```
+The `check` target in `Makefile` automates the verification gate (zero warnings, formatting, examples, unit/e2e/stdlib suites, `doc --check`, GUIDE doc-tests, and conformance corpus). `review-check` remains as an alias for `check`.
