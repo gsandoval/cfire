@@ -5814,16 +5814,23 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
 
     [[nodiscard]] auto find_user_drop_fn_for_struct(const ir::MirStructMeta* sm) const -> const ir::MirFn* {
         if (!sm || !sm->has_drop) return nullptr;
+        std::string_view sm_sym = mir_.sym_name(sm->struct_sym);
+        std::string sm_stripped = frontend::CheckedFile::strip_pkg_mangle(sm->name);
+        const ir::MirFn* fallback = nullptr;
         for (const auto& fn : mir_.functions) {
             if (fn.is_generic_template || fn.debug_name != "drop" || !fn.receiver_local) continue;
             if (*fn.receiver_local < fn.locals.size()) {
                 frontend::TypeId rt = fn.locals[*fn.receiver_local].type;
                 const auto& rd = tt_.get(rt);
-                std::string rs = frontend::CheckedFile::strip_pkg_mangle(rd.name);
-                if (rs == sm->name || rd.name == mir_.sym_name(sm->struct_sym)) return &fn;
+                std::string rname = (rd.kind == frontend::TypeKind::GenericInst && !rd.base_name.empty())
+                                        ? rd.base_name
+                                        : rd.name;
+                if (rname == sm->name || rname == sm_sym) return &fn;
+                std::string rs = frontend::CheckedFile::strip_pkg_mangle(rname);
+                if (!fallback && (rs == sm->name || rs == sm_stripped)) fallback = &fn;
             }
         }
-        return nullptr;
+        return fallback;
     }
 
     void emit_drop_stmt_body(std::ostringstream& out, frontend::TypeId tid, const std::string& ptr_expr) {
@@ -8795,7 +8802,7 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
         if (const auto* ca = std::get_if<ir::MirRvCast>(&asg.rvalue)) {
             frontend::TypeId st = operand_mir_type(fn, lmap, ca->operand);
             frontend::TypeId dt = ca->target_type.is_valid() ? ca->target_type : dst_t;
-            std::string val = emit_operand(fi, fn, ca->operand, out, asg.span);
+            std::string val = emit_operand(fi, fn, ca->operand, out, asg.span, false);
             std::string dc = c_type_name(dt);
             const auto& dtd = tt_.get(dt);
             const auto& std_ = tt_.get(st);
@@ -18247,6 +18254,8 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
         for (const auto& bb : fn.blocks) {
             out << std::format("bb{}:;\n", bb.id);
             const auto* ret_tm = std::get_if<ir::MirTermReturn>(&bb.terminator);
+            const auto* pan_tm = std::get_if<ir::MirTermPanic>(&bb.terminator);
+            const bool is_exit_block = (ret_tm != nullptr) || (pan_tm != nullptr);
             const bool defer_trailing_drops =
                 ret_tm && ret_tm->value && !fn.return_type.is_void() && c_type_name(fn.return_type) != "void";
             std::size_t trail_drop_start = bb.stmts.size();
@@ -18256,6 +18265,69 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
                     --trail_drop_start;
                 }
             }
+            std::vector<ir::LocalId> extra_drops;
+            if (is_exit_block) {
+                std::unordered_set<ir::LocalId> dropped_in_bb;
+                for (const auto& st : bb.stmts) {
+                    if (const auto* dr = std::get_if<ir::MirStmtDrop>(&st)) {
+                        if (dr->place.global_sym == ir::kInvalidId && dr->place.projections.empty()) {
+                            dropped_in_bb.insert(dr->place.base);
+                        }
+                    }
+                }
+                auto moved_op_local = [](const ir::MirOperand& op) -> ir::LocalId {
+                    if (const auto* mv = std::get_if<ir::MirOpMove>(&op)) return mv->local;
+                    if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&op)) {
+                        if (pr->is_move && pr->place.global_sym == ir::kInvalidId && pr->place.projections.empty()) {
+                            return pr->place.base;
+                        }
+                    }
+                    return ir::kInvalidId;
+                };
+                ir::LocalId moved_ret_local = ir::kInvalidId;
+                if (ret_tm && ret_tm->value) {
+                    moved_ret_local = moved_op_local(*ret_tm->value);
+                } else if (pan_tm) {
+                    moved_ret_local = moved_op_local(pan_tm->msg);
+                }
+                for (std::size_t li = fn.locals.size(); li > 0; --li) {
+                    ir::LocalId lid = static_cast<ir::LocalId>(li - 1);
+                    if (lid == moved_ret_local || dropped_in_bb.contains(lid)) continue;
+                    const auto& l = fn.locals[lid];
+                    if (l.is_param || l.ownership == ir::MirOwnershipKind::Borrow ||
+                        l.ownership == ir::MirOwnershipKind::MutBorrow) {
+                        continue;
+                    }
+                    frontend::TypeId decl_t = l.type;
+                    const bool is_unelaborated_type =
+                        !decl_t.is_valid() || decl_t.is_unknown() ||
+                        (tt_.get(decl_t).kind == frontend::TypeKind::Slice && tt_.get(decl_t).elem_type.is_unknown());
+                    if (!is_unelaborated_type) continue;
+                    const auto& info = lmap.at(lid);
+                    if (info.cursor_info.kind == CursorLocalInfo::Kind::Cursor) continue;
+                    if (info.c_type == "void" || info.c_type == "cfire_async_scope_t") continue;
+                    if (info.mir_type.is_valid() && !info.mir_type.is_unknown() && type_needs_drop(info.mir_type)) {
+                        extra_drops.push_back(lid);
+                    }
+                }
+            }
+            auto emit_extra_drops = [&]() {
+                for (ir::LocalId lid : extra_drops) {
+                    const auto& li = lmap.at(lid);
+                    std::string dfn = ensure_type_helpers(li.mir_type);
+                    out << std::format("        {}(&(_l{}));\n", dfn, lid);
+                }
+            };
+            auto free_col_iters = [&]() {
+                for (const auto& [clid, clinfo] : lmap) {
+                    if (clinfo.cursor_info.kind == CursorLocalInfo::Kind::Cursor &&
+                        (clinfo.cursor_info.for_kind == ir::IrForKind::MapKV ||
+                         clinfo.cursor_info.for_kind == ir::IrForKind::Set)) {
+                        out << std::format("        if (_l{}) {{ cfire_col_iter_free(_l{}); _l{} = NULL; }}\n",
+                            clid, clid, clid);
+                    }
+                }
+            };
             auto emit_drop = [&](const ir::MirStmtDrop& dr) {
                 if (dr.place.base < fn.locals.size()) {
                     const auto& li = lmap.at(dr.place.base);
@@ -18309,36 +18381,29 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
                 } else if constexpr (std::is_same_v<T, ir::MirTermCall>) {
                     emit_call_term(fi, fn, tm, out);
                 } else if constexpr (std::is_same_v<T, ir::MirTermReturn>) {
-                    auto free_col_iters = [&]() {
-                        for (const auto& [clid, clinfo] : lmap) {
-                            if (clinfo.cursor_info.kind == CursorLocalInfo::Kind::Cursor &&
-                                (clinfo.cursor_info.for_kind == ir::IrForKind::MapKV ||
-                                 clinfo.cursor_info.for_kind == ir::IrForKind::Set)) {
-                                out << std::format("        if (_l{}) {{ cfire_col_iter_free(_l{}); _l{} = NULL; }}\n",
-                                    clid, clid, clid);
-                            }
-                        }
-                    };
                     if (tm.value && !fn.return_type.is_void()) {
                         frontend::TypeId vt = operand_mir_type(fn, lmap, *tm.value);
                         std::string vs = emit_operand(fi, fn, *tm.value, out, tm.span);
                         std::string coerced = coerce_value_to_type(vs, vt, fn.return_type);
-                        if (trail_drop_start < bb.stmts.size() && c_type_name(fn.return_type) != "void") {
+                        if ((trail_drop_start < bb.stmts.size() || !extra_drops.empty()) && c_type_name(fn.return_type) != "void") {
                             std::string rv = fresh_tmp("_rv");
                             out << std::format("        {} {} = {};\n", c_type_name(fn.return_type), rv, coerced);
                             for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
                                 if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) emit_drop(*dr);
                             }
+                            emit_extra_drops();
                             free_col_iters();
                             out << std::format("        return {};\n", rv);
                         } else {
                             for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
                                 if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) emit_drop(*dr);
                             }
+                            emit_extra_drops();
                             free_col_iters();
                             out << std::format("        return {};\n", coerced);
                         }
                     } else if (!fn.return_type.is_void()) {
+                        emit_extra_drops();
                         free_col_iters();
                         if (tt_.get(fn.return_type).kind == frontend::TypeKind::Fallible) {
                             out << std::format("        {{ {} _zr = {{0}}; _zr.is_ok = 1; return _zr; }}\n", c_type_name(fn.return_type));
@@ -18346,6 +18411,7 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
                             out << std::format("        {{ {} _zr = {{0}}; return _zr; }}\n", c_type_name(fn.return_type));
                         }
                     } else {
+                        emit_extra_drops();
                         free_col_iters();
                         out << "        return;\n";
                     }
@@ -18354,8 +18420,11 @@ static inline cfire_owned_vec cfire_tako_sqs_receive(cfire_tako_sqs_t s, cfire_s
                     std::string ms = emit_operand(fi, fn, tm.msg, out, tm.span);
                     if (is_error_type(mt)) {
                         if (fn.is_main && fn.is_fallible) {
-                            out << std::format("        {{ cfire_error _me = {}; cfire_c11_report_error(&_me); return (({}){{ .is_ok = 0, .data = {{ .err = {{0}} }} }}); }}\n",
-                                ms, c_type_name(fn.return_type));
+                            out << std::format("        {{ cfire_error _me = {}; cfire_c11_report_error(&_me);\n", ms);
+                            emit_extra_drops();
+                            free_col_iters();
+                            out << std::format("          return (({}){{ .is_ok = 0, .data = {{ .err = {{0}} }} }}); }}\n",
+                                c_type_name(fn.return_type));
                         } else {
                             out << std::format("        {{ cfire_error _me = {}; cfire_c11_report_error(&_me); abort(); }}\n", ms);
                         }

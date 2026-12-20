@@ -31,37 +31,21 @@ inline void collect_moves_in_rvalue(const MirRValue& rv, std::unordered_set<Loca
     std::visit([&](const auto& r) {
         using T = std::decay_t<decltype(r)>;
         if constexpr (std::is_same_v<T, MirRvUse> ||
-                      std::is_same_v<T, MirRvMaterializeOwned> ||
-                      std::is_same_v<T, MirRvUnary> ||
-                      std::is_same_v<T, MirRvCast>) {
+                      std::is_same_v<T, MirRvMaterializeOwned>) {
             collect_moves_in_op(r.operand, moved);
-        } else if constexpr (std::is_same_v<T, MirRvBinary>) {
-            collect_moves_in_op(r.left, moved);
-            collect_moves_in_op(r.right, moved);
         } else if constexpr (std::is_same_v<T, MirRvMakeStruct>) {
             for (const auto& [_, fv] : r.fields) collect_moves_in_op(fv, moved);
         } else if constexpr (std::is_same_v<T, MirRvMakeTuple> || std::is_same_v<T, MirRvMakeArray>) {
             for (const auto& el : r.elems) collect_moves_in_op(el, moved);
         } else if constexpr (std::is_same_v<T, MirRvMakeEnum>) {
             for (const auto& p : r.payload) collect_moves_in_op(p, moved);
-        } else if constexpr (std::is_same_v<T, MirRvSliceRange>) {
-            collect_moves_in_op(r.object, moved);
-            if (r.start) collect_moves_in_op(*r.start, moved);
-            if (r.end) collect_moves_in_op(*r.end, moved);
-        } else if constexpr (std::is_same_v<T, MirRvLen>) {
-            collect_moves_in_op(r.object, moved);
-        } else if constexpr (std::is_same_v<T, MirRvIsSome> || std::is_same_v<T, MirRvUnwrapSome>) {
+        } else if constexpr (std::is_same_v<T, MirRvUnwrapSome>) {
             collect_moves_in_op(r.opt, moved);
-        } else if constexpr (std::is_same_v<T, MirRvIsOk> || std::is_same_v<T, MirRvUnwrapOk> ||
+        } else if constexpr (std::is_same_v<T, MirRvUnwrapOk> ||
                              std::is_same_v<T, MirRvUnwrapErr>) {
             collect_moves_in_op(r.res, moved);
-        } else if constexpr (std::is_same_v<T, MirRvEnumDiscriminant>) {
-            collect_moves_in_op(r.enum_val, moved);
         } else if constexpr (std::is_same_v<T, MirRvErrorPushFrame>) {
             collect_moves_in_op(r.err, moved);
-        } else if constexpr (std::is_same_v<T, MirRvCursorInit>) {
-            collect_moves_in_op(r.iterable, moved);
-            if (r.range_end) collect_moves_in_op(*r.range_end, moved);
         } else if constexpr (std::is_same_v<T, MirRvMakeContainer>) {
             for (const auto& a : r.args) collect_moves_in_op(a, moved);
         } else if constexpr (std::is_same_v<T, MirRvMakeClosure>) {
@@ -703,9 +687,7 @@ private:
                     }
                     new_stmts.push_back(std::move(st));
                 } else {
-                    if (const auto* fv = std::get_if<MirStmtFmtAppendVal>(&st)) {
-                        collect_moves_in_op(fv->value, moved_in_bb);
-                    } else if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
+                    if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
                         if (ao->arg) collect_moves_in_op(*ao->arg, moved_in_bb);
                     }
                     new_stmts.push_back(std::move(st));
