@@ -1447,5 +1447,26 @@ fn main() {
         }
     }
 
+    // Regression: non-callable bare identifiers (stdlib namespaces, types, keywords) and literals
+    // must be rejected cleanly by Sema rather than reaching the HIR/IR verifier.
+    {
+        const std::pair<std::string_view, std::string_view> bad_calls[] = {
+            {"surface_ns", "package main\nfn main() { surface(\"{}\", 1) }\n"},
+            {"fs_ns", "package main\nfn main() { fs(\"hi\") }\n"},
+            {"struct_call", "package main\ntype Foo struct { x: i64 }\nfn main() { Foo(1) }\n"},
+            {"enum_call", "package main\ntype Color enum { Red, Blue }\nfn main() { Color(1) }\n"},
+            {"alias_call", "package main\ntype Alias = i64\nfn main() { Alias(1) }\n"},
+            {"void_call", "package main\nfn main() { void() }\n"},
+            {"none_call", "package main\nfn main() { none() }\n"},
+        };
+        for (const auto& [label, src] : bad_calls) {
+            auto ast = cfire::frontend::parse_source(std::string(label) + ".cf", src);
+            require(ast.has_value(), std::format("non-callable case '{}' parses cleanly", label));
+            auto checked = cfire::frontend::analyze(std::move(*ast));
+            require(!checked.has_value() || !checked->errors.empty(),
+                    std::format("non-callable case '{}' must be rejected by Sema before IR lowering", label));
+        }
+    }
+
     std::println("--- PASS: test_negative_parser_corpus_and_fuzz_runtime");
 }

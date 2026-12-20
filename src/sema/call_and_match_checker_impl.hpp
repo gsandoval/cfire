@@ -1182,6 +1182,60 @@
             }
         }
 
+        if (!target_sig && !iface_sig && !std_sig && !callee_fn_type.is_valid() && !enum_decl &&
+            errors_.size() == errors_before_callee && call.callee) {
+            if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node);
+                cid && !is_ident_in_scope_sema(cid->name)) {
+                auto is_callable_builtin = [](std::string_view n) -> bool {
+                    return n == "println" || n == "print" || n == "eprintln" || n == "eprint" ||
+                           n == "format" || n == "readln" || n == "input" || n == "black_box" ||
+                           n == "panic" || n == "assert" || n == "assert_eq" || n == "assert_ne" ||
+                           n == "assert_true" || n == "assert_false" || n == "assert_ok" || n == "assert_err" ||
+                           n == "error" || n == "Err" || n == "make" || n == "len" || n == "cap" ||
+                           n == "append" || n == "copy" || n == "delete" || n == "close" || n == "exit" ||
+                           n == "some" || n == "ok" || n == "err" || n == "own" || n == "shared" || n == "async";
+                };
+                auto is_builtin_conv = [](std::string_view n) -> bool {
+                    return n == "[]byte" || n == "[]u8" || n == "str" ||
+                           n == "i8" || n == "i16" || n == "i32" || n == "i64" ||
+                           n == "u8" || n == "byte" || n == "u16" || n == "u32" || n == "u64" ||
+                           n == "usize" || n == "isize" || n == "f32" || n == "f64" ||
+                           n == "bool" || n == "char" || n == "c_int" || n == "c_char" ||
+                           n == "c_long" || n == "c_ulong" || n == "c_float" || n == "c_double";
+                };
+                const bool is_foreign =
+                    cf_.cpp_fn_params.contains(cid->name) || cf_.cpp_fn_returns.contains(cid->name) ||
+                    is_cpp_qualifier_sema(cid->name) || is_vendor_alias_sema(cid->name) ||
+                    foreign_vars_.contains(cid->name);
+                const bool is_compound = cid->name.contains('.') || cid->name.contains("::");
+                if (!is_callable_builtin(cid->name) && !is_builtin_conv(cid->name) && !is_foreign && !is_compound) {
+                    if (is_namespace_ident_sema(cid->name)) {
+                        return emit_error(diag_at(line, col, "cfire/INVALID-EXPR",
+                            std::format("module namespace '{}' cannot be called; access a member with '{}.<fn>(...)'", cid->name, cid->name)));
+                    }
+                    bool is_struct = cf_.struct_tags.contains(cid->name);
+                    if (!is_struct) {
+                        for (const auto& st : cf_.ast.structs) {
+                            if (st.name == cid->name) { is_struct = true; break; }
+                        }
+                    }
+                    if (is_struct) {
+                        return emit_error(diag_at(line, col, "cfire/INVALID-EXPR",
+                            std::format("cannot call struct type '{}' as a function; use a struct literal '{}{{ ... }}' or 'make({}, ...)'", cid->name, cid->name, cid->name)));
+                    }
+                    if (cf_.enums.contains(cid->name) || cf_.type_aliases.contains(cid->name) || cf_.interfaces.contains(cid->name)) {
+                        return emit_error(diag_at(line, col, "cfire/INVALID-EXPR",
+                            std::format("type '{}' cannot be called as a function", cid->name)));
+                    }
+                    return emit_error(diag_at(line, col, "cfire/INVALID-EXPR",
+                        std::format("'{}' cannot be called as a function", cid->name)));
+                }
+            } else if (std::holds_alternative<LiteralExpr>(call.callee->node)) {
+                return emit_error(diag_at(line, col, "cfire/TYPE-MISMATCH",
+                    "cannot call literal as a function"));
+            }
+        }
+
         std::vector<const ParamDecl*> matched_target_params(call.args.size(), nullptr);
         if (target_sig) {
             const bool has_variadic = !target_sig->params.empty() && target_sig->params.back().is_variadic;

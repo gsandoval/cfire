@@ -1388,11 +1388,15 @@
                     return cf_.type_table.make_optional(TypeId::Str());
                 }
                 if (cid->name == "println" || cid->name == "print" || cid->name == "eprintln" ||
+                    cid->name == "eprint" ||
                     cid->name == "assert" || cid->name == "assert_eq" || cid->name == "assert_ne" ||
                     cid->name == "assert_true" || cid->name == "assert_false" ||
                     cid->name == "assert_ok" || cid->name == "assert_err" ||
                     cid->name == "delete" || cid->name == "close") {
                     return TypeId::Void();
+                }
+                if (cid->name == "black_box" && call->args.size() == 1 && call->args[0].value) {
+                    return infer_expr_type_id_sema(call->args[0].value);
                 }
                 if (cid->name == "panic" || cid->name == "exit") {
                     return TypeId::Never();

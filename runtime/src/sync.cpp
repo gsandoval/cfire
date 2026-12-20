@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <queue>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,7 +30,6 @@ struct ContextImpl {
     mutable std::condition_variable cv{};
     std::uint64_t next_cb_id{1};
     std::vector<std::pair<std::uint64_t, cfire_closure_void>> callbacks{};
-    std::thread timer_thread{};
     std::weak_ptr<ContextImpl> parent{};
     std::uint64_t parent_cb_id{0};
 
@@ -92,13 +92,6 @@ struct ContextImpl {
             callbacks.clear();
         }
         cv.notify_all();
-        if (timer_thread.joinable()) {
-            if (timer_thread.get_id() == std::this_thread::get_id()) {
-                timer_thread.detach();
-            } else {
-                timer_thread.join();
-            }
-        }
         detach_from_parent();
         for (auto& cl : leftover) {
             free_cb(cl);
@@ -318,6 +311,102 @@ std::shared_ptr<ContextImpl> create_with_cancel_impl(const std::shared_ptr<Conte
     return child_state;
 }
 
+class ContextTimerScheduler {
+    struct TimerEntry {
+        std::chrono::steady_clock::time_point deadline;
+        std::uint64_t seq;
+        std::weak_ptr<ContextImpl> weak_ctx;
+    };
+
+    struct TimerEntryGreater {
+        bool operator()(const TimerEntry& a, const TimerEntry& b) const noexcept {
+            return a.deadline > b.deadline || (a.deadline == b.deadline && a.seq > b.seq);
+        }
+    };
+
+    std::mutex mu_{};
+    std::condition_variable cv_{};
+    std::priority_queue<TimerEntry, std::vector<TimerEntry>, TimerEntryGreater> heap_{};
+    bool stop_{false};
+    std::uint64_t next_seq_{1};
+    std::size_t prune_threshold_{256};
+    std::thread worker_{};
+
+    void run() {
+        std::unique_lock<std::mutex> lk(mu_);
+        for (;;) {
+            if (stop_) return;
+            if (heap_.empty()) {
+                cv_.wait(lk, [this] { return stop_ || !heap_.empty(); });
+                continue;
+            }
+            const auto next_deadline = heap_.top().deadline;
+            const auto now = std::chrono::steady_clock::now();
+            if (next_deadline > now) {
+                cv_.wait_until(lk, next_deadline);
+                continue;
+            }
+            std::vector<std::shared_ptr<ContextImpl>> due;
+            while (!heap_.empty() && heap_.top().deadline <= now) {
+                auto entry = heap_.top();
+                heap_.pop();
+                if (auto ctx = entry.weak_ctx.lock()) {
+                    due.push_back(std::move(ctx));
+                }
+            }
+            lk.unlock();
+            for (auto& ctx : due) {
+                cancel_state_impl(ctx, "deadline exceeded");
+            }
+            lk.lock();
+        }
+    }
+
+public:
+    void schedule(std::chrono::steady_clock::time_point deadline, std::weak_ptr<ContextImpl> weak_ctx) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (stop_) return;
+        if (!worker_.joinable()) {
+            worker_ = std::thread([this] { run(); });
+        }
+        if (heap_.size() >= prune_threshold_) {
+            std::vector<TimerEntry> live;
+            live.reserve(heap_.size());
+            while (!heap_.empty()) {
+                auto entry = heap_.top();
+                heap_.pop();
+                if (!entry.weak_ctx.expired()) {
+                    live.push_back(std::move(entry));
+                }
+            }
+            heap_ = std::priority_queue<TimerEntry, std::vector<TimerEntry>, TimerEntryGreater>(
+                TimerEntryGreater{}, std::move(live));
+            prune_threshold_ = std::max<std::size_t>(256, heap_.size() * 2);
+        }
+        const bool earliest = heap_.empty() || deadline < heap_.top().deadline;
+        heap_.push(TimerEntry{deadline, next_seq_++, std::move(weak_ctx)});
+        if (earliest) {
+            cv_.notify_one();
+        }
+    }
+
+    ~ContextTimerScheduler() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+};
+
+ContextTimerScheduler& context_timer_scheduler() {
+    static ContextTimerScheduler sched;
+    return sched;
+}
+
 } // namespace
 
 extern "C" {
@@ -425,28 +514,10 @@ cfire_ctx_t cfire_ctx_with_timeout(cfire_ctx_t parent, int64_t ms) {
         cancel_state_impl(child, "deadline exceeded");
         return reinterpret_cast<cfire_ctx_t>(new CtxHandle{1, std::move(child)});
     }
-    std::thread timer([child, ms] {
-        std::unique_lock<std::mutex> lk(child->mu);
-        if (child->cv.wait_for(lk, std::chrono::milliseconds(ms), [&] {
-                return child->cancelled.load(std::memory_order_relaxed);
-            })) {
-            return;
-        }
-        std::vector<std::pair<std::uint64_t, cfire_closure_void>> to_run;
-        child->cancelled.store(true, std::memory_order_relaxed);
-        child->reason = "deadline exceeded";
-        to_run = std::move(child->callbacks);
-        lk.unlock();
-        child->cv.notify_all();
-        child->detach_from_parent();
-        for (auto& [id, cb] : to_run) {
-            (void)id;
-            ContextImpl::invoke_and_free_cb(cb);
-        }
-    });
-    {
-        std::lock_guard<std::mutex> lk(child->mu);
-        child->timer_thread = std::move(timer);
+    if (!child->cancelled.load(std::memory_order_relaxed)) {
+        context_timer_scheduler().schedule(
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(ms),
+            child);
     }
     return reinterpret_cast<cfire_ctx_t>(new CtxHandle{1, std::move(child)});
 }

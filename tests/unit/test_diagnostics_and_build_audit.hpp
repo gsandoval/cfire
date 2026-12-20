@@ -176,6 +176,15 @@ void test_sync_context_parent_lifetime([[maybe_unused]] const std::filesystem::p
     }
     require(weak_child.expired(), "cancelled child context is freed once out of scope");
 
+    // 1b. A dropped uncancelled with_timeout child must not stay pinned by its timer scheduler.
+    ctx::detail::WeakContext weak_timeout;
+    {
+        auto [t, tcancel] = ctx::with_timeout(bg, 60000);
+        weak_timeout = t.weak_for_test();
+        (void)tcancel;
+    }
+    require(weak_timeout.expired(), "dropped uncancelled timeout context is freed immediately");
+
     // 2. Request-scoped children never cancelled explicitly don't accumulate on a long-lived parent.
     for (int i = 0; i < 1000; ++i) {
         auto [c, cancel] = ctx::with_cancel(bg);
