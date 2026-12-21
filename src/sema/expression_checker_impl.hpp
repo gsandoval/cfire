@@ -816,10 +816,7 @@
         }
         if (cf_.fn_sigs.contains(ident)) return true;
         if (!pkg_name_.empty() && cf_.fn_sigs.contains(pkg_name_ + "." + ident)) return true;
-        for (const auto& gv : cf_.ast.global_vars) {
-            if (gv.name == ident) return true;
-        }
-        return false;
+        return cf_.all_global_var_names.contains(ident);
     }
 
 
@@ -850,10 +847,7 @@
         if (name.empty() || is_builtin_ident_sema(name)) return true;
         if (is_ident_in_scope_sema(name)) return true;
         if (is_namespace_ident_sema(name)) return true;
-        if (cf_.struct_tags.contains(name) || cf_.enums.contains(name) || cf_.type_aliases.contains(name) || cf_.variant_to_enum.contains(name)) return true;
-        for (const auto& st : cf_.ast.structs) {
-            if (st.name == name) return true;
-        }
+        if (cf_.struct_tags.contains(name) || cf_.struct_defs.contains(name) || cf_.enums.contains(name) || cf_.type_aliases.contains(name) || cf_.variant_to_enum.contains(name)) return true;
         // Check compound names like `Shape.Circle`, `audio.Waveform::Sine`, `Waveform::Sine`, `http.Response`
         auto dot = name.find('.');
         auto dcol = name.find("::");
@@ -921,13 +915,8 @@
         if (sep == std::string_view::npos) {
             // Bare name declared in the owning (non-main) package is that package's type.
             if (!owner_pkg.empty() && owner_pkg != "main" && !name.starts_with("cfire_pkg_") && !name.starts_with("cfire_std_")) {
-                for (const auto& st : cf_.ast.structs) {
-                    if ((st.name == name || CheckedFile::strip_pkg_mangle(st.name) == name) && st.package_name == owner_pkg) {
-                        return std::format("{}.{}", owner_pkg, name);
-                    }
-                }
-                for (const auto& en : cf_.ast.enums) {
-                    if ((en.name == name || CheckedFile::strip_pkg_mangle(en.name) == name) && en.package_name == owner_pkg) {
+                if (auto pit = cf_.pkg_nominal_types.find(std::string(owner_pkg)); pit != cf_.pkg_nominal_types.end()) {
+                    if (pit->second.contains(std::string(name))) {
                         return std::format("{}.{}", owner_pkg, name);
                     }
                 }
@@ -1746,8 +1735,8 @@
                     return nullptr;
                 };
                 if (obj_id) {
-                    if (auto vt = var_types_.find(obj_id->name); vt != var_types_.end()) {
-                        if (const auto* m = lookup_recv_fallible(vt->second); m && m->is_fallible) {
+                    if (const std::string* vt = lookup_var_type_str(obj_id->name)) {
+                        if (const auto* m = lookup_recv_fallible(*vt); m && m->is_fallible) {
                             if (out_callee) *out_callee = obj_id->name + "." + mem->field;
                             if (out_ret) *out_ret = m->return_type;
                             return true;
@@ -3302,8 +3291,7 @@
         std::string expr_desc;
         if (const auto* id = std::get_if<IdentExpr>(&rhs->node)) {
             if (id->name == "none" || cf_.variant_to_enum.contains(id->name)) return {};
-            const bool is_var = var_types_.contains(id->name) ||
-                std::any_of(cf_.ast.global_vars.begin(), cf_.ast.global_vars.end(), [&](const GlobalVarDecl& gv) { return gv.name == id->name; });
+            const bool is_var = has_var_type(id->name);
             if (!is_var) return {};
             expr_desc = id->name;
         } else if (const auto* mem = std::get_if<MemberExpr>(&rhs->node)) {

@@ -252,4 +252,181 @@ public:
     }
 };
 
+struct SourceFastEntry {
+    struct FileEntry {
+        std::string path{};
+        int64_t mtime_ns = 0;
+        uint64_t size = 0;
+        std::string sha256{};
+    };
+    std::string bin_key{};
+    std::string resolved_backend{};
+    bool used_pch = false;
+    bool used_sharded = false;
+    std::size_t sharded_total_units = 0;
+    std::string obj_fp{};
+    std::vector<std::string> obj_paths{};
+    std::vector<std::string> absent_paths{};
+    std::vector<std::pair<std::string, std::string>> dir_cf_stamps{};
+    std::vector<FileEntry> inputs{};
+};
+
+class SourceFastCache {
+public:
+    static std::filesystem::path meta_path(const std::string& fast_key) {
+        return BinaryCache::dir() / (fast_key + ".srcmeta");
+    }
+
+    static std::string compute_dir_cf_stamp(const std::filesystem::path& dir) {
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec) || ec) {
+            return "missing";
+        }
+        std::vector<std::string> names;
+        for (const auto& de : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec) break;
+            if (!de.is_regular_file(ec)) continue;
+            if (de.path().extension() == ".cf") {
+                names.push_back(de.path().filename().generic_string());
+            }
+        }
+        std::sort(names.begin(), names.end());
+        std::string joined;
+        for (const auto& n : names) {
+            joined += n;
+            joined.push_back('\n');
+        }
+        return sha256_hex(joined);
+    }
+
+    static bool try_read(const std::string& fast_key, SourceFastEntry& out) {
+        out = SourceFastEntry{};
+        if (fast_key.empty()) return false;
+        std::string raw;
+        if (!read_text_file(meta_path(fast_key), raw)) return false;
+
+        std::size_t pos = 0;
+        bool saw_schema = false;
+        while (pos < raw.size()) {
+            std::size_t nl = raw.find('\n', pos);
+            std::string_view line = (nl == std::string::npos)
+                ? std::string_view(raw).substr(pos)
+                : std::string_view(raw).substr(pos, nl - pos);
+            pos = (nl == std::string::npos) ? raw.size() : nl + 1;
+            if (line == "schema=src-fast-v1") {
+                saw_schema = true;
+            } else if (line.starts_with("bin_key=")) {
+                out.bin_key = std::string(line.substr(8));
+            } else if (line.starts_with("backend=")) {
+                out.resolved_backend = std::string(line.substr(8));
+            } else if (line.starts_with("used_pch=")) {
+                out.used_pch = (line.substr(9) == "1");
+            } else if (line.starts_with("used_sharded=")) {
+                out.used_sharded = (line.substr(13) == "1");
+            } else if (line.starts_with("sharded_total=")) {
+                out.sharded_total_units = static_cast<std::size_t>(std::strtoull(std::string(line.substr(14)).c_str(), nullptr, 10));
+            } else if (line.starts_with("obj_fp=")) {
+                out.obj_fp = std::string(line.substr(7));
+            } else if (line.starts_with("obj=")) {
+                out.obj_paths.emplace_back(line.substr(4));
+            } else if (line.starts_with("absent=")) {
+                out.absent_paths.emplace_back(line.substr(7));
+            } else if (line.starts_with("dir=")) {
+                std::string_view rest = line.substr(4);
+                std::size_t sep = rest.find('\t');
+                if (sep != std::string_view::npos) {
+                    out.dir_cf_stamps.emplace_back(rest.substr(0, sep), rest.substr(sep + 1));
+                }
+            } else if (line.starts_with("in=")) {
+                std::string_view rest = line.substr(3);
+                std::size_t t1 = rest.find('\t');
+                if (t1 == std::string_view::npos) continue;
+                std::size_t t2 = rest.find('\t', t1 + 1);
+                if (t2 == std::string_view::npos) continue;
+                std::size_t t3 = rest.find('\t', t2 + 1);
+                if (t3 == std::string_view::npos) continue;
+                SourceFastEntry::FileEntry fe;
+                fe.mtime_ns = static_cast<int64_t>(std::strtoll(std::string(rest.substr(0, t1)).c_str(), nullptr, 10));
+                fe.size = static_cast<uint64_t>(std::strtoull(std::string(rest.substr(t1 + 1, t2 - t1 - 1)).c_str(), nullptr, 10));
+                fe.sha256 = std::string(rest.substr(t2 + 1, t3 - t2 - 1));
+                fe.path = std::string(rest.substr(t3 + 1));
+                out.inputs.push_back(std::move(fe));
+            }
+        }
+        return saw_schema && !out.bin_key.empty() && !out.resolved_backend.empty() && !out.inputs.empty();
+    }
+
+    static void write(const std::string& fast_key, const SourceFastEntry& entry) {
+        if (fast_key.empty() || entry.bin_key.empty() || entry.inputs.empty()) return;
+        std::string txt;
+        txt.reserve(256 + entry.inputs.size() * 140);
+        txt += "schema=src-fast-v1\n";
+        txt += "bin_key=" + entry.bin_key + "\n";
+        txt += "backend=" + entry.resolved_backend + "\n";
+        txt += std::format("used_pch={}\n", entry.used_pch ? 1 : 0);
+        txt += std::format("used_sharded={}\n", entry.used_sharded ? 1 : 0);
+        txt += std::format("sharded_total={}\n", entry.sharded_total_units);
+        txt += "obj_fp=" + entry.obj_fp + "\n";
+        for (const auto& op : entry.obj_paths) {
+            txt += "obj=" + op + "\n";
+        }
+        for (const auto& ap : entry.absent_paths) {
+            txt += "absent=" + ap + "\n";
+        }
+        for (const auto& [dp, st] : entry.dir_cf_stamps) {
+            txt += "dir=" + dp + "\t" + st + "\n";
+        }
+        for (const auto& fe : entry.inputs) {
+            txt += std::format("in={}\t{}\t{}\t{}\n", fe.mtime_ns, fe.size, fe.sha256, fe.path);
+        }
+        atomic_write_text_file(meta_path(fast_key), txt);
+    }
+
+    static bool verify(const SourceFastEntry& entry, bool dev_debug) {
+        if (entry.bin_key.empty() || entry.inputs.empty()) return false;
+        std::error_code ec;
+        for (const auto& ap : entry.absent_paths) {
+            if (std::filesystem::exists(ap, ec)) return false;
+            ec.clear();
+        }
+        for (const auto& [dp, expected_stamp] : entry.dir_cf_stamps) {
+            if (compute_dir_cf_stamp(dp) != expected_stamp) return false;
+        }
+        for (const auto& fe : entry.inputs) {
+            int64_t mtime_ns = 0;
+            uint64_t sz = 0;
+            if (!file_stat_fingerprint(fe.path, mtime_ns, sz)) return false;
+            if (mtime_ns != fe.mtime_ns || sz != fe.size) {
+                bool ok = false;
+                std::string cur_sha = sha256_file_hex(fe.path, &ok);
+                if (!ok || cur_sha.empty() || fe.sha256.empty() || cur_sha != fe.sha256) {
+                    return false;
+                }
+            }
+        }
+#if defined(__APPLE__)
+        if (dev_debug && !entry.obj_fp.empty()) {
+            if (entry.obj_paths.empty()) return false;
+            std::string cur_fp;
+            if (entry.used_sharded) {
+                for (std::size_t i = 0; i < entry.obj_paths.size(); ++i) {
+                    std::filesystem::path p(entry.obj_paths[i]);
+                    if (!std::filesystem::exists(p, ec) || ec) return false;
+                    if (i > 0) cur_fp.push_back(';');
+                    cur_fp += p.filename().string() + "=" + file_fingerprint_string(p);
+                }
+            } else {
+                std::filesystem::path p(entry.obj_paths[0]);
+                if (!std::filesystem::exists(p, ec) || ec) return false;
+                cur_fp = file_fingerprint_string(p);
+            }
+            if (cur_fp != entry.obj_fp) return false;
+        }
+#else
+        (void)dev_debug;
+#endif
+        return true;
+    }
+};
+
 } // namespace cfire::build

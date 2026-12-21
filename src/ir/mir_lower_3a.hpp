@@ -105,6 +105,7 @@ public:
             mg.package_name = gv.ast.package_name;
             mg.type = gv.type;
             mg.is_mut = gv.ast.is_mut;
+            mg.is_stdlib = gv.ast.is_stdlib;
             mg.span = IrSpan{gv.ast.source_path, gv.ast.line, 1};
             bool has_const_lit = false;
             if (gv.value) {
@@ -529,6 +530,8 @@ private:
                         auto cfn = std::make_shared<MirFn>();
                         cfn->sym = owner_.intern_fn(std::format("{}$async_defer_{}", owner_.prog_.sym_name(fn_.sym), pc.idx));
                         cfn->debug_name = std::string(owner_.prog_.sym_name(cfn->sym));
+                        cfn->package_name = fn_.package_name;
+                        cfn->is_stdlib = fn_.is_stdlib;
                         cfn->return_type = frontend::TypeId::Void();
                         cfn->is_lifted_closure = true;
                         cfn->span = sp;
@@ -1246,6 +1249,7 @@ private:
             cfn->sym = owner_.intern_fn(std::format("{}$closure_{}", owner_.prog_.sym_name(fn_.sym), pc.idx));
             cfn->debug_name = std::string(owner_.prog_.sym_name(cfn->sym));
             cfn->package_name = fn_.package_name;
+            cfn->is_stdlib = fn_.is_stdlib;
             cfn->is_lifted_closure = true;
             cfn->return_type = ret_override.value_or(cl.return_type);
             cfn->span = sp;
@@ -1946,7 +1950,7 @@ private:
             mf.param_locals.push_back(pl);
         }
 
-        if (!fn.ast.is_extern_c) {
+        if (!fn.ast.is_extern_c && !fn.ast.body_stripped) {
             b.lower_stmt_list(fn.body);
             b.finalize_cfg(mf.span, fn.is_main);
         } else {

@@ -34,7 +34,9 @@ namespace cfire::build {
     const std::filesystem::path& runtime_dir = {},
     bool test_mode = false,
     const std::unordered_map<std::string, std::string>* source_overlays = nullptr,
-    bool strip_external_pkg_bodies = false
+    bool strip_external_pkg_bodies = false,
+    const std::unordered_set<std::string>* strip_pkg_dirs = nullptr,
+    std::unordered_set<std::string>* out_external_pkg_dirs = nullptr
 ) -> std::expected<void, std::string>;
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto is_ios_target(std::string_view target) noexcept -> bool;
@@ -227,7 +229,9 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
     const std::filesystem::path& runtime_dir,
     bool test_mode,
     const std::unordered_map<std::string, std::string>* source_overlays,
-    bool strip_external_pkg_bodies) -> std::expected<void, std::string> {
+    bool strip_external_pkg_bodies,
+    const std::unordered_set<std::string>* strip_pkg_dirs,
+    std::unordered_set<std::string>* out_external_pkg_dirs) -> std::expected<void, std::string> {
     if (!runtime_dir.empty()) {
         cfire::StdlibRegistry::instance().init(runtime_dir);
     } else {
@@ -487,6 +491,17 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
             }
 
             plan.local_cf_packages.push_back(imp.path);
+            std::string pkg_dir_canon;
+            if (!pkg_dir.empty()) {
+                std::error_code pdec;
+                auto pcp = std::filesystem::weakly_canonical(pkg_dir, pdec);
+                pkg_dir_canon = (!pdec && !pcp.empty()) ? pcp.string() : pkg_dir.lexically_normal().string();
+                if (!item.is_auto_sibling && out_external_pkg_dirs != nullptr) {
+                    out_external_pkg_dirs->insert(pkg_dir_canon);
+                }
+            }
+            const bool dir_is_stripped =
+                strip_pkg_dirs != nullptr && !pkg_dir_canon.empty() && strip_pkg_dirs->contains(pkg_dir_canon);
 
             for (const auto& fpath : cf_files) {
                 std::string canon = std::filesystem::weakly_canonical(fpath).string();
@@ -504,7 +519,9 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
                     continue;
                 }
 
-                const bool try_strip_local = strip_external_pkg_bodies && !item.is_auto_sibling && !is_test_entry;
+                const bool try_strip_local =
+                    !item.is_auto_sibling &&
+                    ((strip_external_pkg_bodies && !is_test_entry) || dir_is_stripped);
                 std::expected<frontend::FileAST, std::string> sub_ast = try_strip_local
                     ? parse_or_get_stripped_ast(fpath, canon, source_overlays, true)
                     : parse_or_get_stripped_ast(fpath, canon, source_overlays, false);

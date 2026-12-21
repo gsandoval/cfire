@@ -1241,7 +1241,8 @@ inline void parse_fmt_pattern_chunks(
                             is_plain = true;
                         }
                     }
-                    if (!is_plain && !arg_val.starts_with("&")) {
+                    if (!is_plain && !arg_val.starts_with("&") &&
+                        ex.args[i].intent != "mut" && ex.args[i].intent != "out") {
                         arg_val = std::format("cfire::c_arg({})", arg_val);
                     }
                 }

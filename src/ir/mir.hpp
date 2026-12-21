@@ -658,6 +658,7 @@ struct MirGlobal {
     std::string package_name{};
     frontend::TypeId type{};
     bool is_mut = false;
+    bool is_stdlib = false;
     std::optional<MirRValue> init{};
     IrSpan span{};
 };

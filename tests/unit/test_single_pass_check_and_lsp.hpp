@@ -509,5 +509,183 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         }
     }
 
+    // 7. Regression guard: check_path & cfire fix batch clean packages and reuse imported package analysis
+    {
+        ScopedTempDir ws("cfire_check_scaling_guard");
+        std::error_code ec;
+        auto dom_dir = ws.path / "dom";
+        auto app_dir = ws.path / "app";
+        auto mains_dir = ws.path / "mains";
+        std::filesystem::create_directories(dom_dir, ec);
+        std::filesystem::create_directories(app_dir, ec);
+        std::filesystem::create_directories(mains_dir, ec);
+
+        // Large imported package: 15 files, 150 structs, 300 typed globals, 150 functions.
+        for (int fi = 0; fi < 15; ++fi) {
+            std::string src = "package dom\n";
+            for (int i = 0; i < 10; ++i) {
+                int idx = fi * 10 + i;
+                src += std::format("pub type Rec{} struct {{ id: i64, name: str }}\n", idx);
+            }
+            for (int i = 0; i < 20; ++i) {
+                int idx = fi * 20 + i;
+                src += std::format("pub CONST_{}: str = \"v{}\"\n", idx, idx);
+            }
+            for (int i = 0; i < 10; ++i) {
+                int idx = fi * 10 + i;
+                src += std::format("pub fn dom_fn_{}(a: str, b: i64) -> Rec{} {{ return Rec{}{{ id: b, name: a }} }}\n",
+                    idx, fi * 10, fi * 10);
+            }
+            require(cfire::fs::write_text(dom_dir / std::format("d{:02d}.cf", fi), src).has_value(), "write dom file");
+        }
+
+        // Package app: 25 files importing ../dom and core:collections.
+        for (int fi = 0; fi < 25; ++fi) {
+            std::string src = "package app\nimport \"../dom\"\nimport \"core:collections\"\n";
+            for (int i = 0; i < 10; ++i) {
+                int idx = fi * 10 + i;
+                int di = idx % 150;
+                int ri = (di / 10) * 10;
+                src += std::format(
+                    "pub fn app_fn_{}(x: str, n: i64) -> dom.Rec{} {{\n"
+                    "    mut m := make(collections.Map[str, i64])\n"
+                    "    m.insert(dom.CONST_{}, n)\n"
+                    "    return dom.dom_fn_{}(x, i64(m.length()))\n"
+                    "}}\n",
+                    idx, ri, idx % 300, di);
+            }
+            require(cfire::fs::write_text(app_dir / std::format("a{:02d}.cf", fi), src).has_value(), "write app file");
+        }
+
+        // Separate package main files: 15 independent files all importing ../dom.
+        for (int fi = 0; fi < 15; ++fi) {
+            std::string src = std::format(
+                "package main\nimport \"../dom\"\n"
+                "fn main() {{\n"
+                "    r := dom.dom_fn_{}(dom.CONST_{}, {})\n"
+                "    _ = r.id\n"
+                "}}\n",
+                fi % 150, fi % 300, fi);
+            require(cfire::fs::write_text(mains_dir / std::format("m{:02d}.cf", fi), src).has_value(), "write mains file");
+        }
+
+        cfire::analysis::CheckOptions copts;
+        copts.verify_cpp_backend = false;
+
+        // 7a. Measure single-file check vs 25-file package directory check.
+        auto t0 = std::chrono::steady_clock::now();
+        auto single_content = cfire::fs::read_text(app_dir / "a00.cf").value_or("");
+        auto single_diags = cfire::analysis::check_source((app_dir / "a00.cf").string(), single_content, copts);
+        auto t1 = std::chrono::steady_clock::now();
+        auto app_diags = cfire::analysis::check_path(app_dir, copts);
+        auto t2 = std::chrono::steady_clock::now();
+        auto mains_diags = cfire::analysis::check_path(mains_dir, copts);
+        auto t3 = std::chrono::steady_clock::now();
+
+        auto single_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+        auto app_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
+        auto mains_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2).count();
+
+        require(app_diags.empty(), std::format("7a: expected 0 diags in app/, got {}", app_diags.size()));
+        require(mains_diags.empty(), std::format("7a: expected 0 diags in mains/, got {}", mains_diags.size()));
+        require(single_diags.empty(), std::format("7a: expected 0 diags in app/a00.cf, got {}", single_diags.size()));
+        // Package batching must stay near O(1) of a single file (never 25x).
+        long long app_cap = std::max<long long>(2000, single_ms * 4 + 500);
+        require(app_ms <= app_cap,
+            std::format("7a scaling regression: check_path(25-file app) took {} ms vs single file {} ms (cap {} ms)",
+                app_ms, single_ms, app_cap));
+        long long mains_cap = std::max<long long>(4000, single_ms * 8 + 1000);
+        require(mains_ms <= mains_cap,
+            std::format("7a scaling regression: check_path(15 mains) took {} ms vs single file {} ms (cap {} ms)",
+                mains_ms, single_ms, mains_cap));
+
+        // 7b. Sibling diagnostic parity (exact file, line, col, and fix-it) under package batching.
+        auto a12_path = app_dir / "a12.cf";
+        auto a12_orig = cfire::fs::read_text(a12_path).value_or("");
+        std::string a12_bad = a12_orig +
+            "\npub fn bad_join(items: []str) -> str {\n"
+            "    return items.join(\",\")\n"
+            "}\n";
+        require(cfire::fs::write_text(a12_path, a12_bad).has_value(), "write a12 bad_join");
+        auto bad_diags = cfire::analysis::check_path(app_dir, copts);
+        bool saw_a12_retired = false;
+        for (const auto& d : bad_diags) {
+            if (d.code == "cfire/RETIRED-API" && d.file.contains("a12.cf") && d.col > 1 && !d.fixits.empty()) {
+                saw_a12_retired = true;
+            }
+        }
+        require(saw_a12_retired, "7b: check_path must report sibling a12.cf RETIRED-API with exact col and fix-it");
+
+        // 7c. cfire fix --only cfire/RETIRED-API on batched package rewrites sibling file quickly.
+        auto f0 = std::chrono::steady_clock::now();
+        auto fix_res = run_cfire(std::format("fix --only cfire/RETIRED-API \"{}\"", app_dir.string()));
+        auto f1 = std::chrono::steady_clock::now();
+        auto fix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(f1 - f0).count();
+        fix_res.assert_ok("7c: cfire fix --only cfire/RETIRED-API app/");
+        auto a12_fixed = cfire::fs::read_text(a12_path).value_or("");
+        require(a12_fixed.contains("str.join(items, \",\")"),
+            std::format("7c: expected str.join rewrite in a12.cf, got: {}", a12_fixed));
+        require(fix_ms <= 5000, std::format("7c scaling regression: cfire fix on 25-file app took {} ms", fix_ms));
+
+        // 7d. Syntax error fallback: broken file in app/ must still report both syntax error and valid sibling errors.
+        auto a13_path = app_dir / "a13.cf";
+        auto a13_orig = cfire::fs::read_text(a13_path).value_or("");
+        require(cfire::fs::write_text(a13_path, "package app\npub fn broken( {\n").has_value(), "write syntax error");
+        require(cfire::fs::write_text(a12_path, a12_bad).has_value(), "restore bad_join in a12.cf");
+        auto syn_diags = cfire::analysis::check_path(app_dir, copts);
+        bool saw_syn = false, saw_sib = false;
+        for (const auto& d : syn_diags) {
+            if (d.code == "cfire/SYNTAX" && d.file.contains("a13.cf")) saw_syn = true;
+            if (d.code == "cfire/RETIRED-API" && d.file.contains("a12.cf")) saw_sib = true;
+        }
+        require(saw_syn && saw_sib,
+            std::format("7d: syntax fallback must report both a13 syntax error ({}) and a12 retired api ({})", saw_syn, saw_sib));
+        (void)a13_orig;
+    }
+
+    // 8. import cpp C++ function template interop (top-level, namespaced, mut str, stdlib-colliding alias)
+    {
+        ScopedTempDir ws("cfire_cpp_template_interop");
+        auto hdr = ws.path / "tmpl_helpers.hpp";
+        require(cfire::fs::write_text(hdr,
+            "#pragma once\n"
+            "#include <string>\n"
+            "template <class C, class S>\n"
+            "void fill_from_cfg(const C& cfg, S& state) { state.y = cfg.x + 1; }\n"
+            "template <class C, class S>\n"
+            "void append_msg(const C& cfg, S& state) { state += cfg; }\n"
+            "namespace tns {\n"
+            "template <class C, class S>\n"
+            "void bump_state(const C& cfg, S& state) { state.y += cfg.x; }\n"
+            "}\n").has_value(), "write tmpl_helpers.hpp");
+
+        auto main_cf = ws.path / "main.cf";
+        require(cfire::fs::write_text(main_cf,
+            "package main\n"
+            "import cpp \"tmpl_helpers.hpp\" as time\n"
+            "type Cfg struct { x: i32 }\n"
+            "type State struct { y: i32 }\n"
+            "fn main() {\n"
+            "    cfg := Cfg{ x: 40 }\n"
+            "    mut st := State{ y: 0 }\n"
+            "    time.fill_from_cfg(cfg, mut st)\n"
+            "    time.tns::bump_state(cfg, mut st)\n"
+            "    mut msg := \"hi:\"\n"
+            "    time.append_msg(\"ok\", mut msg)\n"
+            "    println(\"{}:{}\", st.y, msg)\n"
+            "}\n").has_value(), "write main.cf");
+
+        auto chk = run_cfire(std::format("check \"{}\" --include \"{}\"", main_cf.string(), ws.path.string()));
+        chk.assert_ok("8: cfire check on import cpp template with stdlib-colliding alias");
+
+        auto out_bin = ws.path / "tmpl_bin";
+        auto bld = run_cfire(std::format("build \"{}\" --include \"{}\" -o \"{}\"",
+            main_cf.string(), ws.path.string(), out_bin.string()));
+        bld.assert_ok("8: cfire build on import cpp template with mut str & namespace");
+        int run_rc = 0;
+        auto run = cfire::bridge::run_command_capture(out_bin.string(), run_rc);
+        require(run_rc == 0 && run.contains("81:hi:ok"), std::format("8: rc={} unexpected output: {}", run_rc, run));
+    }
+
     std::println("--- PASS: test_single_pass_in_memory_check");
 }

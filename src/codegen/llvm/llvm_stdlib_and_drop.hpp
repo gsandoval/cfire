@@ -215,7 +215,7 @@
     auto ensure_fmt_helper(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (auto it = fmt_helper_cache_.find(t.index); it != fmt_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_fmt_t{}", t.index);
+        std::string h = std::format("@__cf_fmt_t{}", type_stable_tag(t));
         fmt_helper_cache_[t.index] = h;
         pending_fmt_types_.emplace_back(t, h);
         return h;
@@ -722,7 +722,7 @@
     auto ensure_col_clone_wrap(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (!type_needs_drop(t)) return "null";
-        std::string h = std::format("@__cf_col_clone_t{}", t.index);
+        std::string h = std::format("@__cf_col_clone_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -740,7 +740,7 @@
     auto ensure_col_drop_wrap(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (!type_needs_drop(t)) return "null";
-        std::string h = std::format("@__cf_col_drop_t{}", t.index);
+        std::string h = std::format("@__cf_col_drop_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -757,7 +757,7 @@
     auto ensure_col_default_wrap(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (!is_col_container_type(t)) return "null";
-        std::string h = std::format("@__cf_col_def_t{}", t.index);
+        std::string h = std::format("@__cf_col_def_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -800,7 +800,7 @@
 
     auto ensure_col_hash_tramp(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
-        std::string h = std::format("@__cf_col_hash_t{}", t.index);
+        std::string h = std::format("@__cf_col_hash_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -818,7 +818,7 @@
 
     auto ensure_col_eq_tramp(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
-        std::string h = std::format("@__cf_col_eq_t{}", t.index);
+        std::string h = std::format("@__cf_col_eq_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -835,7 +835,7 @@
 
     auto ensure_col_less_tramp(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
-        std::string h = std::format("@__cf_col_less_t{}", t.index);
+        std::string h = std::format("@__cf_col_less_t{}", type_stable_tag(t));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -855,7 +855,7 @@
         key_t = resolve_type(key_t);
         std::string el_ll = llvm_type(el_t);
         std::string key_ll = key_t.is_valid() ? llvm_type(key_t) : el_ll;
-        std::string h = std::format("@__cf_col_cp_{}_t{}_k{}", kind, el_t.index, key_t.is_valid() ? key_t.index : 0);
+        std::string h = std::format("@__cf_col_cp_{}_t{}_k{}", kind, type_stable_tag(el_t), key_t.is_valid() ? type_stable_tag(key_t) : std::string("000000000000"));
         if (!col_helper_emitted_.insert(h).second) return h;
         auto saved_body = fn_body_.str();
         auto saved_reg = next_reg_; auto saved_lbl = next_lbl_; auto saved_sp = current_sp_id_;
@@ -1391,7 +1391,7 @@
         t = resolve_type(t);
         if (!t.is_valid() || t.is_unknown()) t = frontend::TypeId::Int64();
         if (auto it = json_parse_helper_cache_.find(t.index); it != json_parse_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_json_parse_t{}", t.index);
+        std::string h = std::format("@__cf_json_parse_t{}", type_stable_tag(t));
         json_parse_helper_cache_[t.index] = h;
         pending_json_parse_types_.emplace_back(t, h);
         return h;
@@ -1401,7 +1401,7 @@
         t = resolve_type(t);
         if (!t.is_valid() || t.is_unknown()) t = frontend::TypeId::Int64();
         if (auto it = json_str_helper_cache_.find(t.index); it != json_str_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_json_str_t{}", t.index);
+        std::string h = std::format("@__cf_json_str_t{}", type_stable_tag(t));
         json_str_helper_cache_[t.index] = h;
         pending_json_str_types_.emplace_back(t, h);
         return h;
@@ -2477,7 +2477,7 @@
     auto ensure_drop_helper(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (auto it = drop_helper_cache_.find(t.index); it != drop_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_drop_t{}", t.index);
+        std::string h = std::format("@__cf_drop_t{}", type_stable_tag(t));
         drop_helper_cache_[t.index] = h;
         pending_drop_types_.emplace_back(t, h);
         return h;
@@ -2646,7 +2646,7 @@
     auto ensure_clone_helper(frontend::TypeId t) -> std::string {
         t = resolve_type(t);
         if (auto it = clone_helper_cache_.find(t.index); it != clone_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_clone_t{}", t.index);
+        std::string h = std::format("@__cf_clone_t{}", type_stable_tag(t));
         clone_helper_cache_[t.index] = h;
         pending_clone_types_.emplace_back(t, h);
         return h;

@@ -2,6 +2,7 @@
 // src/codegen/c11_emitter.hpp — Sound Eligibility Checker & Strict ISO C11 PureBackend Emitter
 
 #include "../build/manifest.hpp"
+#include "../codegen.hpp"
 #include "../ir/mir.hpp"
 #include <expected>
 #include <string>
@@ -34,6 +35,12 @@ struct C11Eligibility {
     const cfire::ir::MirProgram& mir,
     const cfire::build::BuildPlan& plan
 ) -> std::expected<std::string, std::string>;
+
+[[nodiscard]] CFIRE_C11_INLINE auto emit_sharded_c11(
+    const cfire::ir::IrProgram& hir,
+    const cfire::ir::MirProgram& mir,
+    const cfire::build::BuildPlan& plan
+) -> std::expected<cfire::frontend::ShardedEmission, std::string>;
 
 } // namespace cfire::codegen
 

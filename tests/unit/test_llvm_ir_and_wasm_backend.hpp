@@ -1298,5 +1298,217 @@ fn main() {
         }
     }
 
+    // Pillar 1-3: Persistent monolithic obj cache, multi-package sharded incremental builds,
+    // global libcfire_std_<pkg>.a reuse, and SourceFastCache (.srcmeta) restore/invalidation.
+    {
+        struct BuildFlagsGuard {
+            std::string prev_backend = cfire::build::g_backend_mode;
+            bool prev_no_shard = cfire::build::g_no_shard;
+            bool prev_no_bcache = cfire::build::g_no_binary_cache;
+            cfire::build::BuildProfile prev_prof = cfire::build::g_build_profile;
+            ~BuildFlagsGuard() {
+                cfire::build::g_backend_mode = prev_backend;
+                cfire::build::g_no_shard = prev_no_shard;
+                cfire::build::g_no_binary_cache = prev_no_bcache;
+                cfire::build::set_build_profile(prev_prof);
+            }
+        } guard;
+
+        // 1. Monolithic obj_cache_hit on --backend=llvm and --backend=c
+        for (const char* be : {"llvm", "c"}) {
+            ScopedTempDir odir(std::format("mono_obj_{}", be));
+            auto cf = odir.file("main.cf", R"CF(package main
+fn add(a: i64, b: i64) -> i64 { return a + b }
+fn main() { println("{}", add(19, 23)) }
+)CF");
+            auto out_bin = odir.path / "app";
+            cfire::build::g_backend_mode = be;
+            cfire::build::g_no_shard = true;
+            cfire::build::g_no_binary_cache = true;
+            cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+
+            auto r1 = cfire::build::build_native(cf, rt_dir, out_bin, false, false);
+            require(r1.has_value() && r1->resolved_backend == be,
+                std::format("mono obj build1 ({}) failed: {}", be, r1 ? r1->resolved_backend : r1.error()));
+
+            auto obj_dir = odir.path / ".cfire" / "obj";
+            std::filesystem::path found_obj;
+            std::error_code ec;
+            for (const auto& de : std::filesystem::directory_iterator(obj_dir, ec)) {
+                if (de.is_regular_file(ec) && de.path().extension() == ".o") {
+                    found_obj = de.path();
+                    break;
+                }
+            }
+            require(!found_obj.empty(), std::format("mono obj ({}) produced cached .o", be));
+            auto mtime1 = std::filesystem::last_write_time(found_obj, ec);
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::filesystem::remove(out_bin, ec);
+            auto r2 = cfire::build::build_native(cf, rt_dir, out_bin, false, false);
+            require(r2.has_value(), std::format("mono obj build2 ({}) failed: {}", be, r2 ? "" : r2.error()));
+            auto mtime2 = std::filesystem::last_write_time(found_obj, ec);
+            require(mtime1 == mtime2, std::format("mono obj ({}) reused cached .o without recompiling", be));
+        }
+
+        // 2. Multi-package sharded incremental rebuild + cross-project libcfire_std_*.a reuse
+        for (const char* be : {"llvm", "c"}) {
+            ScopedTempDir sdir(std::format("sharded_inc_{}", be));
+            std::filesystem::create_directories(sdir.path / "pkga");
+            std::filesystem::create_directories(sdir.path / "pkgb");
+            auto pkga_cf = sdir.file("pkga/a.cf", R"CF(package pkga
+pub mut g_offset: i64 = 10
+pub fn compute_a(x: i64) -> i64 {
+    scale := 2
+    f := |v: i64| -> i64 { return v * scale + g_offset }
+    return f(x)
+}
+)CF");
+            sdir.file("pkgb/b.cf", R"CF(package pkgb
+import "core:math"
+pub fn compute_b(x: i64) -> i64 {
+    return i64(math.hypot(3.0, 4.0)) + x
+}
+)CF");
+            auto main_cf = sdir.file("main.cf", R"CF(package main
+import "./pkga" as pa
+import "./pkgb" as pb
+import "core:encoding/hex"
+fn main() {
+    a := pa.compute_a(7)
+    b := pb.compute_b(12)
+    h := hex.encode([byte(0xCA), byte(0xFE)])
+    println("{} {} {}", a, b, h)
+}
+)CF");
+            auto out_bin = sdir.path / "app";
+            cfire::build::g_backend_mode = be;
+            cfire::build::g_no_shard = false;
+            cfire::build::g_no_binary_cache = true;
+            cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+
+            auto r1 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(r1.has_value() && r1->resolved_backend == be,
+                std::format("sharded build1 ({}) failed: {}", be, r1 ? r1->resolved_backend : r1.error()));
+            require(r1->used_sharded && r1->sharded_total_units >= 4,
+                std::format("sharded build1 ({}) expected >=4 shards, got used={} total={}",
+                    be, r1->used_sharded, r1->sharded_total_units));
+            int rc1 = 0;
+            std::string o1 = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc1);
+            require(rc1 == 0 && o1.contains("24 17 cafe"),
+                std::format("sharded build1 ({}) bad output rc={}: {}", be, rc1, o1));
+
+            // Edit ONLY pkga/a.cf -> only 1 shard should recompile
+            sdir.file("pkga/a.cf", R"CF(package pkga
+pub mut g_offset: i64 = 100
+pub fn compute_a(x: i64) -> i64 {
+    scale := 2
+    f := |v: i64| -> i64 { return v * scale + g_offset }
+    return f(x)
+}
+)CF");
+            auto r2 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(r2.has_value() && r2->used_sharded,
+                std::format("sharded build2 ({}) failed: {}", be, r2 ? "" : r2.error()));
+            require(r2->sharded_recompiled_units == 1,
+                std::format("sharded build2 ({}) expected exactly 1 recompiled unit, got {}",
+                    be, r2->sharded_recompiled_units));
+            int rc2 = 0;
+            std::string o2 = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc2);
+            require(rc2 == 0 && o2.contains("114 17 cafe"),
+                std::format("sharded build2 ({}) bad output rc={}: {}", be, rc2, o2));
+
+            // Verify global libcfire_std_*.a cache populated under backend namespace and reused by a second project
+            const char* ns = (std::string_view(be) == "llvm") ? "llvm" : "c11";
+            auto std_cache = cfire::detail::user_cache_dir("std") / ns;
+            bool saw_std_ar = false;
+            std::error_code ec;
+            if (std::filesystem::exists(std_cache, ec)) {
+                for (const auto& de : std::filesystem::recursive_directory_iterator(std_cache, ec)) {
+                    if (de.is_regular_file(ec) && de.path().filename().string().starts_with("libcfire_std_") &&
+                        de.path().extension() == ".a") {
+                        saw_std_ar = true;
+                        break;
+                    }
+                }
+            }
+            require(saw_std_ar, std::format("sharded ({}) must populate global stdlib archive cache at {}", be, std_cache.string()));
+
+            ScopedTempDir sdir2(std::format("sharded_reuse_{}", be));
+            auto main2_cf = sdir2.file("main.cf", R"CF(package main
+import "core:encoding/hex"
+fn main() {
+    println("{}", hex.encode([byte(0xBE), byte(0xEF)]))
+}
+)CF");
+            auto r3 = cfire::build::build_native(main2_cf, rt_dir, sdir2.path / "app2", false, false);
+            require(r3.has_value() && r3->used_sharded && r3->sharded_total_units >= 2,
+                std::format("sharded reuse build ({}) failed: {}", be, r3 ? "" : r3.error()));
+            require(r3->sharded_recompiled_units == 1,
+                std::format("sharded reuse ({}) expected only main recompiled (std archive reused), got {} of {}",
+                    be, r3->sharded_recompiled_units, r3->sharded_total_units));
+        }
+
+        // 3. SourceFastCache (.srcmeta) restore & invalidation
+        {
+            ScopedTempDir fdir("source_fast_cache");
+            std::filesystem::create_directories(fdir.path / "sub");
+            fdir.file("sub/val.cf", R"CF(package sub
+pub fn answer() -> i64 { return 42 }
+)CF");
+            auto main_cf = fdir.file("main.cf", R"CF(package main
+import "./sub" as s
+fn main() { println("ans={}", s.answer()) }
+)CF");
+            auto out_bin = fdir.path / "app";
+            cfire::build::g_backend_mode = "auto";
+            cfire::build::g_no_shard = false;
+            cfire::build::g_no_binary_cache = false;
+            cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+
+            auto b1 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(b1.has_value() && b1->resolved_backend == "c",
+                std::format("fast cache build1 failed: {}", b1 ? b1->resolved_backend : b1.error()));
+
+            std::error_code ec;
+            std::filesystem::remove(out_bin, ec);
+            auto b2 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(b2.has_value() && b2->resolved_backend == "c" && b2->sharded_recompiled_units == 0,
+                "fast cache build2 restores binary cleanly");
+            int rc2 = 0;
+            std::string o2 = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc2);
+            require(rc2 == 0 && o2.contains("ans=42"), "fast cache build2 output matches 42");
+
+            // Also verify explicit --backend=llvm restores via SourceFastCache
+            cfire::build::g_backend_mode = "llvm";
+            auto l1 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(l1.has_value() && l1->resolved_backend == "llvm",
+                std::format("fast cache llvm build1 failed: {}", l1 ? l1->resolved_backend : l1.error()));
+            std::filesystem::remove(out_bin, ec);
+            auto l2 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(l2.has_value() && l2->resolved_backend == "llvm" && l2->sharded_recompiled_units == 0,
+                "fast cache llvm build2 restores binary cleanly");
+            cfire::build::g_backend_mode = "auto";
+
+            // Modify imported package .cf -> invalidates .srcmeta
+            fdir.file("sub/val.cf", R"CF(package sub
+pub fn answer() -> i64 { return 99 }
+)CF");
+            auto b3 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(b3.has_value(), std::format("fast cache build3 failed: {}", b3 ? "" : b3.error()));
+            int rc3 = 0;
+            std::string o3 = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc3);
+            require(rc3 == 0 && o3.contains("ans=99"), std::format("fast cache build3 invalidated on sub edit: {}", o3));
+
+            // Add brand-new .cf file in sub/ -> dir_cf_stamps invalidates .srcmeta
+            fdir.file("sub/extra.cf", R"CF(package sub
+pub fn bonus() -> i64 { return 1 }
+)CF");
+            auto b4 = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+            require(b4.has_value() && b4->resolved_cf_files.size() >= 3,
+                "fast cache build4 invalidated on newly added .cf in sub/ and re-ran frontend");
+        }
+    }
+
     std::println("--- PASS: test_llvm_ir_and_wasm_backend");
 }

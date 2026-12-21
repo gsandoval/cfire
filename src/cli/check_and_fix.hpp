@@ -45,159 +45,257 @@ namespace cfire::cli {
         std::vector<std::string> file_jsons;
         bool any_read_error = false;
 
-        for (const auto& fpath : fix_files) {
-            auto raw_txt = cfire::build::read_file_text(fpath);
+        struct FixFileState {
+            std::filesystem::path path;
+            std::string canon;
+            std::string canon_dir;
+            std::string pkg_name;
+            std::string current_text;
+            std::vector<cfire::diag::FixItEdit> total_applied;
+            bool read_ok = false;
+            bool is_test = false;
+            bool has_syntax_errors = false;
+            bool groupable = false;
+            bool rewrote_import_path = false;
+        };
+        std::vector<FixFileState> states(fix_files.size());
+        std::unordered_map<std::string, std::vector<std::size_t>> pkg_groups;
+        std::unordered_map<std::string, bool> pkg_group_has_syntax_err;
+        cfire::build::BuildPlan fix_plat_plan;
+
+        for (std::size_t i = 0; i < fix_files.size(); ++i) {
+            auto& st = states[i];
+            st.path = fix_files[i];
+            auto raw_txt = cfire::build::read_file_text(st.path);
             if (!raw_txt) {
                 any_read_error = true;
                 if (json_mode && fix_files.size() == 1) {
                     std::println("{{\"success\": false, \"file\": \"{}\", \"applied_fixes\": 0, \"edits\": []}}",
-                        cfire::diag::json_escape(fpath.string()));
+                        cfire::diag::json_escape(st.path.string()));
                     return 1;
                 } else if (!json_mode) {
-                    std::println(stderr, "error reading '{}': {}", fpath.string(), raw_txt.error());
+                    std::println(stderr, "error reading '{}': {}", st.path.string(), raw_txt.error());
                 }
                 continue;
             }
-
-            std::string current_text = *raw_txt;
-            std::vector<cfire::diag::FixItEdit> total_applied;
-
+            st.read_ok = true;
+            st.current_text = std::move(*raw_txt);
             std::error_code fcan_ec;
-            const auto fpath_canon = std::filesystem::weakly_canonical(fpath, fcan_ec);
-            auto same_file = [&](std::string_view df) -> bool {
-                if (df.empty() || df == fpath.string()) return true;
+            auto cp = std::filesystem::weakly_canonical(st.path, fcan_ec);
+            st.canon = (!fcan_ec && !cp.empty()) ? cp.string() : st.path.lexically_normal().string();
+            auto pdir = st.path.parent_path().empty() ? std::filesystem::path(".") : st.path.parent_path();
+            std::error_code dec;
+            auto dcp = std::filesystem::weakly_canonical(pdir, dec);
+            st.canon_dir = (!dec && !dcp.empty()) ? dcp.string() : pdir.lexically_normal().string();
+            st.is_test = st.path.filename().string().ends_with("_test.cf");
+
+            if (fix_files.size() > 1) {
+                auto pres = cfire::frontend::parse_source_resilient(st.path.string(), st.current_text);
+                st.pkg_name = pres.ast.package_name;
+                st.has_syntax_errors = !pres.source_errors.empty();
+                st.groupable = !st.pkg_name.empty() &&
+                               st.pkg_name != "main" &&
+                               st.pkg_name != "build" &&
+                               cfire::build::is_platform_file_enabled(st.path, fix_plat_plan);
+                if (st.groupable) {
+                    std::string gkey = st.canon_dir + "::" + st.pkg_name;
+                    pkg_groups[gkey].push_back(i);
+                    if (st.has_syntax_errors) pkg_group_has_syntax_err[gkey] = true;
+                }
+            }
+        }
+
+        auto is_unresolved_code = [](std::string_view code) -> bool {
+            return code == "cfire/UNRESOLVED-PACKAGE" || code == "cfire/UNKNOWN-MODULE" ||
+                   code == "cfire/INVALID-IMPORT" || code == "cfire/UNDECLARED-TYPE" ||
+                   code == "cfire/UNDECLARED-IDENT" || code == "cfire/UNKNOWN-METHOD" ||
+                   code == "cfire/UNKNOWN-FIELD" || code == "cfire/UNKNOWN-STDLIB-FN" ||
+                   code == "cfire/UNKNOWN-STDLIB-TYPE" || code == "cfire/SYNTAX";
+        };
+        auto is_token_removal_fix_code = [](std::string_view code) -> bool {
+            return code == "cfire/REDUNDANT-TRY" || code == "cfire/REDUNDANT-OR" ||
+                   code == "cfire/REDUNDANT-CALLSITE-INTENT" || code == "cfire/UNUSED-IMPORT";
+        };
+
+        auto run_fix_batch = [&](const std::vector<std::size_t>& batch) {
+            if (batch.empty()) return;
+            std::unordered_map<std::string, std::size_t> batch_file_map;
+            for (std::size_t idx : batch) {
+                batch_file_map[states[idx].path.string()] = idx;
+                batch_file_map[states[idx].path.lexically_normal().string()] = idx;
+                batch_file_map[states[idx].canon] = idx;
+            }
+            auto find_batch_member = [&](std::string_view df) -> std::optional<std::size_t> {
+                if (df.empty()) return batch.front();
+                std::string s(df);
+                if (auto it = batch_file_map.find(s); it != batch_file_map.end()) return it->second;
+                std::string norm = std::filesystem::path(s).lexically_normal().string();
+                if (auto it = batch_file_map.find(norm); it != batch_file_map.end()) return it->second;
                 std::error_code dec;
-                auto dc = std::filesystem::weakly_canonical(std::filesystem::path(df), dec);
-                if (!fcan_ec && !dec && !fpath_canon.empty() && !dc.empty()) return dc == fpath_canon;
-                return std::filesystem::path(df).lexically_normal() == fpath.lexically_normal();
-            };
-            auto is_unresolved_code = [](std::string_view code) -> bool {
-                return code == "cfire/UNRESOLVED-PACKAGE" || code == "cfire/UNKNOWN-MODULE" ||
-                       code == "cfire/INVALID-IMPORT" || code == "cfire/UNDECLARED-TYPE" ||
-                       code == "cfire/UNDECLARED-IDENT" || code == "cfire/UNKNOWN-METHOD" ||
-                       code == "cfire/UNKNOWN-FIELD" || code == "cfire/UNKNOWN-STDLIB-FN" ||
-                       code == "cfire/UNKNOWN-STDLIB-TYPE" || code == "cfire/SYNTAX";
-            };
-            auto is_token_removal_fix_code = [](std::string_view code) -> bool {
-                return code == "cfire/REDUNDANT-TRY" || code == "cfire/REDUNDANT-OR" ||
-                       code == "cfire/REDUNDANT-CALLSITE-INTENT" || code == "cfire/UNUSED-IMPORT";
+                auto dc = std::filesystem::weakly_canonical(std::filesystem::path(s), dec);
+                if (!dec && !dc.empty()) {
+                    if (auto it = batch_file_map.find(dc.string()); it != batch_file_map.end()) return it->second;
+                }
+                return std::nullopt;
             };
 
-            bool rewrote_import_path = false;
+            const std::size_t rep_idx = batch.front();
             for (int pass = 0; pass < 8; ++pass) {
-                auto pres = cfire::frontend::parse_source_resilient(fpath.string(), current_text);
-                auto lines = cfire::diag::split_lines(current_text);
-                std::vector<cfire::diag::FixItEdit> pass_edits;
+                std::unordered_map<std::size_t, std::vector<cfire::diag::FixItEdit>> pass_edits_by_idx;
+                std::unordered_map<std::size_t, bool> has_batch_import_fix;
+                std::unordered_map<std::size_t, bool> queued_map_rewrite;
 
-                // 1. Missing stdlib imports
-                auto import_fixes = wanted("cfire/MISSING-IMPORT") ? cfire::diag::detect_missing_stdlib_imports(pres.ast, lines)
-                                                                     : decltype(cfire::diag::detect_missing_stdlib_imports(pres.ast, lines)){};
-                bool has_batch_import_fix = !import_fixes.empty();
-                for (auto& f : import_fixes) {
-                    if (only.empty() && f.applicability != cfire::diag::FixApplicability::MachineApplicable) continue;
-                    rewrote_import_path = true;
-                    pass_edits.push_back(std::move(f));
-                }
-
-                // 2. Full package-aware parse + Sema diagnostics (no Clang subprocess)
-                cfire::analysis::CheckOptions fix_opts;
-                fix_opts.verify_cpp_backend = false;
-                fix_opts.resolve_sibling_packages = true;
-                fix_opts.source_overlays[fpath.string()] = current_text;
-                if (!fcan_ec && !fpath_canon.empty()) {
-                    fix_opts.source_overlays[fpath_canon.string()] = current_text;
-                }
-                auto all_diags = cfire::analysis::check_source(fpath.string(), current_text, fix_opts);
-
-                bool has_unresolved_diagnostics = false;
-                for (const auto& d : all_diags) {
-                    if (d.severity == "error" && is_unresolved_code(d.code)) {
-                        has_unresolved_diagnostics = true;
-                        break;
+                // 1. Missing stdlib imports (only parse each member when requested)
+                if (wanted("cfire/MISSING-IMPORT")) {
+                    for (std::size_t idx : batch) {
+                        auto& st = states[idx];
+                        auto pres = cfire::frontend::parse_source_resilient(st.path.string(), st.current_text);
+                        auto lines = cfire::diag::split_lines(st.current_text);
+                        auto import_fixes = cfire::diag::detect_missing_stdlib_imports(pres.ast, lines);
+                        has_batch_import_fix[idx] = !import_fixes.empty();
+                        for (auto& f : import_fixes) {
+                            if (only.empty() && f.applicability != cfire::diag::FixApplicability::MachineApplicable) continue;
+                            st.rewrote_import_path = true;
+                            pass_edits_by_idx[idx].push_back(std::move(f));
+                        }
                     }
                 }
 
-                bool queued_map_rewrite = false;
+                // 2. Package-aware parse + Sema diagnostics (no IR lowering, no Clang subprocess, strip external bodies)
+                cfire::analysis::CheckOptions fix_opts;
+                fix_opts.verify_cpp_backend = false;
+                fix_opts.verify_ir = false;
+                fix_opts.skip_stdlib_bodies = true;
+                fix_opts.strip_external_pkg_bodies = true;
+                fix_opts.resolve_sibling_packages = true;
+                for (std::size_t idx : batch) {
+                    const auto& st = states[idx];
+                    fix_opts.source_overlays[st.path.string()] = st.current_text;
+                    fix_opts.source_overlays[st.canon] = st.current_text;
+                }
+                auto all_diags = cfire::analysis::check_source(
+                    states[rep_idx].path.string(), states[rep_idx].current_text, fix_opts);
+
+                std::unordered_map<std::size_t, bool> has_unresolved_by_idx;
+                for (const auto& d : all_diags) {
+                    if (d.severity == "error" && is_unresolved_code(d.code)) {
+                        if (auto mi = find_batch_member(d.file)) {
+                            has_unresolved_by_idx[*mi] = true;
+                        }
+                    }
+                }
+
                 for (auto& d : all_diags) {
-                    if (!same_file(d.file)) continue;
-                    if (d.severity == "error" && has_batch_import_fix && d.code == "cfire/MISSING-IMPORT") continue;
+                    auto mi = find_batch_member(d.file);
+                    if (!mi) continue;
+                    const std::size_t idx = *mi;
+                    auto& st = states[idx];
+                    if (d.severity == "error" && has_batch_import_fix[idx] && d.code == "cfire/MISSING-IMPORT") continue;
                     if (!wanted(d.code)) continue;
-                    if (has_unresolved_diagnostics && is_token_removal_fix_code(d.code)) continue;
-                    if (only.empty() && rewrote_import_path && d.code == "cfire/UNUSED-IMPORT") continue;
+                    if (has_unresolved_by_idx[idx] && is_token_removal_fix_code(d.code)) continue;
+                    if (only.empty() && st.rewrote_import_path && d.code == "cfire/UNUSED-IMPORT") continue;
                     for (auto& fix : d.fixits) {
                         if (only.empty()) {
                             if (fix.is_preferred && fix.applicability == cfire::diag::FixApplicability::MachineApplicable) {
                                 if (d.code == "cfire/INVALID-IMPORT" || d.code == "cfire/RETIRED-API" ||
                                     d.code == "cfire/MISSING-IMPORT" || d.code == "cfire/DEPRECATED-MAP-TYPE") {
-                                    rewrote_import_path = true;
+                                    st.rewrote_import_path = true;
                                 }
-                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite = true;
-                                pass_edits.push_back(std::move(fix));
+                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite[idx] = true;
+                                pass_edits_by_idx[idx].push_back(std::move(fix));
                                 break;
                             }
                         } else {
                             if (fix.is_preferred || fix.applicability == cfire::diag::FixApplicability::EditorOnly) {
-                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite = true;
-                                pass_edits.push_back(std::move(fix));
+                                if (d.code == "cfire/DEPRECATED-MAP-TYPE") queued_map_rewrite[idx] = true;
+                                pass_edits_by_idx[idx].push_back(std::move(fix));
                                 break;
                             }
                         }
                     }
                 }
 
-                if (pass_edits.empty()) {
-                    break;
-                }
+                bool any_changed = false;
+                for (std::size_t idx : batch) {
+                    auto eit = pass_edits_by_idx.find(idx);
+                    if (eit == pass_edits_by_idx.end() || eit->second.empty()) continue;
+                    auto& st = states[idx];
+                    auto [new_text, applied] = cfire::diag::apply_fixits(st.current_text, eit->second);
+                    if (applied.empty() || new_text == st.current_text) continue;
 
-                auto [new_text, applied] = cfire::diag::apply_fixits(current_text, pass_edits);
-                if (applied.empty() || new_text == current_text) {
-                    break;
-                }
-
-                if (queued_map_rewrite && new_text.find("\"core:collections\"") == std::string::npos) {
-                    auto nlines = cfire::diag::split_lines(new_text);
-                    std::size_t insert_after = 0; // 1-based line number; 0 = top of file
-                    bool found_anchor = false;
-                    for (std::size_t li = 0; li < nlines.size(); ++li) {
-                        std::string_view tv = nlines[li];
-                        while (!tv.empty() && (tv.front() == ' ' || tv.front() == '\t')) tv.remove_prefix(1);
-                        if (tv.starts_with("import ")) {
-                            insert_after = li + 1;
-                            found_anchor = true;
-                        } else if (!found_anchor && tv.starts_with("package ")) {
-                            insert_after = li + 1;
-                            found_anchor = true;
+                    if (queued_map_rewrite[idx] && new_text.find("\"core:collections\"") == std::string::npos) {
+                        auto nlines = cfire::diag::split_lines(new_text);
+                        std::size_t insert_after = 0;
+                        bool found_anchor = false;
+                        for (std::size_t li = 0; li < nlines.size(); ++li) {
+                            std::string_view tv = nlines[li];
+                            while (!tv.empty() && (tv.front() == ' ' || tv.front() == '\t')) tv.remove_prefix(1);
+                            if (tv.starts_with("import ")) {
+                                insert_after = li + 1;
+                                found_anchor = true;
+                            } else if (!found_anchor && tv.starts_with("package ")) {
+                                insert_after = li + 1;
+                                found_anchor = true;
+                            }
+                        }
+                        cfire::diag::FixItEdit imp_ed;
+                        imp_ed.title = "Add missing 'import \"core:collections\"' (cfire/DEPRECATED-MAP-TYPE)";
+                        if (insert_after == 0) {
+                            imp_ed.start_line = 1;
+                            imp_ed.start_col = 1;
+                            imp_ed.end_line = 1;
+                            imp_ed.end_col = 1;
+                            imp_ed.replacement = "import \"core:collections\"\n";
+                        } else {
+                            const int eol_col = static_cast<int>(nlines[insert_after - 1].size()) + 1;
+                            imp_ed.start_line = static_cast<int>(insert_after);
+                            imp_ed.start_col = eol_col;
+                            imp_ed.end_line = static_cast<int>(insert_after);
+                            imp_ed.end_col = eol_col;
+                            imp_ed.replacement = "\nimport \"core:collections\"";
+                        }
+                        auto [with_imp, imp_applied] = cfire::diag::apply_fixits(new_text, {imp_ed});
+                        if (!imp_applied.empty()) {
+                            new_text = std::move(with_imp);
+                            applied.push_back(std::move(imp_applied[0]));
+                            st.rewrote_import_path = true;
                         }
                     }
-                    cfire::diag::FixItEdit imp_ed;
-                    imp_ed.title = "Add missing 'import \"core:collections\"' (cfire/DEPRECATED-MAP-TYPE)";
-                    if (insert_after == 0) {
-                        imp_ed.start_line = 1;
-                        imp_ed.start_col = 1;
-                        imp_ed.end_line = 1;
-                        imp_ed.end_col = 1;
-                        imp_ed.replacement = "import \"core:collections\"\n";
-                    } else {
-                        const int eol_col = static_cast<int>(nlines[insert_after - 1].size()) + 1;
-                        imp_ed.start_line = static_cast<int>(insert_after);
-                        imp_ed.start_col = eol_col;
-                        imp_ed.end_line = static_cast<int>(insert_after);
-                        imp_ed.end_col = eol_col;
-                        imp_ed.replacement = "\nimport \"core:collections\"";
-                    }
-                    auto [with_imp, imp_applied] = cfire::diag::apply_fixits(new_text, {imp_ed});
-                    if (!imp_applied.empty()) {
-                        new_text = std::move(with_imp);
-                        applied.push_back(std::move(imp_applied[0]));
-                        rewrote_import_path = true;
-                    }
-                }
 
-                for (auto& a : applied) {
-                    total_applied.push_back(std::move(a));
+                    for (auto& a : applied) st.total_applied.push_back(std::move(a));
+                    st.current_text = std::move(new_text);
+                    any_changed = true;
                 }
-                current_text = std::move(new_text);
+                if (!any_changed) break;
             }
+        };
+
+        std::unordered_set<std::string> handled_fix_groups;
+        for (std::size_t i = 0; i < states.size(); ++i) {
+            const auto& st = states[i];
+            if (!st.read_ok) continue;
+            if (!st.groupable || pkg_group_has_syntax_err[st.canon_dir + "::" + st.pkg_name]) {
+                run_fix_batch({i});
+                continue;
+            }
+            std::string gkey = st.canon_dir + "::" + st.pkg_name;
+            if (!handled_fix_groups.insert(gkey).second) continue;
+            std::vector<std::size_t> prod_batch;
+            std::vector<std::size_t> test_batch;
+            for (std::size_t idx : pkg_groups[gkey]) {
+                if (!states[idx].read_ok) continue;
+                if (states[idx].is_test) test_batch.push_back(idx);
+                else prod_batch.push_back(idx);
+            }
+            if (!prod_batch.empty()) run_fix_batch(prod_batch);
+            if (!test_batch.empty()) run_fix_batch(test_batch);
+        }
+
+        for (auto& st : states) {
+            if (!st.read_ok) continue;
+            const auto& fpath = st.path;
+            auto& current_text = st.current_text;
+            auto& total_applied = st.total_applied;
 
             if (!dry_run && !total_applied.empty()) {
                 std::ofstream out(fpath, std::ios::binary | std::ios::trunc);
@@ -238,6 +336,9 @@ namespace cfire::cli {
             if (!only.empty() && wanted("cfire/PRIVATE-SYMBOL")) {
                 cfire::analysis::CheckOptions pub_opts;
                 pub_opts.verify_cpp_backend = false;
+                pub_opts.verify_ir = false;
+                pub_opts.skip_stdlib_bodies = true;
+                pub_opts.strip_external_pkg_bodies = true;
                 pub_opts.resolve_sibling_packages = true;
                 std::optional<std::string> pub_txt;
                 if (dry_run) {

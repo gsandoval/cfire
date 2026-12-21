@@ -1,5 +1,14 @@
 namespace llvm_detail {
 
+inline auto fnv1a64_hex12(std::string_view raw) -> std::string {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : raw) {
+        h ^= static_cast<std::uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    return std::format("{:012x}", h & 0xFFFFFFFFFFFFULL);
+}
+
 inline auto sanitize_sym(std::string_view raw) -> std::string {
     std::string out;
     out.reserve(raw.size());

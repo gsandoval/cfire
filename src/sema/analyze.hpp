@@ -126,6 +126,62 @@ namespace cfire::frontend {
     for (const auto& ta : cf.ast.type_aliases) if (!ta.package_name.empty()) cf.local_package_names.insert(ta.package_name);
     if (!cf.ast.package_name.empty() && cf.ast.package_name != "main") cf.local_package_names.insert(cf.ast.package_name);
 
+    for (const auto& st : cf.ast.structs) {
+        if (!st.package_name.empty()) {
+            auto& s = cf.pkg_nominal_types[st.package_name];
+            s.insert(st.name);
+            s.insert(std::string(CheckedFile::strip_pkg_mangle_sv(st.name)));
+        }
+    }
+    for (const auto& en : cf.ast.enums) {
+        if (!en.package_name.empty()) {
+            auto& s = cf.pkg_nominal_types[en.package_name];
+            s.insert(en.name);
+            s.insert(std::string(CheckedFile::strip_pkg_mangle_sv(en.name)));
+        }
+    }
+    for (const auto& gv : cf.ast.global_vars) {
+        cf.all_global_var_names.insert(gv.name);
+    }
+    for (const auto& imp : cf.ast.file_imports) {
+        if (imp.is_foreign() || imp.resolved_pkg_name.empty()) continue;
+        std::string imp_file = cf.normalize_file_key(
+            imp.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(imp.source_path));
+        auto& qmap = cf.file_pkg_qualifiers[imp_file];
+        if (!imp.alias.empty()) {
+            qmap.try_emplace(imp.alias, imp.resolved_pkg_name);
+        } else {
+            auto [ns, _] = cfire::modules::canonical_ns_for_import(imp.path);
+            if (!ns.empty()) qmap.try_emplace(ns, imp.resolved_pkg_name);
+            auto slash = imp.path.rfind('/');
+            std::string_view tail = (slash == std::string::npos) ? std::string_view(imp.path) : std::string_view(imp.path).substr(slash + 1);
+            if (!tail.empty()) qmap.try_emplace(std::string(tail), imp.resolved_pkg_name);
+        }
+        cf.file_target_pkg_aliases[imp_file][imp.resolved_pkg_name].push_back(
+            !imp.alias.empty() ? imp.alias : imp.resolved_pkg_name);
+    }
+    {
+        const auto& ns_imps = !cf.ast.file_imports.empty() ? cf.ast.file_imports : cf.ast.imports;
+        for (const auto& imp : ns_imps) {
+            if (!imp.alias.empty()) cf.imported_ns_set.insert(imp.alias);
+            if (!imp.path.empty()) cf.imported_ns_set.insert(imp.path);
+            auto colon = imp.path.rfind(':');
+            auto slash = imp.path.rfind('/');
+            std::size_t sep = std::string::npos;
+            if (colon != std::string::npos && slash != std::string::npos) sep = std::max(colon, slash);
+            else if (colon != std::string::npos) sep = colon;
+            else sep = slash;
+            std::string_view tail = (sep == std::string::npos) ? std::string_view(imp.path) : std::string_view(imp.path).substr(sep + 1);
+            if (!tail.empty()) cf.imported_ns_set.insert(std::string(tail));
+        }
+        for (const auto& imp : cf.ast.imports) {
+            if (!imp.alias.empty()) cf.all_import_tails.insert(imp.alias);
+            auto slash = imp.path.rfind('/');
+            std::string_view tail = (slash == std::string::npos) ? std::string_view(imp.path) : std::string_view(imp.path).substr(slash + 1);
+            if (!tail.empty()) cf.all_import_tails.insert(std::string(tail));
+        }
+    }
+
     for (const auto& un : unaliased_core_modules) {
         cf.shadowed_default_qualifiers.erase(un);
     }
@@ -1258,14 +1314,37 @@ namespace cfire::frontend {
     }
 
     // 3b. Resolve Global Variables & Struct Default Value Expressions
-    for (const auto& gv : cf.ast.global_vars) {
-        if (!gv.value) {
-            if (gv.type) {
-                TypeId gt = cf.type_table.from_typeref(*gv.type);
-                if (gt.is_valid() && !gt.is_unknown()) gv.resolved_type_id = gt.index;
-            }
-            continue;
+    auto record_global_type = [&](const GlobalVarDecl& gv, TypeId gt) {
+        if (!gt.is_valid() || gt.is_unknown()) return;
+        std::string tstr = cf.type_table.to_string(gt);
+        if (gv.package_name.empty()) {
+            cf.global_var_type_ids[gv.name] = gt;
+            cf.global_var_types[gv.name] = tstr;
+        } else {
+            cf.pkg_global_var_type_ids[gv.package_name][gv.name] = gt;
+            cf.pkg_global_var_types[gv.package_name][gv.name] = tstr;
+            std::string qk = gv.package_name + "." + gv.name;
+            cf.global_var_type_ids[qk] = gt;
+            cf.global_var_types[qk] = tstr;
         }
+    };
+    // Pass 1: seed explicitly typed globals so forward references resolve in O(1).
+    for (const auto& gv : cf.ast.global_vars) {
+        if (!gv.type) continue;
+        std::string_view gv_path = gv.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(gv.source_path);
+        FnDecl gv_dummy_fn;
+        gv_dummy_fn.name = "__cfire_global_init";
+        gv_dummy_fn.package_name = gv.package_name;
+        SemaFnChecker gv_checker(gv_path, gv_dummy_fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
+        TypeId gt = gv_checker.resolve_typeref_in_pkg(*gv.type, gv.package_name);
+        if (gt.is_valid() && !gt.is_unknown()) {
+            gv.resolved_type_id = gt.index;
+            record_global_type(gv, gt);
+        }
+    }
+    // Pass 2: check initializer expressions and record inferred types for untyped globals.
+    for (const auto& gv : cf.ast.global_vars) {
+        if (!gv.value) continue;
         std::string_view gv_path = gv.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(gv.source_path);
         FnDecl gv_dummy_fn;
         gv_dummy_fn.name = "__cfire_global_init";
@@ -1273,13 +1352,19 @@ namespace cfire::frontend {
         SemaFnChecker gv_checker(gv_path, gv_dummy_fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
         (void)gv_checker.check_expr(gv.value);
         TypeId gt = gv.type
-            ? gv_checker.resolve_typeref(*gv.type)
+            ? gv_checker.resolve_typeref_in_pkg(*gv.type, gv.package_name)
             : ((gv.value->resolved_type_id != 0) ? TypeId{gv.value->resolved_type_id} : gv_checker.infer_expr_type_id_sema(gv.value));
         if (gt.is_valid() && !gt.is_unknown()) {
             gv.resolved_type_id = gt.index;
+            record_global_type(gv, gt);
         }
     }
     for (const auto& st : cf.ast.structs) {
+        bool any_default = false;
+        for (const auto& fld : st.fields) {
+            if (fld.default_val) { any_default = true; break; }
+        }
+        if (!any_default) continue;
         std::string_view st_path = st.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(st.source_path);
         FnDecl st_dummy_fn;
         st_dummy_fn.name = "__cfire_global_init";
@@ -1318,6 +1403,9 @@ namespace cfire::frontend {
             if (!opts.only_check_fn_keys->contains(fkey)) continue;
         }
         std::string_view fn_path = fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path);
+        if (opts.skip_body_file_keys != nullptr && opts.skip_body_file_keys->contains(cf.normalize_file_key(fn_path))) {
+            continue;
+        }
         SemaFnChecker checker(fn_path, fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
         for (const auto& st : fn.body) {
             (void)checker.check_stmt(st);
@@ -1375,6 +1463,18 @@ namespace cfire::frontend {
         return s.contains("/vendor/") || s.contains("/runtime/std/") || s.ends_with("/build.cf") || s == "build.cf";
     };
 
+    const std::string root_audit_pkg = cf.normalize_pkg(cf.ast.package_name);
+    std::unordered_set<std::string> stripped_audit_files;
+    for (const auto& fn : cf.ast.functions) {
+        if (fn.body_stripped) {
+            stripped_audit_files.insert(cf.normalize_file_key(
+                fn.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(fn.source_path)));
+        }
+    }
+    auto is_stripped_audit_file = [&](const std::string& nf, std::string_view pkg) -> bool {
+        if (opts.strip_external_pkg_bodies && cf.normalize_pkg(pkg) != root_audit_pkg) return true;
+        return !stripped_audit_files.empty() && stripped_audit_files.contains(nf);
+    };
     {
         std::unordered_set<std::string> error_import_lines;
         for (const auto& d : cf.diagnostics) {
@@ -1389,6 +1489,7 @@ namespace cfire::frontend {
         std::unordered_set<std::string> emitted_unused_imp;
         for (const auto& imp : imports_to_audit) {
             std::string imp_file = cf.normalize_file_key(imp.source_path.empty() ? std::string_view(cf.ast.path) : std::string_view(imp.source_path));
+            if (is_stripped_audit_file(imp_file, imp.package_name)) continue;
             if (imp_file.contains("/vendor/") || imp_file.contains("\\vendor\\")) continue;
             std::string line_key = std::format("{}:{}", imp_file, imp.line);
             if (error_import_lines.contains(line_key)) continue;
@@ -1446,7 +1547,7 @@ namespace cfire::frontend {
         }
     }
 
-    if (!is_build_manifest_file) {
+    if (!is_build_manifest_file && !opts.strip_external_pkg_bodies) {
         std::unordered_set<std::string> iface_method_names;
         for (const auto& ifc : cf.ast.interfaces) {
             for (const auto& m : ifc.methods) iface_method_names.insert(m.name);
@@ -1476,7 +1577,8 @@ namespace cfire::frontend {
             if (is_external_or_manifest(raw_path)) return;
             std::string pkg = cf.normalize_pkg(decl.package_name);
             if (in_sibling_tests(pkg, orig)) return;
-            if (!cf.usage.used_types.contains(pkg + "::" + orig)) {
+            if (!in_sibling_tests(pkg, orig) && !is_stripped_audit_file(cf.normalize_file_key(raw_path), pkg) &&
+                !cf.usage.used_types.contains(pkg + "::" + orig)) {
                 emit_unused_sym(raw_path, decl.line, pkg, "type", orig,
                     std::format("unused private type '{}'; prefix with '_' or remove it", orig));
             }
@@ -1491,16 +1593,19 @@ namespace cfire::frontend {
             if (is_external_or_manifest(raw_path)) continue;
             std::string pkg = cf.normalize_pkg(gv.package_name);
             if (in_sibling_tests(pkg, gv.name)) continue;
-            if (!cf.usage.used_globals.contains(pkg + "::" + gv.name)) {
+            if (!cf.usage.used_globals.contains(pkg + "::" + gv.name) &&
+                !is_stripped_audit_file(cf.normalize_file_key(raw_path), pkg)) {
                 emit_unused_sym(raw_path, gv.line, pkg, "global", gv.name,
                     std::format("unused private global '{}'; prefix with '_' or remove it", gv.name));
             }
         }
 
         for (const auto& fn : cf.ast.functions) {
+            if (fn.body_stripped) continue;
             std::string raw_path = fn.source_path.empty() ? cf.ast.path : fn.source_path;
             if (is_external_or_manifest(raw_path)) continue;
             std::string pkg = cf.normalize_pkg(fn.package_name);
+            if (is_stripped_audit_file(cf.normalize_file_key(raw_path), pkg)) continue;
             if (!fn.receiver && fn.ctor_type.empty()) {
                 if (fn.is_pub || fn.name == "main" || fn.name.empty() || fn.name.starts_with('_')) continue;
                 if (in_sibling_tests(pkg, fn.name)) continue;

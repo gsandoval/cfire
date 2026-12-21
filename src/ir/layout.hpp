@@ -716,6 +716,15 @@ private:
             case frontend::TypeKind::NominalEnum:
             case frontend::TypeKind::GenericInst: {
                 std::string_view qname = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                if (td.name == "Error") {
+                    out.size = 8 + 4 * m_.ptr_size;
+                    out.align = m_.ptr_align;
+                    out.stride = out.size;
+                    out.field_offsets = {0, 4, 8, 8 + 3 * m_.ptr_size};
+                    out.needs_drop = true;
+                    out.is_abi_type = true;
+                    return out;
+                }
                 if (td.name == "sqlite.Conn" || td.name == "sqlite::Conn" || td.name == "cfire::sqlite::Conn" ||
                     td.name == "json.Value" || td.name == "json::Value" || td.name == "cfire::json::Value") {
                     out.size = m_.ptr_size;

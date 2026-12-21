@@ -1,7 +1,22 @@
     void emit_globals(std::ostringstream& out) {
+        bool any = false;
         for (const auto& gv : mir_.globals) {
-            std::string cname = std::format("cfire_gv_{}", gv.sym);
-            out << "static " << c_type_name(gv.type) << " " << cname;
+            if (shard_.enabled) {
+                bool owned = shard_.owned_globals.contains(gv.sym);
+                bool refd = shard_ref_globals_.contains(gv.sym);
+                if (!owned && !refd) continue;
+                std::string cname = global_c_name(gv.sym);
+                if (!owned) {
+                    out << "extern " << c_type_name(gv.type) << " " << cname << ";\n";
+                    any = true;
+                    continue;
+                }
+                out << c_type_name(gv.type) << " " << cname;
+            } else {
+                std::string cname = global_c_name(gv.sym);
+                out << "static " << c_type_name(gv.type) << " " << cname;
+            }
+            any = true;
             if (gv.init) {
                 if (const auto* uv = std::get_if<ir::MirRvUse>(&*gv.init)) {
                     if (const auto* ci = std::get_if<ir::MirConstInt>(&uv->operand)) {
@@ -32,7 +47,7 @@
             }
             out << " = {0};\n";
         }
-        if (!mir_.globals.empty()) out << "\n";
+        if (any) out << "\n";
     }
 
     [[nodiscard]] auto fn_signature_decl(const ir::MirFn& fn, bool for_def) -> std::string {
@@ -64,14 +79,33 @@
         return ss.str();
     }
 
-    void emit_fn_forward_decls(std::ostringstream& out) {
+    void emit_fn_forward_decls(std::ostringstream& out, const std::string& bodies_str = {}) {
+        const std::string deferred_str = deferred_helpers_.str();
+        std::unordered_set<ir::SymId> entry_needed_fns;
+        if (shard_.enabled && shard_.emit_entry_point) {
+            for (const auto& td : mir_.tests) entry_needed_fns.insert(td.fn_sym);
+        }
         for (const auto& fn : mir_.functions) {
             if (fn.is_generic_template || fn.is_extern_c) continue;
-            out << fn_signature_decl(fn, false) << ";\n";
+            if (shard_.enabled) {
+                if (shard_.owned_fns.contains(fn.sym)) {
+                    out << fn_signature_decl(fn, false) << ";\n";
+                } else {
+                    const std::string& cname = fn_c_name_.at(fn.sym);
+                    bool need_ext = bodies_str.contains(cname) || deferred_str.contains(cname) ||
+                                    (shard_.emit_entry_point && (fn.is_main || fn.is_global_init || entry_needed_fns.contains(fn.sym)));
+                    if (need_ext) {
+                        out << "extern " << fn_signature_decl(fn, false) << ";\n";
+                    }
+                }
+            } else {
+                out << fn_signature_decl(fn, false) << ";\n";
+            }
         }
         out << "\n";
         for (const auto& ce : mir_.closure_envs) {
             if (ce.fields.empty()) continue;
+            if (shard_.enabled && !shard_.owned_fns.contains(ce.fn_sym)) continue;
             for (const auto& f : ce.fields) {
                 if (type_needs_drop(f.type)) (void)ensure_type_helpers(f.type);
             }
@@ -79,10 +113,14 @@
         // Emit deferred drop/move/assign/clone/eq inline helpers AFTER user function forward decls (so custom drop() fns are in scope)
         out << deferred_helpers_.str();
         // Emit closure env drop callbacks
+        bool any_ce = false;
         for (const auto& ce : mir_.closure_envs) {
             if (ce.fields.empty()) continue;
-            std::string ec = std::format("cfire_cenv_{}", ce.id);
-            out << std::format("static void cfire_cenv_drop_{}(void* _ctx) {{\n", ce.id);
+            if (shard_.enabled && !shard_.owned_fns.contains(ce.fn_sym)) continue;
+            any_ce = true;
+            std::string ctag = cenv_tag(ce);
+            std::string ec = std::format("cfire_cenv_{}", ctag);
+            out << std::format("static void cfire_cenv_drop_{}(void* _ctx) {{\n", ctag);
             out << "    if (!_ctx) return;\n";
             out << std::format("    {}* _env = ({}*)_ctx;\n", ec, ec);
             out << "    if (!cfire_arc_release(&_env->_rc)) return;\n";
@@ -95,7 +133,7 @@
             out << std::format("    cfire_free(_ctx, sizeof({}), _Alignof({}));\n", ec, ec);
             out << "}\n";
         }
-        if (!mir_.closure_envs.empty()) out << "\n";
+        if (any_ce) out << "\n";
     }
 
     [[nodiscard]] auto local_expr(std::size_t fi, ir::LocalId lid) const -> std::string {
@@ -128,7 +166,7 @@
         std::string cur_expr;
         frontend::TypeId cur_t = frontend::TypeId::Unknown();
         if (p.global_sym != ir::kInvalidId) {
-            cur_expr = std::format("cfire_gv_{}", p.global_sym);
+            cur_expr = global_c_name(p.global_sym);
             for (const auto& gv : mir_.globals) {
                 if (gv.sym == p.global_sym) { cur_t = gv.type; break; }
             }
@@ -455,7 +493,7 @@
             } else if constexpr (std::is_same_v<T, ir::MirOpFnSym>) {
                 return ensure_fn_closure_wrapper(x.sym);
             } else if constexpr (std::is_same_v<T, ir::MirOpGlobalSym>) {
-                std::string ge = std::format("cfire_gv_{}", x.sym);
+                std::string ge = global_c_name(x.sym);
                 frontend::TypeId gt = frontend::TypeId::Unknown();
                 for (const auto& gv : mir_.globals) {
                     if (gv.sym == x.sym) { gt = gv.type; break; }
@@ -512,7 +550,8 @@
 
     [[nodiscard]] auto ensure_slice_coerce_helper(frontend::TypeId src_t, frontend::TypeId dst_t) -> std::string {
         std::uint64_t key = (static_cast<std::uint64_t>(src_t.index) << 32) | static_cast<std::uint64_t>(dst_t.index);
-        std::string fname = std::format("cfire_slice_cast_t{}_to_t{}", src_t.index, dst_t.index);
+        std::string fname = std::format("cfire_slice_cast_h{}_to_h{}",
+            fnv1a64_hex12(tt_.to_string(src_t)), fnv1a64_hex12(tt_.to_string(dst_t)));
         if (!slice_cast_emitted_.insert(key).second) return fname;
         frontend::TypeId src_el = tt_.get(src_t).elem_type;
         frontend::TypeId dst_el = tt_.get(dst_t).elem_type;
@@ -539,7 +578,8 @@
 
     [[nodiscard]] auto ensure_tuple_coerce_helper(frontend::TypeId src_t, frontend::TypeId dst_t) -> std::string {
         std::uint64_t key = (static_cast<std::uint64_t>(src_t.index) << 32) | static_cast<std::uint64_t>(dst_t.index);
-        std::string fname = std::format("cfire_tup_cast_t{}_to_t{}", src_t.index, dst_t.index);
+        std::string fname = std::format("cfire_tup_cast_h{}_to_h{}",
+            fnv1a64_hex12(tt_.to_string(src_t)), fnv1a64_hex12(tt_.to_string(dst_t)));
         if (!tuple_cast_emitted_.insert(key).second) return fname;
         std::string sc = c_type_name(src_t);
         std::string dc = c_type_name(dst_t);
@@ -560,7 +600,8 @@
 
     [[nodiscard]] auto ensure_slice_to_array_helper(frontend::TypeId src_t, frontend::TypeId dst_t) -> std::string {
         std::uint64_t key = (static_cast<std::uint64_t>(src_t.index) << 32) | static_cast<std::uint64_t>(dst_t.index);
-        std::string fname = std::format("cfire_slice_to_arr_t{}_to_t{}", src_t.index, dst_t.index);
+        std::string fname = std::format("cfire_slice_to_arr_h{}_to_h{}",
+            fnv1a64_hex12(tt_.to_string(src_t)), fnv1a64_hex12(tt_.to_string(dst_t)));
         if (!slice_cast_emitted_.insert(key).second) return fname;
         frontend::TypeId src_el = tt_.get(src_t).elem_type;
         frontend::TypeId dst_el = tt_.get(dst_t).elem_type;
@@ -789,7 +830,7 @@
     }
 
     [[nodiscard]] auto ensure_fmt_helper(frontend::TypeId tid) -> std::string {
-        std::string tag = c_ident(c_type_name(tid)) + std::format("_t{}", tid.index);
+        std::string tag = c_ident(c_type_name(tid)) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
         std::string fn_nm = "cfire_fmt_val_" + tag;
         if (!fmt_helper_emitted_.insert(tid.index).second) return fn_nm;
 
@@ -1780,7 +1821,7 @@
                 out << emit_assign_to_place(fi, fn, asg.place, dst_t, ov, out, asg.span);
             } else if (mc->kind == ir::IrMakeKind::Shared && dst_t.is_valid()) {
                 frontend::TypeId el_t = tt_.get(dst_t).elem_type;
-                std::string sh_struct = std::format("cfire_sh_t{}", dst_t.index);
+                std::string sh_struct = shared_struct_name(dst_t);
                 std::string sv = fresh_tmp("_sh");
                 out << std::format("        {}* {} = ({}*)cfire_alloc(sizeof({}), _Alignof({}));\n", sh_struct, sv, sh_struct, sh_struct, sh_struct);
                 out << std::format("        if (!{}) cfire_c11_panic_at(\"out of memory in make(shared)\", {}, {});\n", sv, fesc, asg.span.line);
@@ -2386,7 +2427,8 @@
         }
         if (const auto* mcl = std::get_if<ir::MirRvMakeClosure>(&asg.rvalue)) {
             const auto& env = mir_.closure_envs[mcl->closure_id];
-            std::string ec = std::format("cfire_cenv_{}", env.id);
+            std::string ctag = cenv_tag(env);
+            std::string ec = std::format("cfire_cenv_{}", ctag);
             std::string fn_c = fn_c_name_.at(mcl->fn_sym);
             if (env.fields.empty()) {
                 std::string expr = std::format("((cfire_closure_void){{ .fn = (void (*)(void*))({}), .ctx = NULL, .drop = NULL }})", fn_c);
@@ -2417,7 +2459,7 @@
                     }
                     out << std::format("        {}->{} = {};\n", ev, c_ident(env.fields[ci].name), cap_v);
                 }
-                std::string drop_arg = std::format("cfire_cenv_drop_{}", env.id);
+                std::string drop_arg = std::format("cfire_cenv_drop_{}", ctag);
                 std::string expr = std::format("((cfire_closure_void){{ .fn = (void (*)(void*))({}), .ctx = {}, .drop = {} }})",
                     fn_c, ev, drop_arg);
                 out << emit_assign_to_place(fi, fn, asg.place, dst_t, expr, out, asg.span);
@@ -2667,7 +2709,7 @@
         if (!el_t.is_valid() || el_t.is_void() || el_t.is_unknown() || !type_needs_drop(el_t)) {
             return "NULL";
         }
-        std::string fn_name = std::format("_cfire_sync_drop_t{}", el_t.index);
+        std::string fn_name = "_cfire_sync_drop_h" + fnv1a64_hex12(tt_.to_string(el_t));
         if (sync_drop_fn_emitted_.insert(el_t.index).second) {
             std::string ec = c_type_name(el_t);
             std::string dfn = ensure_type_helpers(el_t);
@@ -2805,11 +2847,11 @@
     }
 
     [[nodiscard]] auto ensure_async_task_trampoline(ir::ClosureId cid, frontend::TypeId val_t) -> std::string {
+        const auto& env = mir_.closure_envs[cid];
         const std::uint32_t vt_idx = (val_t.is_valid() && !val_t.is_unknown()) ? val_t.index : 0u;
         const std::uint64_t key = (static_cast<std::uint64_t>(cid) << 32) | static_cast<std::uint64_t>(vt_idx);
-        std::string tname = std::format("_cfire_task_tramp_c{}_t{}", cid, vt_idx);
+        std::string tname = std::format("_cfire_task_tramp_c{}_t{}", cenv_tag(env), fnv1a64_hex12(tt_.to_string(val_t)));
         if (async_task_tramp_emitted_.insert(key).second) {
-            const auto& env = mir_.closure_envs[cid];
             std::string fn_c = fn_c_name_.at(env.fn_sym);
             const auto* cfn = find_fn_by_sym(mir_, env.fn_sym);
             frontend::TypeId actual_ret = cfn ? cfn->return_type : frontend::TypeId::Void();
@@ -3671,7 +3713,7 @@
 
     [[nodiscard]] auto ensure_json_parse_helper(frontend::TypeId tid) -> std::string {
         if (!tid.is_valid() || tid.is_unknown()) tid = frontend::TypeId::Int64();
-        std::string fname = std::format("cfire_json_parse_t{}", tid.index);
+        std::string fname = "cfire_json_parse_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!json_parse_emitted_.insert(tid.index).second) return fname;
 
         std::string ct = c_type_name(tid);
@@ -3937,7 +3979,7 @@
 
     [[nodiscard]] auto ensure_json_stringify_helper(frontend::TypeId tid) -> std::string {
         if (!tid.is_valid() || tid.is_unknown()) tid = frontend::TypeId::Int64();
-        std::string fname = std::format("cfire_json_stringify_t{}", tid.index);
+        std::string fname = "cfire_json_stringify_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!json_stringify_emitted_.insert(tid.index).second) return fname;
 
         std::string ct = c_type_name(tid);
@@ -4201,7 +4243,7 @@
 
     [[nodiscard]] auto ensure_http_mw_tramp(frontend::TypeId ret_t, bool req_by_ptr) -> std::string {
         const std::uint32_t key = (ret_t.index << 1) | (req_by_ptr ? 1u : 0u);
-        std::string fn_nm = std::format("cfire_http_mw_tramp_t{}_{}", ret_t.index, req_by_ptr ? "p" : "v");
+        std::string fn_nm = std::format("cfire_http_mw_tramp_h{}_{}", fnv1a64_hex12(tt_.to_string(ret_t)), req_by_ptr ? "p" : "v");
         if (!http_ws_mw_tramp_emitted_.insert(key).second) return fn_nm;
         std::string rct = c_type_name(ret_t);
         const bool is_opt = ret_t.is_valid() && tt_.get(ret_t).kind == frontend::TypeKind::Optional;
@@ -4665,7 +4707,7 @@
             if (const auto* cp = std::get_if<ir::MirOpCopy>(&*recv)) return local_addr_expr(fi, cp->local);
             if (const auto* mv = std::get_if<ir::MirOpMove>(&*recv)) return local_addr_expr(fi, mv->local);
             if (const auto* mb = std::get_if<ir::MirOpMutBorrow>(&*recv)) return local_addr_expr(fi, mb->local);
-            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*recv)) return std::format("&cfire_gv_{}", gs->sym);
+            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*recv)) return "&" + global_c_name(gs->sym);
             if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*recv)) return "&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")";
             return "NULL";
         };
@@ -6766,7 +6808,7 @@
             if (!cm.receiver) return "NULL";
             if (const auto* cp = std::get_if<ir::MirOpCopy>(&*cm.receiver)) return local_addr_expr(fi, cp->local);
             if (const auto* mv = std::get_if<ir::MirOpMove>(&*cm.receiver)) return local_addr_expr(fi, mv->local);
-            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm.receiver)) return std::format("&cfire_gv_{}", gs->sym);
+            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm.receiver)) return "&" + global_c_name(gs->sym);
             if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*cm.receiver)) return "&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")";
             return "NULL";
         };
@@ -8605,7 +8647,7 @@
                         a_exprs.push_back(local_addr_expr(fi, mb->local)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue;
                     }
                     if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&mc.args[ai])) {
-                        a_exprs.push_back(std::format("&cfire_gv_{}", gs->sym)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue;
+                        a_exprs.push_back("&" + global_c_name(gs->sym)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue;
                     }
                     if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&mc.args[ai])) {
                         a_exprs.push_back("&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")");
@@ -8702,7 +8744,7 @@
                         a_types.push_back(rvt); a_is_mut.push_back(rmut); a_temp_owned_str.push_back(false);
                     } else if (rmut) {
                         if (const auto* cp = std::get_if<ir::MirOpCopy>(&*cm->receiver)) a_exprs.push_back(local_addr_expr(fi, cp->local));
-                        else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm->receiver)) a_exprs.push_back(std::format("&cfire_gv_{}", gs->sym));
+                        else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm->receiver)) a_exprs.push_back("&" + global_c_name(gs->sym));
                         else if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*cm->receiver)) {
                             a_exprs.push_back("&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")");
                         } else a_exprs.push_back(emit_operand(fi, fn, *cm->receiver, out, mc.span));
@@ -8720,7 +8762,7 @@
                     frontend::TypeId pt = (ai < mfn->param_locals.size()) ? mfn->locals[mfn->param_locals[ai]].type : at;
                     if (pm) {
                         if (const auto* cp = std::get_if<ir::MirOpCopy>(&mc.args[ai])) { a_exprs.push_back(local_addr_expr(fi, cp->local)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue; }
-                        if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&mc.args[ai])) { a_exprs.push_back(std::format("&cfire_gv_{}", gs->sym)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue; }
+                        if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&mc.args[ai])) { a_exprs.push_back("&" + global_c_name(gs->sym)); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue; }
                         if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&mc.args[ai])) {
                             a_exprs.push_back("&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")"); a_types.push_back(pt); a_is_mut.push_back(true); a_temp_owned_str.push_back(false); continue;
                         }
@@ -8777,7 +8819,7 @@
                 std::string ra = "NULL";
                 if (const auto* cp = std::get_if<ir::MirOpCopy>(&*cm->receiver)) ra = local_addr_expr(fi, cp->local);
                 else if (const auto* mv = std::get_if<ir::MirOpMove>(&*cm->receiver)) ra = local_addr_expr(fi, mv->local);
-                else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm->receiver)) ra = std::format("&cfire_gv_{}", gs->sym);
+                else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cm->receiver)) ra = "&" + global_c_name(gs->sym);
                 else if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*cm->receiver)) ra = "&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")";
                 std::string rc = c_type_name(dst_t);
                 std::string pv = fresh_tmp("_relp");
@@ -9027,7 +9069,7 @@
             if (!recv) return "NULL";
             if (const auto* cp = std::get_if<ir::MirOpCopy>(&*recv)) return local_addr_expr(fi, cp->local);
             if (const auto* mv = std::get_if<ir::MirOpMove>(&*recv)) return local_addr_expr(fi, mv->local);
-            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*recv)) return std::format("&cfire_gv_{}", gs->sym);
+            if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*recv)) return "&" + global_c_name(gs->sym);
             if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*recv)) return "&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")";
             return "NULL";
         };
@@ -10621,7 +10663,7 @@
                     if (const auto* cp = std::get_if<ir::MirOpCopy>(&*cb.receiver)) conn_addr = local_addr_expr(fi, cp->local);
                     else if (const auto* mv = std::get_if<ir::MirOpMove>(&*cb.receiver)) conn_addr = local_addr_expr(fi, mv->local);
                     else if (const auto* mb = std::get_if<ir::MirOpMutBorrow>(&*cb.receiver)) conn_addr = local_addr_expr(fi, mb->local);
-                    else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cb.receiver)) conn_addr = std::format("&cfire_gv_{}", gs->sym);
+                    else if (const auto* gs = std::get_if<ir::MirOpGlobalSym>(&*cb.receiver)) conn_addr = "&" + global_c_name(gs->sym);
                     else if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*cb.receiver)) {
                         conn_addr = "&(" + emit_place_expr(fi, fn, pr->place, true, out, mc.span) + ")";
                     } else {
@@ -10823,7 +10865,8 @@
                 if (ce.fn_sym == fn.sym) {
                     for (ir::LocalId pl : fn.param_locals) {
                         if (fn.locals[pl].debug_name == "_env") {
-                            out << std::format("    cfire_cenv_{}* _l{} = (cfire_cenv_{}*)_ctx;\n", ce.id, pl, ce.id);
+                            std::string ctag = cenv_tag(ce);
+                            out << std::format("    cfire_cenv_{}* _l{} = (cfire_cenv_{}*)_ctx;\n", ctag, pl, ctag);
                         }
                     }
                     break;
@@ -11132,7 +11175,7 @@
             for (std::size_t gi = mir_.globals.size(); gi > 0; --gi) {
                 const auto& gv = mir_.globals[gi - 1];
                 if (gv.type.is_valid() && type_needs_drop(gv.type)) {
-                    out << std::format("{}cfire_drop_{}(&cfire_gv_{});\n", indent, type_helper_tag(gv.type), gv.sym);
+                    out << std::format("{}cfire_drop_{}(&{});\n", indent, type_helper_tag(gv.type), global_c_name(gv.sym));
                 }
             }
         };

@@ -1245,6 +1245,17 @@ struct CheckedFile {
     std::unordered_map<std::string, std::vector<StructTagInfo>> struct_tags{};
     std::unordered_map<std::string, StructDecl> struct_defs{};
     std::unordered_map<std::string, DeclVisInfo> type_visibility{};
+    std::unordered_map<std::string, std::unordered_set<std::string>> pkg_nominal_types{};
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> file_pkg_qualifiers{};
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::string>>> file_target_pkg_aliases{};
+    std::unordered_set<std::string> imported_ns_set{};
+    std::unordered_set<std::string> all_import_tails{};
+    std::unordered_map<std::string, TypeId> global_var_type_ids{};
+    std::unordered_map<std::string, std::string> global_var_types{};
+    std::unordered_map<std::string, std::unordered_map<std::string, TypeId>> pkg_global_var_type_ids{};
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> pkg_global_var_types{};
+    std::unordered_set<std::string> all_global_var_names{};
+    mutable std::unordered_map<std::string, std::string> norm_file_cache_{};
     mutable UsageLedger usage{};
     mutable std::unordered_set<std::string> reported_private_uses{};
     std::unordered_map<std::string, uint64_t> last_use_move{}; // "fnName:varName" -> expr_id
@@ -1299,13 +1310,17 @@ struct CheckedFile {
         diagnostics.push_back(std::move(d));
     }
 
-    [[nodiscard]] static auto strip_pkg_mangle(std::string_view n) -> std::string {
+    [[nodiscard]] static auto strip_pkg_mangle_sv(std::string_view n) noexcept -> std::string_view {
         if (n.starts_with("cfire_pkg_") || n.starts_with("cfire_std_")) {
             if (auto sep = n.find("__"); sep != std::string_view::npos) {
-                return std::string(n.substr(sep + 2));
+                return n.substr(sep + 2);
             }
         }
-        return std::string(n);
+        return n;
+    }
+
+    [[nodiscard]] static auto strip_pkg_mangle(std::string_view n) -> std::string {
+        return std::string(strip_pkg_mangle_sv(n));
     }
 
     [[nodiscard]] static auto extract_mangled_pkg(std::string_view n) -> std::string {
@@ -1330,10 +1345,43 @@ struct CheckedFile {
         return ast.package_name.empty() ? std::string("main") : ast.package_name;
     }
 
+    [[nodiscard]] auto lookup_global_type_id(std::string_view name, std::string_view cur_pkg) const -> std::optional<TypeId> {
+        if (!cur_pkg.empty()) {
+            if (auto pit = pkg_global_var_type_ids.find(std::string(cur_pkg)); pit != pkg_global_var_type_ids.end()) {
+                if (auto it = pit->second.find(std::string(name)); it != pit->second.end()) {
+                    return it->second;
+                }
+            }
+        }
+        if (auto it = global_var_type_ids.find(std::string(name)); it != global_var_type_ids.end()) {
+            return it->second;
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] auto lookup_global_type_str(std::string_view name, std::string_view cur_pkg) const -> const std::string* {
+        if (!cur_pkg.empty()) {
+            if (auto pit = pkg_global_var_types.find(std::string(cur_pkg)); pit != pkg_global_var_types.end()) {
+                if (auto it = pit->second.find(std::string(name)); it != pit->second.end()) {
+                    return &it->second;
+                }
+            }
+        }
+        if (auto it = global_var_types.find(std::string(name)); it != global_var_types.end()) {
+            return &it->second;
+        }
+        return nullptr;
+    }
+
     [[nodiscard]] auto normalize_file_key(std::string_view f) const -> std::string {
         std::string raw = f.empty() ? ast.path : std::string(f);
         if (raw.empty()) return raw;
-        return std::filesystem::path(raw).lexically_normal().string();
+        if (auto it = norm_file_cache_.find(raw); it != norm_file_cache_.end()) {
+            return it->second;
+        }
+        std::string norm = std::filesystem::path(raw).lexically_normal().string();
+        norm_file_cache_.emplace(raw, norm);
+        return norm;
     }
 
     void mark_qualifier_used(std::string_view file, std::string_view qual) const {
@@ -1345,8 +1393,17 @@ struct CheckedFile {
         std::string ncur = normalize_pkg(cur_pkg);
         std::string ntgt = normalize_pkg(target_pkg);
         if (ntgt.empty() || ncur == ntgt) return;
-        mark_qualifier_used(file, ntgt);
         std::string nf = normalize_file_key(file);
+        auto& used = usage.used_qualifiers_by_file[nf];
+        used.insert(ntgt);
+        if (!file_target_pkg_aliases.empty()) {
+            if (auto fit = file_target_pkg_aliases.find(nf); fit != file_target_pkg_aliases.end()) {
+                if (auto tit = fit->second.find(ntgt); tit != fit->second.end()) {
+                    for (const auto& q : tit->second) used.insert(q);
+                }
+            }
+            return;
+        }
         const auto& imps = !ast.file_imports.empty() ? ast.file_imports : ast.imports;
         for (const auto& imp : imps) {
             if (imp.is_foreign()) continue;
@@ -1354,7 +1411,7 @@ struct CheckedFile {
                 imp.source_path.empty() ? std::string_view(ast.path) : std::string_view(imp.source_path));
             if (imp_file != nf) continue;
             if (!imp.resolved_pkg_name.empty() && imp.resolved_pkg_name == ntgt) {
-                mark_qualifier_used(file, !imp.alias.empty() ? imp.alias : imp.resolved_pkg_name);
+                used.insert(!imp.alias.empty() ? imp.alias : imp.resolved_pkg_name);
             }
         }
     }
@@ -1449,8 +1506,10 @@ struct CheckedFile {
 
 struct AnalyzeOptions {
     bool skip_stdlib_bodies = false;
+    bool strip_external_pkg_bodies = false;
     const std::unordered_set<std::string>* only_check_fn_keys = nullptr;
     const std::unordered_set<std::size_t>* only_check_test_indices = nullptr;
+    const std::unordered_set<std::string>* skip_body_file_keys = nullptr;
     bool run_unused_audits = true;
 };
 

@@ -277,7 +277,7 @@
             return;
         }
         if (td.kind == frontend::TypeKind::Shared) {
-            std::string shs = std::format("cfire_sh_t{}", tid.index);
+            std::string shs = shared_struct_name(tid);
             out << std::format("    if (*{}) {{\n", ptr_expr);
             out << std::format("        if (cfire_arc_release(&(*{})->rc)) {{\n", ptr_expr);
             if (td.elem_type.is_valid() && type_needs_drop(td.elem_type)) {
@@ -397,7 +397,7 @@
 
     auto ensure_type_helpers(frontend::TypeId tid) -> std::string {
         std::string cname = c_type_name(tid);
-        std::string tag = c_ident(cname) + std::format("_t{}", tid.index);
+        std::string tag = c_ident(cname) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
         std::string drop_fn = "cfire_drop_" + tag;
         if (!emitted_helper_types_.insert(tag).second) return drop_fn;
 
@@ -584,12 +584,12 @@
             frontend::TypeId kt = col_arg0(tt_, tid);
             frontend::TypeId vt = col_arg1(tt_, tid);
             if (type_needs_drop(kt)) {
-                hb << std::format("    v.key = cfire_clone_{}(v.key);\n",
-                    c_ident(c_type_name(kt)) + std::format("_t{}", kt.index));
+                std::string ktag = c_ident(c_type_name(kt)) + "_h" + fnv1a64_hex12(tt_.to_string(kt));
+                hb << std::format("    v.key = cfire_clone_{}(v.key);\n", ktag);
             }
             if (type_needs_drop(vt)) {
-                hb << std::format("    v.value = cfire_clone_{}(v.value);\n",
-                    c_ident(c_type_name(vt)) + std::format("_t{}", vt.index));
+                std::string vtag = c_ident(c_type_name(vt)) + "_h" + fnv1a64_hex12(tt_.to_string(vt));
+                hb << std::format("    v.value = cfire_clone_{}(v.value);\n", vtag);
             }
             hb << "    return v;\n";
         } else if (td.kind == frontend::TypeKind::Shared) {
@@ -606,7 +606,7 @@
             frontend::TypeId el = td.elem_type.is_valid() ? td.elem_type : frontend::TypeId::Int64();
             std::string ec = c_type_name(el);
             if (type_needs_drop(el)) {
-                std::string el_tag = c_ident(ec) + std::format("_t{}", el.index);
+                std::string el_tag = c_ident(ec) + "_h" + fnv1a64_hex12(tt_.to_string(el));
                 hb << std::format("    cfire_owned_vec out = cfire_c11_vec_clone(v, sizeof({}), _Alignof({}));\n", ec, ec);
                 hb << std::format("    {}* _el = ({}*)out.ptr;\n", ec, ec);
                 hb << std::format("    for (size_t _ci = 0; _ci < out.len; ++_ci) {{ _el[_ci] = cfire_clone_{}(_el[_ci]); }}\n", el_tag);
@@ -620,13 +620,15 @@
             hb << "    out.trace = cfire_error_trace_clone(v.trace);\n";
             hb << "    return out;\n";
         } else if (td.kind == frontend::TypeKind::Optional && type_needs_drop(td.elem_type)) {
-            std::string el_tag = c_ident(c_type_name(td.elem_type)) + std::format("_t{}", td.elem_type.index);
+            std::string el_c = c_type_name(td.elem_type);
+            std::string el_tag = c_ident(el_c) + "_h" + fnv1a64_hex12(tt_.to_string(td.elem_type));
             hb << std::format("    if (v.has_val) {{ v.value = cfire_clone_{}(v.value); }}\n", el_tag);
             hb << "    return v;\n";
         } else if (td.kind == frontend::TypeKind::Fallible) {
             hb << "    if (v.is_ok) {\n";
             if (td.elem_type.is_valid() && !td.elem_type.is_void() && type_needs_drop(td.elem_type)) {
-                std::string el_tag = c_ident(c_type_name(td.elem_type)) + std::format("_t{}", td.elem_type.index);
+                std::string el_c = c_type_name(td.elem_type);
+                std::string el_tag = c_ident(el_c) + "_h" + fnv1a64_hex12(tt_.to_string(td.elem_type));
                 hb << std::format("        v.data.ok = cfire_clone_{}(v.data.ok);\n", el_tag);
             }
             hb << "    } else {\n";
@@ -636,7 +638,8 @@
         } else if (td.kind == frontend::TypeKind::Tuple) {
             for (std::size_t i = 0; i < td.param_types.size(); ++i) {
                 if (type_needs_drop(td.param_types[i])) {
-                    std::string ftag = c_ident(c_type_name(td.param_types[i])) + std::format("_t{}", td.param_types[i].index);
+                    std::string fc = c_type_name(td.param_types[i]);
+                    std::string ftag = c_ident(fc) + "_h" + fnv1a64_hex12(tt_.to_string(td.param_types[i]));
                     hb << std::format("    v._{} = cfire_clone_{}(v._{});\n", i, ftag, i);
                 }
             }
@@ -652,7 +655,8 @@
                     hb << std::format("        case {}: {{\n", vi);
                     for (std::size_t pi = 0; pi < v.payload_types.size(); ++pi) {
                         if (type_needs_drop(v.payload_types[pi])) {
-                            std::string ptag = c_ident(c_type_name(v.payload_types[pi])) + std::format("_t{}", v.payload_types[pi].index);
+                            std::string pc = c_type_name(v.payload_types[pi]);
+                            std::string ptag = c_ident(pc) + "_h" + fnv1a64_hex12(tt_.to_string(v.payload_types[pi]));
                             hb << std::format("            v.payload.v{}._{} = cfire_clone_{}(v.payload.v{}._{});\n",
                                 vi, pi, ptag, vi, pi);
                         }
@@ -667,7 +671,8 @@
             if (const auto* sm = find_concrete_struct(mir_, qname, td.type_args)) {
                 for (const auto& f : sm->fields) {
                     if (type_needs_drop(f.type)) {
-                        std::string ftag = c_ident(c_type_name(f.type)) + std::format("_t{}", f.type.index);
+                        std::string fc = c_type_name(f.type);
+                        std::string ftag = c_ident(fc) + "_h" + fnv1a64_hex12(tt_.to_string(f.type));
                         hb << std::format("    v.{} = cfire_clone_{}(v.{});\n", c_ident(f.name), ftag, c_ident(f.name));
                     }
                 }
@@ -683,7 +688,7 @@
 
     [[nodiscard]] auto type_helper_tag(frontend::TypeId tid) -> std::string {
         (void)ensure_type_helpers(tid);
-        return c_ident(c_type_name(tid)) + std::format("_t{}", tid.index);
+        return c_ident(c_type_name(tid)) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
     }
 
     [[nodiscard]] auto needs_eq_helper(frontend::TypeId tid) const -> bool {
@@ -705,7 +710,7 @@
     }
 
     auto ensure_eq_helper(frontend::TypeId tid) -> std::string {
-        std::string tag = c_ident(c_type_name(tid)) + std::format("_t{}", tid.index);
+        std::string tag = c_ident(c_type_name(tid)) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
         std::string eq_fn = "cfire_eq_" + tag;
         if (!eq_helper_emitted_.insert(tid.index).second) return eq_fn;
 
@@ -852,7 +857,7 @@
     }
 
     auto ensure_cmp_helper(frontend::TypeId tid) -> std::string {
-        std::string tag = c_ident(c_type_name(tid)) + std::format("_t{}", tid.index);
+        std::string tag = c_ident(c_type_name(tid)) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
         std::string cmp_fn = "cfire_cmp_" + tag;
         if (!cmp_helper_emitted_.insert(tid.index).second) return cmp_fn;
 
@@ -962,7 +967,7 @@
     }
 
     auto ensure_hash_helper(frontend::TypeId tid) -> std::string {
-        std::string tag = c_ident(c_type_name(tid)) + std::format("_t{}", tid.index);
+        std::string tag = c_ident(c_type_name(tid)) + "_h" + fnv1a64_hex12(tt_.to_string(tid));
         std::string hash_fn = "cfire_hash_" + tag;
         if (!hash_helper_emitted_.insert(tid.index).second) return hash_fn;
 
@@ -1033,7 +1038,7 @@
     }
 
     [[nodiscard]] auto ensure_col_hash_tramp(frontend::TypeId tid) -> std::string {
-        std::string fn_nm = std::format("_cfire_col_hash_tramp_t{}", tid.index);
+        std::string fn_nm = "_cfire_col_hash_tramp_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!col_hash_tramp_emitted_.insert(tid.index).second) return fn_nm;
         std::string ct = c_type_name(tid);
         std::string he = emit_hash_expr(tid, std::format("(*(const {}*)_p)", ct));
@@ -1044,7 +1049,7 @@
     }
 
     [[nodiscard]] auto ensure_col_eq_tramp(frontend::TypeId tid) -> std::string {
-        std::string fn_nm = std::format("_cfire_col_eq_tramp_t{}", tid.index);
+        std::string fn_nm = "_cfire_col_eq_tramp_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!col_eq_tramp_emitted_.insert(tid.index).second) return fn_nm;
         std::string ct = c_type_name(tid);
         std::string ee = emit_eq_cmp_expr(tid, std::format("(*(const {}*)_a)", ct), std::format("(*(const {}*)_b)", ct));
@@ -1055,7 +1060,7 @@
     }
 
     [[nodiscard]] auto ensure_col_less_tramp(frontend::TypeId tid) -> std::string {
-        std::string fn_nm = std::format("_cfire_col_less_tramp_t{}", tid.index);
+        std::string fn_nm = "_cfire_col_less_tramp_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!col_less_tramp_emitted_.insert(tid.index).second) return fn_nm;
         std::string ct = c_type_name(tid);
         std::string ce = emit_cmp_expr(tid, std::format("(*(const {}*)_a)", ct), std::format("(*(const {}*)_b)", ct));
@@ -1066,7 +1071,7 @@
     }
 
     [[nodiscard]] auto ensure_col_type_ops(frontend::TypeId tid) -> std::string {
-        std::string ops_name = std::format("_cfire_col_ops_t{}", tid.index);
+        std::string ops_name = "_cfire_col_ops_h" + fnv1a64_hex12(tt_.to_string(tid));
         if (!col_ops_emitted_.insert(tid.index).second) return ops_name;
         std::string ct = c_type_name(tid);
         std::string drop_ptr = "NULL";
@@ -1076,12 +1081,12 @@
 
         if (tid.is_valid() && !tid.is_unknown() && !tid.is_void() && type_needs_drop(tid)) {
             std::string dfn = ensure_type_helpers(tid);
-            std::string dwrap = std::format("_cfire_col_drop_t{}", tid.index);
+            std::string dwrap = "_cfire_col_drop_h" + fnv1a64_hex12(tt_.to_string(tid));
             hb << std::format("static void {}(void* _p) {{ if (_p) {}(({}*)_p); }}\n", dwrap, dfn, ct);
             drop_ptr = dwrap;
             if (!is_move_only_or_own_type(tid)) {
                 std::string tag = type_helper_tag(tid);
-                std::string cwrap = std::format("_cfire_col_clone_t{}", tid.index);
+                std::string cwrap = "_cfire_col_clone_h" + fnv1a64_hex12(tt_.to_string(tid));
                 if (tid == frontend::TypeId::Str()) {
                     hb << std::format("static void {}(void* _dst, const void* _src) {{ *({}*)_dst = cfire_c11_str_clone_owned(*(const {}*)_src); }}\n",
                         cwrap, ct, ct);
@@ -1093,7 +1098,7 @@
             }
         }
         if (tid.is_valid() && !tid.is_unknown() && has_col_default_init(tid)) {
-            std::string defwrap = std::format("_cfire_col_def_t{}", tid.index);
+            std::string defwrap = "_cfire_col_def_h" + fnv1a64_hex12(tt_.to_string(tid));
             std::string init_expr = emit_col_default_init_expr(tid);
             hb << std::format("static void {}(void* _dst) {{ *({}*)_dst = {}; }}\n", defwrap, ct, init_expr);
             default_ptr = defwrap;
@@ -1273,7 +1278,11 @@
         frontend::TypeId rt = sig.ret.is_valid() && !sig.ret.is_unknown() ? sig.ret : frontend::TypeId::Int64();
         std::string key = std::format("{}:{}:{}:{}:{}", kind_tag, elem_t.index, p0.index, p1.index, rt.index);
         std::string fn_nm = std::format("_cfire_ptramp_{}_{}_{}_{}_{}",
-            c_ident(kind_tag), elem_t.index, p0.index, p1.index, rt.index);
+            c_ident(kind_tag),
+            fnv1a64_hex12(tt_.to_string(elem_t)),
+            fnv1a64_hex12(tt_.to_string(p0)),
+            fnv1a64_hex12(tt_.to_string(p1)),
+            fnv1a64_hex12(tt_.to_string(rt)));
         if (!col_pred_tramp_emitted_.insert(key).second) return fn_nm;
 
         std::string p0c = col_tramp_param_c_type(p0, elem_t);
@@ -1354,6 +1363,7 @@
             if (type_needs_drop(tid)) (void)ensure_type_helpers(tid);
         }
         for (const auto& dg : mir_.drop_glues) {
+            if (shard_.enabled && !visited_types_.contains(dg.type.index)) continue;
             if (type_needs_drop(dg.type)) (void)ensure_type_helpers(dg.type);
         }
     }
@@ -1385,6 +1395,7 @@
         const bool has_http_ws_hdr = uses_http_ws();
         for (const auto& fn : mir_.functions) {
             if (!fn.is_extern_c) continue;
+            if (shard_.is_stdlib_shard && !shard_ref_extern_c_.contains(fn.sym)) continue;
             if (has_http_ws_hdr && (
                     fn.debug_name.starts_with("cfire_tcp_") ||
                     fn.debug_name.starts_with("cfire_net_") ||

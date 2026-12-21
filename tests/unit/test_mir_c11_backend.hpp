@@ -291,6 +291,12 @@ fn main() {
             require(b_pure.has_value() && b_pure->resolved_backend == "c",
                 std::format("--backend=auto should route pure .cf to 'c': {}", b_pure ? b_pure->resolved_backend : b_pure.error()));
 
+#if !defined(_WIN32)
+            auto b_pure_san = cfire::build::build_native(pure_cf, rt_dir, dir.path / "pure_auto_san", false, true);
+            require(b_pure_san.has_value() && b_pure_san->resolved_backend == "c",
+                std::format("--backend=auto (sanitized) should route pure .cf to 'c': {}", b_pure_san ? b_pure_san->resolved_backend : b_pure_san.error()));
+#endif
+
             auto b_cpp = cfire::build::build_native(cpp_cf, rt_dir, dir.path / "cpp_auto");
             require(b_cpp.has_value() && b_cpp->resolved_backend == "cpp",
                 "--backend=auto should route import cpp to 'cpp'");
@@ -498,6 +504,11 @@ fn main() {
             pure_bin.string(), pure_cf.string()));
         pure_res.assert_ok("build --explain-backend on pure file succeeds")
                 .assert_contains("[cfire] backend: c (Flat-C11 PureBackend)", "pure file explains C11 backend");
+
+        auto pure_ll_res = run_cfire(std::format("build --backend=llvm --explain-backend -o \"{}\" \"{}\"",
+            (dir.path / "pure_ll_bin").string(), pure_cf.string()));
+        pure_ll_res.assert_ok("build --backend=llvm --explain-backend succeeds")
+                   .assert_contains("[cfire] backend: llvm (Direct LLVM IR PureBackend)", "explicit --backend=llvm explains LLVM backend");
 
         auto fb_bin = dir.path / "fb_bin";
         auto fb_res = run_cfire(std::format("build --explain-backend -o \"{}\" \"{}\"",

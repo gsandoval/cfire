@@ -321,6 +321,10 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto runtime_headers_fingerprint(const std::filesystem::path& runtime_dir) -> std::string;
 
+[[nodiscard]] CFIRE_INFRA_INLINE auto runtime_std_cf_fingerprint(const std::filesystem::path& runtime_dir) -> std::string;
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto compiler_self_fingerprint() -> std::string;
+
 [[nodiscard]] CFIRE_INFRA_INLINE auto extract_pch_umbrella_header(std::string_view cpp_code) -> std::string;
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto compute_composite_pch_stem(
@@ -427,6 +431,97 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
         s_cache[cache_key] = std::make_pair(std::move(stat_stamp), digest);
     }
     return digest;
+}
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto runtime_std_cf_fingerprint(const std::filesystem::path& runtime_dir) -> std::string {
+    std::error_code ec;
+    auto std_dir = runtime_dir / "std";
+    if (runtime_dir.empty() || !std::filesystem::exists(std_dir, ec) || ec) {
+        return "missing";
+    }
+    auto canon_dir = std::filesystem::weakly_canonical(std_dir, ec);
+    const std::string cache_key = (!ec && !canon_dir.empty())
+        ? canon_dir.generic_string()
+        : std_dir.lexically_normal().generic_string();
+
+    struct CfEntry {
+        std::string rel;
+        int64_t mtime_ns = 0;
+        uint64_t sz = 0;
+    };
+    std::vector<CfEntry> entries;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(std_dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        if (entry.path().extension() != ".cf") continue;
+        int64_t mtime_ns = 0;
+        uint64_t sz = 0;
+        if (!file_stat_fingerprint(entry.path(), mtime_ns, sz)) continue;
+        auto rel = std::filesystem::relative(entry.path(), std_dir, ec);
+        std::string rel_s = ec ? entry.path().filename().string() : rel.generic_string();
+        entries.push_back(CfEntry{std::move(rel_s), mtime_ns, sz});
+    }
+    std::sort(entries.begin(), entries.end(), [](const CfEntry& a, const CfEntry& b) {
+        return a.rel < b.rel;
+    });
+
+    std::string stat_stamp;
+    stat_stamp.reserve(entries.size() * 48);
+    for (const auto& e : entries) {
+        stat_stamp += std::format("{}|{}|{}\n", e.rel, e.mtime_ns, e.sz);
+    }
+
+    static std::mutex s_cache_mu;
+    static std::unordered_map<std::string, std::pair<std::string, std::string>> s_cache;
+    {
+        std::lock_guard<std::mutex> lk(s_cache_mu);
+        if (auto it = s_cache.find(cache_key); it != s_cache.end() && it->second.first == stat_stamp) {
+            return it->second.second;
+        }
+    }
+    std::string digest = sha256_hex(stat_stamp);
+    {
+        std::lock_guard<std::mutex> lk(s_cache_mu);
+        s_cache[cache_key] = std::make_pair(std::move(stat_stamp), digest);
+    }
+    return digest;
+}
+
+#if defined(__APPLE__)
+extern "C" int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
+#endif
+
+[[nodiscard]] CFIRE_INFRA_INLINE auto compiler_self_fingerprint() -> std::string {
+    static const std::string kFp = []() -> std::string {
+        std::filesystem::path self_path;
+#if defined(__APPLE__)
+        char ep[4096];
+        uint32_t sz = sizeof(ep);
+        if (_NSGetExecutablePath(ep, &sz) == 0) {
+            self_path = ep;
+        }
+#elif defined(__linux__)
+        char ep[4096];
+        ssize_t len = ::readlink("/proc/self/exe", ep, sizeof(ep) - 1);
+        if (len > 0) {
+            ep[len] = '\0';
+            self_path = ep;
+        }
+#elif defined(_WIN32)
+        wchar_t wep[4096];
+        DWORD wlen = ::GetModuleFileNameW(nullptr, wep, 4096);
+        if (wlen > 0 && wlen < 4096) {
+            self_path = std::wstring_view(wep, wlen);
+        }
+#endif
+        int64_t mtime_ns = 0;
+        uint64_t fsz = 0;
+        if (!self_path.empty()) {
+            (void)file_stat_fingerprint(self_path, mtime_ns, fsz);
+        }
+        return std::format("{}|{}|{}|{}", cfire::version::kVersion, cfire::version::kGitSha, mtime_ns, fsz);
+    }();
+    return kFp;
 }
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto extract_pch_umbrella_header(std::string_view cpp_code) -> std::string {

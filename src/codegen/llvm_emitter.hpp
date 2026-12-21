@@ -2,6 +2,7 @@
 // src/codegen/llvm_emitter.hpp — Sound Eligibility Checker & Direct Opaque-Pointer LLVM IR Emitter
 
 #include "../build/manifest.hpp"
+#include "../codegen.hpp"
 #include "../ir/mir.hpp"
 #include <expected>
 #include <string>
@@ -33,6 +34,12 @@ struct LlvmEligibility {
     const cfire::ir::MirProgram& mir,
     const cfire::build::BuildPlan& plan
 ) -> std::expected<std::string, std::string>;
+
+[[nodiscard]] CFIRE_LLVM_INLINE auto emit_sharded_llvm_ir(
+    const cfire::ir::IrProgram& hir,
+    const cfire::ir::MirProgram& mir,
+    const cfire::build::BuildPlan& plan
+) -> std::expected<cfire::frontend::ShardedEmission, std::string>;
 
 } // namespace cfire::codegen
 

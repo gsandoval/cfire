@@ -30,13 +30,18 @@
     }
 
     void collect_debug_files() {
-        std::string entry = plan_.entry_file.empty() ? "module.cf" : plan_.entry_file;
+        std::string entry = (shard_.enabled && !shard_.source_name.empty())
+            ? shard_.source_name
+            : (plan_.entry_file.empty() ? "module.cf" : plan_.entry_file);
         (void)get_or_add_di_file(entry);
         cu_id_ = next_di_id_++;
     }
 
     auto get_or_add_di_file(std::string_view raw_path) -> unsigned {
-        std::string p = raw_path.empty() ? (plan_.entry_file.empty() ? "module.cf" : plan_.entry_file) : std::string(raw_path);
+        std::string fallback = (shard_.enabled && !shard_.source_name.empty())
+            ? shard_.source_name
+            : (plan_.entry_file.empty() ? "module.cf" : plan_.entry_file);
+        std::string p = raw_path.empty() ? fallback : std::string(raw_path);
         if (auto it = di_file_ids_.find(p); it != di_file_ids_.end()) return it->second;
         std::filesystem::path fp(p);
         std::string dir = fp.has_parent_path() ? fp.parent_path().string() : ".";
@@ -87,7 +92,13 @@
         out << "\n!llvm.dbg.cu = !{!" << cu_id_ << "}\n";
         out << std::format("!llvm.module.flags = !{{!{}, !{}}}\n\n", flags_dwarf, flags_diver);
         out << std::format("!{} = distinct !DICompileUnit(language: DW_LANG_C99, file: !1, producer: \"cfire\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)\n", cu_id_);
+        std::vector<std::pair<unsigned, std::string>> sorted_files;
+        sorted_files.reserve(di_file_ids_.size());
         for (const auto& [path, id] : di_file_ids_) {
+            sorted_files.emplace_back(id, path);
+        }
+        std::sort(sorted_files.begin(), sorted_files.end());
+        for (const auto& [id, path] : sorted_files) {
             std::filesystem::path fp(path);
             std::string dir = fp.has_parent_path() ? fp.parent_path().string() : ".";
             std::string fname = fp.filename().string();
@@ -237,7 +248,9 @@
     void emit_closure_env_defs_and_drops() {
         for (const auto& ce : mir_.closure_envs) {
             if (ce.fields.empty()) continue;
-            std::string ec = std::format("%cenv.{}", ce.id);
+            if (shard_.enabled && !shard_.owned_fns.contains(ce.fn_sym)) continue;
+            std::string ctag = cenv_tag(ce);
+            std::string ec = std::format("%cenv.{}", ctag);
             std::string def = ec + " = type { i64";
             std::size_t off = 8; // uint64_t _rc
             std::size_t max_align = 8;
@@ -283,7 +296,7 @@
             }
             fn_body_ << std::format("  call void @cfire_ll_free(ptr %_ctx, {} {}, {} {})\n  br label %d.ret\nd.ret:\n  ret void\n",
                                     size_ty_, env_sz, size_ty_, max_align);
-            body_ss_ << std::format("define internal void @__cf_cenv_drop_{}(ptr %_ctx) {{\nentry:\n", ce.id);
+            body_ss_ << std::format("define internal void @__cf_cenv_drop_{}(ptr %_ctx) {{\nentry:\n", ctag);
             body_ss_ << fn_body_.str();
             body_ss_ << "}\n\n";
 
@@ -301,7 +314,8 @@
     void emit_function(
         const ir::MirFn& fn,
         const std::unordered_map<std::string, frontend::TypeId>& tparam_map,
-        const std::string& ir_name
+        const std::string& ir_name,
+        bool is_internal = false
     ) {
         cur_fn_ = &fn;
         cur_tparams_ = tparam_map;
@@ -594,7 +608,7 @@
         }
 
         // Assemble function definition
-        body_ss_ << std::format("define {} {}(", ret_ty, ir_name);
+        body_ss_ << std::format("define {}{} {}(", is_internal ? "internal " : "", ret_ty, ir_name);
         for (std::size_t i = 0; i < param_sig.size(); ++i) {
             if (i > 0) body_ss_ << ", ";
             body_ss_ << param_sig[i];
@@ -949,7 +963,7 @@
                             if (ce.fields[i].name == fl->name) { fidx = i; break; }
                         }
                     }
-                    std::string ec = std::format("%cenv.{}", ce.id);
+                    std::string ec = std::format("%cenv.{}", cenv_tag(ce));
                     std::string fp = fresh_reg("cfld");
                     fn_body_ << std::format("  {} = getelementptr inbounds {}, ptr {}, i32 0, i32 {}{}\n",
                                             fp, ec, cur_ptr, fidx + 1, dbg);
@@ -1711,12 +1725,14 @@
 
     auto ensure_async_task_trampoline(ir::ClosureId cid, frontend::TypeId val_t) -> std::string {
         val_t = resolve_type(val_t);
+        const auto& env = mir_.closure_envs[cid];
         const std::uint32_t vt_idx = (val_t.is_valid() && !val_t.is_unknown()) ? val_t.index : 0u;
         const std::uint64_t key = (static_cast<std::uint64_t>(cid) << 32) | static_cast<std::uint64_t>(vt_idx);
-        std::string tname = std::format("@__cf_task_tramp_c{}_t{}", cid, vt_idx);
+        std::string ctag = cenv_tag(env);
+        std::string vtag = type_stable_tag(val_t);
+        std::string tname = std::format("@__cf_task_tramp_c{}_t{}", ctag, vtag);
         if (!emitted_task_tramps_.insert(key).second) return tname;
 
-        const auto& env = mir_.closure_envs[cid];
         std::string fn_ir = fn_ir_name(env.fn_sym);
         auto fit = fns_by_sym_.find(env.fn_sym);
         frontend::TypeId actual_ret = (fit != fns_by_sym_.end()) ? resolve_type(fit->second->return_type) : frontend::TypeId::Void();
@@ -2907,7 +2923,8 @@
                     return c0;
                 }
                 auto [env_sz, env_al] = closure_env_layouts_.at(env.id);
-                std::string ec = std::format("%cenv.{}", env.id);
+                std::string ctag = cenv_tag(env);
+                std::string ec = std::format("%cenv.{}", ctag);
                 std::string ev = fresh_reg("cenv");
                 fn_body_ << std::format("  {} = call ptr @cfire_ll_alloc({} {}, {} {}){}\n",
                                         ev, size_ty_, env_sz, size_ty_, env_al, dbg);
@@ -2945,7 +2962,7 @@
                 std::string c0 = fresh_reg("cl0");
                 std::string c1 = fresh_reg("cl1");
                 std::string c2 = fresh_reg("cl2");
-                std::string drp = std::format("@__cf_cenv_drop_{}", env.id);
+                std::string drp = std::format("@__cf_cenv_drop_{}", ctag);
                 fn_body_ << std::format("  {} = insertvalue %cfire.closure zeroinitializer, ptr {}, 0\n", c0, fn_ir);
                 fn_body_ << std::format("  {} = insertvalue %cfire.closure {}, ptr {}, 1\n", c1, c0, ev);
                 fn_body_ << std::format("  {} = insertvalue %cfire.closure {}, ptr {}, 2{}\n", c2, c1, drp, dbg);
@@ -3194,11 +3211,11 @@
 
     auto ensure_mono_fn(const ir::MirFn& tmpl, const std::vector<frontend::TypeId>& raw_targs) -> std::string {
         std::vector<frontend::TypeId> targs;
-        std::string key = std::to_string(tmpl.sym);
+        std::string key = fnv1a64_hex12(mir_.sym_name(tmpl.sym));
         for (auto ta : raw_targs) {
             auto r = resolve_type(ta);
             targs.push_back(r);
-            key += "_" + std::to_string(r.index);
+            key += "_" + type_stable_tag(r);
         }
         std::string ir_nm = std::format("@__cf_mono_{}_{}", sanitize_sym(tmpl.debug_name), key);
         if (instantiated_mono_fns_.insert(ir_nm).second) {
@@ -4223,7 +4240,7 @@
     auto ensure_less_trampoline(frontend::TypeId el_t, bool has_closure) -> std::string {
         el_t = resolve_type(el_t);
         std::string el_ll = llvm_type(el_t);
-        std::string tname = std::format("@__cf_less_tramp_{}_{}", has_closure ? "cl" : "def", el_t.index);
+        std::string tname = std::format("@__cf_less_tramp_{}_{}", has_closure ? "cl" : "def", type_stable_tag(el_t));
         std::uint64_t key = (static_cast<std::uint64_t>(has_closure ? 2 : 1) << 40) | static_cast<std::uint64_t>(el_t.index);
         if (!emitted_task_tramps_.insert(key).second) return tname;
 

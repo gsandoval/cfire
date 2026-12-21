@@ -780,7 +780,25 @@ public:
     [[nodiscard]] auto check_async_scope_stmt(const AsyncScopeStmt& sc) -> std::expected<void, std::string>;
 
 private:
+    [[nodiscard]] auto lookup_var_type_id(std::string_view name) const -> std::optional<TypeId> {
+        if (auto it = var_type_ids_.find(std::string(name)); it != var_type_ids_.end() && it->second.is_valid()) {
+            return it->second;
+        }
+        return cf_.lookup_global_type_id(name, pkg_name_);
+    }
+    [[nodiscard]] auto lookup_var_type_str(std::string_view name) const -> const std::string* {
+        if (auto it = var_types_.find(std::string(name)); it != var_types_.end()) {
+            return &it->second;
+        }
+        return cf_.lookup_global_type_str(name, pkg_name_);
+    }
+    [[nodiscard]] auto has_var_type(std::string_view name) const -> bool {
+        return var_types_.contains(std::string(name)) || cf_.lookup_global_type_id(name, pkg_name_).has_value() ||
+               cf_.all_global_var_names.contains(std::string(name));
+    }
+
     std::string_view path_;
+    std::string norm_path_{};
     std::string pkg_name_{};
     std::string fn_name_{};
     std::string fn_ret_str_{};

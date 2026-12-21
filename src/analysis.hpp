@@ -56,6 +56,9 @@ struct CheckOptions {
     bool run_unused_audits = true;
     const std::unordered_set<std::string>* only_check_fn_keys = nullptr;
     const std::unordered_set<std::size_t>* only_check_test_indices = nullptr;
+    const std::unordered_set<std::string>* strip_pkg_dirs = nullptr;
+    const std::unordered_set<std::string>* skip_body_file_keys = nullptr;
+    std::unordered_set<std::string>* out_external_pkg_dirs = nullptr;
     std::string target_triple{};
     std::string sysroot{};
     std::vector<std::string> extra_includes{};
@@ -238,7 +241,8 @@ struct ScopedDevDebugGuard {
             diags.push_back(std::move(d));
         }
         auto resolved = cfire::build::resolve_local_cf_imports(
-            parent_dir, merged_ast, local_plan, rt_dir, is_test_f, &overlays, opts.strip_external_pkg_bodies);
+            parent_dir, merged_ast, local_plan, rt_dir, is_test_f, &overlays,
+            opts.strip_external_pkg_bodies, opts.strip_pkg_dirs, opts.out_external_pkg_dirs);
         // Surface missing local packages as a cfire diagnostic instead of letting clang report
         // "no member named '<pkg>' in namespace 'cfire'".
         constexpr std::string_view kNotFound = "local package import not found: ";
@@ -334,22 +338,46 @@ struct ScopedDevDebugGuard {
     // 4. Single-pass resilient semantic analysis
     cfire::frontend::AnalyzeOptions sema_opts;
     sema_opts.skip_stdlib_bodies = opts.skip_stdlib_bodies;
+    sema_opts.strip_external_pkg_bodies = opts.strip_external_pkg_bodies;
     sema_opts.only_check_fn_keys = opts.only_check_fn_keys;
     sema_opts.only_check_test_indices = opts.only_check_test_indices;
-    sema_opts.run_unused_audits = opts.run_unused_audits && !opts.strip_external_pkg_bodies;
+    sema_opts.skip_body_file_keys = opts.skip_body_file_keys;
+    sema_opts.run_unused_audits = opts.run_unused_audits;
     auto chk = cfire::frontend::analyze_resilient_ex(
         std::move(merged_ast), std::move(pre_cpp_fn_params), std::move(pre_cpp_fn_returns), sema_opts);
-    // Sema diagnostics are structured at detection; here they only get exact ranges and fix-its.
-    // Diagnostics from sibling package files keep their own file; ranges are resolved against this file only.
+    // Sema diagnostics are structured at detection; resolve exact ranges and fix-its against each diagnostic's own file.
+    std::unordered_map<std::string, std::vector<std::string>> file_lines_cache;
+    const std::string root_file_norm = file_path.empty()
+        ? std::string{}
+        : std::filesystem::path(file_path).lexically_normal().string();
+    auto get_lines_for_file = [&](const std::string& df) -> const std::vector<std::string>& {
+        if (df.empty() || df == file_path) return lines;
+        std::string norm = std::filesystem::path(df).lexically_normal().string();
+        if (norm == root_file_norm) return lines;
+        if (auto it = file_lines_cache.find(norm); it != file_lines_cache.end()) {
+            return it->second;
+        }
+        std::vector<std::string> flines;
+        if (auto oit = overlays.find(df); oit != overlays.end()) {
+            flines = cfire::diag::split_lines(oit->second);
+        } else if (auto oit2 = overlays.find(norm); oit2 != overlays.end()) {
+            flines = cfire::diag::split_lines(oit2->second);
+        } else if (auto raw = cfire::build::read_file_text(df)) {
+            flines = cfire::diag::split_lines(*raw);
+        }
+        auto [ins, _] = file_lines_cache.emplace(std::move(norm), std::move(flines));
+        return ins->second;
+    };
     for (auto d : chk.diagnostics) {
         if (d.file.empty()) d.file = std::string(file_path);
-        if (d.file == file_path) {
-            cfire::diag::resolve_diagnostic_range(d, lines);
+        const auto& d_lines = get_lines_for_file(d.file);
+        if (!d_lines.empty()) {
+            cfire::diag::resolve_diagnostic_range(d, d_lines);
+            cfire::diag::synthesize_fixits_for_diagnostic(d, &chk.ast, d_lines);
         } else if (d.col < 1) {
             d.col = 1;
             d.end_col = 1;
         }
-        cfire::diag::synthesize_fixits_for_diagnostic(d, &chk.ast, lines);
         diags.push_back(std::move(d));
     }
 
@@ -486,6 +514,39 @@ struct ScopedDevDebugGuard {
     std::sort(check_files.begin(), check_files.end());
 
     std::unordered_set<std::string> seen_diags;
+    auto append_diags = [&](std::vector<Diagnostic>& file_diags) {
+        for (auto& fd : file_diags) {
+            std::string norm_file = fd.file.empty()
+                ? std::string{}
+                : std::filesystem::path(fd.file).lexically_normal().string();
+            std::string dedup_key = std::format("{}:{}:{}:{}:{}",
+                norm_file, fd.line, fd.col, fd.code, fd.message);
+            if (!seen_diags.insert(std::move(dedup_key)).second) continue;
+            if (!norm_file.empty()) fd.file = std::move(norm_file);
+            diags.push_back(std::move(fd));
+        }
+    };
+
+    // Group clean Go-style non-main packages so each package and each imported dependency is analyzed once.
+    struct DirFileInfo {
+        std::filesystem::path path;
+        std::string content;
+        std::string pkg_name;
+        std::string norm_dir;
+        std::string canon_dir;
+        bool is_test = false;
+        bool has_syntax_errors = false;
+        bool platform_enabled = true;
+        bool groupable = false;
+    };
+    cfire::build::BuildPlan plat_plan;
+    plat_plan.target_triple = opts.target_triple;
+    plat_plan.is_ios = cfire::build::is_ios_target(opts.target_triple);
+    std::vector<DirFileInfo> file_infos;
+    file_infos.reserve(check_files.size());
+    std::unordered_map<std::string, std::vector<std::size_t>> pkg_groups;
+    std::unordered_map<std::string, bool> pkg_group_has_syntax_err;
+
     for (const auto& f : check_files) {
         auto content = cfire::build::read_file_text(f);
         if (!content) {
@@ -502,16 +563,92 @@ struct ScopedDevDebugGuard {
             diags.push_back(std::move(d));
             continue;
         }
-        auto file_diags = check_source(f.string(), *content, opts);
-        for (auto& fd : file_diags) {
-            std::string norm_file = fd.file.empty()
-                ? std::string{}
-                : std::filesystem::path(fd.file).lexically_normal().string();
-            std::string dedup_key = std::format("{}:{}:{}:{}:{}",
-                norm_file, fd.line, fd.col, fd.code, fd.message);
-            if (!seen_diags.insert(std::move(dedup_key)).second) continue;
-            if (!norm_file.empty()) fd.file = std::move(norm_file);
-            diags.push_back(std::move(fd));
+        DirFileInfo info;
+        info.path = f;
+        info.content = std::move(*content);
+        std::filesystem::path pdir = f.parent_path().empty() ? std::filesystem::path(".") : f.parent_path();
+        info.norm_dir = pdir.lexically_normal().string();
+        std::error_code cec;
+        auto pcp = std::filesystem::weakly_canonical(pdir, cec);
+        info.canon_dir = (!cec && !pcp.empty()) ? pcp.string() : info.norm_dir;
+        info.is_test = f.filename().string().ends_with("_test.cf");
+        info.platform_enabled = cfire::build::is_platform_file_enabled(f, plat_plan);
+        auto pres = cfire::frontend::parse_source_resilient(f.string(), info.content);
+        info.pkg_name = pres.ast.package_name;
+        info.has_syntax_errors = !pres.source_errors.empty();
+        info.groupable = opts.resolve_sibling_packages &&
+                         f.filename() != "build.cf" &&
+                         !info.pkg_name.empty() &&
+                         info.pkg_name != "main" &&
+                         info.pkg_name != "build" &&
+                         info.platform_enabled;
+        const std::size_t idx = file_infos.size();
+        file_infos.push_back(std::move(info));
+        if (file_infos[idx].groupable) {
+            std::string gkey = file_infos[idx].canon_dir + "::" + file_infos[idx].pkg_name;
+            pkg_groups[gkey].push_back(idx);
+            if (file_infos[idx].has_syntax_errors) {
+                pkg_group_has_syntax_err[gkey] = true;
+            }
+        }
+    }
+
+    std::unordered_set<std::string> checked_external_dirs;
+    std::unordered_set<std::string> handled_groups;
+    auto run_one = [&](const DirFileInfo& fi, const std::unordered_set<std::string>* skip_bodies = nullptr) -> bool {
+        CheckOptions run_opts = opts;
+        std::unordered_set<std::string> resolved_ext;
+        run_opts.strip_pkg_dirs = &checked_external_dirs;
+        run_opts.out_external_pkg_dirs = &resolved_ext;
+        run_opts.skip_body_file_keys = skip_bodies;
+        auto file_diags = check_source(fi.path.string(), fi.content, run_opts);
+        bool had_err = false;
+        for (const auto& d : file_diags) {
+            if (d.severity == "error") { had_err = true; break; }
+        }
+        append_diags(file_diags);
+        for (const auto& ext_dir : resolved_ext) {
+            checked_external_dirs.insert(ext_dir);
+        }
+        return !had_err;
+    };
+
+    for (const auto& fi : file_infos) {
+        if (!fi.groupable) {
+            (void)run_one(fi);
+            continue;
+        }
+        std::string gkey = fi.canon_dir + "::" + fi.pkg_name;
+        if (pkg_group_has_syntax_err[gkey]) {
+            (void)run_one(fi);
+            continue;
+        }
+        if (!handled_groups.insert(gkey).second) {
+            continue;
+        }
+        std::optional<std::size_t> prod_rep;
+        std::optional<std::size_t> test_rep;
+        std::unordered_set<std::string> prod_file_keys;
+        for (std::size_t idx : pkg_groups[gkey]) {
+            const auto& member = file_infos[idx];
+            if (member.is_test) {
+                if (!test_rep) test_rep = idx;
+            } else {
+                if (!prod_rep) prod_rep = idx;
+                prod_file_keys.insert(member.path.lexically_normal().string());
+            }
+        }
+        bool prod_checked_clean = false;
+        if (prod_rep) {
+            prod_checked_clean = run_one(file_infos[*prod_rep]);
+            if (prod_checked_clean) {
+                checked_external_dirs.insert(fi.canon_dir);
+            }
+        }
+        if (test_rep) {
+            // Check test files in a single pass with full Sema + HIR/MIR verification (avoiding
+            // un-typed AST nodes in HIR lowering). External dependencies remain body-stripped.
+            (void)run_one(file_infos[*test_rep]);
         }
     }
 
