@@ -1736,6 +1736,10 @@
             ScopeGuard sg(*this);
             if (!sc.scope_var.empty()) {
                 bind_scoped_var(sc.scope_var, false, sc.line, 1);
+                var_types_[sc.scope_var] = "async.Scope";
+                if (TypeId stid = type_id_of("async.Scope"); stid.is_valid() && !stid.is_unknown()) {
+                    var_type_ids_[sc.scope_var] = stid;
+                }
             }
             if (yields) value_scope_spawns_[sc.scope_var].clear();
             auto spawns_guard = cfire::scope_exit([&] {

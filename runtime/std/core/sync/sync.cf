@@ -217,6 +217,34 @@ fn (self: Mutex[T]) set(v: T) {
     _ = v
 }
 
+/// Reads the protected value through the held lock guard.
+/// - cpp: self.get()
+/// ```cf
+/// total := g.get()
+/// ```
+fn (self: MutexGuard[T]) get() -> T {
+    _ = self
+}
+
+/// Replaces the protected value through the held lock guard.
+/// - cpp: self.set(v)
+/// ```cf
+/// g.set(0)
+/// ```
+fn (mut self: MutexGuard[T]) set(v: T) {
+    _ = self
+    _ = v
+}
+
+/// Releases the held lock early before the guard leaves scope.
+/// - cpp: self.unlock()
+/// ```cf
+/// g.unlock()
+/// ```
+fn (mut self: MutexGuard[T]) unlock() {
+    _ = self
+}
+
 /// Loads the atomic value.
 /// - cpp: self.load()
 /// ```cf

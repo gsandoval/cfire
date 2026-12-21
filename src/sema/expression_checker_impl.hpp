@@ -20,7 +20,8 @@
         TypeId t = infer_expr_type_id_sema(obj);
         for (int guard = 0; guard < 4 && t.is_valid(); ++guard) {
             const auto& d = cf_.type_table.get(t);
-            if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow || d.kind == TypeKind::RawPtr || d.kind == TypeKind::MutPtr) {
+            if (d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow || d.kind == TypeKind::RawPtr || d.kind == TypeKind::MutPtr ||
+                d.kind == TypeKind::Own || d.kind == TypeKind::Shared) {
                 t = d.elem_type;
                 continue;
             }
@@ -611,6 +612,7 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_builtin_method_surface(const MemberExpr& mem, int line, int col) -> std::expected<void, std::string> {
         if (mem.field == "find" || mem.field == "rfind") return {};  // has its own diagnostic
+        if (mem.field == "release" && smart_wrap_of(mem.object) == "own") return {};
         if (const auto* oid = mem.object ? std::get_if<IdentExpr>(&mem.object->node) : nullptr;
             oid && !is_ident_in_scope_sema(oid->name) && (is_namespace_ident_sema(oid->name) || resolve_enum_by_prefix_sema(oid->name) != nullptr)) {
             return {};
@@ -3130,6 +3132,59 @@
             }
             return emit_error(diag_at(line, col > 0 ? col + 1 : col, "cfire/UNKNOWN-FIELD",
                 std::format("type parameter '{}' has no field or method '{}' allowed by its constraints", owner_d.name, mem.field)));
+        }
+        if (owner == "async.Scope") {
+            if (mem.field == "spawn") return {};
+            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                std::format("unknown async.Scope method '{}'", mem.field),
+                {{"method", mem.field}, {"replacement", ""}}));
+        }
+        if (owner == "async.Task") {
+            if (mem.field == "join") return {};
+            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                std::format("unknown async.Task method '{}'", mem.field),
+                {{"method", mem.field}, {"replacement", ""}}));
+        }
+        if (owner_d.kind == TypeKind::Function) {
+            if (callee_members_.contains(&mem)) {
+                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                    std::format("unknown function method '{}'", mem.field),
+                    {{"method", mem.field}, {"replacement", ""}}));
+            }
+            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                std::format("function type '{}' has no field or method '{}'", cf_.type_table.to_string(owner_tid), mem.field)));
+        }
+        if (owner_d.kind == TypeKind::Tuple && callee_members_.contains(&mem)) {
+            bool is_valid_idx = !mem.field.empty();
+            std::size_t idx = 0;
+            for (char ch : mem.field) {
+                if (ch < '0' || ch > '9') { is_valid_idx = false; break; }
+                idx = idx * 10 + static_cast<std::size_t>(ch - '0');
+            }
+            if (!is_valid_idx || idx >= owner_d.param_types.size()) {
+                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                    std::format("unknown tuple method '{}'", mem.field),
+                    {{"method", mem.field}, {"replacement", ""}}));
+            }
+            return {};
+        }
+        if (owner_d.kind == TypeKind::NominalEnum) {
+            const auto* oid = std::get_if<IdentExpr>(&mem.object->node);
+            const bool is_static_enum = (oid && !is_ident_in_scope_sema(oid->name) && resolve_enum_by_prefix_sema(oid->name) != nullptr) ||
+                mem.field == "from_i32" || mem.field == "from_i64" || mem.field == "from_string" || mem.field == "to_string";
+            if (!is_static_enum && callee_members_.contains(&mem)) {
+                auto oit = cf_.method_owners.find(mem.field);
+                const bool has_method =
+                    cf_.methods.contains(owner + "::" + mem.field) ||
+                    cf_.methods.contains(owner + "." + mem.field) ||
+                    (oit != cf_.method_owners.end() && oit->second.contains(owner)) ||
+                    resolve_member_call_sig(mem) != nullptr;
+                if (!has_method) {
+                    return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                        std::format("unknown {} method '{}'", owner, mem.field),
+                        {{"method", mem.field}, {"replacement", ""}}));
+                }
+            }
         }
         auto typeref_uses_abi = [&](auto& self, const TypeRef& tr) -> bool {
             if (tr.raw_name.starts_with("abi.") || tr.raw_name.starts_with("abi::") ||

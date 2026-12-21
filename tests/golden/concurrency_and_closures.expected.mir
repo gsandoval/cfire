@@ -26,8 +26,8 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=19)
       goto -> bb2
     bb2 (async_after):
       %6 = copy %0
-      Drop(%4, size=8, align=8, fn=@__cfire_drop_t22)
-      Drop(%2, size=8, align=8, fn=@__cfire_drop_t22)
+      Drop(%4, size=8, align=8, fn=@__cfire_drop_t23)
+      Drop(%2, size=8, align=8, fn=@__cfire_drop_t23)
       return move %6
   }
   fn @apply_op -> i32 [lifted=false] {
@@ -59,7 +59,7 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=19)
     bb2 (post_call):
       call builtin::println(2 args) -> bb3
     bb3 (post_call):
-      Drop(%1, size=24, align=8, fn=@__cfire_drop_t23)
+      Drop(%1, size=24, align=8, fn=@__cfire_drop_t24)
       return 0
   }
   fn @run_tasks$closure_0 -> void [lifted=true] {
@@ -108,5 +108,5 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=19)
   layout fn(i32) -> i32 [size=24, align=8, stride=24, drop=true]
   drop_glue @__cfire_drop_t16 [size=24, align=8, fields=0]
   drop_glue @__cfire_drop_t18 [size=40, align=8, fields=0]
-  drop_glue @__cfire_drop_t22 [size=8, align=8, fields=0]
-  drop_glue @__cfire_drop_t23 [size=24, align=8, fields=0]
+  drop_glue @__cfire_drop_t23 [size=8, align=8, fields=0]
+  drop_glue @__cfire_drop_t24 [size=24, align=8, fields=0]

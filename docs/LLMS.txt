@@ -619,6 +619,24 @@ Functions & Methods:
 - `fn escape_string(s: str) -> str` (call: `json.escape_string`): Escapes quotes, backslashes, and control characters for JSON strings. Parameters: `s: str` ()
 - `fn parse_dynamic(payload: str) -> Value!` (call: `json.parse_dynamic`): Parses arbitrary JSON into a recursive dynamic DOM `Value`. Parameters: `payload: str` ()
 - `fn stringify_dynamic(val: Value, indent: i32 = 0) -> str` (call: `json.stringify_dynamic`): Serializes a dynamic DOM `Value` into compact or indented JSON. Parameters: `val: Value` () `indent: i32` ()
+- `fn (self: Value) is_null() -> bool`: Returns `true` if this JSON value is `null`.
+- `fn (self: Value) is_bool() -> bool`: Returns `true` if this JSON value is a boolean.
+- `fn (self: Value) is_int() -> bool`: Returns `true` if this JSON value is an integer number.
+- `fn (self: Value) is_float() -> bool`: Returns `true` if this JSON value is a floating-point number.
+- `fn (self: Value) is_number() -> bool`: Returns `true` if this JSON value is an integer or floating-point number.
+- `fn (self: Value) is_string() -> bool`: Returns `true` if this JSON value is a string.
+- `fn (self: Value) is_array() -> bool`: Returns `true` if this JSON value is an array.
+- `fn (self: Value) is_object() -> bool`: Returns `true` if this JSON value is an object.
+- `fn (self: Value) as_bool() -> bool`: Returns the boolean value, or `false` if this value is not a boolean.
+- `fn (self: Value) as_int() -> i64`: Returns the integer value (truncating floats), or `0` if not a number.
+- `fn (self: Value) as_float() -> f64`: Returns the floating-point value (promoting integers), or `0.0` if not a number.
+- `fn (self: Value) as_str() -> str`: Returns the string value, or `""` if this value is not a string.
+- `fn (self: Value) as_array() -> []Value`: Returns the array elements as a slice, or an empty slice if not an array.
+- `fn (self: Value) get(key: str) -> Value?`: Looks up `key` in a JSON object, returning `none` if absent or not an object. Parameters: `key: str` ()
+- `fn (self: Value) at(index: usize) -> Value?`: Looks up `index` in a JSON array, returning `none` if out of bounds or not an array. Parameters: `index: usize` ()
+- `fn (self: Value) size() -> usize`: Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise).
+- `fn (self: Value) length() -> usize`: Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise).
+- `fn (self: Value) keys() -> []str`: Returns the keys of a JSON object in insertion order, or an empty slice if not an object.
 
 ### `import "core:keychain"` (alias: `keychain`)
 Cross-platform OS credential storage backed by `Security.framework`
@@ -942,6 +960,9 @@ Functions & Methods:
 - `fn (self: Mutex[T]) with_lock[R](f: fn(mut T) -> R) -> R`: Runs `f` with the protected value while holding the lock (`fn() -> R` for `Mutex[void]`) and unlocks when it returns. Parameters: `f: fn(mut T) -> R` ()
 - `fn (self: Mutex[T]) get() -> T`: Reads a copy of the protected value under the lock.
 - `fn (self: Mutex[T]) set(v: T)`: Replaces the protected value under the lock. Parameters: `v: T` ()
+- `fn (self: MutexGuard[T]) get() -> T`: Reads the protected value through the held lock guard.
+- `fn (mut self: MutexGuard[T]) set(v: T)`: Replaces the protected value through the held lock guard. Parameters: `v: T` ()
+- `fn (mut self: MutexGuard[T]) unlock()`: Releases the held lock early before the guard leaves scope.
 - `fn (self: Atomic[T]) load() -> T`: Loads the atomic value.
 - `fn (self: Atomic[T]) store(val: T)`: Stores a value into the atomic. Parameters: `val: T` ()
 - `fn (self: Atomic[T]) add(delta: T) -> T`: Atomically adds `delta` and returns the updated value. Parameters: `delta: T` ()

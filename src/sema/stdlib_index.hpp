@@ -472,6 +472,9 @@ CFIRE_STDLIB_IDX_INLINE void StdlibCatalogIndex::register_fn(
                 type_methods["sqlite.Database"][short_m] = *parsed;
                 type_methods["sqlite.Db"][short_m] = *parsed;
                 type_methods["sqlite.Conn"][short_m] = *parsed;
+            } else if (ns == "context" && type_part == "Context") {
+                type_methods["sync.Context"][short_m] = *parsed;
+                receiver_methods["sync.Context." + short_m] = *parsed;
             }
         }
         receiver_methods[std::string(ns) + "." + std::string(fn_name)] = *parsed;
@@ -512,6 +515,15 @@ CFIRE_STDLIB_IDX_INLINE StdlibCatalogIndex::StdlibCatalogIndex() {
         }
         for (const auto& t : mod.types) {
             ns_types_and_consts[mod.ns_alias].insert(t);
+            if (mod.ns_alias != "build") {
+                std::string base_t = t;
+                if (auto br = base_t.find('['); br != std::string::npos) {
+                    base_t.erase(br);
+                }
+                if (!base_t.empty()) {
+                    (void)type_methods[mod.ns_alias + "." + base_t];
+                }
+            }
         }
         for (const auto& fn : mod.functions) {
             register_fn(mod.import_path, mod.ns_alias, fn.name, fn.cf_sig);

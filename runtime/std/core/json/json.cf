@@ -82,3 +82,185 @@ pub fn stringify_dynamic(val: Value, indent: i32 = 0) -> str {
     _ = indent
     return ""
 }
+
+/// Returns `true` if this JSON value is `null`.
+/// - cpp: self.is_null()
+/// ```cf
+/// if v.is_null() { println("null") }
+/// ```
+fn (self: Value) is_null() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is a boolean.
+/// - cpp: self.is_bool()
+/// ```cf
+/// if v.is_bool() { println("{}", v.as_bool()) }
+/// ```
+fn (self: Value) is_bool() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is an integer number.
+/// - cpp: self.is_int()
+/// ```cf
+/// if v.is_int() { println("{}", v.as_int()) }
+/// ```
+fn (self: Value) is_int() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is a floating-point number.
+/// - cpp: self.is_float()
+/// ```cf
+/// if v.is_float() { println("{}", v.as_float()) }
+/// ```
+fn (self: Value) is_float() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is an integer or floating-point number.
+/// - cpp: self.is_number()
+/// ```cf
+/// if v.is_number() { println("{}", v.as_float()) }
+/// ```
+fn (self: Value) is_number() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is a string.
+/// - cpp: self.is_string()
+/// ```cf
+/// if v.is_string() { println("{}", v.as_str()) }
+/// ```
+fn (self: Value) is_string() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is an array.
+/// - cpp: self.is_array()
+/// ```cf
+/// if v.is_array() { println("{}", v.length()) }
+/// ```
+fn (self: Value) is_array() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if this JSON value is an object.
+/// - cpp: self.is_object()
+/// ```cf
+/// if v.is_object() { println("{}", v.keys().length()) }
+/// ```
+fn (self: Value) is_object() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns the boolean value, or `false` if this value is not a boolean.
+/// - cpp: self.as_bool()
+/// ```cf
+/// b := v.as_bool()
+/// ```
+fn (self: Value) as_bool() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns the integer value (truncating floats), or `0` if not a number.
+/// - cpp: self.as_int()
+/// ```cf
+/// n := v.as_int()
+/// ```
+fn (self: Value) as_int() -> i64 {
+    _ = self
+    return 0
+}
+
+/// Returns the floating-point value (promoting integers), or `0.0` if not a number.
+/// - cpp: self.as_float()
+/// ```cf
+/// x := v.as_float()
+/// ```
+fn (self: Value) as_float() -> f64 {
+    _ = self
+    return 0.0
+}
+
+/// Returns the string value, or `""` if this value is not a string.
+/// - cpp: self.as_str()
+/// ```cf
+/// s := v.as_str()
+/// ```
+fn (self: Value) as_str() -> str {
+    _ = self
+    return ""
+}
+
+/// Returns the array elements as a slice, or an empty slice if not an array.
+/// - cpp: self.as_array()
+/// ```cf
+/// items := v.as_array()
+/// ```
+fn (self: Value) as_array() -> []Value {
+    _ = self
+    return []
+}
+
+/// Looks up `key` in a JSON object, returning `none` if absent or not an object.
+/// - cpp: self.get(key)
+/// ```cf
+/// if name := v.get("name") { println("{}", name.as_str()) }
+/// ```
+fn (self: Value) get(key: str) -> Value? {
+    _ = self
+    _ = key
+    return none
+}
+
+/// Looks up `index` in a JSON array, returning `none` if out of bounds or not an array.
+/// - cpp: self.at(index)
+/// ```cf
+/// if first := v.at(0) { println("{}", first) }
+/// ```
+fn (self: Value) at(index: usize) -> Value? {
+    _ = self
+    _ = index
+    return none
+}
+
+/// Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise).
+/// - cpp: self.size()
+/// ```cf
+/// n := v.size()
+/// ```
+fn (self: Value) size() -> usize {
+    _ = self
+    return 0
+}
+
+/// Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise).
+/// - cpp: self.size()
+/// ```cf
+/// n := v.length()
+/// ```
+fn (self: Value) length() -> usize {
+    _ = self
+    return 0
+}
+
+/// Returns the keys of a JSON object in insertion order, or an empty slice if not an object.
+/// - cpp: self.keys()
+/// ```cf
+/// for k in v.keys() { println("{}", k) }
+/// ```
+fn (self: Value) keys() -> []str {
+    _ = self
+    return []
+}

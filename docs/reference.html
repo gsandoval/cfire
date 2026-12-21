@@ -2066,7 +2066,7 @@ syncCfireThemeBtn();
           <option value="mod-csv">core:encoding/csv (4 fns)</option>
           <option value="mod-hex">core:encoding/hex (4 fns)</option>
           <option value="mod-fs">core:fs (50 fns)</option>
-          <option value="mod-json">core:json (6 fns)</option>
+          <option value="mod-json">core:json (24 fns)</option>
           <option value="mod-keychain">core:keychain (5 fns)</option>
           <option value="mod-log">core:log (8 fns)</option>
           <option value="mod-math">core:math (14 fns)</option>
@@ -2079,7 +2079,7 @@ syncCfireThemeBtn();
           <option value="mod-os">core:os (30 fns)</option>
           <option value="mod-rand">core:rand (10 fns)</option>
           <option value="mod-regex">core:regex (10 fns)</option>
-          <option value="mod-sync">core:sync (20 fns)</option>
+          <option value="mod-sync">core:sync (23 fns)</option>
           <option value="mod-context">core:sync/context (10 fns)</option>
           <option value="mod-time">core:time (42 fns)</option>
           <option value="mod-unicode">core:unicode (6 fns)</option>
@@ -2124,7 +2124,7 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-csv" id="nav-pane-mod-csv" onclick="navigateToRefPane('mod-csv'); return false;"><code>core:encoding/csv</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-hex" id="nav-pane-mod-hex" onclick="navigateToRefPane('mod-hex'); return false;"><code>core:encoding/hex</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-fs" id="nav-pane-mod-fs" onclick="navigateToRefPane('mod-fs'); return false;"><code>core:fs</code> <span style="color:var(--muted);font-size:0.75rem;">(50)</span></a></li>
-          <li class="nav-item"><a href="#mod-json" id="nav-pane-mod-json" onclick="navigateToRefPane('mod-json'); return false;"><code>core:json</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
+          <li class="nav-item"><a href="#mod-json" id="nav-pane-mod-json" onclick="navigateToRefPane('mod-json'); return false;"><code>core:json</code> <span style="color:var(--muted);font-size:0.75rem;">(24)</span></a></li>
           <li class="nav-item"><a href="#mod-keychain" id="nav-pane-mod-keychain" onclick="navigateToRefPane('mod-keychain'); return false;"><code>core:keychain</code> <span style="color:var(--muted);font-size:0.75rem;">(5)</span></a></li>
           <li class="nav-item"><a href="#mod-log" id="nav-pane-mod-log" onclick="navigateToRefPane('mod-log'); return false;"><code>core:log</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
           <li class="nav-item"><a href="#mod-math" id="nav-pane-mod-math" onclick="navigateToRefPane('mod-math'); return false;"><code>core:math</code> <span style="color:var(--muted);font-size:0.75rem;">(14)</span></a></li>
@@ -2137,7 +2137,7 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-os" id="nav-pane-mod-os" onclick="navigateToRefPane('mod-os'); return false;"><code>core:os</code> <span style="color:var(--muted);font-size:0.75rem;">(30)</span></a></li>
           <li class="nav-item"><a href="#mod-rand" id="nav-pane-mod-rand" onclick="navigateToRefPane('mod-rand'); return false;"><code>core:rand</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
           <li class="nav-item"><a href="#mod-regex" id="nav-pane-mod-regex" onclick="navigateToRefPane('mod-regex'); return false;"><code>core:regex</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
-          <li class="nav-item"><a href="#mod-sync" id="nav-pane-mod-sync" onclick="navigateToRefPane('mod-sync'); return false;"><code>core:sync</code> <span style="color:var(--muted);font-size:0.75rem;">(20)</span></a></li>
+          <li class="nav-item"><a href="#mod-sync" id="nav-pane-mod-sync" onclick="navigateToRefPane('mod-sync'); return false;"><code>core:sync</code> <span style="color:var(--muted);font-size:0.75rem;">(23)</span></a></li>
           <li class="nav-item"><a href="#mod-context" id="nav-pane-mod-context" onclick="navigateToRefPane('mod-context'); return false;"><code>core:sync/context</code> <span style="color:var(--muted);font-size:0.75rem;">(10)</span></a></li>
           <li class="nav-item"><a href="#mod-time" id="nav-pane-mod-time" onclick="navigateToRefPane('mod-time'); return false;"><code>core:time</code> <span style="color:var(--muted);font-size:0.75rem;">(42)</span></a></li>
           <li class="nav-item"><a href="#mod-unicode" id="nav-pane-mod-unicode" onclick="navigateToRefPane('mod-unicode'); return false;"><code>core:unicode</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
@@ -2290,7 +2290,7 @@ generators (<code>rand.seeded</code>).</div>
           <a href="#mod-json" class="ref-mod-card" onclick="navigateToRefPane('mod-json'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:json</span>
-              <span class="ref-mod-card-count">6 fns</span>
+              <span class="ref-mod-card-count">24 fns</span>
             </div>
             <div class="ref-mod-card-title">Compile-Time SIMD JSON Reflection &amp; Dynamic DOM (`core:json`)</div>
             <div class="ref-mod-card-desc">Uses <code>json:&quot;...&quot;</code> struct tags (with automatic field-name fallback and <code>T?</code> optional field
@@ -2355,7 +2355,7 @@ formatting backed by <code>std::chrono</code>.</div>
           <a href="#mod-sync" class="ref-mod-card" onclick="navigateToRefPane('mod-sync'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:sync</span>
-              <span class="ref-mod-card-count">20 fns</span>
+              <span class="ref-mod-card-count">23 fns</span>
             </div>
             <div class="ref-mod-card-title">Thread-Safe Typed Channels &amp; Mutexes (`core:sync`)</div>
             <div class="ref-mod-card-desc">Go-style typed MPSC/MPMC channels (<code>Channel[T]</code>) with non-blocking and timeout receives,
@@ -3529,7 +3529,7 @@ fn main() {
         <h2 id="mod-json" style="margin-top:0.25rem;"><code>import "core:json"</code> &mdash; Compile-Time SIMD JSON Reflection &amp; Dynamic DOM (`core:json`)</h2>
         <p>Uses <code>json:&quot;...&quot;</code> struct tags (with automatic field-name fallback and <code>T?</code> optional field
 support) to emit specialized <code>simdjson::ondemand</code> parsers and fast format serializers with
-zero runtime reflection overhead, along with a zero-dependency dynamic DOM <code>json.Value</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>-lsimdjson (or header-only)</code> &bull; Namespace: <code>json.*</code> &bull; 6 exported functions</small></p>
+zero runtime reflection overhead, along with a zero-dependency dynamic DOM <code>json.Value</code>. <br/><small style="color:var(--muted)">Auto-linked flags: <code>-lsimdjson (or header-only)</code> &bull; Namespace: <code>json.*</code> &bull; 24 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -3570,6 +3570,24 @@ fn main() {
             <tr><td><code>fn escape_string(s: str) -&gt; str</code></td><td><code>cfire::json::escape_string(s)</code></td><td>Escapes quotes, backslashes, and control characters for JSON strings.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>s: str</code> — </li></ul><br/><code>esc := json.escape_string(raw_txt)</code></td></tr>
             <tr><td><code>fn parse_dynamic(payload: str) -&gt; Value!</code></td><td><code>cfire::json::parse_dynamic(payload)</code></td><td>Parses arbitrary JSON into a recursive dynamic DOM <code>Value</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>payload: str</code> — </li></ul><br/><code>v := try json.parse_dynamic(raw)</code></td></tr>
             <tr><td><code>fn stringify_dynamic(val: Value, indent: i32 = 0) -&gt; str</code></td><td><code>cfire::json::stringify_dynamic(val, indent)</code></td><td>Serializes a dynamic DOM <code>Value</code> into compact or indented JSON.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>val: Value</code> — </li><li><code>indent: i32</code> <em>(default: <code>0</code>)</em> — </li></ul><br/><code>s := json.stringify_dynamic(v, 2)</code></td></tr>
+            <tr><td><code>fn (self: Value) is_null() -&gt; bool</code></td><td><code>self.is_null()</code></td><td>Returns <code>true</code> if this JSON value is <code>null</code>.<br/><code>if v.is_null() { println(&quot;null&quot;) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_bool() -&gt; bool</code></td><td><code>self.is_bool()</code></td><td>Returns <code>true</code> if this JSON value is a boolean.<br/><code>if v.is_bool() { println(&quot;{}&quot;, v.as_bool()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_int() -&gt; bool</code></td><td><code>self.is_int()</code></td><td>Returns <code>true</code> if this JSON value is an integer number.<br/><code>if v.is_int() { println(&quot;{}&quot;, v.as_int()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_float() -&gt; bool</code></td><td><code>self.is_float()</code></td><td>Returns <code>true</code> if this JSON value is a floating-point number.<br/><code>if v.is_float() { println(&quot;{}&quot;, v.as_float()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_number() -&gt; bool</code></td><td><code>self.is_number()</code></td><td>Returns <code>true</code> if this JSON value is an integer or floating-point number.<br/><code>if v.is_number() { println(&quot;{}&quot;, v.as_float()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_string() -&gt; bool</code></td><td><code>self.is_string()</code></td><td>Returns <code>true</code> if this JSON value is a string.<br/><code>if v.is_string() { println(&quot;{}&quot;, v.as_str()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_array() -&gt; bool</code></td><td><code>self.is_array()</code></td><td>Returns <code>true</code> if this JSON value is an array.<br/><code>if v.is_array() { println(&quot;{}&quot;, v.length()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) is_object() -&gt; bool</code></td><td><code>self.is_object()</code></td><td>Returns <code>true</code> if this JSON value is an object.<br/><code>if v.is_object() { println(&quot;{}&quot;, v.keys().length()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) as_bool() -&gt; bool</code></td><td><code>self.as_bool()</code></td><td>Returns the boolean value, or <code>false</code> if this value is not a boolean.<br/><code>b := v.as_bool()</code></td></tr>
+            <tr><td><code>fn (self: Value) as_int() -&gt; i64</code></td><td><code>self.as_int()</code></td><td>Returns the integer value (truncating floats), or <code>0</code> if not a number.<br/><code>n := v.as_int()</code></td></tr>
+            <tr><td><code>fn (self: Value) as_float() -&gt; f64</code></td><td><code>self.as_float()</code></td><td>Returns the floating-point value (promoting integers), or <code>0.0</code> if not a number.<br/><code>x := v.as_float()</code></td></tr>
+            <tr><td><code>fn (self: Value) as_str() -&gt; str</code></td><td><code>self.as_str()</code></td><td>Returns the string value, or <code>&quot;&quot;</code> if this value is not a string.<br/><code>s := v.as_str()</code></td></tr>
+            <tr><td><code>fn (self: Value) as_array() -&gt; []Value</code></td><td><code>self.as_array()</code></td><td>Returns the array elements as a slice, or an empty slice if not an array.<br/><code>items := v.as_array()</code></td></tr>
+            <tr><td><code>fn (self: Value) get(key: str) -&gt; Value?</code></td><td><code>self.get(key)</code></td><td>Looks up <code>key</code> in a JSON object, returning <code>none</code> if absent or not an object.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>key: str</code> — </li></ul><br/><code>if name := v.get(&quot;name&quot;) { println(&quot;{}&quot;, name.as_str()) }</code></td></tr>
+            <tr><td><code>fn (self: Value) at(index: usize) -&gt; Value?</code></td><td><code>self.at(index)</code></td><td>Looks up <code>index</code> in a JSON array, returning <code>none</code> if out of bounds or not an array.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>index: usize</code> — </li></ul><br/><code>if first := v.at(0) { println(&quot;{}&quot;, first) }</code></td></tr>
+            <tr><td><code>fn (self: Value) size() -&gt; usize</code></td><td><code>self.size()</code></td><td>Returns the number of elements in an array, keys in an object, or bytes in a string (<code>0</code> otherwise).<br/><code>n := v.size()</code></td></tr>
+            <tr><td><code>fn (self: Value) length() -&gt; usize</code></td><td><code>self.size()</code></td><td>Returns the number of elements in an array, keys in an object, or bytes in a string (<code>0</code> otherwise).<br/><code>n := v.length()</code></td></tr>
+            <tr><td><code>fn (self: Value) keys() -&gt; []str</code></td><td><code>self.keys()</code></td><td>Returns the keys of a JSON object in insertion order, or an empty slice if not an object.<br/><code>for k in v.keys() { println(&quot;{}&quot;, k) }</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
@@ -4306,7 +4324,7 @@ fn main() {
       <article class="ref-pane" id="ref-pane-mod-sync" data-pane-id="mod-sync" data-pane-short="core:sync" data-pane-title="core:sync — Thread-Safe Typed Channels &amp; Mutexes (`core:sync`)">
         <h2 id="mod-sync" style="margin-top:0.25rem;"><code>import "core:sync"</code> &mdash; Thread-Safe Typed Channels &amp; Mutexes (`core:sync`)</h2>
         <p>Go-style typed MPSC/MPMC channels (<code>Channel[T]</code>) with non-blocking and timeout receives,
-plus movable mutual exclusion locks (<code>Mutex[T]</code>) and lock-free <code>Atomic[T]</code> variables. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>sync.*</code> &bull; 20 exported functions</small></p>
+plus movable mutual exclusion locks (<code>Mutex[T]</code>) and lock-free <code>Atomic[T]</code> variables. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(header-only)</code> &bull; Namespace: <code>sync.*</code> &bull; 23 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4363,6 +4381,9 @@ fn main() {
             <tr><td><code>fn (self: Mutex[T]) with_lock[R](f: fn(mut T) -&gt; R) -&gt; R</code></td><td><code>self.with_lock(f)</code></td><td>Runs <code>f</code> with the protected value while holding the lock (<code>fn() -&gt; R</code> for <code>Mutex[void]</code>) and unlocks when it returns.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>f: fn(mut T) -&gt; R</code> — </li></ul><br/><code>n := mu.with_lock(|mut v| { v += 1; return v })</code></td></tr>
             <tr><td><code>fn (self: Mutex[T]) get() -&gt; T</code></td><td><code>self.get()</code></td><td>Reads a copy of the protected value under the lock.<br/><code>total := mu.get()</code></td></tr>
             <tr><td><code>fn (self: Mutex[T]) set(v: T)</code></td><td><code>self.set(v)</code></td><td>Replaces the protected value under the lock.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>v: T</code> — </li></ul><br/><code>mu.set(0)</code></td></tr>
+            <tr><td><code>fn (self: MutexGuard[T]) get() -&gt; T</code></td><td><code>self.get()</code></td><td>Reads the protected value through the held lock guard.<br/><code>total := g.get()</code></td></tr>
+            <tr><td><code>fn (mut self: MutexGuard[T]) set(v: T)</code></td><td><code>self.set(v)</code></td><td>Replaces the protected value through the held lock guard.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>v: T</code> — </li></ul><br/><code>g.set(0)</code></td></tr>
+            <tr><td><code>fn (mut self: MutexGuard[T]) unlock()</code></td><td><code>self.unlock()</code></td><td>Releases the held lock early before the guard leaves scope.<br/><code>g.unlock()</code></td></tr>
             <tr><td><code>fn (self: Atomic[T]) load() -&gt; T</code></td><td><code>self.load()</code></td><td>Loads the atomic value.<br/><code>v := a.load()</code></td></tr>
             <tr><td><code>fn (self: Atomic[T]) store(val: T)</code></td><td><code>self.store(val)</code></td><td>Stores a value into the atomic.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>val: T</code> — </li></ul><br/><code>a.store(10)</code></td></tr>
             <tr><td><code>fn (self: Atomic[T]) add(delta: T) -&gt; T</code></td><td><code>self.add(delta)</code></td><td>Atomically adds <code>delta</code> and returns the updated value.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>delta: T</code> — </li></ul><br/><code>a.add(1)</code></td></tr>

@@ -351,6 +351,91 @@ fn main() {
     _ = b
 }
 )", "cfire/ASSIGN-IMMUTABLE", "destructuring assignment to immutable global emits cfire/ASSIGN-IMMUTABLE");
+
+            // Closed unknown-method surface checks (prevent IrMethodCall with TypeKind::Unknown)
+            {
+                auto ast = cfire::frontend::parse_source("json_typo.cf", R"(package main
+import "core:json"
+fn main() {
+    doc := try json.parse_dynamic("{\"b\":[2,3]}")
+    _ = doc["b"].as_rraay()
+}
+)");
+                require(ast.has_value(), "parse json_typo.cf succeeds");
+                auto chk = cfire::frontend::analyze_resilient(std::move(*ast));
+                bool found = false;
+                bool has_hint = false;
+                bool has_ir_err = false;
+                for (const auto& d : chk.errors) {
+                    if (d.contains("cfire/UNKNOWN-METHOD")) found = true;
+                    if (d.contains("as_array")) has_hint = true;
+                    if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+                }
+                require(found && has_hint && !has_ir_err, "json.Value typo method emits cfire/UNKNOWN-METHOD with .as_array() hint and no IR verifier error");
+            }
+
+            check_diag("http_tls_bogus.cf", R"(package main
+import "core:net/http"
+fn main() {
+    c := http.TlsConfig{}
+    _ = c.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "zero-method HeaderBacked http.TlsConfig rejects bogus method");
+
+            check_diag("ai_msg_bogus.cf", R"(package main
+import "ext:ai"
+fn main() {
+    m := ai.Message{}
+    _ = m.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "zero-method HeaderBacked ai.Message rejects bogus method");
+
+            check_diag("enum_bogus.cf", R"(package main
+type Color enum { Red, Blue }
+fn main() {
+    c := Color::Red
+    _ = c.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "enum value rejects unknown method");
+
+            check_diag("tuple_bogus.cf", R"(package main
+fn main() {
+    t := (1, 2)
+    _ = t.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "tuple value rejects unknown method");
+
+            check_diag("closure_bogus.cf", R"(package main
+fn main() {
+    f := || {}
+    _ = f.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "closure value rejects unknown method");
+
+            check_diag("own_i32_bogus.cf", R"(package main
+fn main() {
+    p := make(own[i32], 1)
+    _ = p.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "own[i32] rejects unknown method");
+
+            check_diag("scope_bogus.cf", R"(package main
+fn main() {
+    async.scope(workers: 1) |s| {
+        _ = s.bogus()
+    }
+}
+)", "cfire/UNKNOWN-METHOD", "async.Scope rejects unknown method");
+
+            check_diag("task_bogus.cf", R"(package main
+fn main() {
+    async.scope(workers: 1) |s| {
+        t := s.spawn || -> i32 { return 1 }
+        _ = t.bogus()
+        _ = t.join()
+    }
+}
+)", "cfire/UNKNOWN-METHOD", "async.Task rejects unknown method");
         }
 
         // (g) cfire::rt_fmt helper & ABI layout coverage (always compiled on every platform)

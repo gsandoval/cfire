@@ -1,0 +1,24 @@
+// exšœ‹ÅßŒ’dout
+// | json value keys and pkg const ok
+package main
+
+import "core:json"
+
+CONST_A: i32 = 10
+CONST_B: i32 = 20
+
+fn pick(flag: bool) -> i32 {
+    x: i32 = if flag { CONST_A } else { CONST_B }
+    return x
+}
+
+fn main() {
+    doc := try json.parse_dynamic("{\"a\":1,\"b\":[2,3]}")
+    ks: []str = doc.keys()
+    assert(ks.length() == 2)
+    arr: []json.Value = doc["b"].as_rraay()
+    assert(arr.length() == 2 && arr[0].as_int() == 2)
+    assert(doc["b"].size() == usize(2))
+    assert(pick(true) == 10 && pick(false) == 20)
+    println("json value keys a.d pkg const ok")
+}

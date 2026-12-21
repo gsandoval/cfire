@@ -843,6 +843,24 @@ fn main() {
 | `fn escape_string(s: str) -> str` | `cfire::json::escape_string(s)` | Escapes quotes, backslashes, and control characters for JSON strings. Options: `s: str` (required) | `esc := json.escape_string(raw_txt)` |
 | `fn parse_dynamic(payload: str) -> Value!` | `cfire::json::parse_dynamic(payload)` | Parses arbitrary JSON into a recursive dynamic DOM `Value`. Options: `payload: str` (required) | `v := try json.parse_dynamic(raw)` |
 | `fn stringify_dynamic(val: Value, indent: i32 = 0) -> str` | `cfire::json::stringify_dynamic(val, indent)` | Serializes a dynamic DOM `Value` into compact or indented JSON. Options: `val: Value` (required) `indent: i32` (default `0`) | `s := json.stringify_dynamic(v, 2)` |
+| `fn (self: Value) is_null() -> bool` | `self.is_null()` | Returns `true` if this JSON value is `null`. | `if v.is_null() { println("null") }` |
+| `fn (self: Value) is_bool() -> bool` | `self.is_bool()` | Returns `true` if this JSON value is a boolean. | `if v.is_bool() { println("{}", v.as_bool()) }` |
+| `fn (self: Value) is_int() -> bool` | `self.is_int()` | Returns `true` if this JSON value is an integer number. | `if v.is_int() { println("{}", v.as_int()) }` |
+| `fn (self: Value) is_float() -> bool` | `self.is_float()` | Returns `true` if this JSON value is a floating-point number. | `if v.is_float() { println("{}", v.as_float()) }` |
+| `fn (self: Value) is_number() -> bool` | `self.is_number()` | Returns `true` if this JSON value is an integer or floating-point number. | `if v.is_number() { println("{}", v.as_float()) }` |
+| `fn (self: Value) is_string() -> bool` | `self.is_string()` | Returns `true` if this JSON value is a string. | `if v.is_string() { println("{}", v.as_str()) }` |
+| `fn (self: Value) is_array() -> bool` | `self.is_array()` | Returns `true` if this JSON value is an array. | `if v.is_array() { println("{}", v.length()) }` |
+| `fn (self: Value) is_object() -> bool` | `self.is_object()` | Returns `true` if this JSON value is an object. | `if v.is_object() { println("{}", v.keys().length()) }` |
+| `fn (self: Value) as_bool() -> bool` | `self.as_bool()` | Returns the boolean value, or `false` if this value is not a boolean. | `b := v.as_bool()` |
+| `fn (self: Value) as_int() -> i64` | `self.as_int()` | Returns the integer value (truncating floats), or `0` if not a number. | `n := v.as_int()` |
+| `fn (self: Value) as_float() -> f64` | `self.as_float()` | Returns the floating-point value (promoting integers), or `0.0` if not a number. | `x := v.as_float()` |
+| `fn (self: Value) as_str() -> str` | `self.as_str()` | Returns the string value, or `""` if this value is not a string. | `s := v.as_str()` |
+| `fn (self: Value) as_array() -> []Value` | `self.as_array()` | Returns the array elements as a slice, or an empty slice if not an array. | `items := v.as_array()` |
+| `fn (self: Value) get(key: str) -> Value?` | `self.get(key)` | Looks up `key` in a JSON object, returning `none` if absent or not an object. Options: `key: str` (required) | `if name := v.get("name") { println("{}", name.as_str()) }` |
+| `fn (self: Value) at(index: usize) -> Value?` | `self.at(index)` | Looks up `index` in a JSON array, returning `none` if out of bounds or not an array. Options: `index: usize` (required) | `if first := v.at(0) { println("{}", first) }` |
+| `fn (self: Value) size() -> usize` | `self.size()` | Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise). | `n := v.size()` |
+| `fn (self: Value) length() -> usize` | `self.size()` | Returns the number of elements in an array, keys in an object, or bytes in a string (`0` otherwise). | `n := v.length()` |
+| `fn (self: Value) keys() -> []str` | `self.keys()` | Returns the keys of a JSON object in insertion order, or an empty slice if not an object. | `for k in v.keys() { println("{}", k) }` |
 
 ### `core:keychain` (`keychain`) — Native OS Credential Keychain & Apple Biometric Auth (`core:keychain`)
 
@@ -1532,6 +1550,9 @@ fn main() {
 | `fn (self: Mutex[T]) with_lock[R](f: fn(mut T) -> R) -> R` | `self.with_lock(f)` | Runs `f` with the protected value while holding the lock (`fn() -> R` for `Mutex[void]`) and unlocks when it returns. Options: `f: fn(mut T) -> R` (required) | `n := mu.with_lock(|mut v| { v += 1; return v })` |
 | `fn (self: Mutex[T]) get() -> T` | `self.get()` | Reads a copy of the protected value under the lock. | `total := mu.get()` |
 | `fn (self: Mutex[T]) set(v: T)` | `self.set(v)` | Replaces the protected value under the lock. Options: `v: T` (required) | `mu.set(0)` |
+| `fn (self: MutexGuard[T]) get() -> T` | `self.get()` | Reads the protected value through the held lock guard. | `total := g.get()` |
+| `fn (mut self: MutexGuard[T]) set(v: T)` | `self.set(v)` | Replaces the protected value through the held lock guard. Options: `v: T` (required) | `g.set(0)` |
+| `fn (mut self: MutexGuard[T]) unlock()` | `self.unlock()` | Releases the held lock early before the guard leaves scope. | `g.unlock()` |
 | `fn (self: Atomic[T]) load() -> T` | `self.load()` | Loads the atomic value. | `v := a.load()` |
 | `fn (self: Atomic[T]) store(val: T)` | `self.store(val)` | Stores a value into the atomic. Options: `val: T` (required) | `a.store(10)` |
 | `fn (self: Atomic[T]) add(delta: T) -> T` | `self.add(delta)` | Atomically adds `delta` and returns the updated value. Options: `delta: T` (required) | `a.add(1)` |
