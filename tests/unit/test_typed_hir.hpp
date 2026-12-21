@@ -272,6 +272,86 @@ fn main() {
             }
             require(has_bad_target, "non-lvalue destructure target emits cfire/INVALID-ASSIGN-TARGET");
         }
+        {
+            auto check_diag = [&](std::string_view file, std::string_view src, std::string_view expected_code, std::string_view msg) {
+                auto ast = cfire::frontend::parse_source(file, src);
+                require(ast.has_value(), std::format("parse {} succeeds", file));
+                auto chk = cfire::frontend::analyze_resilient(std::move(*ast));
+                bool found = false;
+                bool has_ir_err = false;
+                for (const auto& d : chk.errors) {
+                    if (d.contains(expected_code)) found = true;
+                    if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+                }
+                require(found && !has_ir_err, msg);
+            };
+
+            check_diag("undecl_assign.cf", R"(package main
+fn main() {
+    x = 1
+}
+)", "cfire/UNDECLARED-IDENT", "undeclared assignment target emits cfire/UNDECLARED-IDENT without IR verifier error");
+
+            check_diag("undecl_assign_closure.cf", R"(package main
+fn main() {
+    async.scope(workers: 1) |scope| {
+        scope.spawn || {
+            s_mvsrg = "hi"
+        }
+    }
+}
+)", "cfire/UNDECLARED-IDENT", "undeclared assignment target inside async.scope closure emits cfire/UNDECLARED-IDENT without IR verifier error");
+
+            check_diag("imm_global_assign.cf", R"(package main
+G := 1
+fn main() {
+    G = 2
+}
+)", "cfire/ASSIGN-IMMUTABLE", "assigning to immutable global emits cfire/ASSIGN-IMMUTABLE");
+
+            {
+                auto ast = cfire::frontend::parse_source("mut_global_assign.cf", R"(package main
+mut G := 1
+fn main() {
+    G = 2
+    println("{}", G)
+}
+)");
+                require(ast.has_value(), "parse mut_global_assign.cf succeeds");
+                auto chk = cfire::frontend::analyze_resilient(std::move(*ast));
+                require(chk.errors.empty(), "assigning to mutable global succeeds cleanly");
+            }
+
+            check_diag("assign_fn.cf", R"(package main
+fn foo() {}
+fn bar() {}
+fn main() {
+    foo = bar
+}
+)", "cfire/INVALID-ASSIGN-TARGET", "assigning to function symbol emits cfire/INVALID-ASSIGN-TARGET");
+
+            check_diag("assign_ns.cf", R"(package main
+import "core:os"
+fn main() {
+    os = 1
+}
+)", "cfire/INVALID-ASSIGN-TARGET", "assigning to imported namespace emits cfire/INVALID-ASSIGN-TARGET");
+
+            check_diag("discard_compound.cf", R"(package main
+fn main() {
+    _ += 1
+}
+)", "cfire/INVALID-ASSIGN-TARGET", "compound assignment to discard '_' emits cfire/INVALID-ASSIGN-TARGET");
+
+            check_diag("destr_imm_global.cf", R"(package main
+G := 1
+fn main() {
+    mut b := 0
+    (G, b) = (2, 3)
+    _ = b
+}
+)", "cfire/ASSIGN-IMMUTABLE", "destructuring assignment to immutable global emits cfire/ASSIGN-IMMUTABLE");
+        }
 
         // (g) cfire::rt_fmt helper & ABI layout coverage (always compiled on every platform)
         {

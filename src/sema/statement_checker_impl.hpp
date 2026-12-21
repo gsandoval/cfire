@@ -926,13 +926,23 @@
             }
         }
         if (auto* id = std::get_if<IdentExpr>(&as.target->node)) {
-            if (id->name == "_") return {};
+            if (id->name == "_") {
+                if (as.op != "=") {
+                    int err_line = as.target->line > 0 ? as.target->line : as.line;
+                    int err_col = as.target->col > 0 ? as.target->col : 1;
+                    if (auto r = emit_error(diag_at(err_line, err_col, "cfire/INVALID-ASSIGN-TARGET",
+                        std::format("cannot use compound assignment '{}' with discard '_'", as.op))); !r) return r;
+                }
+                return {};
+            }
             const bool is_local_target =
                 param_names_.contains(id->name) ||
                 local_defined_vars_.contains(id->name) ||
                 mut_vars_.contains(id->name) ||
                 imm_vars_.contains(id->name);
-            if (!is_local_target) {
+            if (is_local_target) {
+                if (!id->resolution) id->resolution = resolve_ident(id->name);
+            } else {
                 if (auto res = resolve_ident(id->name); res && res->kind == SymbolKind::Global) {
                     id->resolution = *res;
                     for (const auto& gv : cf_.ast.global_vars) {
@@ -942,9 +952,38 @@
                             cf_.mark_package_import_used(path_, pkg_name_, gv.package_name);
                             check_cross_package_decl(gv.package_name, gv.is_pub, "global", gv.name,
                                 gv.source_path, gv.line, as.line, 1);
+                            if (!gv.is_mut) {
+                                int err_line = as.target->line > 0 ? as.target->line : as.line;
+                                int err_col = as.target->col > 0 ? as.target->col : 1;
+                                if (auto r = emit_error(diag_at(err_line, err_col, "cfire/ASSIGN-IMMUTABLE",
+                                    std::format("cannot assign to immutable global '{}'", id->name))); !r) return r;
+                            }
                             break;
                         }
                     }
+                } else {
+                    int err_line = as.target->line > 0 ? as.target->line : as.line;
+                    int err_col = as.target->col > 0 ? as.target->col : 1;
+                    if (!is_known_identifier_sema(id->name)) {
+                        if (as.op == "=") {
+                            if (cf_.shadowed_default_qualifiers.contains(id->name)) {
+                                std::string active_alias = lookup_or_empty(cf_.shadowed_default_qualifiers, id->name);
+                                if (auto r = emit_error(diag_at(err_line, err_col, "cfire/UNDECLARED-IDENT",
+                                    std::format("module '{}' is imported as '{}'; use '{}.<member>'", id->name, active_alias, active_alias))); !r) return r;
+                            } else if (cf_.cpp_fn_params.contains(id->name)) {
+                                std::string cpp_q = cf_.cpp_qualifiers.empty() ? "cpp" : *cf_.cpp_qualifiers.begin();
+                                if (auto r = emit_error(diag_at(err_line, err_col, "cfire/UNDECLARED-IDENT",
+                                    std::format("undeclared identifier '{}'; did you mean '{}.{}'?", id->name, cpp_q, id->name))); !r) return r;
+                            } else {
+                                if (auto r = emit_error(diag_at(err_line, err_col, "cfire/UNDECLARED-IDENT",
+                                    std::format("undeclared identifier '{}'", id->name))); !r) return r;
+                            }
+                        }
+                        return {};
+                    }
+                    if (auto r = emit_error(diag_at(err_line, err_col, "cfire/INVALID-ASSIGN-TARGET",
+                        std::format("cannot assign to '{}'; expected a mutable variable, field, index, or dereference", id->name))); !r) return r;
+                    return {};
                 }
             }
             if (as.op == "=") {
@@ -1128,6 +1167,32 @@
             if (const auto* id = std::get_if<IdentExpr>(&targ->node)) {
                 if (id->name == "_") continue;
                 if (auto r = check_expr(targ); !r) return r;
+                const bool is_local_target =
+                    param_names_.contains(id->name) ||
+                    local_defined_vars_.contains(id->name) ||
+                    mut_vars_.contains(id->name) ||
+                    imm_vars_.contains(id->name);
+                if (!is_local_target) {
+                    if (id->resolution && id->resolution->kind == SymbolKind::Global) {
+                        for (const auto& gv : cf_.ast.global_vars) {
+                            if (gv.name == id->name &&
+                                cf_.normalize_pkg(gv.package_name) == cf_.normalize_pkg(id->resolution->package_name)) {
+                                if (!gv.is_mut) {
+                                    int err_line = targ->line > 0 ? targ->line : das.line;
+                                    int err_col = targ->col > 0 ? targ->col : 1;
+                                    if (auto r = emit_error(diag_at(err_line, err_col, "cfire/ASSIGN-IMMUTABLE",
+                                        std::format("cannot assign to immutable global '{}'", id->name))); !r) return r;
+                                }
+                                break;
+                            }
+                        }
+                    } else if (is_known_identifier_sema(id->name)) {
+                        int err_line = targ->line > 0 ? targ->line : das.line;
+                        int err_col = targ->col > 0 ? targ->col : 1;
+                        if (auto r = emit_error(diag_at(err_line, err_col, "cfire/INVALID-ASSIGN-TARGET",
+                            std::format("cannot assign to '{}'; expected a mutable variable, field, index, or dereference", id->name))); !r) return r;
+                    }
+                }
                 if (das.op == "=") {
                     (void)mark_binding_written(id->name);
                 }
@@ -1137,6 +1202,7 @@
                 moved_at_line_.erase(id->name);
             } else {
                 if (auto r = check_expr(targ); !r) return r;
+                if (auto r = check_mutable_place(targ, "cfire/ASSIGN-IMMUTABLE", "assign to", das.line, 1); !r) return r;
             }
         }
         return {};
