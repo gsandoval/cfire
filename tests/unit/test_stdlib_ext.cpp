@@ -1,0 +1,7 @@
+#include "../test_harness.hpp"
+#include "../../src/mcp.hpp"
+#include "test_stdlib_tooling_fuzz_bench.hpp"
+#include "test_stdlib_net_sync.hpp"
+#include "test_stdlib_webui_ext.hpp"
+#include "test_fs_http_time_ipc.hpp"
+#include "test_webui_security_and_desktop.hpp"

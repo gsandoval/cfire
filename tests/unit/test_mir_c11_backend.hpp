@@ -41,10 +41,50 @@ struct BackendModeGuard {
     return {std::move(cf), std::move(mir)};
 }
 
+inline void write_and_diff(
+    ScopedTempDir& dir,
+    const std::filesystem::path& rt_dir,
+    const std::string& name,
+    const std::string& src
+) {
+    auto sub = dir.path / name;
+    std::filesystem::create_directories(sub);
+    auto cf_path = sub / (name + ".cf");
+    {
+        std::ofstream ofs(cf_path);
+        ofs << src;
+    }
+#if defined(_WIN32)
+    constexpr bool kSan = false;
+#else
+    constexpr bool kSan = true;
+#endif
+    std::filesystem::path bin_cpp = sub / (name + "_cpp");
+    std::filesystem::path bin_c = sub / (name + "_c");
+    {
+        BackendModeGuard g("cpp");
+        auto r = cfire::build::build_native(cf_path, rt_dir, bin_cpp, false, kSan);
+        require(r.has_value() && r->resolved_backend == "cpp",
+            std::format("wave6 cpp build({}) failed: {}", name, r ? "" : r.error()));
+    }
+    {
+        BackendModeGuard g("c");
+        auto r = cfire::build::build_native(cf_path, rt_dir, bin_c, false, kSan);
+        require(r.has_value() && r->resolved_backend == "c",
+            std::format("wave6 c build({}) failed: {}", name, r ? "" : r.error()));
+    }
+    int rc_cpp = 0, rc_c = 0;
+    std::string out_cpp = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_cpp.string()) + " 2>&1", rc_cpp);
+    std::string out_c = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rc_c);
+    require(rc_cpp == 0, std::format("wave6 cpp run({}) rc={}: {}", name, rc_cpp, out_cpp));
+    require(rc_c == 0, std::format("wave6 c run({}) rc={}: {}", name, rc_c, out_c));
+    require(out_cpp == out_c, std::format("wave6 diff mismatch for {}:\nCPP:\n{}\nC:\n{}", name, out_cpp, out_c));
+}
+
 } // namespace phase5_test_detail
 
-void test_mir_c11_backend(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_mir_c11_backend");
+void test_mir_c11_backend_core(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_core");
     using namespace phase5_test_detail;
 
     // 1. Layout ABI cross-checks across SysV, Win64, DarwinArm64, and Wasm32
@@ -518,43 +558,19 @@ fn main() {
               .assert_contains("core:build", "fallback lists core:build blocker");
     }
 
+    std::println("--- PASS: test_mir_c11_backend_core");
+}
+
+void test_mir_c11_backend_wave6a(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6a");
+    using namespace phase5_test_detail;
+
     // 8. Wave 6A-1 differential tests: own[T] / shared[T] ARC, runtime globals & mutations,
     //    type aliases, and C-ABI stdlib (core:time calendar, core:sync/context) under ASan
     {
         ScopedTempDir dir("phase6_wave6a1");
         auto write_and_diff = [&](const std::string& name, const std::string& src) {
-            auto sub = dir.path / name;
-            std::filesystem::create_directories(sub);
-            auto cf_path = sub / (name + ".cf");
-            {
-                std::ofstream ofs(cf_path);
-                ofs << src;
-            }
-#if defined(_WIN32)
-            constexpr bool kSan = false;
-#else
-            constexpr bool kSan = true;
-#endif
-            std::filesystem::path bin_cpp = sub / (name + "_cpp");
-            std::filesystem::path bin_c = sub / (name + "_c");
-            {
-                BackendModeGuard g("cpp");
-                auto r = cfire::build::build_native(cf_path, rt_dir, bin_cpp, false, kSan);
-                require(r.has_value() && r->resolved_backend == "cpp",
-                    std::format("wave6a1 cpp build({}) failed: {}", name, r ? "" : r.error()));
-            }
-            {
-                BackendModeGuard g("c");
-                auto r = cfire::build::build_native(cf_path, rt_dir, bin_c, false, kSan);
-                require(r.has_value() && r->resolved_backend == "c",
-                    std::format("wave6a1 c build({}) failed: {}", name, r ? "" : r.error()));
-            }
-            int rc_cpp = 0, rc_c = 0;
-            std::string out_cpp = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_cpp.string()) + " 2>&1", rc_cpp);
-            std::string out_c = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rc_c);
-            require(rc_cpp == 0, std::format("wave6a1 cpp run({}) rc={}: {}", name, rc_cpp, out_cpp));
-            require(rc_c == 0, std::format("wave6a1 c run({}) rc={}: {}", name, rc_c, out_c));
-            require(out_cpp == out_c, std::format("wave6a1 diff mismatch for {}:\nCPP:\n{}\nC:\n{}", name, out_cpp, out_c));
+            phase5_test_detail::write_and_diff(dir, rt_dir, name, src);
         };
 
         write_and_diff("arc_own_shared", R"CF(package main
@@ -1177,6 +1193,20 @@ fn main() {
             require(rc_c == 0, std::format("wave6a3 c run({}) rc={}: {}", name, rc_c, out_c));
             require(out_cpp == out_c, std::format("wave6a3 diff mismatch for {}:\nCPP:\n{}\nC:\n{}", name, out_cpp, out_c));
         }
+    }
+
+    std::println("--- PASS: test_mir_c11_backend_wave6a");
+}
+
+void test_mir_c11_backend_wave6b_sync_col(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6b_sync_col");
+    using namespace phase5_test_detail;
+
+    {
+        ScopedTempDir dir("phase6_wave6b1");
+        auto write_and_diff = [&](const std::string& name, const std::string& src) {
+            phase5_test_detail::write_and_diff(dir, rt_dir, name, src);
+        };
 
         // Wave 6B-1: Verify tests/golden/concurrency_and_closures.cf routes to backend: c and matches C++ output
         {
@@ -1562,6 +1592,13 @@ fn main() {
         require(out_c.contains("alg=4 2 1 2 uniq=Alpha,Beta own=1 desc=30:10 ci=2 | m=true ents=b:2 keys=a,b bk=11 sc=16 tk=7 pk=ok ak=99 sm=3 | pq=9,9 mq=1,2 dq=Between,Absolute,NoneSpot sl=Absolute ord=true sum=12"),
             std::format("wave6b2 unexpected output: {}", out_c));
     }
+
+    std::println("--- PASS: test_mir_c11_backend_wave6b_sync_col");
+}
+
+void test_mir_c11_backend_wave6b_ext_ffi(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6b_ext_ffi");
+    using namespace phase5_test_detail;
 
     // 14. Wave 6B-3: core:net/http & core:net/websocket sandbox-safe ASan differential test
     {
@@ -2269,5 +2306,5 @@ fn main() {
         }
     }
 
-    std::println("--- PASS: test_mir_c11_backend");
+    std::println("--- PASS: test_mir_c11_backend_wave6b_ext_ffi");
 }

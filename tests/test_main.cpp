@@ -63,7 +63,7 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_concurrency_match_and_flow_control", test_concurrency_match_and_flow_control, false, false, 10},
     {"unit", "test_advanced_language_and_safety", test_advanced_language_and_safety, false, false, 10},
     {"unit", "test_lsp_refactor_and_docgen_depth", test_lsp_refactor_and_docgen_depth, false, false, 10},
-    {"unit", "test_negative_parser_corpus_and_fuzz_runtime", test_negative_parser_corpus_and_fuzz_runtime, false, false, 15},
+    {"unit", "test_negative_parser_corpus_and_fuzz_runtime", test_negative_parser_corpus_and_fuzz_runtime, false, false, 40},
     {"unit", "test_crash_proof_frontend_and_tools", test_crash_proof_frontend_and_tools, false, false, 10},
     {"unit", "test_sync_context_parent_lifetime", test_sync_context_parent_lifetime, false, false, 5},
     {"unit", "test_secure_temp_storage", test_secure_temp_storage, false, false, 10},
@@ -88,14 +88,16 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_websocket_handshake_read_ahead", test_websocket_handshake_read_ahead, true, false, 15},
     {"unit", "test_deflate_stops_at_end_of_input", test_deflate_stops_at_end_of_input, false, false, 5},
     {"unit", "test_google_cpp_and_language_design", test_google_cpp_and_language_design, false, false, 10},
-    {"unit", "test_language_ergonomics", test_language_ergonomics, true, false, 45},
+    {"unit", "test_language_ergonomics", test_language_ergonomics, true, false, 85},
     {"unit", "test_cli_agent_and_workspace_tooling", test_cli_agent_and_workspace_tooling, false, true, 20},
     {"unit", "test_conformance_and_guide_runner_self_tests", test_conformance_and_guide_runner_self_tests, false, false, 25},
     {"unit", "test_toolchain_pch_and_binary_caching", test_toolchain_pch_and_binary_caching, false, false, 80},
     {"unit", "test_single_pass_in_memory_check", test_single_pass_in_memory_check, false, false, 30},
-    {"unit", "test_sharded_cpp_codegen", test_sharded_cpp_codegen, false, false, 85},
+    {"unit", "test_sharded_cpp_codegen", test_sharded_cpp_codegen, false, false, 98},
     {"unit", "test_cross_package_json_sharded_and_noshard", test_cross_package_json_sharded_and_noshard, false, false, 40},
-    {"unit", "test_vendored_archives_and_portable_releases", test_vendored_archives_and_portable_releases, false, false, 95},
+    {"unit", "test_vendored_archives_cleanroom", test_vendored_archives_cleanroom, false, false, 90},
+    {"unit", "test_vendored_archives_cross_and_guardrails", test_vendored_archives_cross_and_guardrails, false, false, 80},
+    {"unit", "test_vendored_archives_portable_release", test_vendored_archives_portable_release, false, false, 82},
     {"unit", "test_toolchain_upgrade", test_toolchain_upgrade, false, false, 60},
     {"unit", "test_language_consistency_and_docs", test_language_consistency_and_docs, false, true, 65},
     {"unit", "test_ext_soundness_cache_and_clean", test_ext_soundness_cache_and_clean, true, false, 40},
@@ -107,12 +109,21 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_stdlib_foundation_and_gaps", test_stdlib_foundation_and_gaps, false, false, 10},
     {"unit", "test_self_hosted_core_stdlib", test_self_hosted_core_stdlib, false, false, 10},
     {"unit", "test_cabi_runtime_foundation", test_cabi_runtime_foundation, false, false, 5},
-    {"unit", "test_mir_c11_backend", test_mir_c11_backend, false, false, 15},
-    {"unit", "test_llvm_ir_and_wasm_backend", test_llvm_ir_and_wasm_backend, false, false, 15},
+    {"unit", "test_mir_c11_backend_core", test_mir_c11_backend_core, false, false, 20},
+    {"unit", "test_mir_c11_backend_wave6a", test_mir_c11_backend_wave6a, false, false, 94},
+    {"unit", "test_mir_c11_backend_wave6b_sync_col", test_mir_c11_backend_wave6b_sync_col, false, false, 85},
+    {"unit", "test_mir_c11_backend_wave6b_ext_ffi", test_mir_c11_backend_wave6b_ext_ffi, false, false, 92},
+    {"unit", "test_llvm_ir_and_wasm_core", test_llvm_ir_and_wasm_core, false, false, 20},
+    {"unit", "test_llvm_ir_and_wasm_conformance", test_llvm_ir_and_wasm_conformance, false, false, 95},
+    {"unit", "test_llvm_ir_and_wasm_stdlib_and_wasm", test_llvm_ir_and_wasm_stdlib_and_wasm, false, false, 85},
+    {"unit", "test_llvm_ir_and_wasm_parity_and_cache", test_llvm_ir_and_wasm_parity_and_cache, false, false, 85},
     {"unit", "test_self_hosted_stdlib", test_self_hosted_stdlib, false, false, 15},
     {"unit", "test_pub_and_unused_diagnostics", test_pub_and_unused_diagnostics, false, false, 15},
     {"unit", "test_webui_security_and_desktop", test_webui_security_and_desktop, true, false, 75},
-    {"unit", "test_build_manifest_ios", test_build_manifest_ios, false, false, 20},
+    {"unit", "test_build_manifest_ios_core", test_build_manifest_ios_core, false, false, 15},
+    {"unit", "test_build_manifest_ios_smoke_and_f8", test_build_manifest_ios_smoke_and_f8, false, false, 80},
+    {"unit", "test_build_manifest_ios_apple_bundle", test_build_manifest_ios_apple_bundle, false, false, 85},
+    {"unit", "test_build_manifest_ios_swift_and_phase1", test_build_manifest_ios_swift_and_phase1, false, false, 90},
 
     // E2E suites
     {"e2e", "test_end_to_end_canonical_examples", test_end_to_end_canonical_examples, true, true, 100},
@@ -269,6 +280,13 @@ auto run_selected_parallel(
     bool verbose
 ) -> int {
     prewarm_composite_pchs(rt_dir);
+
+    if (const char* cur = std::getenv("CFIRE_TEST_SHARED_ARCHIVE_CACHE"); !cur || !*cur) {
+        auto shared_cache = shared_test_archive_cache_dir();
+        if (!shared_cache.empty()) {
+            test_set_env("CFIRE_TEST_SHARED_ARCHIVE_CACHE", shared_cache.string().c_str());
+        }
+    }
 
     std::vector<const SuiteEntry*> ordered = selected;
     std::ranges::stable_sort(ordered, [](const SuiteEntry* a, const SuiteEntry* b) {

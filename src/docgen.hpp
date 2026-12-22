@@ -15,6 +15,16 @@
 
 namespace cfire::doc {
 
+[[nodiscard]] auto render_guide_markdown(std::string_view md_text) -> std::string;
+
+[[nodiscard]] auto generate_reference_html() -> std::string;
+
+[[nodiscard]] auto compile_snippet_to_cpp(
+    std::string_view filename,
+    std::string_view cf_source,
+    const std::filesystem::path& hint_rt_dir = {}
+) -> std::string;
+
 [[nodiscard]] auto generate_llm_reference() -> std::string;
 
 [[nodiscard]] auto extract_file_markdown_doc(const std::filesystem::path& cf_file)

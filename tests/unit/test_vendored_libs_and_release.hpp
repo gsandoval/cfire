@@ -184,16 +184,7 @@ inline constexpr bool kRunningUnderAsan = false;
 inline constexpr bool kRunningUnderAsan = false;
 #endif
 
-} // namespace test_portable_release_detail
-
-void test_vendored_archives_and_portable_releases(const std::filesystem::path& rt_dir) {
-    using namespace test_portable_release_detail;
-    std::println("=== RUN   test_vendored_archives_and_portable_releases ");
-
-    const std::filesystem::path repo_root = rt_dir.parent_path();
-    ScopedTempDir shared_vendor_cache("portable_shared_vendor_cache");
-
-    static constexpr std::string_view kSqliteJsonSrc = R"CF(package main
+inline constexpr std::string_view kSqliteJsonSrc = R"CF(package main
 
 import "core:json"
 import "ext:db/sqlite"
@@ -215,15 +206,27 @@ fn main() {
 }
 )CF";
 
+[[nodiscard]] inline auto vendored_shared_cache_or(const ScopedTempDir& tmp, std::string_view fallback_sub = "cache") -> std::filesystem::path {
+    auto shared = shared_test_archive_cache_dir();
+    return shared.empty() ? tmp.subpath(fallback_sub) : shared;
+}
+
+} // namespace test_portable_release_detail
+
+void test_vendored_archives_cleanroom(const std::filesystem::path& rt_dir) {
+    using namespace test_portable_release_detail;
+    std::println("=== RUN   test_vendored_archives_cleanroom");
+
     // =========================================================================
-    // (1): Clean-room build + FTS5/SIMDJSON exec + archive cache hit
+    // (1): Clean-room build + FTS5/SIMDJSON exec + archive cache hit (intentionally COLD)
     // =========================================================================
     std::filesystem::path host_sqlite_ar;
     std::filesystem::path host_simdjson_ar;
     {
         ScopedTempDir tmp("portable_cleanroom");
+        ScopedTempDir cleanroom_cache("portable_cleanroom_cache");
         auto fake_home = tmp.path / "home";
-        const auto& cache_dir = shared_vendor_cache.path;
+        const auto& cache_dir = cleanroom_cache.path;
         auto proj_dir = tmp.path / "proj";
         std::error_code ec;
         std::filesystem::create_directories(fake_home, ec);
@@ -439,17 +442,47 @@ fn main() {
         }
     }
 
+    std::println("--- PASS: test_vendored_archives_cleanroom");
+}
+
+void test_vendored_archives_cross_and_guardrails(const std::filesystem::path& rt_dir) {
+    using namespace test_portable_release_detail;
+    std::println("=== RUN   test_vendored_archives_cross_and_guardrails");
+
     // =========================================================================
     // (3): Cross-target vendored archive cache (Wasm & iOS Simulator)
     // =========================================================================
     if constexpr (!kRunningUnderAsan) {
         ScopedTempDir tmp("portable_cross_cache");
-        auto cache_dir = tmp.path / "cache";
+        auto cache_dir = vendored_shared_cache_or(tmp);
         std::error_code ec;
         std::filesystem::create_directories(cache_dir, ec);
         ScopedEnvVar env_cache("CFIRE_CACHE_DIR", cache_dir.string());
         ScopedPortableFlags flags_guard;
         cfire::build::set_build_profile(cfire::build::BuildProfile::Release);
+
+        std::filesystem::path host_sqlite_ar;
+        std::filesystem::path host_simdjson_ar;
+        {
+            static constexpr cfire::build::VendoredArchiveSpec kSqliteSpec{
+                "sqlite3", "sqlite3", "sqlite3.c", "sqlite3.h", "libcfire_sqlite3.a", false
+            };
+            static constexpr cfire::build::VendoredArchiveSpec kSimdjsonSpec{
+                "simdjson", "simdjson", "simdjson.cpp", "simdjson.h", "libcfire_simdjson.a", true
+            };
+            cfire::build::BuildPlan host_plan;
+            host_plan.use_vendored_sqlite3 = true;
+            host_plan.use_vendored_simdjson = true;
+            std::string dummy_cc, dummy_ar;
+            std::vector<std::string> dummy_cflags;
+            std::filesystem::path dummy_src, dummy_hdr;
+            if (auto p = cfire::build::compute_vendored_archive_path(rt_dir, host_plan, kSqliteSpec, dummy_cc, dummy_ar, dummy_cflags, dummy_src, dummy_hdr)) {
+                host_sqlite_ar = *p;
+            }
+            if (auto p = cfire::build::compute_vendored_archive_path(rt_dir, host_plan, kSimdjsonSpec, dummy_cc, dummy_ar, dummy_cflags, dummy_src, dummy_hdr)) {
+                host_simdjson_ar = *p;
+            }
+        }
 
         int em_rc = 0;
         (void)cfire::bridge::run_command_capture("command -v em++ >/dev/null 2>&1", em_rc);
@@ -559,6 +592,15 @@ fn main() {
             "G2: dep compile cmd forwards -isysroot");
     }
 
+    std::println("--- PASS: test_vendored_archives_cross_and_guardrails");
+}
+
+void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir) {
+    using namespace test_portable_release_detail;
+    std::println("=== RUN   test_vendored_archives_portable_release");
+
+    const std::filesystem::path repo_root = rt_dir.parent_path();
+
     // =========================================================================
     // (1 & 3): CLI flag validation, Mach-O minOS 13.3 / 14.0 & universal
     // =========================================================================
@@ -591,8 +633,9 @@ fn main() {
 
 #if defined(__APPLE__)
         if constexpr (!kRunningUnderAsan) {
+            auto vendor_cache = vendored_shared_cache_or(tmp, "shared_vendor_cache");
             ScopedEnvVar env_ignore("CFIRE_IGNORE_SYSTEM_LIBS", "1");
-            ScopedEnvVar env_cache("CFIRE_CACHE_DIR", shared_vendor_cache.path.string());
+            ScopedEnvVar env_cache("CFIRE_CACHE_DIR", vendor_cache.string());
 
             auto port_bin = tmp.path / "app_portable";
             auto r_port = run_cfire(std::format(
@@ -1181,8 +1224,9 @@ fn main() {
                 std::ofstream sofs(smoke_cf, std::ios::binary | std::ios::trunc);
                 sofs << smoke_blocks[0];
             }
+            auto smoke_cache = vendored_shared_cache_or(smoke_tmp, "shared_vendor_cache");
             ScopedEnvVar s_ignore("CFIRE_IGNORE_SYSTEM_LIBS", "1");
-            ScopedEnvVar s_cache("CFIRE_CACHE_DIR", shared_vendor_cache.path.string());
+            ScopedEnvVar s_cache("CFIRE_CACHE_DIR", smoke_cache.string());
             ScopedEnvVar s_home("HOME", (smoke_tmp.path / "home").string());
             ScopedEnvVar s_up("USERPROFILE", (smoke_tmp.path / "home").string());
             ScopedPortableFlags s_flags;
@@ -1234,5 +1278,5 @@ fn main() {
         }
     }
 
-    std::println("--- PASS: test_vendored_archives_and_portable_releases");
+    std::println("--- PASS: test_vendored_archives_portable_release");
 }

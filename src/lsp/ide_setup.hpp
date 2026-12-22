@@ -46,6 +46,13 @@ struct DetectedIde {
     std::string_view editor_input = "auto",
     bool global_scope = false
 ) -> std::expected<std::string, std::string>;
+CFIRE_LSP_IDE_INLINE void write_cfire_vscode_extension_bundle(const std::filesystem::path& ext_dir);
+[[nodiscard]] CFIRE_LSP_IDE_INLINE auto cfire_agent_rules_markdown(std::string_view cfire_bin) -> std::string;
+CFIRE_LSP_IDE_INLINE void register_vscode_extension_manifest(
+    const std::filesystem::path& root_dir,
+    std::string_view folder_name,
+    std::string_view version
+);
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_LSP_IDE_IMPL)
 
@@ -245,7 +252,7 @@ struct DetectedIde {
 )", cfire_bin);
 }
 
-[[nodiscard]] inline auto cfire_agent_rules_markdown(std::string_view cfire_bin) -> std::string {
+[[nodiscard]] CFIRE_LSP_IDE_INLINE auto cfire_agent_rules_markdown(std::string_view cfire_bin) -> std::string {
     return std::format(R"(# cfire (.cf) Language & Toolchain Guidelines
 
 - **Language Overview**: `cfire` (`.cf`) is a memory-safe, zero-overhead systems programming language that transpiles 1-to-1 to human-readable ISO C++23.
@@ -279,7 +286,7 @@ struct DetectedIde {
 }
 
 // Configures Editor LSP & AI Agent MCP integrations (VS Code, Cursor, Windsurf, Antigravity, Claude Code, Zed, Neovim, CLion)
-inline void write_cfire_vscode_extension_bundle(const std::filesystem::path& ext_dir) {
+CFIRE_LSP_IDE_INLINE void write_cfire_vscode_extension_bundle(const std::filesystem::path& ext_dir) {
     std::error_code ec;
     std::filesystem::create_directories(ext_dir / "syntaxes", ec);
 
@@ -1206,7 +1213,7 @@ module.exports = { activate, deactivate };
     return cfire::detail::json_escape(s);
 }
 
-inline void register_vscode_extension_manifest(
+CFIRE_LSP_IDE_INLINE void register_vscode_extension_manifest(
     const std::filesystem::path& ext_root,
     std::string_view folder_name,
     std::string_view version

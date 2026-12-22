@@ -96,7 +96,7 @@ auto main(int argc, char** argv) -> int {
     auto runtime_dir = toolchain_layout.runtime_dir;
 
     if (sub == "--version" || sub == "-v" || sub == "version") {
-        std::println("cfire {} ({}, ISO C++23 systems toolchain)", cfire::version::kVersion, cfire::version::kGitSha);
+        std::println("cfire {} ({}, ISO C++23 systems toolchain)", cfire::version::kVersion, cfire::version::git_sha());
         std::error_code ec;
         if (!runtime_dir.empty() && std::filesystem::exists(runtime_dir / "cfire_prelude.hpp", ec)) {
             auto prov = cfire::version::read_runtime_provenance(runtime_dir);

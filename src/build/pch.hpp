@@ -519,7 +519,7 @@ extern "C" int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
         if (!self_path.empty()) {
             (void)file_stat_fingerprint(self_path, mtime_ns, fsz);
         }
-        return std::format("{}|{}|{}|{}", cfire::version::kVersion, cfire::version::kGitSha, mtime_ns, fsz);
+        return std::format("{}|{}|{}|{}", cfire::version::kVersion, cfire::version::git_sha(), mtime_ns, fsz);
     }();
     return kFp;
 }

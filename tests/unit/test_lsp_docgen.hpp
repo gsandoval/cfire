@@ -2,6 +2,7 @@
 // tests/unit/test_lsp_docgen.hpp — Formatter, LSP 3.17, Docgen & Refactoring Unit Tests
 
 #include "../test_harness.hpp"
+#include "../../src/docgen/catalog.hpp"
 #include "../../src/mcp.hpp"
 #include "../../src/formatter_printer.hpp"
 
@@ -786,7 +787,7 @@ ok
             require(!prov_bad_ver.matched && prov_bad_ver.mismatch_reason.contains("v0.0.1"),
                 "read_runtime_provenance detects version mismatch in runtime/VERSION");
 
-            if (cfire::version::strip_dirty(cfire::version::kGitSha) != "dev") {
+            if (cfire::version::strip_dirty(cfire::version::git_sha()) != "dev") {
                 std::ofstream ofs(tmp_rt / "VERSION");
                 ofs << cfire::version::kVersion << " 0000000\n";
                 ofs.close();

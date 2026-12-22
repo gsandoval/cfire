@@ -43,6 +43,10 @@
 #define CFIRE_BUILDSYS_INLINE inline
 #endif
 
+namespace cfire::frontend {
+struct CheckedFile;
+} // namespace cfire::frontend
+
 namespace cfire::build {
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto init_build_plan_flags(
@@ -130,6 +134,11 @@ namespace cfire::build {
     const std::vector<std::string>& extra_pkg_configs = {},
     const std::vector<std::string>& extra_defines = {}
 ) -> std::expected<BuildPlan, std::string>;
+
+[[nodiscard]] CFIRE_BUILDSYS_INLINE auto apply_portability_and_static_rules(
+    BuildPlan& plan,
+    const std::string& compiler
+) -> std::expected<void, std::string>;
 
 [[nodiscard]] CFIRE_BUILDSYS_INLINE auto generate_cmake_content(const BuildPlan& plan) -> std::string;
 
@@ -1929,7 +1938,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     );
 }
 
-[[nodiscard]] inline auto apply_portability_and_static_rules(
+[[nodiscard]] CFIRE_BUILDSYS_INLINE auto apply_portability_and_static_rules(
     BuildPlan& plan,
     const std::string& compiler
 ) -> std::expected<void, std::string> {

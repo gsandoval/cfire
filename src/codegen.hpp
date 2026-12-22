@@ -51,6 +51,7 @@ namespace cfire::frontend {
 [[nodiscard]] auto emit_sharded_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> ShardedEmission;
 [[nodiscard]] auto emit_cpp(const CheckedFile& cf, bool test_mode = false) -> std::string;
 [[nodiscard]] auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode = false) -> ShardedEmission;
+[[nodiscard]] auto emit_cpp_with_synthetic_line_marker(const cfire::ir::IrProgram& prog, std::string_view source_path) -> std::string;
 
 } // namespace cfire::frontend
 
@@ -1293,6 +1294,7 @@ public:
 [[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const cfire::ir::IrProgram& prog, bool test_mode) -> ShardedEmission;
 [[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const CheckedFile& cf, bool test_mode = false) -> std::string;
 [[nodiscard]] CFIRE_CG_INLINE auto emit_sharded_cpp(const CheckedFile& cf, bool test_mode = false) -> ShardedEmission;
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp_with_synthetic_line_marker(const cfire::ir::IrProgram& prog, std::string_view source_path) -> std::string;
 
 } // namespace cfire::frontend
 
@@ -1304,6 +1306,13 @@ public:
 namespace cfire::frontend {
 [[nodiscard]] CFIRE_CG_INLINE auto emit_cpp(const cfire::ir::IrProgram& prog) -> std::string {
     Emitter em(prog);
+    return em.emit_cpp();
+}
+
+[[nodiscard]] CFIRE_CG_INLINE auto emit_cpp_with_synthetic_line_marker(const cfire::ir::IrProgram& prog, std::string_view source_path) -> std::string {
+    Emitter em(prog);
+    em.set_source_path(std::string(source_path));
+    em.emit_synthetic_line_directive();
     return em.emit_cpp();
 }
 

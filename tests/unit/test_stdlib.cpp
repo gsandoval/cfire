@@ -1618,17 +1618,3 @@ fn main() {}
     }
     std::println("--- PASS: test_struct_tags_and_metadata");
 }
-
-#include "test_stdlib_tooling_fuzz_bench.hpp"
-#include "test_stdlib_net_sync.hpp"
-#include "test_stdlib_webui_ext.hpp"
-#include "test_toolchain_pch_and_bincache.hpp"
-#include "test_single_pass_check_and_lsp.hpp"
-#include "test_sharded_cpp_codegen.hpp"
-#include "test_vendored_libs_and_release.hpp"
-#include "test_toolchain_upgrade.hpp"
-#include "test_language_consistency_and_docs.hpp"
-#include "test_ext_soundness_cache_and_clean.hpp"
-#include "test_fs_http_time_ipc.hpp"
-#include "test_webui_security_and_desktop.hpp"
-#include "test_build_manifest_ios.hpp"

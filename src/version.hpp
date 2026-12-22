@@ -47,6 +47,9 @@ inline constexpr std::string_view kArchiveGitSha = "$Format:%h$";
     return s.empty() || s.starts_with("$Format:") || s == "dev";
 }
 
+#ifdef CFIRE_SPLIT_TUS
+[[nodiscard]] auto git_sha() noexcept -> std::string_view;
+#else
 [[nodiscard]] constexpr auto resolve_git_sha() -> std::string_view {
 #ifdef CFIRE_GIT_SHA
     std::string_view compiled_sha = CFIRE_GIT_SHA;
@@ -60,7 +63,10 @@ inline constexpr std::string_view kArchiveGitSha = "$Format:%h$";
     return "dev";
 }
 
-inline constexpr std::string_view kGitSha = resolve_git_sha();
+[[nodiscard]] inline auto git_sha() noexcept -> std::string_view {
+    return resolve_git_sha();
+}
+#endif
 
 [[nodiscard]] inline auto trim_sv(std::string_view sv) -> std::string_view {
     while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
@@ -139,15 +145,15 @@ struct RuntimeProvenance {
         prov.version = std::string(kVersion);
     }
     if (prov.commit.empty()) {
-        prov.commit = std::string(kGitSha);
+        prov.commit = std::string(git_sha());
     }
 
     if (prov.version != kVersion) {
         prov.matched = false;
         prov.mismatch_reason = std::format("runtime headers version v{} != cfire binary v{}", prov.version, kVersion);
-    } else if (!shas_compatible(prov.commit, kGitSha)) {
+    } else if (!shas_compatible(prov.commit, git_sha())) {
         prov.matched = false;
-        prov.mismatch_reason = std::format("runtime headers commit ({}) != cfire binary commit ({})", prov.commit, kGitSha);
+        prov.mismatch_reason = std::format("runtime headers commit ({}) != cfire binary commit ({})", prov.commit, git_sha());
     }
 
     return prov;

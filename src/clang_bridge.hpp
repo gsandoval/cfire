@@ -381,6 +381,8 @@ CFIRE_INFRA_INLINE void parse_fn_qual_type(std::string_view full_sig, CppSymbol&
     if (!last_pt.empty()) sym.param_types.emplace_back(last_pt);
 }
 
+#endif // !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)
+
 class ClangAstParser {
 public:
     explicit ClangAstParser(std::string_view json) : json_(json) {}
@@ -729,6 +731,8 @@ private:
         }
     }
 };
+
+#if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_INFRA_IMPL)
 
 CFIRE_INFRA_INLINE void extract_clang_json_symbols(std::string_view sv, std::unordered_map<std::string, CppSymbol>& out) {
     ClangAstParser parser(sv);

@@ -1,0 +1,7 @@
+#include "../test_harness.hpp"
+#include "test_toolchain_pch_and_bincache.hpp"
+#include "test_single_pass_check_and_lsp.hpp"
+#include "test_sharded_cpp_codegen.hpp"
+#include "test_toolchain_upgrade.hpp"
+#include "test_language_consistency_and_docs.hpp"
+#include "test_ext_soundness_cache_and_clean.hpp"

@@ -336,7 +336,7 @@ fn main() {
                 auto hir = cfire::ir::lower_to_ir(*chk, false);
                 auto hdiags = cfire::ir::verify_ir(hir);
                 require(hdiags.empty(), "IR verify for stdlib RAII test");
-                std::string emitted = cfire::frontend::Emitter(hir).emit_cpp();
+                std::string emitted = cfire::frontend::emit_cpp(hir);
                 std::string full_cpp = emitted +
                     "\n#include <cstdint>\n"
                     "static int64_t g_test_drop_hits = 0;\n"

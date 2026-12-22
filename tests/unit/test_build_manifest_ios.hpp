@@ -52,6 +52,11 @@ private:
     }
 };
 
+[[nodiscard]] inline auto ios_shared_cache_or(const ScopedTempDir& tmp, std::string_view fallback_sub = "cache") -> std::filesystem::path {
+    auto shared = shared_test_archive_cache_dir();
+    return shared.empty() ? tmp.subpath(fallback_sub) : shared;
+}
+
 inline void check_os_dirs_and_open_url() {
 #if !defined(_WIN32)
     ScopedTempDir fake_home("cfire_os_home");
@@ -251,7 +256,7 @@ inline void check_keychain_biometric() {
 inline void check_build_and_link_smoke([[maybe_unused]] const std::filesystem::path& rt_dir) {
 #if defined(__APPLE__) || defined(_WIN32)
     ScopedTempDir tmp("cfire_ios_unit_build");
-    auto cache_dir = tmp.subpath("cache");
+    auto cache_dir = ios_shared_cache_or(tmp);
     ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
     auto has_ldflag = [](const cfire::build::BuildPlan& plan, std::string_view flag) -> bool {
@@ -837,7 +842,7 @@ inline void check_cli_packaging_flags() {
 
 #if defined(__APPLE__)
     if (cfire::build::resolve_ios_sdk_path(true).has_value()) {
-        auto cache_dir = tmp.subpath("cache");
+        auto cache_dir = ios_shared_cache_or(tmp);
         ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
         auto r_bad_ent = run_cfire(std::format("build \"{}\" --target=ios-sim --entitlements /nonexistent_cfire_ent_999.plist -o \"{}\" 2>&1",
@@ -870,7 +875,7 @@ inline void check_apple_bundle_packaging_and_signing([[maybe_unused]] const std:
 
     ScopedBuildGlobalsGuard globals_guard;
     ScopedTempDir tmp("cfire_apple_pkg_e2e");
-    auto cache_dir = tmp.subpath("cache");
+    auto cache_dir = ios_shared_cache_or(tmp);
     ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
     // 1. iOS Simulator ext:webui bundle + Assets.car + DT* + PrivacyInfo + minOS + ITMS-90683 + space path + .ipa
@@ -1079,7 +1084,7 @@ int ios_compile_smoke() {
 inline void check_windows_versioninfo_packaging([[maybe_unused]] const std::filesystem::path& rt_dir) {
 #if defined(_WIN32)
     ScopedTempDir tmp("cfire_win_ver_e2e");
-    auto cache_dir = tmp.subpath("cache");
+    auto cache_dir = ios_shared_cache_or(tmp);
     ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
     (void)tmp.file("build.cf", R"CF(package main
@@ -1240,7 +1245,7 @@ fn main() {
     println("step={}", cpp.helper_val())
 }
 )CF");
-        auto cache_dir = tmp.subpath("e2e_cache");
+        auto cache_dir = ios_shared_cache_or(tmp, "e2e_cache");
         ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
         auto out_bin = tmp.path / "e2e_bin";
         auto plan = cfire::build::build_native(main_cf, rt_dir, out_bin);
@@ -1262,7 +1267,7 @@ fn main() {
 inline void check_swift_sources_haptics_icon_pch_and_ios_ai([[maybe_unused]] const std::filesystem::path& rt_dir) {
 #if defined(__APPLE__)
     ScopedTempDir tmp("cfire_swift_ios_upgrade");
-    auto cache_dir = tmp.subpath("cache");
+    auto cache_dir = ios_shared_cache_or(tmp);
     ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
     // 1. Native .swift in build.cf Sources + SwiftBridgingHeader + Icon with host PCH enabled
@@ -1440,7 +1445,7 @@ inline void check_phase1_foundations(const std::filesystem::path& rt_dir) {
     // 2. Version/BuildNumber metadata, non-bundle Resources staging & null-safe const char* FFI
     ScopedBuildGlobalsGuard p1_guard;
     ScopedTempDir p1_tmp("cfire_phase1_foundations");
-    auto p1_cache = p1_tmp.subpath("cache");
+    auto p1_cache = ios_shared_cache_or(p1_tmp);
     ScopedEnvGuard p1_cache_guard("CFIRE_CACHE_DIR", p1_cache.string());
     (void)p1_tmp.file("p1_app/res_data/hello.txt", "phase1_res_ok");
     (void)p1_tmp.file("p1_app/cstr_helper.h", R"H(
@@ -1507,17 +1512,32 @@ fn main() {
 
 } // namespace test_build_manifest_ios_detail
 
-void test_build_manifest_ios(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_build_manifest_ios");
+void test_build_manifest_ios_core(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_build_manifest_ios_core");
     test_build_manifest_ios_detail::check_os_dirs_and_open_url();
     test_build_manifest_ios_detail::check_keychain_biometric();
-    test_build_manifest_ios_detail::check_build_and_link_smoke(rt_dir);
     test_build_manifest_ios_detail::check_packaging_manifest_and_helpers(rt_dir);
     test_build_manifest_ios_detail::check_cli_packaging_flags();
-    test_build_manifest_ios_detail::check_apple_bundle_packaging_and_signing(rt_dir);
     test_build_manifest_ios_detail::check_windows_versioninfo_packaging(rt_dir);
+    std::println("--- PASS: test_build_manifest_ios_core");
+}
+
+void test_build_manifest_ios_smoke_and_f8(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_build_manifest_ios_smoke_and_f8");
+    test_build_manifest_ios_detail::check_build_and_link_smoke(rt_dir);
     test_build_manifest_ios_detail::check_wave_f8_manifest_conditionals_and_step(rt_dir);
+    std::println("--- PASS: test_build_manifest_ios_smoke_and_f8");
+}
+
+void test_build_manifest_ios_apple_bundle(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_build_manifest_ios_apple_bundle");
+    test_build_manifest_ios_detail::check_apple_bundle_packaging_and_signing(rt_dir);
+    std::println("--- PASS: test_build_manifest_ios_apple_bundle");
+}
+
+void test_build_manifest_ios_swift_and_phase1(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_build_manifest_ios_swift_and_phase1");
     test_build_manifest_ios_detail::check_swift_sources_haptics_icon_pch_and_ios_ai(rt_dir);
     test_build_manifest_ios_detail::check_phase1_foundations(rt_dir);
-    std::println("--- PASS: test_build_manifest_ios");
+    std::println("--- PASS: test_build_manifest_ios_swift_and_phase1");
 }

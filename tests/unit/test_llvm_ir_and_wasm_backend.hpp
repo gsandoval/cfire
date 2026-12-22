@@ -7,44 +7,58 @@
 #include <print>
 #include <string>
 
-void test_llvm_ir_and_wasm_backend([[maybe_unused]] const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_llvm_ir_and_wasm_backend");
-    ScopedTempDir tmp("cfire_phase8_llvm");
+namespace test_llvm_backend_detail {
 
-    auto run_parity = [&](std::string_view name, std::string_view src, bool dev_mode = false, bool expect_fail = false, std::string_view expect_substr = "") {
-        auto cf = tmp.file(std::format("{}.cf", name), src);
-        auto bin_c = tmp.path / std::format("{}_c", name);
-        auto bin_ll = tmp.path / std::format("{}_ll", name);
-        std::string extra = dev_mode ? " --debug" : "";
+inline void run_parity(
+    ScopedTempDir& tmp,
+    std::string_view name,
+    std::string_view src,
+    bool dev_mode = false,
+    bool expect_fail = false,
+    std::string_view expect_substr = ""
+) {
+    auto cf = tmp.file(std::format("{}.cf", name), src);
+    auto bin_c = tmp.path / std::format("{}_c", name);
+    auto bin_ll = tmp.path / std::format("{}_ll", name);
+    std::string extra = dev_mode ? " --debug" : "";
 
-        auto b_c = run_cfire(std::format("build --backend=c --verbose --no-cache{} \"{}\" -o \"{}\"",
-            extra, cf.string(), bin_c.string()));
-        require(b_c.exit_code == 0, std::format("[{}] --backend=c build failed:\n{}", name, b_c.output));
+    auto b_c = run_cfire(std::format("build --backend=c --verbose --no-cache{} \"{}\" -o \"{}\"",
+        extra, cf.string(), bin_c.string()));
+    require(b_c.exit_code == 0, std::format("[{}] --backend=c build failed:\n{}", name, b_c.output));
 
-        auto b_ll = run_cfire(std::format("build --backend=llvm --verbose --no-cache{} \"{}\" -o \"{}\"",
-            extra, cf.string(), bin_ll.string()));
-        require(b_ll.exit_code == 0, std::format("[{}] --backend=llvm build failed:\n{}", name, b_ll.output));
-        if (b_c.exit_code != 0 || b_ll.exit_code != 0) return;
+    auto b_ll = run_cfire(std::format("build --backend=llvm --verbose --no-cache{} \"{}\" -o \"{}\"",
+        extra, cf.string(), bin_ll.string()));
+    require(b_ll.exit_code == 0, std::format("[{}] --backend=llvm build failed:\n{}", name, b_ll.output));
+    if (b_c.exit_code != 0 || b_ll.exit_code != 0) return;
 
-        int rc_c = 0, rc_ll = 0;
-        std::string out_c = cfire::bridge::run_command_capture(
-            cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rc_c);
-        std::string out_ll = cfire::bridge::run_command_capture(
-            cfire::bridge::shell_quote(bin_ll.string()) + " 2>&1", rc_ll);
+    int rc_c = 0, rc_ll = 0;
+    std::string out_c = cfire::bridge::run_command_capture(
+        cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rc_c);
+    std::string out_ll = cfire::bridge::run_command_capture(
+        cfire::bridge::shell_quote(bin_ll.string()) + " 2>&1", rc_ll);
 
-        if (expect_fail) {
-            require(rc_c != 0, std::format("[{}] expected --backend=c non-zero exit, got 0:\n{}", name, out_c));
-            require(rc_ll != 0, std::format("[{}] expected --backend=llvm non-zero exit, got 0:\n{}", name, out_ll));
-            if (!expect_substr.empty()) {
-                require(out_ll.contains(expect_substr),
-                    std::format("[{}] --backend=llvm output missing '{}':\n{}", name, expect_substr, out_ll));
-            }
-        } else {
-            require(rc_c == 0, std::format("[{}] --backend=c run failed (rc={}):\n{}", name, rc_c, out_c));
-            require(rc_ll == 0, std::format("[{}] --backend=llvm run failed (rc={}):\n{}", name, rc_ll, out_ll));
-            require(out_c == out_ll,
-                std::format("[{}] differential stdout mismatch!\n--- c ---\n{}\n--- llvm ---\n{}", name, out_c, out_ll));
+    if (expect_fail) {
+        require(rc_c != 0, std::format("[{}] expected --backend=c non-zero exit, got 0:\n{}", name, out_c));
+        require(rc_ll != 0, std::format("[{}] expected --backend=llvm non-zero exit, got 0:\n{}", name, out_ll));
+        if (!expect_substr.empty()) {
+            require(out_ll.contains(expect_substr),
+                std::format("[{}] --backend=llvm output missing '{}':\n{}", name, expect_substr, out_ll));
         }
+    } else {
+        require(rc_c == 0, std::format("[{}] --backend=c run failed (rc={}):\n{}", name, rc_c, out_c));
+        require(rc_ll == 0, std::format("[{}] --backend=llvm run failed (rc={}):\n{}", name, rc_ll, out_ll));
+        require(out_c == out_ll,
+            std::format("[{}] differential stdout mismatch!\n--- c ---\n{}\n--- llvm ---\n{}", name, out_c, out_ll));
+    }
+}
+
+} // namespace test_llvm_backend_detail
+
+void test_llvm_ir_and_wasm_core([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_core");
+    ScopedTempDir tmp("cfire_phase8_llvm_core");
+    auto run_parity = [&](std::string_view name, std::string_view src, bool dev_mode = false, bool expect_fail = false, std::string_view expect_substr = "") {
+        test_llvm_backend_detail::run_parity(tmp, name, src, dev_mode, expect_fail, expect_substr);
     };
 
     // 8A-1: `emit-ir --stage=llvm` produces opaque-pointer IR with DWARF metadata and zero typed pointers
@@ -636,6 +650,13 @@ fn main() {
 }
 )CF");
 
+    std::println("--- PASS: test_llvm_ir_and_wasm_core");
+}
+
+void test_llvm_ir_and_wasm_conformance([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_conformance");
+    ScopedTempDir tmp("cfire_phase8_llvm_conf");
+
     // 8B-6: Pure single-file conformance sweep on `--backend=llvm` vs `--backend=c`
     {
         auto conf_root = rt_dir.parent_path() / "tests" / "conformance";
@@ -741,6 +762,16 @@ fn main() {
         require(attempted > 0, "8B-6: conformance sweep ran at least 1 test");
         require(failures.empty(), std::format("8B-6: {} conformance sweep failures", failures.size()));
     }
+
+    std::println("--- PASS: test_llvm_ir_and_wasm_conformance");
+}
+
+void test_llvm_ir_and_wasm_stdlib_and_wasm([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_stdlib_and_wasm");
+    ScopedTempDir tmp("cfire_phase8_llvm_stdlib");
+    auto run_parity = [&](std::string_view name, std::string_view src, bool dev_mode = false, bool expect_fail = false, std::string_view expect_substr = "") {
+        test_llvm_backend_detail::run_parity(tmp, name, src, dev_mode, expect_fail, expect_substr);
+    };
 
     // 8B-7: Concurrency conformance (7/7), core:sync + core:sync/context, core:rand, core:unicode, ext:compress/zstd, ext:crypto/sodium
     {
@@ -1168,6 +1199,12 @@ process.exit(rc);
             std::println("    [skip] standalone wasm32 execution (no clang+wasm-ld): {}", wasm_tools.error());
         }
     }
+
+    std::println("--- PASS: test_llvm_ir_and_wasm_stdlib_and_wasm");
+}
+
+void test_llvm_ir_and_wasm_parity_and_cache([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_parity_and_cache");
 
     // Guard 3: Composite type-matrix & 3-backend parity (c, llvm, cpp, cpp+sanitize, c+sanitize)
     {
@@ -1840,5 +1877,5 @@ fn main() { println("val={}", dom.base() + 2) }
         }
     }
 
-    std::println("--- PASS: test_llvm_ir_and_wasm_backend");
+    std::println("--- PASS: test_llvm_ir_and_wasm_parity_and_cache");
 }

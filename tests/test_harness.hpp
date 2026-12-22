@@ -23,6 +23,16 @@
 #endif
 
 #include "../src/analysis.hpp"
+#include "../src/sema.hpp"
+#include "../src/codegen.hpp"
+#include "../src/codegen/c11_emitter.hpp"
+#include "../src/codegen/llvm_emitter.hpp"
+#include "../src/ir/lower.hpp"
+#include "../src/ir/verify.hpp"
+#include "../src/ir/dump.hpp"
+#include "../src/ir/mir_lower.hpp"
+#include "../src/ir/mir_verify.hpp"
+#include "../src/ir/mir_dump.hpp"
 #include "abi/cfire_keychain_abi.h"
 #include "abi/cfire_regex_abi.h"
 #include "abi/cfire_ssh_abi.h"
@@ -30,9 +40,18 @@
 #include <cmath>
 #include <numeric>
 #include "../src/buildsys.hpp"
+#include "../src/build/deps.hpp"
+#include "../src/build/lib_cache.hpp"
+#include "../src/build/package_loader.hpp"
+#include "../src/build/apple_bundle.hpp"
+#include "../src/build/windows_resources.hpp"
+#include "../src/build/wasm_shell.hpp"
+#include "../src/build/syntax_check.hpp"
 #include "../src/docgen.hpp"
 #include "../src/formatter.hpp"
 #include "../src/lsp.hpp"
+#include "../src/lsp/ide_setup.hpp"
+#include "../src/lsp/type_query.hpp"
 #include "../src/refactor.hpp"
 #include "../runtime/cfire_core_stdlib.hpp"
 #include "../runtime/detail/cfire_cache_paths.hpp"
@@ -72,6 +91,19 @@ inline void test_ignore_sigpipe() {
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);
 #endif
+}
+
+[[nodiscard]] inline auto shared_test_archive_cache_dir() -> std::filesystem::path {
+    if (const char* env = std::getenv("CFIRE_TEST_SHARED_ARCHIVE_CACHE"); env && *env) {
+        std::filesystem::path p(env);
+        if (cfire::detail::ensure_initialized_cache_root(p)) return p;
+    }
+    auto base = cfire::detail::user_cache_dir("test");
+    if (!base.empty()) {
+        auto p = base / "shared-archives";
+        if (cfire::detail::ensure_initialized_cache_root(p)) return p;
+    }
+    return {};
 }
 namespace test_sock {
 // A connected stream-socket pair (AF_UNIX on POSIX, loopback TCP on Windows), as plain descriptors.
@@ -477,7 +509,9 @@ void test_toolchain_pch_and_binary_caching(const std::filesystem::path& rt_dir);
 void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir);
 void test_sharded_cpp_codegen(const std::filesystem::path& rt_dir);
 void test_cross_package_json_sharded_and_noshard(const std::filesystem::path& rt_dir);
-void test_vendored_archives_and_portable_releases(const std::filesystem::path& rt_dir);
+void test_vendored_archives_cleanroom(const std::filesystem::path& rt_dir);
+void test_vendored_archives_cross_and_guardrails(const std::filesystem::path& rt_dir);
+void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir);
 void test_toolchain_upgrade(const std::filesystem::path& rt_dir);
 void test_language_consistency_and_docs(const std::filesystem::path& rt_dir);
 void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir);
@@ -488,7 +522,10 @@ void test_http_host_bind_and_client_timeout(const std::filesystem::path& rt_dir)
 void test_time_local_offset_and_format(const std::filesystem::path& rt_dir);
 void test_ipc_stream_security_and_concurrency(const std::filesystem::path& rt_dir);
 void test_webui_security_and_desktop(const std::filesystem::path& rt_dir);
-void test_build_manifest_ios(const std::filesystem::path& rt_dir);
+void test_build_manifest_ios_core(const std::filesystem::path& rt_dir);
+void test_build_manifest_ios_smoke_and_f8(const std::filesystem::path& rt_dir);
+void test_build_manifest_ios_apple_bundle(const std::filesystem::path& rt_dir);
+void test_build_manifest_ios_swift_and_phase1(const std::filesystem::path& rt_dir);
 void test_closed_type_checker();
 void test_closure_callbacks_mut_places_and_void_guards();
 void test_pub_and_unused_diagnostics(const std::filesystem::path& rt_dir);
@@ -497,8 +534,14 @@ void test_mir_stage_3a_and_3b(const std::filesystem::path& rt_dir);
 void test_stdlib_foundation_and_gaps(const std::filesystem::path& rt_dir);
 void test_self_hosted_core_stdlib(const std::filesystem::path& rt_dir);
 void test_cabi_runtime_foundation(const std::filesystem::path& rt_dir);
-void test_mir_c11_backend(const std::filesystem::path& rt_dir);
-void test_llvm_ir_and_wasm_backend(const std::filesystem::path& rt_dir);
+void test_mir_c11_backend_core(const std::filesystem::path& rt_dir);
+void test_mir_c11_backend_wave6a(const std::filesystem::path& rt_dir);
+void test_mir_c11_backend_wave6b_sync_col(const std::filesystem::path& rt_dir);
+void test_mir_c11_backend_wave6b_ext_ffi(const std::filesystem::path& rt_dir);
+void test_llvm_ir_and_wasm_core(const std::filesystem::path& rt_dir);
+void test_llvm_ir_and_wasm_conformance(const std::filesystem::path& rt_dir);
+void test_llvm_ir_and_wasm_stdlib_and_wasm(const std::filesystem::path& rt_dir);
+void test_llvm_ir_and_wasm_parity_and_cache(const std::filesystem::path& rt_dir);
 void test_self_hosted_stdlib(const std::filesystem::path& rt_dir);
 
 // E2E Suites

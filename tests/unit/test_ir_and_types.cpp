@@ -1,0 +1,7 @@
+#include "../test_harness.hpp"
+#include "test_closed_type_checker.hpp"
+#include "test_pub_and_unused_diagnostics.hpp"
+#include "test_typed_hir.hpp"
+#include "test_mir_lowering.hpp"
+#include "test_cabi_runtime_foundation.hpp"
+#include "test_self_hosted_stdlib.hpp"

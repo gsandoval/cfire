@@ -25,7 +25,7 @@
 
 namespace cfire::doc {
 
-[[nodiscard]] inline auto compile_snippet_to_cpp(
+[[nodiscard]] CFIRE_DOCGEN_INLINE auto compile_snippet_to_cpp(
     std::string_view filename,
     std::string_view cf_source,
     const std::filesystem::path& hint_rt_dir = {}
@@ -656,7 +656,7 @@ fn main() {
     return render_guide_markdown("# The `cfire` Language Guide\n\nDocumentation guide source file not found.\n");
 }
 
-[[nodiscard]] inline auto generate_reference_html() -> std::string {
+[[nodiscard]] CFIRE_DOCGEN_INLINE auto generate_reference_html() -> std::string {
     const auto mods = reference_modules();
     const auto& diags = diagnostics_catalog();
 

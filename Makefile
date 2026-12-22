@@ -15,7 +15,7 @@ PCH_INSTANTIATE := $(if $(filter Linux,$(UNAME_S)),,-fpch-instantiate-templates)
 WIN_CXXFLAGS := $(if $(IS_WIN),-static,)
 EXTRA_CXXFLAGS ?=
 EXTRA_LDFLAGS ?=
-CXXFLAGS := -std=c++2b -O2 -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) $(WIN_CXXFLAGS) -Iruntime -Isrc $(EXTRA_CXXFLAGS)
+CXXFLAGS := -std=c++2b -O2 -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) $(WIN_CXXFLAGS) -Iruntime -Isrc $(EXTRA_CXXFLAGS)
 LDFLAGS  := $(if $(filter Darwin,$(UNAME_S)),-framework AudioToolbox -framework CoreFoundation -framework Security -lobjc,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid -lgdi32 -lwinmm -luser32 -ldwmapi -lcomdlg32 -lshlwapi -lopengl32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 CFIRE_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 PREFIX   ?= /usr/local
@@ -51,10 +51,18 @@ CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/main.cpp
 
 CFIRE_OBJS := $(CFIRE_SRCS:.cpp=.o)
+GIT_SHA_OBJ := src/git_sha.o
 
 TEST_SRCS := tests/unit/test_frontend.cpp \
              tests/unit/test_sema.cpp \
+             tests/unit/test_sema_extra.cpp \
+             tests/unit/test_ir_and_types.cpp \
+             tests/unit/test_c11_backend.cpp \
+             tests/unit/test_llvm_backend.cpp \
              tests/unit/test_stdlib.cpp \
+             tests/unit/test_stdlib_ext.cpp \
+             tests/unit/test_toolchain_and_sharding.cpp \
+             tests/unit/test_vendored_and_ios.cpp \
              tests/e2e/test_canonical.cpp \
              tests/test_main.cpp
 
@@ -118,16 +126,19 @@ $(RT_HOST_LIB): $(RT_HOST_OBJS)
 .cfire_gitsha: FORCE
 	@echo '$(GIT_SHA)' | cmp -s - $@ 2>/dev/null || echo '$(GIT_SHA)' > $@
 
-.cfire_host.pch: src/host_pch.hpp .cfire_gitsha
+.cfire_host.pch: src/host_pch.hpp
 	@$(CXX) $(CXXFLAGS) -DCFIRE_SPLIT_TUS=1 $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_host.pch.d -x c++-header src/host_pch.hpp -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -x c++-header src/host_pch.hpp (rc=$$rc)"; exit $$rc
 
-$(CFIRE_OBJS): %.o: %.cpp .cfire_host.pch .cfire_gitsha
+$(CFIRE_OBJS): %.o: %.cpp .cfire_host.pch
 	@$(CXX) $(CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -include-pch .cfire_host.pch -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
+
+$(GIT_SHA_OBJ): src/git_sha.cpp src/version.hpp .cfire_gitsha
+	@$(CXX) $(CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" -MMD -MP -c src/git_sha.cpp -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c src/git_sha.cpp (rc=$$rc)"; exit $$rc
 
 # Each compile keeps its diagnostics in a .log next to its output, so `make check` can prove zero warnings even when
 # nothing needed rebuilding.
-cfire$(EXE): $(CFIRE_OBJS) $(RT_HOST_CORE_OBJ)
-	@$(CXX) $(CXXFLAGS) $(CFIRE_OBJS) $(RT_HOST_CORE_OBJ) $(CFIRE_LDFLAGS) -o cfire$(EXE) 2> .cfire_build.log; rc=$$?; cat .cfire_build.log >&2; echo "$(CXX) ... -o cfire$(EXE) (rc=$$rc)"; exit $$rc
+cfire$(EXE): $(CFIRE_OBJS) $(GIT_SHA_OBJ) $(RT_HOST_CORE_OBJ)
+	@$(CXX) $(CXXFLAGS) $(CFIRE_OBJS) $(GIT_SHA_OBJ) $(RT_HOST_CORE_OBJ) $(CFIRE_LDFLAGS) -o cfire$(EXE) 2> .cfire_build.log; rc=$$?; cat .cfire_build.log >&2; echo "$(CXX) ... -o cfire$(EXE) (rc=$$rc)"; exit $$rc
 
 build: cfire$(EXE)
 
@@ -163,14 +174,16 @@ doctor: build
 setup: build
 	./cfire setup
 
-.cfire_test.pch: tests/test_pch.hpp .cfire_gitsha
-	@$(CXX) $(CXXFLAGS) $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test.pch.d -x c++-header tests/test_pch.hpp -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -x c++-header tests/test_pch.hpp (rc=$$rc)"; exit $$rc
+.cfire_test.pch: tests/test_pch.hpp
+	@$(CXX) $(CXXFLAGS) -DCFIRE_SPLIT_TUS=1 $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test.pch.d -x c++-header tests/test_pch.hpp -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -x c++-header tests/test_pch.hpp (rc=$$rc)"; exit $$rc
 
-$(TEST_OBJS): %.o: %.cpp .cfire_test.pch .cfire_gitsha
-	@$(CXX) $(CXXFLAGS) -include-pch .cfire_test.pch -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
+$(TEST_OBJS): %.o: %.cpp .cfire_test.pch
+	@$(CXX) $(CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -include-pch .cfire_test.pch -MMD -MP -c $< -o $@ 2> $@.log; rc=$$?; cat $@.log >&2; echo "$(CXX) ... -c $< (rc=$$rc)"; exit $$rc
 
-.cfire_test_runner$(EXE): $(TEST_OBJS) $(RT_HOST_LIB)
-	@$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(RT_HOST_LIB) $(LDFLAGS) -o $@ 2> .cfire_test_runner.log; rc=$$?; cat .cfire_test_runner.log >&2; echo "$(CXX) ... -o $@ (rc=$$rc)"; exit $$rc
+CFIRE_LIB_OBJS := $(filter-out src/main.o,$(CFIRE_OBJS)) $(GIT_SHA_OBJ)
+
+.cfire_test_runner$(EXE): $(TEST_OBJS) $(CFIRE_LIB_OBJS) $(RT_HOST_LIB)
+	@$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(CFIRE_LIB_OBJS) $(RT_HOST_LIB) $(LDFLAGS) -o $@ 2> .cfire_test_runner.log; rc=$$?; cat .cfire_test_runner.log >&2; echo "$(CXX) ... -o $@ (rc=$$rc)"; exit $$rc
 
 ifneq ($(EXE),)
 .PHONY: .cfire_test_runner
@@ -188,7 +201,7 @@ check-fast:
 	@[ -f .cfire_host.pch.log ] || rm -f .cfire_host.pch
 	@[ -f .cfire_test.pch.log ] || rm -f .cfire_test.pch
 	@[ -f .cfire_test_runner.log ] || rm -f .cfire_test_runner .cfire_test_runner.exe
-	@for o in $(CFIRE_OBJS) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
+	@for o in $(CFIRE_OBJS) $(GIT_SHA_OBJ) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
 	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	@$(MAKE) --no-print-directory check-warnings
 	@echo "=== Canonical formatting"
@@ -203,7 +216,7 @@ check:
 	@[ -f .cfire_host.pch.log ] || rm -f .cfire_host.pch
 	@[ -f .cfire_test.pch.log ] || rm -f .cfire_test.pch
 	@[ -f .cfire_test_runner.log ] || rm -f .cfire_test_runner .cfire_test_runner.exe
-	@for o in $(CFIRE_OBJS) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
+	@for o in $(CFIRE_OBJS) $(GIT_SHA_OBJ) $(TEST_OBJS) $(RT_HOST_OBJS); do [ -f $$o.log ] || rm -f $$o; done
 	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	@$(MAKE) --no-print-directory check-warnings
 	@echo "=== Canonical formatting"
@@ -231,8 +244,8 @@ check:
 	@echo "✓ make check passed"
 
 check-warnings:
-	@n=$$(cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -c 'warning:'); \
-	if [ "$$n" != "0" ]; then cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -A4 'warning:'; echo "✗ $$n C++ compiler warning(s); the gate requires zero"; exit 1; fi; \
+	@n=$$(cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(GIT_SHA_OBJ:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -c 'warning:'); \
+	if [ "$$n" != "0" ]; then cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(GIT_SHA_OBJ:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -A4 'warning:'; echo "✗ $$n C++ compiler warning(s); the gate requires zero"; exit 1; fi; \
 	echo "✓ zero C++ compiler warnings"
 
 check-single-tu:
@@ -275,10 +288,19 @@ fmt: build
 
 test: build .cfire_test_runner$(EXE)
 	./.cfire_test_runner$(EXE)
-	./cfire$(EXE) test tests/stdlib_suite_test.cf
-	./cfire$(EXE) doc --check
-	./.cfire_test_runner$(EXE) guide
-	./.cfire_test_runner$(EXE) conformance $(CONFORMANCE_FLAGS)
+	@set -e; \
+	rm -f .cfire_phase_stdlib.log .cfire_phase_doc.log .cfire_phase_guide.log .cfire_phase_conformance.log; \
+	./cfire$(EXE) test tests/stdlib_suite_test.cf > .cfire_phase_stdlib.log 2>&1 & p_stdlib=$$!; \
+	./cfire$(EXE) doc --check > .cfire_phase_doc.log 2>&1 & p_doc=$$!; \
+	./.cfire_test_runner$(EXE) guide > .cfire_phase_guide.log 2>&1 & p_guide=$$!; \
+	./.cfire_test_runner$(EXE) conformance $(CONFORMANCE_FLAGS) > .cfire_phase_conformance.log 2>&1 & p_conf=$$!; \
+	fail=0; \
+	rc=0; wait $$p_stdlib || rc=$$?; echo "=== stdlib_suite_test.cf (rc=$$rc)"; cat .cfire_phase_stdlib.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_doc || rc=$$?; echo "=== doc --check (rc=$$rc)"; cat .cfire_phase_doc.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_guide || rc=$$?; echo "=== guide (rc=$$rc)"; cat .cfire_phase_guide.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_conf || rc=$$?; echo "=== conformance (rc=$$rc)"; cat .cfire_phase_conformance.log; [ $$rc -eq 0 ] || fail=1; \
+	rm -f .cfire_phase_stdlib.log .cfire_phase_doc.log .cfire_phase_guide.log .cfire_phase_conformance.log; \
+	[ $$fail -eq 0 ]
 
 test-unit: build .cfire_test_runner$(EXE)
 	./.cfire_test_runner$(EXE) unit
@@ -297,10 +319,10 @@ test-guide: build .cfire_test_runner$(EXE)
 test-conformance: build .cfire_test_runner$(EXE)
 	./.cfire_test_runner$(EXE) conformance $(CONFORMANCE_FLAGS)
 
-ASAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) -Iruntime -Isrc
+ASAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) -Iruntime -Isrc
 ASAN_LDFLAGS  := -fsanitize=address,undefined -fno-sanitize-recover=undefined $(LDFLAGS)
 
-.cfire_test_asan.pch: tests/test_pch.hpp .cfire_gitsha
+.cfire_test_asan.pch: tests/test_pch.hpp
 	$(CXX) $(ASAN_CXXFLAGS) $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test_asan.pch.d -x c++-header tests/test_pch.hpp -o $@
 
 .cfire_rt_build/asan/%.o: runtime/src/%.cpp $(RT_HEADERS)
@@ -311,7 +333,7 @@ $(RT_ASAN_LIB): $(RT_ASAN_OBJS)
 	@mkdir -p $(@D)
 	rm -f $@ && $(AR) rcs $@ $^
 
-$(TEST_ASAN_OBJS): %.asan.o: %.cpp .cfire_test_asan.pch .cfire_gitsha
+$(TEST_ASAN_OBJS): %.asan.o: %.cpp .cfire_test_asan.pch
 	$(CXX) $(ASAN_CXXFLAGS) -include-pch .cfire_test_asan.pch -MMD -MP -c $< -o $@
 
 .cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS) $(RT_ASAN_LIB)
@@ -325,7 +347,7 @@ test-asan:
 	@echo "=== Running the Conformance Corpus with Generated Programs under ASan/UBSan ==="
 	./.cfire_test_runner$(EXE) conformance --jobs $(SAN_RUN_JOBS) --run-flags=--sanitize $(CONFORMANCE_FLAGS)
 
-TSAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" $(LINUX_CXXFLAGS) -Iruntime -Isrc
+TSAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) -Iruntime -Isrc
 
 .cfire_rt_build/tsan/%.o: runtime/src/%.cpp $(RT_HEADERS)
 	@mkdir -p $(@D)
@@ -335,7 +357,7 @@ $(RT_TSAN_LIB): $(RT_TSAN_OBJS)
 	@mkdir -p $(@D)
 	rm -f $@ && $(AR) rcs $@ $^
 
-.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp $(RT_TSAN_LIB) .cfire_gitsha
+.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp $(RT_TSAN_LIB)
 	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -MF .cfire_tsan.d tests/tsan_main.cpp $(RT_TSAN_LIB) -fsanitize=thread $(LDFLAGS) -o $@
 
 test-tsan:
@@ -356,10 +378,10 @@ FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail tests
 FUZZ_SECONDS   ?= 60
 FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++ /usr/lib/llvm-*/bin/clang++) clang++)
 
-.fuzz_replay_main.o: tests/fuzz/replay_main.cpp .cfire_gitsha
+.fuzz_replay_main.o: tests/fuzz/replay_main.cpp
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d -c tests/fuzz/replay_main.cpp -o $@
 
-.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(RT_ASAN_LIB) .cfire_gitsha
+.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(RT_ASAN_LIB)
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
 # Replays every committed seed through every target under ASan+UBSan; works without libFuzzer.
@@ -418,6 +440,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ) $(GIT_SHA_OBJ:=.log) $(GIT_SHA_OBJ:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log .cfire_phase_*.log
 
--include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d
+-include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d

@@ -23,7 +23,7 @@
 namespace cfire::doctor {
 
 inline constexpr std::string_view kCfireVersion = cfire::version::kVersion;
-inline constexpr std::string_view kCfireGitSha = cfire::version::kGitSha;
+[[nodiscard]] inline auto cfire_git_sha() noexcept -> std::string_view { return cfire::version::git_sha(); }
 
 struct CheckItem {
     std::string category;
@@ -602,7 +602,7 @@ inline auto run_doctor(const std::filesystem::path& runtime_dir, bool json_mode)
         auto prov = cfire::version::read_runtime_provenance(runtime_dir);
         std::string out = "{\n";
         out += std::format("  \"version\": \"{}\",\n", kCfireVersion);
-        out += std::format("  \"commit\": \"{}\",\n", kCfireGitSha);
+        out += std::format("  \"commit\": \"{}\",\n", cfire_git_sha());
         out += std::format("  \"runtime_version\": \"{}\",\n", cfire::detail::json_escape(prov.version));
         out += std::format("  \"runtime_commit\": \"{}\",\n", cfire::detail::json_escape(prov.commit));
         out += std::format("  \"runtime_matched\": {},\n", prov.matched ? "true" : "false");
@@ -629,7 +629,7 @@ inline auto run_doctor(const std::filesystem::path& runtime_dir, bool json_mode)
         return err_count == 0 ? 0 : 1;
     }
 
-    std::println("cfire doctor — v{} ({}) Environment & Dependency Health Report", kCfireVersion, kCfireGitSha);
+    std::println("cfire doctor — v{} ({}) Environment & Dependency Health Report", kCfireVersion, cfire_git_sha());
     std::println("====================================================================");
 
     std::string current_cat;
@@ -898,7 +898,7 @@ inline auto run_install(
         }
         std::ofstream ver_ofs(dest_rt / "cfire-runtime.version", std::ios::trunc);
         if (ver_ofs) {
-            ver_ofs << std::format("{} {}\n", kCfireVersion, kCfireGitSha);
+            ver_ofs << std::format("{} {}\n", kCfireVersion, cfire_git_sha());
         }
     }
 
