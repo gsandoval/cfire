@@ -2356,6 +2356,16 @@
             }
             for (const auto& ta : st->type_args) {
                 record_typeref_use_and_check_visibility(ta, e->line, e->col);
+                if (auto r = check_type_ref_separators(ta, e->line, e->col, /*local_decl=*/true); !r) return finalize(std::move(r));
+            }
+            if (sep == std::string::npos && !st->type_name.empty()) {
+                if (!cf_.struct_defs.contains(st->type_name) &&
+                    !cf_.struct_tags.contains(st->type_name) &&
+                    !cf_.type_aliases.contains(st->type_name)) {
+                    if (std::string why = bare_type_name_problem(st->type_name, cf_.declared_type_names, fn_type_params_); !why.empty()) {
+                        return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-TYPE", why, {{"name", st->type_name}})));
+                    }
+                }
             }
             if (dcol != std::string::npos && (dot == std::string::npos || dcol < dot)) {
                 std::string qual = st->type_name.substr(0, dcol);
@@ -2373,10 +2383,26 @@
                     std::string rest = st->type_name.substr(dot + 1);
                     return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-IDENT", std::format("module '{}' is imported as '{}'; use '{}.{}'", qual, active_alias, active_alias, rest))));
                 }
-                if (std::string ns = resolve_stdlib_ns_sema(qual); !ns.empty() && !is_cpp_qualifier_sema(qual) && !is_vendor_alias_sema(qual)) {
-                    const bool manifest = std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build";
-                    if (std::string why = stdlib_type_name_problem(ns, st->type_name.substr(dot + 1), manifest); !why.empty()) {
-                        return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNKNOWN-STDLIB-TYPE", why)));
+                if (!is_cpp_qualifier_sema(qual) && !is_vendor_alias_sema(qual)) {
+                    const ResolvedQualifier rq = resolve_qualifier_sema(qual);
+                    const std::string rest = st->type_name.substr(dot + 1);
+                    if (!rq.stdlib_ns.empty()) {
+                        const bool manifest = std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build";
+                        if (std::string why = stdlib_type_name_problem(rq.stdlib_ns, rest, manifest); !why.empty()) {
+                            return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNKNOWN-STDLIB-TYPE", why)));
+                        }
+                    } else if (!rq.pkg_name.empty()) {
+                        const bool is_pkg_type =
+                            cf_.type_visibility.contains(cf_.normalize_pkg(rq.pkg_name) + "." + rest) ||
+                            cf_.type_aliases.contains(rest) ||
+                            cf_.type_aliases.contains(rq.pkg_name + "." + rest) ||
+                            cf_.struct_defs.contains(rest) ||
+                            cf_.struct_defs.contains(rq.pkg_name + "." + rest);
+                        if (!is_pkg_type) {
+                            return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-TYPE",
+                                std::format("unknown type '{}.{}' in package '{}'", qual, rest, rq.pkg_name),
+                                {{"name", st->type_name}})));
+                        }
                     }
                 }
             }
@@ -3513,6 +3539,14 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_member_expr(const MemberExpr& mem, int line, int col) -> std::expected<void, std::string> {
         if (std::string own_t = own_type_prefix(mem.object); !own_t.empty()) {
+            auto lb = own_t.find('[');
+            auto rb = own_t.rfind(']');
+            if (lb != std::string::npos && rb != std::string::npos && rb > lb + 1) {
+                std::string inner = own_t.substr(lb + 1, rb - lb - 1);
+                if (std::string why = bare_type_name_problem(inner, cf_.declared_type_names, fn_type_params_); !why.empty()) {
+                    return emit_error(diag_at(line, col, "cfire/UNDECLARED-TYPE", why, {{"name", inner}}));
+                }
+            }
             if (mem.field == "from_raw" && own_t.starts_with("own[")) return {};
             return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD", std::format("'{}' has no associated function '{}'; the only one is 'own[T].from_raw(p)'", own_t, mem.field)));
         }
@@ -3578,25 +3612,25 @@
                 const auto& catalog_idx = StdlibCatalogIndex::instance();
                 if (!callee_members_.contains(&mem) && !is_ident_in_scope_sema(obj_id->name) &&
                     !is_vendor_alias_sema(obj_id->name) && obj_id->name != "cpp" && !is_cpp_qualifier_sema(obj_id->name)) {
-                    std::string resolved_ns = resolve_stdlib_ns_sema(obj_id->name);
-                    if (!resolved_ns.empty() && catalog_idx.has_namespace(resolved_ns) &&
-                        !catalog_idx.is_known_ns_member(resolved_ns, mem.field) &&
-                        !find_removed_stdlib_type(resolved_ns, mem.field)) {
-                        bool is_pkg_gv = cf_.global_var_types.contains(resolved_ns + "." + mem.field);
+                    const ResolvedQualifier rq = resolve_qualifier_sema(obj_id->name);
+                    if (!rq.stdlib_ns.empty() && catalog_idx.has_namespace(rq.stdlib_ns) &&
+                        !catalog_idx.is_known_ns_member(rq.stdlib_ns, mem.field) &&
+                        !find_removed_stdlib_type(rq.stdlib_ns, mem.field)) {
+                        bool is_pkg_gv = cf_.global_var_types.contains(rq.stdlib_ns + "." + mem.field);
                         if (!is_pkg_gv) {
-                            if (auto pit = cf_.pkg_global_var_types.find(resolved_ns); pit != cf_.pkg_global_var_types.end()) {
+                            if (auto pit = cf_.pkg_global_var_types.find(rq.stdlib_ns); pit != cf_.pkg_global_var_types.end()) {
                                 is_pkg_gv = pit->second.contains(mem.field);
                             }
                         }
                         if (!is_pkg_gv) {
-                            std::string sugg = catalog_idx.suggest_closest_fn(resolved_ns, mem.field);
+                            std::string sugg = catalog_idx.suggest_closest_fn(rq.stdlib_ns, mem.field);
                             std::string hint = sugg.empty() ? "" : std::format("; did you mean '{}.{}'?", obj_id->name, sugg);
                             return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
-                                std::format("unknown member '{}.{}' in module '{}'{}", obj_id->name, mem.field, catalog_idx.import_path_for(resolved_ns), hint)));
+                                std::format("unknown member '{}.{}' in module '{}'{}", obj_id->name, mem.field, catalog_idx.import_path_for(rq.stdlib_ns), hint)));
                         }
-                    } else if (resolved_ns.empty() && !is_unresolved_local_pkg_alias_sema(obj_id->name)) {
-                        std::string resolved_pkg = resolve_pkg_for_qualifier_sema(obj_id->name);
-                        if (!resolved_pkg.empty()) {
+                    } else if (!rq.pkg_name.empty()) {
+                        const std::string& resolved_pkg = rq.pkg_name;
+                        {
                             const bool is_pkg_fn = cf_.fn_sigs.contains(resolved_pkg + "." + mem.field);
                             bool is_pkg_gv = cf_.global_var_types.contains(resolved_pkg + "." + mem.field);
                             if (!is_pkg_gv) {
@@ -3644,7 +3678,8 @@
                     ns_id && !is_ident_in_scope_sema(ns_id->name) && !is_vendor_alias_sema(ns_id->name) &&
                     ns_id->name != "cpp" && !is_cpp_qualifier_sema(ns_id->name)) {
                     const auto& catalog_idx = StdlibCatalogIndex::instance();
-                    std::string resolved_ns = resolve_stdlib_ns_sema(ns_id->name);
+                    const ResolvedQualifier rq = resolve_qualifier_sema(ns_id->name);
+                    const std::string& resolved_ns = rq.stdlib_ns;
                     if (!resolved_ns.empty() && catalog_idx.has_namespace(resolved_ns)) {
                         auto ns_types_it = catalog_idx.ns_types_and_consts.find(resolved_ns);
                         const bool is_type_or_const = (ns_types_it != catalog_idx.ns_types_and_consts.end() && ns_types_it->second.contains(sub_mem->field));
@@ -3691,9 +3726,9 @@
                                 }
                             }
                         }
-                    } else if (resolved_ns.empty() && !is_unresolved_local_pkg_alias_sema(ns_id->name)) {
-                        std::string resolved_pkg = resolve_pkg_for_qualifier_sema(ns_id->name);
-                        if (!resolved_pkg.empty()) {
+                    } else if (!rq.pkg_name.empty()) {
+                        const std::string& resolved_pkg = rq.pkg_name;
+                        {
                             const bool is_pkg_fn = cf_.fn_sigs.contains(resolved_pkg + "." + sub_mem->field);
                             auto tvit = cf_.type_visibility.find(cf_.normalize_pkg(resolved_pkg) + "." + sub_mem->field);
                             const bool is_pkg_type = (tvit != cf_.type_visibility.end());

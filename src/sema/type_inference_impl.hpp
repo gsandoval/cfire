@@ -109,6 +109,9 @@
         for (const auto& tp : fn.type_params) {
             register_tp(tp.name, tp.constraints);
         }
+        for (const auto& tp : fn.owner_type_params) {
+            register_tp(tp.name, tp.constraints);
+        }
         if (fn.receiver) {
             if (auto sdit = cf_.struct_defs.find(fn.receiver->type.name); sdit != cf_.struct_defs.end()) {
                 const auto& st = sdit->second;
@@ -717,6 +720,28 @@
         return false;
     }
 
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_qualifier_sema(std::string_view qualifier) const -> SemaFnChecker::ResolvedQualifier {
+        ResolvedQualifier out;
+        if (qualifier.empty()) return out;
+        if (cf_.shadowed_default_qualifiers.contains(std::string(qualifier))) return out;
+        if (is_cpp_qualifier_sema(qualifier)) return out;
+        if (std::string pkg = resolve_pkg_for_qualifier_sema(qualifier); !pkg.empty()) {
+            if (!is_unresolved_local_pkg_alias_sema(qualifier)) {
+                out.pkg_name = std::move(pkg);
+            }
+            return out;
+        }
+        if (auto it = cf_.core_aliases.find(std::string(qualifier)); it != cf_.core_aliases.end()) {
+            out.stdlib_ns = it->second;
+            return out;
+        }
+        if (!cf_.local_package_names.contains(std::string(qualifier)) && StdlibCatalogIndex::instance().has_namespace(qualifier)) {
+            out.stdlib_ns = std::string(qualifier);
+            return out;
+        }
+        return out;
+    }
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::resolve_stdlib_ns_sema(std::string_view qualifier) const -> std::string {
         if (cf_.shadowed_default_qualifiers.contains(std::string(qualifier))) return "";

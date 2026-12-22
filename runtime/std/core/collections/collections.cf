@@ -325,6 +325,18 @@ fn (mut m: Map[K, V]) insert(k: K, v: V) -> V? {
     return none
 }
 
+/// Inserts `k -> v` or replaces an existing equivalent entry; returns the previous value or `none`.
+/// - guarantees: Expected amortized O(1). Replaces any existing value and returns the old one.
+/// - cpp: m.upsert(k, v)
+/// ```cf
+/// old := m.upsert("port", 9090)
+/// ```
+fn (mut m: Map[K, V]) upsert(k: K, v: V) -> V? {
+    _ = k
+    _ = v
+    return none
+}
+
 /// Removes `k`; returns its previous value or `none`.
 /// - guarantees: Expected O(1). Returns `none` if `k` was absent.
 /// - cpp: m.remove(k)
@@ -694,6 +706,18 @@ fn (m: SortedMap[K, V]) get(k: K) -> V? {
 /// old := m.insert("port", 9090)
 /// ```
 fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V? {
+    _ = k
+    _ = v
+    return none
+}
+
+/// Inserts `k -> v` or replaces an existing equivalent entry preserving sorted order; returns previous value or `none`.
+/// - guarantees: O(log n). Replaces any existing value and returns the old one.
+/// - cpp: m.upsert(k, v)
+/// ```cf
+/// old := m.upsert("port", 9090)
+/// ```
+fn (mut m: SortedMap[K, V]) upsert(k: K, v: V) -> V? {
     _ = k
     _ = v
     return none

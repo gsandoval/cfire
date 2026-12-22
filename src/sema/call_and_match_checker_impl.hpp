@@ -12,6 +12,7 @@
         }
         const TypeRef& t = call.type_args[0];
         record_typeref_use_and_check_visibility(t, line, col);
+        if (auto r = check_type_ref_separators(t, line, col, /*local_decl=*/true); !r) return r;
         if (t.is_map) {
             return emit_error(diag_at(line, col, "cfire/DEPRECATED-MAP-TYPE",
                 "raw 'map[K]V' type syntax is not valid in cfire; import \"core:collections\" and use 'collections.Map[K, V]' instead",
@@ -259,8 +260,24 @@
         bool retired_call_reported = false;
         const auto& catalog_idx = StdlibCatalogIndex::instance();
 
+        const bool is_make_call = [&]() {
+            const auto* id = call.callee ? std::get_if<IdentExpr>(&call.callee->node) : nullptr;
+            return id && id->name == "make" && !is_ident_in_scope_sema("make");
+        }();
+        const bool is_foreign_ta_call = [&]() {
+            if (!call.callee) return false;
+            if (const auto* cm = std::get_if<MemberExpr>(&call.callee->node); cm && cm->object) {
+                if (const auto* oid = std::get_if<IdentExpr>(&cm->object->node)) {
+                    return oid->name == "cpp" || is_cpp_qualifier_sema(oid->name) || is_vendor_alias_sema(oid->name);
+                }
+            }
+            return false;
+        }();
         for (const auto& ta : call.type_args) {
             record_typeref_use_and_check_visibility(ta, line, col);
+            if (!is_make_call && !is_foreign_ta_call) {
+                if (auto r = check_type_ref_separators(ta, line, col, /*local_decl=*/true); !r) return r;
+            }
             if (auto iface = find_interface_in_slice(ta, cf_.interfaces)) {
                 if (auto r = emit_error(diag_at(line, col, "cfire/DYNAMIC-INTERFACE-UNSUPPORTED", std::format("dynamic slice or array of interface '{}' is unsupported; structural interfaces lower to C++ concepts and cannot be stored dynamically", *iface))); !r) return r;
             }

@@ -650,19 +650,35 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         require(cfire::fs::write_text(hdr,
             "#pragma once\n"
             "#include <string>\n"
+            "#define TEST_EXPORT\n"
             "template <class C, class S>\n"
             "void fill_from_cfg(const C& cfg, S& state) { state.y = cfg.x + 1; }\n"
             "template <class C, class S>\n"
             "void append_msg(const C& cfg, S& state) { state += cfg; }\n"
+            "inline int pick_ov(int a) noexcept { return a; }\n"
+            "inline int pick_ov(int a, int b) noexcept { return a + b; }\n"
+            "inline int with_default(int a, int b = 5) noexcept { return a + b; }\n"
+            "constexpr int cx_double(int x) noexcept { return x * 2; }\n"
+            "TEST_EXPORT inline int decorated_add(int a, int b) noexcept { return a + b; }\n"
             "namespace tns {\n"
             "template <class C, class S>\n"
             "void bump_state(const C& cfg, S& state) { state.y += cfg.x; }\n"
             "}\n").has_value(), "write tmpl_helpers.hpp");
 
+        auto c_hdr = ws.path / "c_edge.h";
+        require(cfire::fs::write_text(c_hdr,
+            "#pragma once\n"
+            "typedef int (*c_bin_op)(int, int);\n"
+            "typedef struct { int base; } c_cfg;\n"
+            "static inline int c_add_op(int a, int b) { return a + b; }\n"
+            "static inline int c_apply_cfg(const c_cfg* cfg, c_bin_op op, int x) { return op(cfg->base, x); }\n").has_value(),
+            "write c_edge.h");
+
         auto main_cf = ws.path / "main.cf";
         require(cfire::fs::write_text(main_cf,
             "package main\n"
             "import cpp \"tmpl_helpers.hpp\" as time\n"
+            "import c \"c_edge.h\" as cedge\n"
             "type Cfg struct { x: i32 }\n"
             "type State struct { y: i32 }\n"
             "fn main() {\n"
@@ -672,19 +688,22 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             "    time.tns::bump_state(cfg, mut st)\n"
             "    mut msg := \"hi:\"\n"
             "    time.append_msg(\"ok\", mut msg)\n"
-            "    println(\"{}:{}\", st.y, msg)\n"
+            "    ov := time.pick_ov(2) + time.pick_ov(1, 2)\n"
+            "    df := time.with_default(3) + time.cx_double(4) + time.decorated_add(1, 2)\n"
+            "    println(\"{}:{}:{}:{}\", st.y, msg, ov, df)\n"
+            "    _ = cedge.c_add_op(1, 2)\n"
             "}\n").has_value(), "write main.cf");
 
         auto chk = run_cfire(std::format("check \"{}\" --include \"{}\"", main_cf.string(), ws.path.string()));
-        chk.assert_ok("8: cfire check on import cpp template with stdlib-colliding alias");
+        chk.assert_ok("8: cfire check on import cpp template + C edge header");
 
         auto out_bin = ws.path / "tmpl_bin";
         auto bld = run_cfire(std::format("build \"{}\" --include \"{}\" -o \"{}\"",
             main_cf.string(), ws.path.string(), out_bin.string()));
-        bld.assert_ok("8: cfire build on import cpp template with mut str & namespace");
+        bld.assert_ok("8: cfire build on import cpp template + C edge header");
         int run_rc = 0;
         auto run = cfire::bridge::run_command_capture(out_bin.string(), run_rc);
-        require(run_rc == 0 && run.contains("81:hi:ok"), std::format("8: rc={} unexpected output: {}", run_rc, run));
+        require(run_rc == 0 && run.contains("81:hi:ok:5:19"), std::format("8: rc={} unexpected output: {}", run_rc, run));
     }
 
     std::println("--- PASS: test_single_pass_in_memory_check");

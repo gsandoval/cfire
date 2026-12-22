@@ -283,3 +283,35 @@ fn (self: Atomic[T]) sub(delta: T) -> T {
     _ = self
     _ = delta
 }
+
+/// Atomically adds `delta` and returns the previous value.
+/// - cpp: self.fetch_add(delta)
+/// ```cf
+/// prev := a.fetch_add(1)
+/// ```
+fn (self: Atomic[T]) fetch_add(delta: T) -> T {
+    _ = self
+    _ = delta
+}
+
+/// Atomically subtracts `delta` and returns the previous value.
+/// - cpp: self.fetch_sub(delta)
+/// ```cf
+/// prev := a.fetch_sub(1)
+/// ```
+fn (self: Atomic[T]) fetch_sub(delta: T) -> T {
+    _ = self
+    _ = delta
+}
+
+/// Atomically compares the value with `expected` and replaces it with `desired` on match, returning `true` if swapped.
+/// - cpp: self.cas(expected, desired)
+/// ```cf
+/// swapped := a.cas(0, 1)
+/// ```
+fn (self: Atomic[T]) cas(expected: T, desired: T) -> bool {
+    _ = self
+    _ = expected
+    _ = desired
+    return false
+}

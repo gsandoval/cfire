@@ -5,6 +5,10 @@
 #include "../../src/ir/lower.hpp"
 #include "../../src/ir/verify.hpp"
 #include "../../src/ir/dump.hpp"
+#include "../../src/ir/layout.hpp"
+#include "../../src/docgen/catalog.hpp"
+#include <cctype>
+#include <unordered_set>
 
 void test_typed_hir_lowering_and_verifier() {
     std::println("=== RUN   test_typed_hir_lowering_and_verifier");
@@ -612,6 +616,359 @@ fn main() {
             require(!diags.empty() && diags[0].message.contains("slice view binding"),
                 "verify_ir rejects force_slice_view on IrFnCall initializer");
         }
+    }
+
+    // 2. C-ABI layout static invariants matching runtime/cfire_abi.h and src/ir/layout.hpp
+    {
+        static_assert(sizeof(cfire_str_view) == 2u * sizeof(std::size_t), "cfire_str_view size");
+        static_assert(sizeof(cfire_owned_str) == 3u * sizeof(std::size_t), "cfire_owned_str size");
+        static_assert(sizeof(cfire_owned_vec) == 3u * sizeof(std::size_t), "cfire_owned_vec size");
+        static_assert(sizeof(cfire_error) == 8u + 3u * sizeof(std::size_t) + sizeof(void*), "cfire_error size");
+        static_assert(sizeof(cfire_fmt_spec) == 16u, "cfire_fmt_spec size");
+        static_assert(sizeof(cfire_handle_t) == sizeof(void*), "cfire_handle_t size");
+        static_assert(sizeof(void*) != 8u || sizeof(cfire_error) == 40u, "64-bit cfire_error == 40");
+        static_assert(sizeof(void*) != 8u || sizeof(cfire_owned_str) == 24u, "64-bit cfire_owned_str == 24");
+        static_assert(sizeof(void*) != 8u || sizeof(cfire_owned_vec) == 24u, "64-bit cfire_owned_vec == 24");
+        static_assert(sizeof(void*) != 8u || sizeof(cfire_str_view) == 16u, "64-bit cfire_str_view == 16");
+    }
+
+    // 3. Nightly Fuzz & undeclared-type rejection tests (make, StructLitExpr, own[T].from_raw, generic calls)
+    {
+        auto expect_undeclared_type = [&](std::string_view src, std::string_view label) {
+            auto parsed = cfire::frontend::parse_source(std::string(label), src);
+            require(parsed.has_value(), std::format("{}: parse succeeds", label));
+            if (!parsed) return;
+            auto chk = cfire::frontend::analyze(std::move(*parsed));
+            bool has_diag = !chk.has_value() && (chk.error().contains("cfire/UNDECLARED-TYPE") || chk.error().contains("cfire/UNKNOWN-STDLIB-TYPE"));
+            if (chk.has_value()) {
+                for (const auto& e : chk->errors) {
+                    if (e.contains("cfire/UNDECLARED-TYPE") || e.contains("cfire/UNKNOWN-STDLIB-TYPE")) {
+                        has_diag = true;
+                        break;
+                    }
+                }
+            }
+            if (!has_diag) {
+                std::println(stderr, "  expected UNDECLARED-TYPE for {}: got {}", label,
+                    chk.has_value() ? std::string("<ok>") : chk.error());
+            }
+            require(has_diag, std::format("{}: reports UNDECLARED-TYPE / UNKNOWN-STDLIB-TYPE", label));
+        };
+
+        // Reproducer from Nightly Fuzz run 51033214475 (v0.15.2)
+        expect_undeclared_type(R"CF(package main
+type BIox struct {
+    v: i32
+}
+fn main() {
+    b := make(own[Box], Box{v: 3})
+    p := b.release()
+    b2 := own[Box].from_raw(p)
+    println("{}", b2.v)
+}
+)CF", "nightly_fuzz_51033214475.cf");
+
+        expect_undeclared_type(R"CF(package main
+fn main() {
+    x := UnknownStruct{x: 1}
+    println("{}", x.x)
+}
+)CF", "bare_unknown_struct_lit.cf");
+
+        expect_undeclared_type(R"CF(package main
+fn main() {
+    b := make(own[UnknownStruct])
+    println("{}", b)
+}
+)CF", "unknown_type_in_make_own.cf");
+
+        expect_undeclared_type(R"CF(package main
+type RealBox struct {
+    v: i32
+}
+fn main() {
+    b := make(own[RealBox], RealBox{v: 3})
+    p := b.release()
+    b2 := own[UnknownStruct].from_raw(p)
+    println("{}", b2.v)
+}
+)CF", "unknown_type_in_own_from_raw.cf");
+
+        expect_undeclared_type(R"CF(package main
+fn id[T](x: T) -> T {
+    return x
+}
+fn main() {
+    v := id[UnknownStruct](1)
+    _ = v
+}
+)CF", "unknown_type_in_generic_call.cf");
+    }
+
+    // 4. Stdlib Catalog Parity: every non-build type has closed methods, and every C11-eligible
+    //    non-retired method matches StdlibCatalogIndex::find_type_method.
+    {
+        const auto& idx = cfire::frontend::StdlibCatalogIndex::instance();
+        for (const auto& mod : cfire::doc::stdlib_catalog()) {
+            if (mod.ns_alias == "build") continue;
+            for (const auto& t : mod.types) {
+                std::string base_t = t;
+                if (auto br = base_t.find('['); br != std::string::npos) base_t.erase(br);
+                if (base_t.empty()) continue;
+                require(idx.has_closed_methods(mod.ns_alias + "." + base_t),
+                    std::format("stdlib type {}.{} has closed method surface", mod.ns_alias, base_t));
+            }
+        }
+        struct ExpectedMethods {
+            std::string_view type_name;
+            std::vector<std::string_view> methods;
+        };
+        const std::vector<ExpectedMethods> expected = {
+            {"sqlite.Conn", {"close", "exec", "query", "query_scalar_i64", "query_scalar_f64", "query_scalar_str", "user_version", "set_user_version", "load_extension", "has_cipher_support", "apply_key", "rekey"}},
+            {"json.Value", {"is_null", "is_bool", "is_int", "is_float", "is_number", "is_string", "is_array", "is_object", "as_bool", "as_int", "as_float", "as_str", "as_array", "get", "at", "size", "length", "keys"}},
+            {"sync.Channel", {"send", "recv", "try_recv", "recv_timeout", "recv_ctx", "length", "close"}},
+            {"sync.Mutex", {"lock", "try_lock", "unlock", "get", "set", "with_lock"}},
+            {"sync.MutexGuard", {"get", "set", "unlock"}},
+            {"sync.Atomic", {"load", "store", "add", "sub", "fetch_add", "fetch_sub", "cas"}},
+            {"collections.Set", {"insert", "upsert", "contains", "remove", "length", "is_empty", "clear", "extend", "union", "intersection", "difference", "symmetric_difference", "is_subset", "is_superset", "is_disjoint", "to_slice"}},
+            {"collections.SortedSet", {"insert", "upsert", "contains", "remove", "length", "is_empty", "clear", "extend", "union", "intersection", "difference", "symmetric_difference", "is_subset", "is_superset", "is_disjoint", "to_slice", "first", "last"}},
+            {"collections.Map", {"contains", "get", "insert", "upsert", "remove", "keys", "values", "entries", "length", "is_empty", "clear"}},
+            {"collections.SortedMap", {"contains", "get", "insert", "upsert", "remove", "keys", "values", "entries", "length", "is_empty", "clear", "first", "last"}},
+            {"collections.PriorityQueue", {"push", "peek", "top", "pop", "length", "is_empty", "clear"}},
+            {"collections.MinQueue", {"push", "peek", "top", "pop", "length", "is_empty", "clear"}},
+            {"collections.Deque", {"push_back", "push_front", "pop_back", "pop_front", "front", "back", "get", "length", "is_empty", "clear"}},
+            {"http.Request", {"param", "query", "header"}},
+            {"http.Response", {"set_header", "text", "json", "html", "redirect", "not_found"}},
+            {"http.Router", {"make", "get", "post", "put", "delete_", "patch", "all", "ws", "dispatch", "use"}},
+            {"http.HttpServer", {"make", "set_limits", "enable_tls_files", "enable_tls_pem", "serve_once", "listen_and_serve", "serve_in_background", "port", "is_tls", "websocket_sessions", "stop"}},
+            {"websocket.Conn", {"send_text", "send_binary", "recv_text", "recv_binary", "ping", "pong", "set_timeout_ms", "set_max_frame_size", "close", "is_open", "is_tls"}},
+            {"websocket.Server", {"make", "accept", "set_limits", "port", "is_tls", "enable_tls_files", "enable_tls_pem", "sessions", "serve_once", "listen_and_serve", "serve_in_background", "stop"}},
+        };
+        std::vector<std::string> missing;
+        for (const auto& em : expected) {
+            auto dot = em.type_name.find('.');
+            std::string_view ns = dot == std::string_view::npos ? std::string_view{} : em.type_name.substr(0, dot);
+            std::string_view base_t = dot == std::string_view::npos ? em.type_name : em.type_name.substr(dot + 1);
+            for (const auto m : em.methods) {
+                bool found = idx.find_type_method(em.type_name, m) != nullptr ||
+                             idx.find_ns_fn(ns, std::format("{}.{}", base_t, m)) != nullptr ||
+                             (em.type_name == "http.HttpServer" && idx.find_ns_fn("http", std::format("Server.{}", m)) != nullptr);
+                if (!found) {
+                    missing.push_back(std::format("{}.{}", em.type_name, m));
+                }
+            }
+        }
+        if (!missing.empty()) {
+            std::string joined;
+            for (const auto& s : missing) joined += (joined.empty() ? "" : ", ") + s;
+            std::println(stderr, "  stdlib catalog parity missing methods: {}", joined);
+        }
+        require(missing.empty(), "all C11-eligible non-retired stdlib methods exist in StdlibCatalogIndex");
+    }
+
+    // 5. Deterministic identifier typo-mutation harness: Sema acceptance must guarantee verify_ir() passes.
+    {
+        static const std::unordered_set<std::string_view> kKeywords = {
+            "package", "import", "as", "fn", "mut", "type", "struct", "enum", "interface", "pub",
+            "if", "else", "for", "in", "while", "match", "return", "break", "continue", "defer",
+            "try", "or", "none", "true", "false", "and", "not", "own", "shared", "make", "main",
+            "bool", "str", "byte", "char", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+            "isize", "usize", "f32", "f64", "void", "println", "print", "eprintln", "assert"
+        };
+        const std::vector<std::pair<std::string_view, std::string_view>> seeds = {
+            {"own_box.cf", R"CF(package main
+type Box struct {
+    v: i32
+}
+fn main() {
+    b := make(own[Box], Box{v: 3})
+    p := b.release()
+    b2 := own[Box].from_raw(p)
+    println("{}", b2.v)
+}
+)CF"},
+            {"struct_method.cf", R"CF(package main
+type Point struct {
+    x: i64
+    y: i64
+}
+fn (p: Point) sum() -> i64 {
+    return p.x + p.y
+}
+fn main() {
+    pt := Point{x: 1, y: 2}
+    println("{}", pt.sum())
+}
+)CF"},
+            {"enum_match.cf", R"CF(package main
+type Shape enum {
+    Dot,
+    Rect(i64, i64),
+}
+fn area(s: Shape) -> i64 {
+    return match s {
+        Dot => 0,
+        Rect(w, h) => w * h,
+    }
+}
+fn main() {
+    println("{}", area(Shape.Rect(3, 4)))
+}
+)CF"},
+            {"collections_map.cf", R"CF(package main
+import "core:collections"
+fn main() {
+    mut counts := make(collections.Map[str, i64])
+    counts.insert("a", 1)
+    println("{}", counts.get("a") or 0)
+}
+)CF"},
+            {"json_methods.cf", R"CF(package main
+import "core:json"
+fn main() {
+    doc := json.parse("{\"k\":42}") or { return }
+    v := doc.get("k")
+    println("{}", v.as_int() or 0)
+}
+)CF"},
+            {"closures.cf", R"CF(package main
+fn apply(x: i64, f: fn(i64) -> i64) -> i64 {
+    return f(x)
+}
+fn main() {
+    scale: i64 = 3
+    res := apply(5, |n: i64| -> i64 { return n * scale })
+    println("{}", res)
+}
+)CF"},
+            {"fallible_try.cf", R"CF(package main
+fn parse_pos(x: i64) -> i64! {
+    if x < 0 { return error("neg") }
+    return x
+}
+fn run(v: i64) -> i64! {
+    a := try parse_pos(v)
+    return a + 1
+}
+fn main() {
+    println("{}", run(4) or -1)
+}
+)CF"},
+            {"optionals.cf", R"CF(package main
+fn find_gt(xs: []i64, lim: i64) -> i64? {
+    for x in xs {
+        if x > lim { return x }
+    }
+    return none
+}
+fn main() {
+    nums := [1, 5, 9]
+    println("{}", find_gt(nums, 4) or 0)
+}
+)CF"},
+            {"generics.cf", R"CF(package main
+fn pick_first[T](a: T, _b: T) -> T {
+    return a
+}
+fn main() {
+    println("{}", pick_first[i64](10, 20))
+}
+)CF"},
+            {"interface_impl.cf", R"CF(package main
+type Named interface {
+    fn label() -> str
+}
+type Item struct {
+    name: str
+}
+fn (it: Item) label() -> str {
+    return it.name
+}
+fn show[T: Named](v: T) -> str {
+    return v.label()
+}
+fn main() {
+    it := Item{name: "ok"}
+    println("{}", show(it))
+}
+)CF"},
+            {"sync_chan.cf", R"CF(package main
+import "core:sync"
+fn main() {
+    mut ch := make(sync.Channel[i32], 4)
+    ch.send(7)
+    println("{}", ch.recv() or 0)
+    ch.close()
+}
+)CF"},
+            {"slice_ops.cf", R"CF(package main
+fn main() {
+    mut items := make([]str, 0)
+    items.push("a")
+    items.push("b")
+    println("{}", str.join(items, ","))
+}
+)CF"},
+        };
+
+        auto is_ident_char = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+        };
+        std::size_t mutants_tested = 0;
+        std::size_t ir_failures = 0;
+        for (const auto& [name, src] : seeds) {
+            std::vector<std::pair<std::size_t, std::size_t>> idents;
+            std::unordered_set<std::string> seen;
+            bool in_str = false;
+            for (std::size_t i = 0; i < src.size();) {
+                if (src[i] == '"' && (i == 0 || src[i - 1] != '\\')) {
+                    in_str = !in_str;
+                    ++i;
+                    continue;
+                }
+                if (in_str) { ++i; continue; }
+                if (std::isalpha(static_cast<unsigned char>(src[i])) || src[i] == '_') {
+                    std::size_t j = i + 1;
+                    while (j < src.size() && is_ident_char(src[j])) ++j;
+                    std::string_view tok = src.substr(i, j - i);
+                    if (tok.size() >= 2 && !kKeywords.contains(tok) && seen.insert(std::string(tok)).second) {
+                        idents.emplace_back(i, j - i);
+                    }
+                    i = j;
+                } else {
+                    ++i;
+                }
+            }
+            std::size_t per_seed = 0;
+            for (const auto& [pos, len] : idents) {
+                if (per_seed >= 18) break;
+                for (int kind = 0; kind < 2 && per_seed < 18; ++kind) {
+                    std::string mut_src(src);
+                    if (kind == 0) {
+                        mut_src.insert(pos + 1, "I");
+                    } else if (len >= 2) {
+                        std::swap(mut_src[pos], mut_src[pos + 1]);
+                    } else {
+                        mut_src.push_back('x');
+                    }
+                    ++per_seed;
+                    ++mutants_tested;
+                    std::string mname = std::format("typo_{}_{}", per_seed, name);
+                    auto parsed = cfire::frontend::parse_source(mname, mut_src);
+                    if (!parsed) continue;
+                    auto chk = cfire::frontend::analyze(std::move(*parsed));
+                    if (!chk || !chk->errors.empty()) continue;
+                    auto prog = cfire::ir::lower_to_ir(*chk, false);
+                    auto verrs = cfire::ir::verify_ir(prog);
+                    if (!verrs.empty()) {
+                        ++ir_failures;
+                        std::println(stderr, "  typo mutant {} passed Sema but failed verify_ir: {}", mname, verrs[0].message);
+                    }
+                }
+            }
+        }
+        require(mutants_tested >= 80, std::format("typo harness ran >= 80 mutants (ran {})", mutants_tested));
+        require(ir_failures == 0, std::format("typo harness: 0 Sema->HIR verifier holes (found {})", ir_failures));
     }
 
     std::println("--- PASS: test_typed_hir_lowering_and_verifier");

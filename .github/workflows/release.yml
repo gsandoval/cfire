@@ -465,6 +465,12 @@ jobs:
     needs: [prepare, build-linux, build-macos, build-windows]
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout Release Tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
       - name: Download All Release Artifacts
         uses: actions/download-artifact@v8
         with:
@@ -479,11 +485,38 @@ jobs:
           cat SHA256SUMS.txt
           test "$(wc -l < SHA256SUMS.txt)" -eq 6
 
+      - name: Generate Release Notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          {
+            echo "## What's Changed"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              git log --no-merges --pretty='- %s (`%h`)' "${PREV_TAG}..${TAG}" | grep -v '^- chore(release):' || true
+            else
+              git log --no-merges -n 30 --pretty='- %s (`%h`)' "$TAG" | grep -v '^- chore(release):' || true
+            fi
+            echo ""
+            echo "## Artifacts"
+            echo ""
+            echo "Prebuilt archives for Linux (x86_64/arm64), macOS (x86_64/arm64), and Windows (x86_64/arm64) are attached along with \`SHA256SUMS.txt\`."
+            if [ -n "$PREV_TAG" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
+            fi
+          } > release_notes.md
+          cat release_notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          generate_release_notes: true
+          body_path: release_notes.md
+          generate_release_notes: false
           files: |
             artifacts/cfire-v*
             artifacts/SHA256SUMS.txt

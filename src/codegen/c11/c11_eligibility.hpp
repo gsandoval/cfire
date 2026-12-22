@@ -506,7 +506,13 @@ private:
             return std::visit([&](const auto& c) -> bool {
                 using C = std::decay_t<decltype(c)>;
                 if constexpr (std::is_same_v<C, ir::MirCallDirect>) {
-                    if (find_fn_by_sym(mir_, c.sym) != nullptr) return true;
+                    if (const ir::MirFn* dfn = find_fn_by_sym(mir_, c.sym)) {
+                        if (dfn->is_generic_template) {
+                            why = std::format("direct call to un-monomorphized generic template '{}'", dfn->debug_name);
+                            return false;
+                        }
+                        return true;
+                    }
                     std::string_view sn = mir_.sym_name(c.sym);
                     if (is_supported_abi_intrinsic(sn) || is_scalar_ctor_name(sn) ||
                         sn == "cfire::sqlite::open" || sn == "cfire::sqlite::open_encrypted" ||

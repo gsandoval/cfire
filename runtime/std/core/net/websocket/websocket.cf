@@ -142,6 +142,16 @@ fn (mut self: Conn) ping(payload: str = "") -> void! {
     _ = payload
 }
 
+/// Sends a Pong control frame to the peer.
+/// - cpp: self.pong(payload)
+/// ```cf
+/// try ws.pong("heartbeat")
+/// ```
+fn (mut self: Conn) pong(payload: str = "") -> void! {
+    _ = self
+    _ = payload
+}
+
 /// Sets read/write socket timeout in milliseconds (`0` for blocking).
 /// - cpp: self.set_timeout_ms(ms)
 /// ```cf
@@ -150,6 +160,16 @@ fn (mut self: Conn) ping(payload: str = "") -> void! {
 fn (mut self: Conn) set_timeout_ms(ms: i32) {
     _ = self
     _ = ms
+}
+
+/// Sets the maximum accepted inbound WebSocket frame payload in bytes.
+/// - cpp: self.set_max_frame_size(cap)
+/// ```cf
+/// ws.set_max_frame_size(16777216)
+/// ```
+fn (mut self: Conn) set_max_frame_size(cap: usize) {
+    _ = self
+    _ = cap
 }
 
 /// Initiates a clean RFC 6455 closure handshake and closes the socket.
@@ -169,6 +189,16 @@ fn (mut self: Conn) close(code: u16 = 1000, reason: str = "") {
 /// if ws.is_open() { ... }
 /// ```
 fn (self: Conn) is_open() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns `true` if the WebSocket connection is encrypted with TLS (`wss://`).
+/// - cpp: self.is_tls()
+/// ```cf
+/// if ws.is_tls() { ... }
+/// ```
+fn (self: Conn) is_tls() -> bool {
     _ = self
     return false
 }

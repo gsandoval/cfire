@@ -1914,7 +1914,7 @@ private:
         mf.return_type = fn.return_type;
         mf.type_params.reserve(fn.ast.type_params.size());
         for (const auto& tp : fn.ast.type_params) mf.type_params.push_back(tp.name);
-        mf.is_generic_template = !mf.type_params.empty();
+        mf.is_generic_template = !mf.type_params.empty() || !fn.ast.owner_type_params.empty();
         if (!mf.is_generic_template && hir_.cf) {
             if (hir_.cf->type_table.contains_type_param(fn.return_type) ||
                 (fn.ast.receiver && hir_.cf->type_table.contains_type_param(fn.receiver_type))) {

@@ -99,7 +99,7 @@ RT_HOST_LIB      := .cfire_rt_build/libcfire_rt_host.a
 RT_ASAN_LIB      := .cfire_rt_build/libcfire_rt_asan.a
 RT_TSAN_LIB      := .cfire_rt_build/libcfire_rt_tsan.a
 
-.PHONY: FORCE all build hooks install uninstall doctor setup check check-fast check-warnings check-deep check-platforms check-all vm-setup-linux vm-setup-windows test test-unit test-stdlib test-e2e test-guide test-conformance test-asan test-tsan test-vm-linux test-vm-windows fuzz fuzz-replay fuzz-lib bench docs fmt review-check release clean
+.PHONY: FORCE all build hooks install uninstall doctor setup check check-fast check-single-tu check-warnings check-deep check-platforms check-all vm-setup-linux vm-setup-windows test test-unit test-stdlib test-e2e test-guide test-conformance test-asan test-tsan test-vm-linux test-vm-windows fuzz fuzz-replay fuzz-smoke fuzz-lib bench docs fmt review-check release clean
 
 all: build
 
@@ -235,7 +235,12 @@ check-warnings:
 	if [ "$$n" != "0" ]; then cat .cfire_host.pch.log .cfire_test.pch.log .cfire_build.log .cfire_test_runner.log $(CFIRE_OBJS:=.log) $(TEST_OBJS:=.log) $(RT_HOST_OBJS:=.log) $(wildcard .vmtest.log) 2>/dev/null | grep -A4 'warning:'; echo "✗ $$n C++ compiler warning(s); the gate requires zero"; exit 1; fi; \
 	echo "✓ zero C++ compiler warnings"
 
+check-single-tu:
+	@$(CXX) $(CXXFLAGS) -fsyntax-only src/main.cpp
+	@echo "✓ single-TU syntax check passed"
+
 check-deep:
+	@$(MAKE) --no-print-directory check-single-tu
 	@$(MAKE) --no-print-directory test-asan
 	@$(MAKE) --no-print-directory test-tsan
 	@$(MAKE) --no-print-directory fuzz-replay
@@ -365,6 +370,14 @@ fuzz-replay:
 		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
 		CFIRE_FUZZ_STRICT_IR=1 ./.fuzz_replay_$$t $$seeds; \
 	done
+
+# Fast 20s-per-target libFuzzer smoke check (prints install hint if local clang lacks libclang_rt.fuzzer).
+fuzz-smoke:
+	@if printf 'extern "C" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long){return 0;}\n' | $(FUZZ_CXX) -x c++ -fsanitize=fuzzer - -o /dev/null 2>/dev/null; then \
+		$(MAKE) --no-print-directory fuzz-lib FUZZ_SECONDS=20; \
+	else \
+		echo "skip: $(FUZZ_CXX) lacks libclang_rt.fuzzer — install LLVM with libFuzzer (e.g. 'brew install llvm') to run fuzz-smoke"; \
+	fi
 
 # Coverage-guided libFuzzer run of each target for FUZZ_SECONDS (needs LLVM clang with libclang_rt.fuzzer).
 fuzz-lib: $(RT_ASAN_LIB)

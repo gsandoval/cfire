@@ -160,9 +160,16 @@ public:
 
     [[nodiscard]] auto is_unresolved_local_pkg_alias_sema(std::string_view name) const -> bool;
 
+    struct ResolvedQualifier {
+        std::string stdlib_ns{};
+        std::string pkg_name{};
+    };
+
     [[nodiscard]] auto resolve_stdlib_ns_sema(std::string_view qualifier) const -> std::string;
 
     [[nodiscard]] auto resolve_pkg_for_qualifier_sema(std::string_view qualifier) const -> std::string;
+
+    [[nodiscard]] auto resolve_qualifier_sema(std::string_view qualifier) const -> ResolvedQualifier;
 
     [[nodiscard]] auto is_namespace_ident_sema(std::string_view name) const -> bool;
 

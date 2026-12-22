@@ -1468,5 +1468,54 @@ fn main() {
         }
     }
 
+    // 1,000-iteration OS-resource lifecycle stress test (context timers, channels, mutexes, async scopes)
+    {
+        ScopedTempDir sdir("os_resource_stress");
+        auto main_cf = sdir.file("main.cf", R"CF(package main
+import "core:sync"
+import "core:sync/context"
+
+fn main() {
+    mut total: i64 = 0
+    for i in 0..1000 {
+        (ctx, cancel) := context.with_timeout(context.background(), 5000)
+        cancel("done")
+        if ctx.is_cancelled() { total += 1 }
+    }
+    for i in 0..1000 {
+        mut ch := make(sync.Channel[i32], 2)
+        ch.send(1)
+        total += i64(ch.recv() or 0)
+        ch.close()
+    }
+    for i in 0..1000 {
+        mu := make(sync.Mutex[i64], 0)
+        mut g := mu.lock()
+        g.set(1)
+        total += g.get()
+        g.unlock()
+    }
+    for i in 0..100 {
+        async.scope(workers: 1) |sc| {
+            t := sc.spawn || -> i64 { return 1 }
+            total += t.join()
+        }
+    }
+    println("stress={}", total)
+}
+)CF");
+        auto out_bin = sdir.path / "stress_bin";
+        int brc = 0;
+        std::string bout = cfire::bridge::run_command_capture(
+            std::format("{} build {} -o {} 2>&1", cfire_exe(),
+                cfire::bridge::shell_quote(main_cf.string()), cfire::bridge::shell_quote(out_bin.string())),
+            brc);
+        require(brc == 0, std::format("os resource stress build failed (rc={}): {}", brc, bout));
+        int rrc = 0;
+        std::string rout = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rrc);
+        require(rrc == 0 && rout.contains("stress=3100"),
+            std::format("os resource stress run failed (rc={}): {}", rrc, rout));
+    }
+
     std::println("--- PASS: test_negative_parser_corpus_and_fuzz_runtime");
 }

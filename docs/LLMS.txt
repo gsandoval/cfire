@@ -413,6 +413,7 @@ Functions & Methods:
 - `fn (m: Map[K, V]) contains(k: K) -> bool`: Returns `true` if `k` is present in the map. Guarantees: Expected O(1) lookup; never inserts missing keys. Parameters: `k: K` ()
 - `fn (m: Map[K, V]) get(k: K) -> V?`: Returns a copy of the value for `k`, or `none` if absent. Guarantees: Expected O(1) safe lookup returning `none` when absent (unlike `m[k]` on an immutable map, which panics). Parameters: `k: K` ()
 - `fn (mut m: Map[K, V]) insert(k: K, v: V) -> V?`: Sets `k` to `v`; returns the previous value or `none`. Guarantees: Expected amortized O(1). Replaces any existing value and returns the old one. Parameters: `k: K` () `v: V` ()
+- `fn (mut m: Map[K, V]) upsert(k: K, v: V) -> V?`: Inserts `k -> v` or replaces an existing equivalent entry; returns the previous value or `none`. Guarantees: Expected amortized O(1). Replaces any existing value and returns the old one. Parameters: `k: K` () `v: V` ()
 - `fn (mut m: Map[K, V]) remove(k: K) -> V?`: Removes `k`; returns its previous value or `none`. Guarantees: Expected O(1). Returns `none` if `k` was absent. Parameters: `k: K` ()
 - `fn (m: Map[K, V]) keys() -> []K`: Returns a copy of all keys. Guarantees: O(n) time and allocation; order is unspecified (chain `.sorted()` for sorted keys).
 - `fn (m: Map[K, V]) values() -> []V`: Returns a copy of all values. Guarantees: O(n) time and allocation in unspecified hash order matching `.keys()`.
@@ -443,6 +444,7 @@ Functions & Methods:
 - `fn (m: SortedMap[K, V]) contains(k: K) -> bool`: Returns `true` if `k` is present in the sorted map. Guarantees: O(log n) (expected O(1) when `unique_by:` / `eq:`+`hash:` is active). Parameters: `k: K` ()
 - `fn (m: SortedMap[K, V]) get(k: K) -> V?`: Returns a copy of the value for `k`, or `none` if absent. Guarantees: O(log n) safe lookup returning `none` when absent. Parameters: `k: K` ()
 - `fn (mut m: SortedMap[K, V]) insert(k: K, v: V) -> V?`: Sets `k` to `v` preserving sorted order; returns previous value or `none`. Guarantees: O(log n). Overwrites existing value for equivalent key and returns previous value. Parameters: `k: K` () `v: V` ()
+- `fn (mut m: SortedMap[K, V]) upsert(k: K, v: V) -> V?`: Inserts `k -> v` or replaces an existing equivalent entry preserving sorted order; returns previous value or `none`. Guarantees: O(log n). Replaces any existing value and returns the old one. Parameters: `k: K` () `v: V` ()
 - `fn (mut m: SortedMap[K, V]) remove(k: K) -> V?`: Removes `k`; returns its previous value or `none`. Guarantees: O(log n). Returns `none` when key is absent. Parameters: `k: K` ()
 - `fn (m: SortedMap[K, V]) first() -> MapEntry[K, V]?`: Returns the first `{ key, value }` entry in sorted key order, or `none` when empty. Guarantees: O(1) smallest-key entry lookup; returns `none` when empty.
 - `fn (m: SortedMap[K, V]) last() -> MapEntry[K, V]?`: Returns the last `{ key, value }` entry in sorted key order, or `none` when empty. Guarantees: O(1) largest-key entry lookup; returns `none` when empty.
@@ -747,11 +749,14 @@ Functions & Methods:
 - `fn (Response) json(code: i32, json_str: str) -> Response`: Creates an HTTP `Response` with `application/json` content-type. Parameters: `code: i32` () `json_str: str` ()
 - `fn (Response) html(code: i32, html: str) -> Response`: Creates an HTTP `Response` with `text/html` content-type. Parameters: `code: i32` () `html: str` ()
 - `fn (Response) redirect(location: str, code: i32 = 302) -> Response`: Creates an HTTP redirect `Response` setting the `Location` header. Parameters: `location: str` () `code: i32` ()
+- `fn (Response) not_found(msg: str) -> Response`: Creates a `404 Not Found` text HTTP `Response`. Parameters: `msg: str` ()
 - `fn (mut self: Response) set_header(key: str, val: str)`: Sets or replaces an HTTP response header. Parameters: `key: str` () `val: str` ()
 - `fn (mut self: Router) get(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP GET route with optional path parameters (`:id`) or wildcards (`*path`). Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
 - `fn (mut self: Router) post(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP POST route handler. Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
 - `fn (mut self: Router) put(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP PUT route handler. Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
 - `fn (mut self: Router) delete_(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP DELETE route handler. Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
+- `fn (mut self: Router) patch(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers an HTTP PATCH route handler. Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
+- `fn (mut self: Router) all(pattern: str, handler: fn(Request) -> Response) -> Router`: Registers a route handler matching every HTTP method. Parameters: `pattern: str` () `handler: fn(Request) -> Response` ()
 - `fn (mut self: Router) ws(pattern: str, handler: fn(Request, mut websocket.Conn)) -> Router`: Registers a WebSocket route that automatically upgrades matching HTTP requests and invokes `handler(req, mut ws)`. Parameters: `pattern: str` () `handler: fn(Request, mut websocket.Conn)` ()
 - `fn (self: Router) dispatch(req: Request) -> Response`: Dispatches an HTTP request through the router in-memory without open network sockets. Parameters: `req: Request` ()
 - `fn (mut self: Router) use(mw: fn(mut Request) -> Response?) -> Router`: Registers pre-routing middleware that can short-circuit or validate HTTP and WebSocket upgrade requests. Parameters: `mw: fn(mut Request) -> Response?` ()
@@ -759,6 +764,10 @@ Functions & Methods:
 - `fn (mut self: HttpServer) enable_tls_files(cert_file: str, key_file: str) -> void!`: Enables TLS on the server using certificate and private key PEM files. Parameters: `cert_file: str` () `key_file: str` ()
 - `fn (mut self: HttpServer) enable_tls_pem(cert_pem: str, key_pem: str) -> void!`: Enables TLS on the server using in-memory certificate and private key PEM strings. Parameters: `cert_pem: str` () `key_pem: str` ()
 - `fn (mut self: HttpServer) serve_in_background[T](handler: T)`: Starts a non-blocking background accept loop serving HTTP and WebSocket upgrade requests. Parameters: `handler: T` ()
+- `fn (mut self: HttpServer) serve_once[T](handler: T)`: Accepts and serves a single HTTP connection on the calling thread. Parameters: `handler: T` ()
+- `fn (mut self: HttpServer) listen_and_serve[T](handler: T)`: Runs the blocking HTTP accept loop until `stop()` is called. Parameters: `handler: T` ()
+- `fn (self: HttpServer) is_tls() -> bool`: Returns `true` if TLS is enabled on the server.
+- `fn (self: HttpServer) websocket_sessions() -> usize`: Returns the number of currently active upgraded WebSocket sessions.
 - `fn (self: HttpServer) port() -> u16`: Returns the port the server is listening on (useful after binding port `0`).
 - `fn (mut self: HttpServer) stop()`: Gracefully closes the listening socket and stops worker threads.
 - `fn (self: Request) param(key: str, fallback: str = "") -> str`: Retrieves a named route path parameter extracted by the router. Parameters: `key: str` () `fallback: str` ()
@@ -844,9 +853,12 @@ Functions & Methods:
 - `fn (mut self: Conn) recv_text() -> str!`: Receives the next text frame from the peer, automatically responding to Ping frames with Pong.
 - `fn (mut self: Conn) recv_binary() -> []byte!`: Receives the next binary frame from the peer.
 - `fn (mut self: Conn) ping(payload: str = "") -> void!`: Sends a Ping control frame to check peer liveness. Parameters: `payload: str` ()
+- `fn (mut self: Conn) pong(payload: str = "") -> void!`: Sends a Pong control frame to the peer. Parameters: `payload: str` ()
 - `fn (mut self: Conn) set_timeout_ms(ms: i32)`: Sets read/write socket timeout in milliseconds (`0` for blocking). Parameters: `ms: i32` ()
+- `fn (mut self: Conn) set_max_frame_size(cap: usize)`: Sets the maximum accepted inbound WebSocket frame payload in bytes. Parameters: `cap: usize` ()
 - `fn (mut self: Conn) close(code: u16 = 1000, reason: str = "")`: Initiates a clean RFC 6455 closure handshake and closes the socket. Parameters: `code: u16` () `reason: str` ()
 - `fn (self: Conn) is_open() -> bool`: Returns `true` if the WebSocket connection is open.
+- `fn (self: Conn) is_tls() -> bool`: Returns `true` if the WebSocket connection is encrypted with TLS (`wss://`).
 - `fn (mut self: Server) accept() -> Conn!`: Accepts one incoming connection, completes the TLS and RFC 6455 upgrade handshake, and returns a `Conn`.
 - `fn (mut self: Server) set_limits(limits: ServerLimits)`: Replaces the server's limits; call it before serving. Parameters: `limits: ServerLimits` ()
 - `fn (self: Server) port() -> u16`: Returns the bound TCP port (useful when binding ephemeral port `0`).
@@ -967,6 +979,9 @@ Functions & Methods:
 - `fn (self: Atomic[T]) store(val: T)`: Stores a value into the atomic. Parameters: `val: T` ()
 - `fn (self: Atomic[T]) add(delta: T) -> T`: Atomically adds `delta` and returns the updated value. Parameters: `delta: T` ()
 - `fn (self: Atomic[T]) sub(delta: T) -> T`: Atomically subtracts `delta` and returns the updated value. Parameters: `delta: T` ()
+- `fn (self: Atomic[T]) fetch_add(delta: T) -> T`: Atomically adds `delta` and returns the previous value. Parameters: `delta: T` ()
+- `fn (self: Atomic[T]) fetch_sub(delta: T) -> T`: Atomically subtracts `delta` and returns the previous value. Parameters: `delta: T` ()
+- `fn (self: Atomic[T]) cas(expected: T, desired: T) -> bool`: Atomically compares the value with `expected` and replaces it with `desired` on match, returning `true` if swapped. Parameters: `expected: T` () `desired: T` ()
 
 ### `import "core:sync/context"` (alias: `context`)
 Structured concurrency cancellation token and deadline propagation hierarchy (`core:sync/context`).

@@ -341,6 +341,16 @@ fn (Response) redirect(location: str, code: i32 = 302) -> Response {
     return Response{}
 }
 
+/// Creates a `404 Not Found` text HTTP `Response`.
+/// - cpp: cfire::http::Response::not_found(msg)
+/// ```cf
+/// return http.Response.not_found("missing")
+/// ```
+fn (Response) not_found(msg: str) -> Response {
+    _ = msg
+    return Response{}
+}
+
 /// Sets or replaces an HTTP response header.
 /// - cpp: self.set_header(key, val)
 /// ```cf
@@ -394,6 +404,30 @@ fn (mut self: Router) put(pattern: str, handler: fn(Request) -> Response) -> Rou
 /// r.delete_("/items/:id", |req| http.Response.text(204, ""))
 /// ```
 fn (mut self: Router) delete_(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers an HTTP PATCH route handler.
+/// - cpp: self.patch(pattern, handler)
+/// ```cf
+/// r.patch("/items/:id", |req| http.Response.json(200, req.body))
+/// ```
+fn (mut self: Router) patch(pattern: str, handler: fn(Request) -> Response) -> Router {
+    _ = self
+    _ = pattern
+    _ = handler
+    return Router{}
+}
+
+/// Registers a route handler matching every HTTP method.
+/// - cpp: self.all(pattern, handler)
+/// ```cf
+/// r.all("/health", |req| http.Response.text(200, "ok"))
+/// ```
+fn (mut self: Router) all(pattern: str, handler: fn(Request) -> Response) -> Router {
     _ = self
     _ = pattern
     _ = handler
@@ -474,6 +508,46 @@ fn (mut self: HttpServer) enable_tls_pem(cert_pem: str, key_pem: str) -> void! {
 fn (mut self: HttpServer) serve_in_background[T](handler: T) {
     _ = self
     _ = handler
+}
+
+/// Accepts and serves a single HTTP connection on the calling thread.
+/// - cpp: self.serve_once(handler)
+/// ```cf
+/// server.serve_once(router)
+/// ```
+fn (mut self: HttpServer) serve_once[T](handler: T) {
+    _ = self
+    _ = handler
+}
+
+/// Runs the blocking HTTP accept loop until `stop()` is called.
+/// - cpp: self.listen_and_serve(handler)
+/// ```cf
+/// server.listen_and_serve(router)
+/// ```
+fn (mut self: HttpServer) listen_and_serve[T](handler: T) {
+    _ = self
+    _ = handler
+}
+
+/// Returns `true` if TLS is enabled on the server.
+/// - cpp: self.is_tls()
+/// ```cf
+/// if srv.is_tls() { ... }
+/// ```
+fn (self: HttpServer) is_tls() -> bool {
+    _ = self
+    return false
+}
+
+/// Returns the number of currently active upgraded WebSocket sessions.
+/// - cpp: self.websocket_sessions()
+/// ```cf
+/// n := srv.websocket_sessions()
+/// ```
+fn (self: HttpServer) websocket_sessions() -> usize {
+    _ = self
+    return 0
 }
 
 /// Returns the port the server is listening on (useful after binding port `0`).

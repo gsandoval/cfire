@@ -1508,6 +1508,163 @@ pub fn bonus() -> i64 { return 1 }
             require(b4.has_value() && b4->resolved_cf_files.size() >= 3,
                 "fast cache build4 invalidated on newly added .cf in sub/ and re-ran frontend");
         }
+
+        // 3-backend differential parity (cpp, c, llvm) + ASan leak check on c backend
+        {
+            ScopedTempDir pdir("three_backend_parity");
+            auto main_cf = pdir.file("main.cf", R"CF(package main
+import "core:collections"
+import "core:json"
+
+type Item struct {
+    name: str
+    val: i64
+}
+fn (it: Item) to_string() -> str {
+    return "{it.name}={it.val}"
+}
+type Event enum {
+    Ping,
+    Data(i64),
+}
+fn event_val(ev: Event) -> i64 {
+    return match ev {
+        Ping => 1,
+        Data(n) => n,
+    }
+}
+fn fallible_double(x: i64) -> i64! {
+    if x < 0 { return error("neg") }
+    return x * 2
+}
+fn maybe_add(xs: []i64, idx: i64) -> i64? {
+    if idx < 0 || idx >= xs.length() { return none }
+    return xs[idx] + 10
+}
+fn apply(x: i64, f: fn(i64) -> i64) -> i64 {
+    return f(x)
+}
+fn main() {
+    items := [Item{name: "a", val: 1}, Item{name: "b", val: 2}]
+    mut m := make(collections.Map[str, i64])
+    m.insert("k", 7)
+    doc := try json.parse_dynamic("{\"n\":5}")
+    nv := doc.get("n") or { return }
+    jn := nv.as_int()
+    fd := fallible_double(3) or -1
+    fe := fallible_double(-1) or 99
+    nums := [4, 8]
+    om := maybe_add(nums, 1) or 0
+    ev := event_val(Event::Data(12))
+    scale: i64 = 3
+    cl := apply(4, |v: i64| -> i64 { return v * scale })
+    mut async_val: i64 = 0
+    async.scope(workers: 1) |sc| {
+        t := sc.spawn || -> i64 { return 21 }
+        async_val = t.join()
+    }
+    println("items={}", str.join(items, ","))
+    println("m={} j={} fd={} fe={} om={} ev={} cl={} a={}",
+        m.get("k") or 0, jn, fd, fe, om, ev, cl, async_val)
+}
+)CF");
+            const std::array<std::string_view, 3> backends = {"cpp", "c", "llvm"};
+            std::string ref_out;
+            for (auto be : backends) {
+                auto out_bin = pdir.path / std::format("parity_{}", be);
+                cfire::build::g_backend_mode = std::string(be);
+                cfire::build::g_no_shard = false;
+                cfire::build::g_no_binary_cache = true;
+                cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+                auto br = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+                require(br.has_value(), std::format("3-backend parity build ({}) failed: {}", be, br ? "" : br.error()));
+                int rc = 0;
+                std::string out = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc);
+                require(rc == 0, std::format("3-backend parity run ({}) rc={} out={}", be, rc, out));
+                require(out.contains("items=a=1,b=2") && out.contains("m=7 j=5 fd=6 fe=99 om=18 ev=12 cl=12 a=21"),
+                    std::format("3-backend parity ({}) unexpected output: {}", be, out));
+                if (ref_out.empty()) ref_out = out;
+                else require(out == ref_out, std::format("3-backend parity mismatch ({} vs cpp):\n{}\n---\n{}", be, out, ref_out));
+            }
+            cfire::build::g_backend_mode = "auto";
+            cfire::build::g_no_binary_cache = false;
+#if !defined(_WIN32)
+            {
+                auto asan_bin = pdir.path / "parity_c_asan";
+                int rc_b = 0;
+                std::string out_b = cfire::bridge::run_command_capture(
+                    std::format("{} build --backend=c --sanitize=address --no-bin-cache {} -o {} 2>&1",
+                        cfire_exe(), cfire::bridge::shell_quote(main_cf.string()), cfire::bridge::shell_quote(asan_bin.string())),
+                    rc_b);
+                require(rc_b == 0, std::format("3-backend parity c+ASan build failed (rc={}): {}", rc_b, out_b));
+                int rc_r = 0;
+                std::string out_r = cfire::bridge::run_command_capture(
+                    cfire::bridge::shell_quote(asan_bin.string()) + " 2>&1", rc_r);
+                require(rc_r == 0 && out_r == ref_out,
+                    std::format("3-backend parity c+ASan run failed (rc={}): {}", rc_r, out_r));
+            }
+#endif
+        }
+
+        // Incremental cache-hit test (dom + app + app_test.cf) on --backend=c and --backend=llvm
+        {
+            for (std::string_view be : {"c", "llvm"}) {
+                ScopedTempDir cdir(std::format("inc_cache_{}", be));
+                auto dom_dir = cdir.path / "dom";
+                auto app_dir = cdir.path / "app";
+                std::filesystem::create_directories(dom_dir);
+                std::filesystem::create_directories(app_dir);
+                (void)cdir.file("dom/dom.cf", R"CF(package dom
+pub fn base() -> i64 { return 10 }
+)CF");
+                auto app_cf = cdir.file("app/app.cf", R"CF(package main
+import "../dom" as dom
+fn main() { println("val={}", dom.base() + 1) }
+)CF");
+                auto app_test_cf = cdir.file("app/app_test.cf", R"CF(package main
+import "../dom" as dom
+test "dom_add" {
+    assert(dom.base() + 1 == 11)
+}
+)CF");
+                auto out_bin = cdir.path / std::format("inc_app_{}", be);
+                cfire::build::g_backend_mode = std::string(be);
+                cfire::build::g_no_shard = false;
+                cfire::build::g_no_binary_cache = false;
+                cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+
+                auto b1 = cfire::build::build_native(app_cf, rt_dir, out_bin, false, false);
+                require(b1.has_value() && b1->resolved_backend == be,
+                    std::format("inc cache ({}) cold build failed: {}", be, b1 ? b1->resolved_backend : b1.error()));
+
+                // 1-line edit in app/app.cf must update output while reusing unchanged dom shard(s)
+                (void)cdir.file("app/app.cf", R"CF(package main
+import "../dom" as dom
+fn main() { println("val={}", dom.base() + 2) }
+)CF");
+                auto b2 = cfire::build::build_native(app_cf, rt_dir, out_bin, false, false);
+                require(b2.has_value() && b2->resolved_backend == be,
+                    std::format("inc cache ({}) warm build failed: {}", be, b2 ? b2->resolved_backend : b2.error()));
+                const std::size_t reused_units = (b2->sharded_total_units >= b2->sharded_recompiled_units)
+                    ? (b2->sharded_total_units - b2->sharded_recompiled_units) : 0;
+                require(reused_units >= 1 || b2->sharded_recompiled_units <= 2,
+                    std::format("inc cache ({}) expected shard reuse on app-only edit (total={}, reused={}, recompiled={})",
+                        be, b2->sharded_total_units, reused_units, b2->sharded_recompiled_units));
+                int rc2 = 0;
+                std::string o2 = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc2);
+                require(rc2 == 0 && o2.contains("val=12"),
+                    std::format("inc cache ({}) warm output mismatch: {}", be, o2));
+
+                int trc = 0;
+                std::string tout = cfire::bridge::run_command_capture(
+                    std::format("{} test --backend={} {} 2>&1",
+                        cfire_exe(), be, cfire::bridge::shell_quote(app_test_cf.string())),
+                    trc);
+                require(trc == 0 && !tout.contains("IR-VERIFIER-ERROR"),
+                    std::format("inc cache ({}) cfire test failed (rc={}): {}", be, trc, tout));
+            }
+            cfire::build::g_backend_mode = "auto";
+        }
     }
 
     std::println("--- PASS: test_llvm_ir_and_wasm_backend");
