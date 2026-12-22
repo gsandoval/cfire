@@ -653,117 +653,132 @@ fn main() {
     std::println("--- PASS: test_llvm_ir_and_wasm_core");
 }
 
-void test_llvm_ir_and_wasm_conformance([[maybe_unused]] const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_llvm_ir_and_wasm_conformance");
-    ScopedTempDir tmp("cfire_phase8_llvm_conf");
+namespace test_llvm_backend_detail {
 
-    // 8B-6: Pure single-file conformance sweep on `--backend=llvm` vs `--backend=c`
-    {
-        auto conf_root = rt_dir.parent_path() / "tests" / "conformance";
-        std::vector<std::string> dirs = {
-            "arith", "closures", "construct", "errors", "generics", "match", "ownership", "types", "concurrency"
-        };
-        int attempted = 0;
-        int passed = 0;
-        int skipped_ineligible = 0;
-        std::vector<std::string> failures;
-        auto sweep_dir = tmp.path / "sweep";
-        std::filesystem::create_directories(sweep_dir);
-        for (const auto& dname : dirs) {
-            auto dp = conf_root / dname;
-            if (!std::filesystem::is_directory(dp)) continue;
-            std::vector<std::filesystem::path> files;
-            for (const auto& ent : std::filesystem::directory_iterator(dp)) {
-                if (ent.is_regular_file() && ent.path().extension() == ".cf") {
-                    files.push_back(ent.path());
+inline void run_conformance_sweep(
+    const std::filesystem::path& rt_dir,
+    std::string_view suite_label,
+    std::string_view tmp_prefix,
+    const std::vector<std::string>& dirs
+) {
+    ScopedTempDir tmp(tmp_prefix);
+    auto conf_root = rt_dir.parent_path() / "tests" / "conformance";
+    int attempted = 0;
+    int passed = 0;
+    int skipped_ineligible = 0;
+    std::vector<std::string> failures;
+    auto sweep_dir = tmp.path / "sweep";
+    std::filesystem::create_directories(sweep_dir);
+    for (const auto& dname : dirs) {
+        auto dp = conf_root / dname;
+        if (!std::filesystem::is_directory(dp)) continue;
+        std::vector<std::filesystem::path> files;
+        for (const auto& ent : std::filesystem::directory_iterator(dp)) {
+            if (ent.is_regular_file() && ent.path().extension() == ".cf") {
+                files.push_back(ent.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const auto& cf : files) {
+            std::string stem = cf.stem().string();
+            std::ifstream ifs(cf);
+            std::string line;
+            bool is_stdout_expect = false;
+            bool has_skip_flag = false;
+            for (int li = 0; li < 8 && std::getline(ifs, line); ++li) {
+                if (line.contains("// expect: stdout")) is_stdout_expect = true;
+                if (line.contains("// expect: error") || line.contains("// expect: fail") ||
+                    (line.contains("--sanitize") && dname != "concurrency") || line.contains("test ")) {
+                    has_skip_flag = true;
                 }
             }
-            std::sort(files.begin(), files.end());
-            for (const auto& cf : files) {
-                std::string stem = cf.stem().string();
-                std::ifstream ifs(cf);
-                std::string line;
-                bool is_stdout_expect = false;
-                bool has_skip_flag = false;
-                for (int li = 0; li < 8 && std::getline(ifs, line); ++li) {
-                    if (line.contains("// expect: stdout")) is_stdout_expect = true;
-                    if (line.contains("// expect: error") || line.contains("// expect: fail") ||
-                        (line.contains("--sanitize") && dname != "concurrency") || line.contains("test ")) {
-                        has_skip_flag = true;
-                    }
-                }
-                if (!is_stdout_expect || has_skip_flag) continue;
-                std::string full_src;
-                {
-                    std::ifstream f2(cf);
-                    full_src.assign((std::istreambuf_iterator<char>(f2)), std::istreambuf_iterator<char>());
-                }
-                if (full_src.contains("import ") || full_src.contains("test \"")) {
+            if (!is_stdout_expect || has_skip_flag) continue;
+            std::string full_src;
+            {
+                std::ifstream f2(cf);
+                full_src.assign((std::istreambuf_iterator<char>(f2)), std::istreambuf_iterator<char>());
+            }
+            if (full_src.contains("import ") || full_src.contains("test \"")) {
+                ++skipped_ineligible;
+                continue;
+            }
+
+            // Copy into tmp so `cfire build` never pollutes tests/conformance/ with .cfire/
+            auto local_cf = sweep_dir / std::format("{}_{}.cf", dname, stem);
+            {
+                std::ofstream ofs(local_cf);
+                ofs << full_src;
+            }
+            auto bin_ll = sweep_dir / std::format("sw_{}_{}_ll", dname, stem);
+            auto bin_c = sweep_dir / std::format("sw_{}_{}_c", dname, stem);
+            auto expl = run_cfire(std::format("build --backend=llvm --explain-backend --no-cache \"{}\" -o \"{}\"",
+                local_cf.string(), bin_ll.string()));
+            if (expl.exit_code != 0) {
+                if (expl.output.contains("Wave 8B") || expl.output.contains("C++ interop")) {
                     ++skipped_ineligible;
                     continue;
                 }
-
-                // Copy into tmp so `cfire build` never pollutes tests/conformance/ with .cfire/
-                auto local_cf = sweep_dir / std::format("{}_{}.cf", dname, stem);
-                {
-                    std::ofstream ofs(local_cf);
-                    ofs << full_src;
-                }
-                auto bin_ll = sweep_dir / std::format("sw_{}_{}_ll", dname, stem);
-                auto bin_c = sweep_dir / std::format("sw_{}_{}_c", dname, stem);
-                auto expl = run_cfire(std::format("build --backend=llvm --explain-backend --no-cache \"{}\" -o \"{}\"",
-                    local_cf.string(), bin_ll.string()));
-                if (expl.exit_code != 0) {
-                    if (expl.output.contains("Wave 8B") || expl.output.contains("C++ interop")) {
-                        ++skipped_ineligible;
-                        continue;
-                    }
-                    ++attempted;
-                    failures.push_back(std::format("[{}/{}] llvm build failed: {}", dname, stem, expl.output.substr(0, 200)));
-                    continue;
-                }
                 ++attempted;
-                auto bc = run_cfire(std::format("build --backend=c --no-cache \"{}\" -o \"{}\"",
-                    local_cf.string(), bin_c.string()));
-                if (bc.exit_code != 0) {
-                    ++passed;
-                    continue;
+                failures.push_back(std::format("[{}/{}] llvm build failed: {}", dname, stem, expl.output.substr(0, 200)));
+                continue;
+            }
+            ++attempted;
+            auto bc = run_cfire(std::format("build --backend=c --no-cache \"{}\" -o \"{}\"",
+                local_cf.string(), bin_c.string()));
+            if (bc.exit_code != 0) {
+                ++passed;
+                continue;
+            }
+            int rcc = 0, rcl = 0;
+            std::string outc = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rcc);
+            std::string outl = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_ll.string()) + " 2>&1", rcl);
+            auto norm_panic = [](const std::string& s) -> std::string {
+                auto ppos = s.find(": panic:");
+                if (ppos == std::string::npos) return s;
+                auto nl = s.rfind('\n', ppos);
+                std::size_t line_start = (nl == std::string::npos) ? 0 : nl + 1;
+                std::string prefix = s.substr(0, line_start);
+                auto bt = s.find("\nbacktrace:", ppos);
+                std::string panic_line = (bt == std::string::npos) ? s.substr(line_start) : s.substr(line_start, bt - line_start);
+                auto slash = panic_line.rfind('/');
+                if (slash != std::string::npos && slash < panic_line.find(": panic:")) {
+                    panic_line = panic_line.substr(slash + 1);
                 }
-                int rcc = 0, rcl = 0;
-                std::string outc = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_c.string()) + " 2>&1", rcc);
-                std::string outl = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_ll.string()) + " 2>&1", rcl);
-                auto norm_panic = [](const std::string& s) -> std::string {
-                    auto ppos = s.find(": panic:");
-                    if (ppos == std::string::npos) return s;
-                    auto nl = s.rfind('\n', ppos);
-                    std::size_t line_start = (nl == std::string::npos) ? 0 : nl + 1;
-                    std::string prefix = s.substr(0, line_start);
-                    auto bt = s.find("\nbacktrace:", ppos);
-                    std::string panic_line = (bt == std::string::npos) ? s.substr(line_start) : s.substr(line_start, bt - line_start);
-                    auto slash = panic_line.rfind('/');
-                    if (slash != std::string::npos && slash < panic_line.find(": panic:")) {
-                        panic_line = panic_line.substr(slash + 1);
-                    }
-                    return prefix + panic_line;
-                };
-                if (rcc == rcl && norm_panic(outc) == norm_panic(outl)) {
-                    ++passed;
-                } else {
-                    failures.push_back(std::format("[{}/{}] mismatch rc=({} vs {}) c='{}' ll='{}'",
-                        dname, stem, rcc, rcl, outc.substr(0, 120), outl.substr(0, 120)));
-                }
+                return prefix + panic_line;
+            };
+            if (rcc == rcl && norm_panic(outc) == norm_panic(outl)) {
+                ++passed;
+            } else {
+                failures.push_back(std::format("[{}/{}] mismatch rc=({} vs {}) c='{}' ll='{}'",
+                    dname, stem, rcc, rcl, outc.substr(0, 120), outl.substr(0, 120)));
             }
         }
-        std::println("    [sweep] {}/{} pure conformance tests passed on --backend=llvm ({} ineligible skipped)",
-            passed, attempted, skipped_ineligible);
-        for (const auto& f : failures) {
-            std::println("    [sweep-fail] {}", f);
-        }
-        require(attempted > 0, "8B-6: conformance sweep ran at least 1 test");
-        require(failures.empty(), std::format("8B-6: {} conformance sweep failures", failures.size()));
     }
+    std::println("    [sweep:{}] {}/{} pure conformance tests passed on --backend=llvm ({} ineligible skipped)",
+        suite_label, passed, attempted, skipped_ineligible);
+    for (const auto& f : failures) {
+        std::println("    [sweep-fail] {}", f);
+    }
+    require(attempted > 0, std::format("8B-6({}): conformance sweep ran at least 1 test", suite_label));
+    require(failures.empty(), std::format("8B-6({}): {} conformance sweep failures", suite_label, failures.size()));
+}
 
-    std::println("--- PASS: test_llvm_ir_and_wasm_conformance");
+} // namespace test_llvm_backend_detail
+
+void test_llvm_ir_and_wasm_conformance_a([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_conformance_a");
+    test_llvm_backend_detail::run_conformance_sweep(
+        rt_dir, "a", "cfire_phase8_llvm_conf_a",
+        {"arith", "closures", "construct", "errors", "generics"});
+    std::println("--- PASS: test_llvm_ir_and_wasm_conformance_a");
+}
+
+void test_llvm_ir_and_wasm_conformance_b([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_llvm_ir_and_wasm_conformance_b");
+    test_llvm_backend_detail::run_conformance_sweep(
+        rt_dir, "b", "cfire_phase8_llvm_conf_b",
+        {"match", "ownership", "types", "concurrency"});
+    std::println("--- PASS: test_llvm_ir_and_wasm_conformance_b");
 }
 
 void test_llvm_ir_and_wasm_stdlib_and_wasm([[maybe_unused]] const std::filesystem::path& rt_dir) {

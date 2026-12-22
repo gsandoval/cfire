@@ -561,14 +561,14 @@ fn main() {
     std::println("--- PASS: test_mir_c11_backend_core");
 }
 
-void test_mir_c11_backend_wave6a(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_mir_c11_backend_wave6a");
+void test_mir_c11_backend_wave6a12(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6a12");
     using namespace phase5_test_detail;
 
-    // 8. Wave 6A-1 differential tests: own[T] / shared[T] ARC, runtime globals & mutations,
+    // 8. Wave 6A-1 & 6A-2 differential tests: own[T] / shared[T] ARC, runtime globals & mutations,
     //    type aliases, and C-ABI stdlib (core:time calendar, core:sync/context) under ASan
     {
-        ScopedTempDir dir("phase6_wave6a1");
+        ScopedTempDir dir("phase6_wave6a12");
         auto write_and_diff = [&](const std::string& name, const std::string& src) {
             phase5_test_detail::write_and_diff(dir, rt_dir, name, src);
         };
@@ -884,6 +884,20 @@ fn main() {
     println("cb={} {} w={} {}", apply(5, add_ten), f(32), w1(7), w2(4))
 }
 )CF");
+    }
+
+    std::println("--- PASS: test_mir_c11_backend_wave6a12");
+}
+
+void test_mir_c11_backend_wave6a3(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6a3");
+    using namespace phase5_test_detail;
+
+    {
+        ScopedTempDir dir("phase6_wave6a3");
+        auto write_and_diff = [&](const std::string& name, const std::string& src) {
+            phase5_test_detail::write_and_diff(dir, rt_dir, name, src);
+        };
 
         write_and_diff("wave6a3_json_dynamic_and_join", R"CF(package main
 
@@ -1195,7 +1209,7 @@ fn main() {
         }
     }
 
-    std::println("--- PASS: test_mir_c11_backend_wave6a");
+    std::println("--- PASS: test_mir_c11_backend_wave6a3");
 }
 
 void test_mir_c11_backend_wave6b_sync_col(const std::filesystem::path& rt_dir) {
@@ -1596,8 +1610,8 @@ fn main() {
     std::println("--- PASS: test_mir_c11_backend_wave6b_sync_col");
 }
 
-void test_mir_c11_backend_wave6b_ext_ffi(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_mir_c11_backend_wave6b_ext_ffi");
+void test_mir_c11_backend_wave6b_ext(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave6b_ext");
     using namespace phase5_test_detail;
 
     // 14. Wave 6B-3: core:net/http & core:net/websocket sandbox-safe ASan differential test
@@ -1955,6 +1969,13 @@ fn main() -> void! {
             std::format("wave6b4b unexpected output: {}", out_c));
     }
 
+    std::println("--- PASS: test_mir_c11_backend_wave6b_ext");
+}
+
+void test_mir_c11_backend_wave7_tako_ffi(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_mir_c11_backend_wave7_tako_ffi");
+    using namespace phase5_test_detail;
+
     // 17. Wave 6B-4c: ext:tako on Flat-C11 (ASan differential parity with --backend=cpp)
     {
 #if defined(_WIN32)
@@ -2306,5 +2327,5 @@ fn main() {
         }
     }
 
-    std::println("--- PASS: test_mir_c11_backend_wave6b_ext_ffi");
+    std::println("--- PASS: test_mir_c11_backend_wave7_tako_ffi");
 }

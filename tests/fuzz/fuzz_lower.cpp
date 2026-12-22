@@ -7,6 +7,7 @@
 #include "../../src/codegen.hpp"
 #include "../../src/codegen/c11_emitter.hpp"
 #include "../../src/codegen/llvm_emitter.hpp"
+#include "../../src/build/manifest.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>

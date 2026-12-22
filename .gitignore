@@ -7,9 +7,11 @@
 /.vmtest.log
 /.vmtest_manifest
 /.cfire_host.pch*
+/.cfire_host_asan.pch*
 /.cfire_test.pch*
 /.cfire_test_asan.pch*
 /.cfire_rt_build/
+/.cfire_asan_build/
 *.o.log
 /*.log
 /cfire_cross_*

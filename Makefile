@@ -3,7 +3,7 @@ AR       ?= ar
 JOBS     ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 MAKE_J   := $(if $(filter -j% --jobserver%,$(MAKEFLAGS)),,-j$(JOBS))
 MEM_GB       := $(shell sh -c 'b=$$(sysctl -n hw.memsize 2>/dev/null) && [ -n "$$b" ] && { echo $$(( b / 1073741824 )); exit 0; }; kb=$$(awk "/^MemTotal:/ {print \$$2}" /proc/meminfo 2>/dev/null) && [ -n "$$kb" ] && { echo $$(( kb / 1048576 )); exit 0; }; echo 8')
-SAN_JOBS     ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m / 5 )); [ "$$s" -lt 1 ] && s=1; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
+SAN_JOBS     ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m / 3 )); [ "$$s" -lt 1 ] && s=1; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
 SAN_RUN_JOBS ?= $(shell sh -c 'm=$(MEM_GB); j=$(JOBS); s=$$(( m - 2 )); [ "$$s" -lt 2 ] && s=2; [ "$$s" -gt "$$j" ] && s="$$j"; echo "$$s"')
 CFIRE_VER := $(shell tr -d '[:space:]' < VERSION 2>/dev/null || sed -n 's/.*kVersion = "\([^"]*\)".*/\1/p' src/version.hpp 2>/dev/null || echo 0.0.0-dev)
 GIT_SHA  ?= $(shell sh -c 'sha=$$(git rev-parse --short=7 HEAD 2>/dev/null) || { echo dev; exit 0; }; git diff --quiet --ignore-submodules HEAD 2>/dev/null && printf "%s" "$$sha" || printf "%s-dirty" "$$sha"')
@@ -68,6 +68,10 @@ TEST_SRCS := tests/unit/test_frontend.cpp \
 
 TEST_OBJS := $(TEST_SRCS:.cpp=.o)
 TEST_ASAN_OBJS := $(TEST_SRCS:.cpp=.asan.o)
+
+CFIRE_ASAN_SRCS  := $(filter-out src/main.cpp,$(CFIRE_SRCS))
+CFIRE_ASAN_OBJS  := $(patsubst src/%.cpp,.cfire_asan_build/%.o,$(CFIRE_ASAN_SRCS))
+GIT_SHA_ASAN_OBJ := .cfire_asan_build/git_sha.o
 
 RT_CORE_SRC      := runtime/src/rt_core.cpp
 RT_MODULE_SRCS   := runtime/src/haptics.cpp \
@@ -322,8 +326,19 @@ test-conformance: build .cfire_test_runner$(EXE)
 ASAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) -Iruntime -Isrc
 ASAN_LDFLAGS  := -fsanitize=address,undefined -fno-sanitize-recover=undefined $(LDFLAGS)
 
+.cfire_host_asan.pch: src/host_pch.hpp
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_host_asan.pch.d -x c++-header src/host_pch.hpp -o $@
+
+$(CFIRE_ASAN_OBJS): .cfire_asan_build/%.o: src/%.cpp .cfire_host_asan.pch
+	@mkdir -p $(@D)
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -include-pch .cfire_host_asan.pch -MMD -MP -c $< -o $@
+
+$(GIT_SHA_ASAN_OBJ): src/git_sha.cpp src/version.hpp .cfire_gitsha
+	@mkdir -p $(@D)
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -DCFIRE_GIT_SHA=\"$(GIT_SHA)\" -MMD -MP -c src/git_sha.cpp -o $@
+
 .cfire_test_asan.pch: tests/test_pch.hpp
-	$(CXX) $(ASAN_CXXFLAGS) $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test_asan.pch.d -x c++-header tests/test_pch.hpp -o $@
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 $(PCH_INSTANTIATE) -MMD -MP -MF .cfire_test_asan.pch.d -x c++-header tests/test_pch.hpp -o $@
 
 .cfire_rt_build/asan/%.o: runtime/src/%.cpp $(RT_HEADERS)
 	@mkdir -p $(@D)
@@ -334,10 +349,10 @@ $(RT_ASAN_LIB): $(RT_ASAN_OBJS)
 	rm -f $@ && $(AR) rcs $@ $^
 
 $(TEST_ASAN_OBJS): %.asan.o: %.cpp .cfire_test_asan.pch
-	$(CXX) $(ASAN_CXXFLAGS) -include-pch .cfire_test_asan.pch -MMD -MP -c $< -o $@
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -include-pch .cfire_test_asan.pch -MMD -MP -c $< -o $@
 
-.cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS) $(RT_ASAN_LIB)
-	$(CXX) $(ASAN_CXXFLAGS) $(TEST_ASAN_OBJS) $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
+.cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS) $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB)
+	$(CXX) $(ASAN_CXXFLAGS) $(TEST_ASAN_OBJS) $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
 test-asan:
 	@echo "=== Building & Running All C++ Suites under AddressSanitizer & UndefinedBehaviorSanitizer ==="
@@ -372,8 +387,12 @@ fuzz: build .cfire_test_runner$(EXE)
 	./cfire$(EXE) test tests/stdlib_suite_test.cf --fuzz-runs 500
 
 # --- Structural fuzz targets (tests/fuzz/fuzz_*.cpp) ---
-FUZZ_TARGETS   := parser sema lower fmt http url websocket json_rpc deflate
-FUZZ_REPLAY_BINS := $(addprefix .fuzz_replay_,$(FUZZ_TARGETS))
+FUZZ_COMPILER_TARGETS := parser sema lower fmt
+FUZZ_RUNTIME_TARGETS  := http url websocket json_rpc deflate
+FUZZ_TARGETS          := $(FUZZ_COMPILER_TARGETS) $(FUZZ_RUNTIME_TARGETS)
+FUZZ_COMPILER_REPLAY  := $(addprefix .fuzz_replay_,$(FUZZ_COMPILER_TARGETS))
+FUZZ_RUNTIME_REPLAY   := $(addprefix .fuzz_replay_,$(FUZZ_RUNTIME_TARGETS))
+FUZZ_REPLAY_BINS      := $(FUZZ_COMPILER_REPLAY) $(FUZZ_RUNTIME_REPLAY)
 FUZZ_CF_SEEDS  := examples tests/golden tests/conformance tests/parse_fail tests/fuzz/corpus/sema_crashes
 FUZZ_SECONDS   ?= 60
 FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++ /usr/lib/llvm-*/bin/clang++) clang++)
@@ -381,7 +400,10 @@ FUZZ_CXX       ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang++ /usr
 .fuzz_replay_main.o: tests/fuzz/replay_main.cpp
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d -c tests/fuzz/replay_main.cpp -o $@
 
-.fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(RT_ASAN_LIB)
+$(FUZZ_COMPILER_REPLAY): .fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB)
+	$(CXX) $(ASAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
+
+$(FUZZ_RUNTIME_REPLAY): .fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.o $(RT_ASAN_LIB)
 	$(CXX) $(ASAN_CXXFLAGS) -MMD -MP -MF $@.d tests/fuzz/fuzz_$*.cpp .fuzz_replay_main.o $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
 # Replays every committed seed through every target under ASan+UBSan; works without libFuzzer.
@@ -440,6 +462,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ) $(GIT_SHA_OBJ:=.log) $(GIT_SHA_OBJ:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log .cfire_phase_*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_asan_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_host_asan.pch .cfire_host_asan.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ) $(GIT_SHA_OBJ:=.log) $(GIT_SHA_OBJ:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log .cfire_phase_*.log
 
--include .cfire_host.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d
+-include .cfire_host.pch.d .cfire_host_asan.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ:.o=.d) $(CFIRE_ASAN_OBJS:.o=.d) $(GIT_SHA_ASAN_OBJ:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d

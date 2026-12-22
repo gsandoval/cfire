@@ -1,5 +1,6 @@
 // Formatter invariants: formatting never crashes, is idempotent, and its output re-parses.
 #include "../../src/formatter.hpp"
+#include "../../src/parser.hpp"
 #include <cstdint>
 #include <cstddef>
 #include <cstdlib>

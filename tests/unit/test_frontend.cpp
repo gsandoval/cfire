@@ -99,8 +99,8 @@ fn main() {
     std::println("--- PASS: test_google_cpp_and_language_design");
 }
 
-void test_language_ergonomics(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_language_ergonomics");
+void test_language_ergonomics_core(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_language_ergonomics_core");
 
     // 1. AGENT-P1-01: String interpolation & format lowering in println / print
     {
@@ -429,6 +429,12 @@ fn main() {{
         }
     }
 
+    std::println("--- PASS: test_language_ergonomics_core");
+}
+
+void test_language_ergonomics_ai_mcp(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_language_ergonomics_ai_mcp");
+
     // 7. AI-First Architecture: json.schema[T](), core:ai embeddings, Vector SQLite, SSE Streaming, Structured Outputs & MCP
     {
         ScopedTempDir tmp("cfire_core_ai");
@@ -705,9 +711,11 @@ fn main() {
         }
     }
 
-    test_ergonomics_and_upstream_suite(rt_dir);
+    std::println("--- PASS: test_language_ergonomics_ai_mcp");
+}
 
-    std::println("--- PASS: test_language_ergonomics");
+void test_ergonomics_and_upstream_suite_entry(const std::filesystem::path& rt_dir) {
+    test_ergonomics_and_upstream_suite(rt_dir);
 }
 
 

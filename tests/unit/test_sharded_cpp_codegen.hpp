@@ -123,10 +123,10 @@ inline void write_text(const std::filesystem::path& p, std::string_view s) {
 
 } // namespace test_sharded_codegen_detail
 
-void test_sharded_cpp_codegen(const std::filesystem::path& rt_dir) {
-    std::println("=== RUN   test_sharded_cpp_codegen");
+void test_sharded_cpp_codegen_core(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_sharded_cpp_codegen_core");
 
-    test_sharded_codegen_detail::ScopedTempRoot root("cfire_sharded_codegen");
+    test_sharded_codegen_detail::ScopedTempRoot root("cfire_sharded_codegen_core");
     const auto cache_root = root.dir / "cache";
     test_sharded_codegen_detail::ScopedEnvVar cache_env("CFIRE_CACHE_DIR", cache_root.string());
     test_sharded_codegen_detail::ScopedBuildFlags flags_guard(false, false);
@@ -597,6 +597,17 @@ pub fn alpha_fn(x: i64) -> i64 {
         require(run_rc == 0 && out2 == "m=77", "Subtest C body edit outputs 'm=77', got: '" + out2 + "'");
     }
 
+    std::println("--- PASS: test_sharded_cpp_codegen_core");
+}
+
+void test_sharded_cpp_codegen_test_and_flint(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_sharded_cpp_codegen_test_and_flint");
+
+    test_sharded_codegen_detail::ScopedTempRoot root("cfire_sharded_codegen_tf");
+    const auto cache_root = root.dir / "cache";
+    test_sharded_codegen_detail::ScopedEnvVar cache_env("CFIRE_CACHE_DIR", cache_root.string());
+    test_sharded_codegen_detail::ScopedBuildFlags flags_guard(false, false);
+
     // 4. Subtest D: Incremental & Cached `cfire test` (`(cached) PASS`, `--no-cache`, `--fuzz`, `--changed`)
     {
         const auto tproj = root.dir / "inc_test_ws";
@@ -1057,6 +1068,17 @@ fn main() -> void! {
             "pure CLI binary with desc: runs cleanly, got: '" + pcli_out + "'");
     }
 
+    std::println("--- PASS: test_sharded_cpp_codegen_test_and_flint");
+}
+
+void test_sharded_cpp_codegen_obj_and_headers(const std::filesystem::path& rt_dir) {
+    std::println("=== RUN   test_sharded_cpp_codegen_obj_and_headers");
+
+    test_sharded_codegen_detail::ScopedTempRoot root("cfire_sharded_codegen_oh");
+    const auto cache_root = root.dir / "cache";
+    test_sharded_codegen_detail::ScopedEnvVar cache_env("CFIRE_CACHE_DIR", cache_root.string());
+    test_sharded_codegen_detail::ScopedBuildFlags flags_guard(false, false);
+
     // 6. Subtest F (CF-226 / Option C2): >8 suites sharing `.cfire/obj` never evict each other's
     //    test runners, orphan unpinned `.o` files are GC'd with a 60s grace window, and prefix-similar
     //    units (`alerts` vs `alerts_test`) never evict each other.
@@ -1429,7 +1451,7 @@ test "split_cache_ok" {
             "Subtest G `test --no-bin-cache` bypassed BinaryCache and relinked via link.rsp");
     }
 
-    std::println("--- PASS: test_sharded_cpp_codegen");
+    std::println("--- PASS: test_sharded_cpp_codegen_obj_and_headers");
 }
 
 void test_cross_package_json_sharded_and_noshard(const std::filesystem::path& rt_dir) {
