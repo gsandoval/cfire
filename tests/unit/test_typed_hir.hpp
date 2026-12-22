@@ -971,6 +971,133 @@ fn main() {
         require(ir_failures == 0, std::format("typo harness: 0 Sema->HIR verifier holes (found {})", ir_failures));
     }
 
+    // 5b. Real-corpus typo-mutation sweep across tests/conformance/ and examples/ + http.Response field guard
+    {
+        auto parsed_resp = cfire::frontend::parse_source("http_resp_bad_field.cf", R"CF(package main
+import "core:net/http"
+fn main() {
+    r := http.Response.text(200, "ok")
+    println("{}", r.statqs_code)
+}
+)CF");
+        require(parsed_resp.has_value(), "http_resp_bad_field parses");
+        if (parsed_resp) {
+            auto chk_resp = cfire::frontend::analyze(std::move(*parsed_resp));
+            bool got_unk_field = !chk_resp.has_value() && chk_resp.error().contains("cfire/UNKNOWN-FIELD");
+            if (chk_resp.has_value()) {
+                for (const auto& e : chk_resp->errors) {
+                    if (e.contains("cfire/UNKNOWN-FIELD")) { got_unk_field = true; break; }
+                }
+            }
+            require(got_unk_field,
+                std::format("http.Response.statqs_code must emit cfire/UNKNOWN-FIELD (got: {})",
+                    chk_resp.has_value() ? std::string("<ok>") : chk_resp.error()));
+        }
+
+        static const std::unordered_set<std::string_view> kCorpusKeywords = {
+            "package", "import", "as", "fn", "mut", "type", "struct", "enum", "interface", "pub",
+            "if", "else", "for", "in", "while", "match", "return", "break", "continue", "defer",
+            "try", "or", "none", "true", "false", "and", "not", "own", "shared", "make", "main",
+            "bool", "str", "byte", "char", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+            "isize", "usize", "f32", "f64", "void", "println", "print", "eprintln", "assert",
+            "assert_eq", "assert_ne", "test", "Ok", "Err", "Some", "None", "move", "error"
+        };
+        auto is_id_ch = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+        };
+        std::vector<std::filesystem::path> corpus_files;
+        std::error_code ec;
+        for (const char* root : {"tests/conformance", "examples"}) {
+            if (!std::filesystem::is_directory(root, ec)) continue;
+            for (const auto& ent : std::filesystem::recursive_directory_iterator(root, ec)) {
+                if (!ent.is_regular_file(ec) || ent.path().extension() != ".cf") continue;
+                const std::string pstr = ent.path().generic_string();
+                if (pstr.contains("parse_fail") || pstr.contains("_fail") ||
+                    pstr.contains("_rejected") || pstr.contains("_error") ||
+                    pstr.contains("ext_smoke") || pstr.contains(".cfire/")) continue;
+                corpus_files.push_back(ent.path());
+            }
+        }
+        std::ranges::sort(corpus_files);
+        std::size_t files_used = 0;
+        std::size_t corpus_mutants = 0;
+        std::size_t corpus_ir_failures = 0;
+        for (const auto& fp : corpus_files) {
+            if (files_used >= 80) break;
+            std::ifstream ifs(fp);
+            if (!ifs) continue;
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            const std::string src = ss.str();
+            if (src.empty() || src.size() > 16384) continue;
+            if (src.contains("import cpp") || src.contains("import c ") || src.contains("import \"./") || src.contains("import \"../")) continue;
+            if (src.contains("build.cf")) continue;
+            if (fp.filename() == "build.cf") continue;
+
+            std::vector<std::pair<std::size_t, std::size_t>> idents;
+            std::unordered_set<std::string> seen;
+            bool in_str = false;
+            bool in_line_cmt = false;
+            for (std::size_t i = 0; i < src.size();) {
+                if (in_line_cmt) {
+                    if (src[i] == '\n') in_line_cmt = false;
+                    ++i;
+                    continue;
+                }
+                if (!in_str && src[i] == '/' && i + 1 < src.size() && src[i + 1] == '/') {
+                    in_line_cmt = true;
+                    i += 2;
+                    continue;
+                }
+                if (src[i] == '"' && (i == 0 || src[i - 1] != '\\')) {
+                    in_str = !in_str;
+                    ++i;
+                    continue;
+                }
+                if (in_str) { ++i; continue; }
+                if (std::isalpha(static_cast<unsigned char>(src[i])) || src[i] == '_') {
+                    std::size_t j = i + 1;
+                    while (j < src.size() && is_id_ch(src[j])) ++j;
+                    std::string_view tok = std::string_view(src).substr(i, j - i);
+                    if (tok.size() >= 3 && !kCorpusKeywords.contains(tok) && seen.insert(std::string(tok)).second) {
+                        idents.emplace_back(i, j - i);
+                    }
+                    i = j;
+                } else {
+                    ++i;
+                }
+            }
+            if (idents.size() < 2) continue;
+            ++files_used;
+            std::size_t per_file = 0;
+            const std::size_t step = std::max<std::size_t>(1, idents.size() / 5);
+            for (std::size_t idx = 0; idx < idents.size() && per_file < 5; idx += step) {
+                const auto [pos, len] = idents[idx];
+                std::string mut_src = src;
+                if (per_file % 2 == 0) mut_src.insert(pos + 1, "q");
+                else std::swap(mut_src[pos], mut_src[pos + 1]);
+                ++per_file;
+                ++corpus_mutants;
+                std::string mname = std::format("cmut_{}_{}", per_file, fp.filename().string());
+                auto parsed = cfire::frontend::parse_source(mname, mut_src);
+                if (!parsed) continue;
+                auto chk = cfire::frontend::analyze(std::move(*parsed));
+                if (!chk || !chk->errors.empty()) continue;
+                auto prog = cfire::ir::lower_to_ir(*chk, false);
+                auto verrs = cfire::ir::verify_ir(prog);
+                if (!verrs.empty()) {
+                    ++corpus_ir_failures;
+                    if (corpus_ir_failures <= 10) {
+                        std::println(stderr, "  corpus mutant {} ({}) passed Sema but failed verify_ir: {}",
+                            mname, fp.string(), verrs[0].message);
+                    }
+                }
+            }
+        }
+        require(corpus_mutants >= 150, std::format("real-corpus typo sweep ran >= 150 mutants (ran {} across {} files)", corpus_mutants, files_used));
+        require(corpus_ir_failures == 0, std::format("real-corpus typo sweep: 0 Sema->HIR verifier holes (found {})", corpus_ir_failures));
+    }
+
     // 6. C11 string-view naming/ownership hygiene invariant
     {
         auto read_all = [](const std::filesystem::path& p) -> std::string {

@@ -1540,7 +1540,7 @@ fn main() {
 |---|---|---|
 | `sync.Channel[T]` | struct | Thread-safe MPMC bounded or unbuffered channel of element type `T`. Guarantees: Thread-safe MPMC shared handle. FIFO delivery; once `close()`d, buffered items drain first before `.recv()` returns `none`. |
 | `sync.Mutex[T]` | struct | Mutual exclusion container protecting a value of type `T` (or `Mutex[void]` as a pure lock). Guarantees: Reference-shared handle: copying passes a handle to the SAME mutex. Guards release automatically at scope exit (RAII), preventing leaked locks on early returns or `try`. |
-| `sync.MutexGuard[T]` | struct | RAII lock guard returned by `Mutex.lock()` and `Mutex.try_lock()`, releasing on scope exit. Guarantees: Non-copyable RAII lock guard; unlocks deterministically when dropped. |
+| `sync.MutexGuard[T]` | struct | RAII lock guard returned by `Mutex.lock()` and `Mutex.try_lock()`, releasing on scope exit. Fields: `value: T`. Guarantees: Non-copyable RAII lock guard; unlocks deterministically when dropped. |
 | `sync.Atomic[T]` | struct | Lock-free atomic variable shared across copies. Guarantees: Sequential-consistency lock-free atomic handle shared across copies. |
 | `sync.Context` | struct | Carries cancellation and a deadline across tasks; see `core:sync/context`. Guarantees: Thread-safe cancellation token handle shared across child contexts; cancelling a parent propagates immediately to all descendants. |
 

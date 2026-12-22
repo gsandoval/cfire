@@ -2,6 +2,7 @@
 // src/sema/stdlib_index.hpp — Standard Library Signature Catalog Index
 
 #include "types.hpp"
+#include "builtin_methods.hpp"
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -111,6 +112,8 @@ struct StdlibCatalogIndex {
     std::unordered_map<std::string, std::unordered_set<std::string>> ns_types_and_consts{}; // "os" -> {"ExecResult", "STDIN", ...}
     std::unordered_map<std::string, std::unordered_map<std::string, std::string>> ns_const_types{}; // "fs" -> ("ERR_EXISTS" -> "i32")
     std::unordered_map<std::string, std::unordered_map<std::string, StdFnSigInfo>> type_methods{}; // "fs.File" -> ("read_text" -> sig)
+    std::unordered_map<std::string, std::vector<std::string>> type_fields{}; // "http.Response" -> {"status", "body", ...}
+    std::unordered_map<std::string, std::unordered_set<std::string>> type_field_sets{}; // "http.Response" -> {"status", "body", ...}
     std::unordered_map<std::string, StdFnSigInfo> receiver_methods{}; // "fs.File.read_text" or "File.read_text" -> sig
     std::unordered_map<std::string, StdFnSigInfo> unambiguous_methods{}; // "read_text" -> sig
 
@@ -196,6 +199,21 @@ struct StdlibCatalogIndex {
 
     [[nodiscard]] auto has_closed_methods(std::string_view canon_base) const -> bool {
         return type_methods.contains(std::string(canon_base));
+    }
+
+    [[nodiscard]] auto has_type_field(std::string_view canon_base, std::string_view field) const -> bool {
+        if (auto it = type_field_sets.find(std::string(canon_base)); it != type_field_sets.end()) {
+            return it->second.contains(std::string(field));
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto type_field_list(std::string_view canon_base) const -> std::string {
+        auto it = type_fields.find(std::string(canon_base));
+        if (it == type_fields.end() || it->second.empty()) return "";
+        std::string out;
+        for (const auto& f : it->second) out += (out.empty() ? "" : ", ") + f;
+        return out;
     }
 
     [[nodiscard]] auto find_type_method(std::string_view canon_base, std::string_view method) const -> const StdFnSigInfo* {
@@ -528,6 +546,49 @@ CFIRE_STDLIB_IDX_INLINE StdlibCatalogIndex::StdlibCatalogIndex() {
         }
         for (const auto& fn : mod.functions) {
             register_fn(mod.import_path, mod.ns_alias, fn.name, fn.cf_sig);
+        }
+    }
+    auto add_field = [&](const std::string& key, const std::string& fname) {
+        if (key.empty() || fname.empty()) return;
+        if (type_field_sets[key].insert(fname).second) {
+            type_fields[key].push_back(fname);
+        }
+    };
+    const auto& all_mods = cfire::doc::stdlib_catalog();
+    auto collect_doc_fields = [&](auto& self, std::string_view ns, std::string_view tname, const std::string& target_key, int depth) -> void {
+        if (depth > 4) return;
+        for (const auto& mod : all_mods) {
+            if (mod.ns_alias != ns) continue;
+            for (const auto& td : mod.type_docs) {
+                if (td.bare_name() != tname) continue;
+                for (const auto& f : td.fields) add_field(target_key, f.name);
+                if (td.fields.empty() && !td.alias_target.empty()) {
+                    std::string tgt = td.alias_target;
+                    if (auto lb = tgt.find('['); lb != std::string::npos) tgt.erase(lb);
+                    if (auto dot = tgt.find('.'); dot != std::string::npos) {
+                        self(self, tgt.substr(0, dot), tgt.substr(dot + 1), target_key, depth + 1);
+                    } else {
+                        self(self, ns, tgt, target_key, depth + 1);
+                    }
+                }
+            }
+        }
+    };
+    for (const auto& mod : all_mods) {
+        if (mod.ns_alias == "build") continue;
+        for (const auto& td : mod.type_docs) {
+            std::string base_t = std::string(td.bare_name());
+            if (auto br = base_t.find('['); br != std::string::npos) base_t.erase(br);
+            if (!base_t.empty()) {
+                collect_doc_fields(collect_doc_fields, mod.ns_alias, base_t, mod.ns_alias + "." + base_t, 0);
+            }
+        }
+    }
+    for (const auto& st : kStdlibStructs) {
+        if (st.ns == "build") continue;
+        const std::string key = std::string(st.ns) + "." + std::string(st.name);
+        for (const auto& sf : stdlib_struct_fields(st)) {
+            add_field(key, std::string(sf.name));
         }
     }
 }

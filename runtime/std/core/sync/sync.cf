@@ -33,7 +33,10 @@ pub type Mutex[T] struct {}
 /// ```cf
 /// mut g := mu.lock()
 /// ```
-pub type MutexGuard[T] struct {}
+pub type MutexGuard[T] struct {
+    /// Protected value held by the lock guard.
+    value: T
+}
 
 /// Lock-free atomic variable shared across copies.
 /// - guarantees: Sequential-consistency lock-free atomic handle shared across copies.

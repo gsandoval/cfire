@@ -2024,6 +2024,67 @@
                     }
                 }
                 if (t.is_valid()) e->resolved_type_id = t.index;
+                if (t.is_unknown() && errors_.empty() && !cf_.has_cpp_interop && fn_type_params_.empty() &&
+                    !non_value_ctx_exprs_.contains(e) &&
+                    std::filesystem::path(cf_.ast.path).filename() != "build.cf" &&
+                    cf_.ast.package_name != "build") {
+                    const bool skip_node =
+                        std::holds_alternative<LiteralExpr>(e->node) ||
+                        std::holds_alternative<ArrayLitExpr>(e->node) ||
+                        std::holds_alternative<ClosureExpr>(e->node) ||
+                        std::holds_alternative<IdentExpr>(e->node);
+                    bool skip_member_or_call = false;
+                    if (const auto* mem = std::get_if<MemberExpr>(&e->node)) {
+                        if (callee_members_.contains(mem)) {
+                            skip_member_or_call = true;
+                        } else if (mem->object) {
+                            if (const auto* oid = std::get_if<IdentExpr>(&mem->object->node)) {
+                                if (!is_ident_in_scope_sema(oid->name) &&
+                                    (oid->name == "cpp" || is_cpp_qualifier_sema(oid->name) ||
+                                     is_vendor_alias_sema(oid->name) || is_namespace_ident_sema(oid->name) ||
+                                     is_unresolved_local_pkg_alias_sema(oid->name) ||
+                                     resolve_enum_by_prefix_sema(oid->name) != nullptr ||
+                                     cf_.struct_defs.contains(oid->name) || cf_.enums.contains(oid->name))) {
+                                    skip_member_or_call = true;
+                                }
+                            }
+                        }
+                    } else if (const auto* cl = std::get_if<CallExpr>(&e->node); cl && cl->callee) {
+                        if (const auto* cm = std::get_if<MemberExpr>(&cl->callee->node); cm && cm->object) {
+                            if (const auto* oid = std::get_if<IdentExpr>(&cm->object->node)) {
+                                if (oid->name == "cpp" || is_cpp_qualifier_sema(oid->name) ||
+                                    is_vendor_alias_sema(oid->name) ||
+                                    is_unresolved_local_pkg_alias_sema(oid->name)) {
+                                    skip_member_or_call = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!skip_node && !skip_member_or_call) {
+                        bool has_unresolved_local = false;
+                        for (const auto& imp : cf_.ast.imports) {
+                            if (!imp.path.starts_with("./") && !imp.path.starts_with("../")) continue;
+                            auto slash = imp.path.rfind('/');
+                            std::string_view tail = (slash == std::string_view::npos)
+                                ? std::string_view(imp.path)
+                                : std::string_view(imp.path).substr(slash + 1);
+                            std::string_view eff_alias = imp.alias.empty() ? tail : std::string_view(imp.alias);
+                            if (is_unresolved_local_pkg_alias_sema(eff_alias)) {
+                                has_unresolved_local = true;
+                                break;
+                            }
+                        }
+                        if (!has_unresolved_local) {
+                            e->resolved_type_id = TypeId::Error().index;
+                            if (const auto* mem = std::get_if<MemberExpr>(&e->node)) {
+                                return emit_error(diag_at(e->line, e->col, "cfire/UNKNOWN-FIELD",
+                                    std::format("unknown field or member '{}'", mem->field)));
+                            }
+                            return emit_error(diag_at(e->line, e->col, "cfire/UNKNOWN-TYPE",
+                                "cannot resolve type of expression"));
+                        }
+                    }
+                }
             }
             return res;
         };
@@ -3247,6 +3308,52 @@
         if (sit == cf_.struct_tags.end()) {
             if (auto sdit = cf_.struct_defs.find(owner); sdit != cf_.struct_defs.end()) {
                 if (auto r = check_field_privacy(sdit->second); !r) return r;
+            }
+            if (!owner.empty()) {
+                std::string norm_owner = owner;
+                for (auto p = norm_owner.find("::"); p != std::string::npos; p = norm_owner.find("::")) norm_owner.replace(p, 2, ".");
+                if (auto br = norm_owner.find('['); br != std::string::npos) norm_owner.erase(br);
+                if (auto dot = norm_owner.find('.'); dot != std::string::npos && norm_owner.find('.', dot + 1) == std::string::npos) {
+                    const std::string raw_ns = norm_owner.substr(0, dot);
+                    const std::string base_t = norm_owner.substr(dot + 1);
+                    const auto& catalog_idx = StdlibCatalogIndex::instance();
+                    std::string ns = resolve_stdlib_ns_sema(raw_ns);
+                    if (ns.empty() && catalog_idx.has_namespace(raw_ns)) ns = raw_ns;
+                    const std::string canon_owner = ns + "." + base_t;
+                    if (!ns.empty() && ns != "build" && catalog_idx.has_closed_methods(canon_owner)) {
+                        const bool ok =
+                            catalog_idx.has_type_field(canon_owner, mem.field) ||
+                            catalog_idx.find_type_method(canon_owner, mem.field) != nullptr ||
+                            catalog_idx.find_ns_fn(ns, base_t + "." + mem.field) != nullptr ||
+                            cf_.methods.contains(owner + "::" + mem.field) ||
+                            cf_.methods.contains(owner + "." + mem.field) ||
+                            resolve_member_call_sig(mem) != nullptr;
+                        if (!ok) {
+                            if (callee_members_.contains(&mem)) {
+                                const bool is_deprecated_stream =
+                                    mem.field == "read_str" || mem.field == "write_str" ||
+                                    mem.field == "sftp_read_all" || mem.field == "sftp_write_all" ||
+                                    ((canon_owner == "fs.File" || canon_owner == "net.TcpConn" ||
+                                      canon_owner == "ipc.Conn" || canon_owner == "ssh.Channel") &&
+                                     (mem.field == "read_all" || mem.field == "read" || mem.field == "write"));
+                                const bool is_retired_col_method =
+                                    ns == "collections" &&
+                                    (mem.field == "len" || mem.field == "size" || mem.field == "empty" || mem.field == "at");
+                                if (is_deprecated_stream || is_retired_col_method) return {};
+                                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                    std::format("unknown {} method '{}'", canon_owner, mem.field),
+                                    {{"method", mem.field}, {"replacement", ""}}));
+                            }
+                            const std::string fields = catalog_idx.type_field_list(canon_owner);
+                            if (!fields.empty()) {
+                                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                    std::format("struct '{}' has no field or method '{}' (fields: {})", canon_owner, mem.field, fields)));
+                            }
+                            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                std::format("type '{}' has no field or method '{}'", canon_owner, mem.field)));
+                        }
+                    }
+                }
             }
             return {};
         }
