@@ -656,6 +656,21 @@
                     retired_call_reported = true;
                 }
             }
+            if (!retired_call_reported && obj_id && !is_ident_in_scope_sema(obj_id->name)) {
+                if (obj_id->name == "str") {
+                    if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
+                            std::format("type 'str' has no associated function '{}'; available: from_utf8, from_utf8_lossy, join", mem->field),
+                            {{"field", mem->field}})); !r) return r;
+                    return {};
+                }
+                if (is_builtin_ident_sema(obj_id->name) && obj_id->name != "char" && obj_id->name != "async" && obj_id->name != "abi" &&
+                    !primitive_type_prefix(mem->object).is_valid()) {
+                    if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-METHOD",
+                            std::format("cannot call method '{}' on builtin '{}'", mem->field, obj_id->name),
+                            {{"method", mem->field}, {"replacement", ""}})); !r) return r;
+                    return {};
+                }
+            }
             if (mem->field == "find" || mem->field == "rfind") {
                 bool is_str_ns = (obj_id && obj_id->name == "str" && !is_ident_in_scope_sema(obj_id->name));
                 if (!is_str_ns && mem->object && type_name_of(mem->object) == "str") {

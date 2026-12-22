@@ -436,6 +436,70 @@ fn main() {
     }
 }
 )", "cfire/UNKNOWN-METHOD", "async.Task rejects unknown method");
+
+            // Stdlib namespace members, static type calls, user struct static calls, and builtin receivers
+            check_diag("haptics_unknown_member.cf", R"(package main
+import "ext:haptics"
+fn main() {
+    haptics.set_ccs.on_lifecycle(false)
+}
+)", "cfire/UNKNOWN-FIELD", "unknown stdlib namespace member chained into method emits cfire/UNKNOWN-FIELD without IR verifier error");
+
+            check_diag("math_nope.cf", R"(package main
+import "core:math"
+fn main() {
+    _ = math.PI
+    _ = math.PI.abs()
+    _ = math.NOPE
+}
+)", "cfire/UNKNOWN-FIELD", "unknown math namespace member emits cfire/UNKNOWN-FIELD");
+
+            check_diag("haptics_fn_chain.cf", R"(package main
+import "ext:haptics"
+fn main() {
+    haptics.init.on_lifecycle(false)
+}
+)", "cfire/UNKNOWN-METHOD", "chaining method onto stdlib function emits cfire/UNKNOWN-METHOD");
+
+            check_diag("http_resp_static_bogus.cf", R"(package main
+import "core:net/http"
+fn main() {
+    _ = http.Response.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "unknown static method on http.Response emits cfire/UNKNOWN-METHOD");
+
+            check_diag("fs_file_static_bogus.cf", R"(package main
+import "core:fs"
+fn main() {
+    _ = fs.File.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "unknown static method on fs.File emits cfire/UNKNOWN-METHOD");
+
+            check_diag("os_execres_static_bogus.cf", R"(package main
+import "core:os"
+fn main() {
+    _ = os.ExecResult.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "unknown static method on os.ExecResult emits cfire/UNKNOWN-METHOD");
+
+            check_diag("struct_static_bogus.cf", R"(package main
+type Point struct { x: i32 }
+fn main() {
+    _ = Point.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "unknown static method on user struct emits cfire/UNKNOWN-METHOD");
+
+            check_diag("str_static_bogus.cf", R"(package main
+fn main() {
+    _ = str.bogus()
+}
+)", "cfire/UNKNOWN-FIELD", "unknown associated function on str emits cfire/UNKNOWN-FIELD");
+
+            check_diag("println_bogus.cf", R"(package main
+fn main() {
+    _ = println.bogus()
+}
+)", "cfire/UNKNOWN-METHOD", "method call on builtin println emits cfire/UNKNOWN-METHOD");
         }
 
         // (g) cfire::rt_fmt helper & ABI layout coverage (always compiled on every platform)

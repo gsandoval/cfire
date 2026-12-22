@@ -515,12 +515,13 @@ CFIRE_STDLIB_IDX_INLINE StdlibCatalogIndex::StdlibCatalogIndex() {
         }
         for (const auto& t : mod.types) {
             ns_types_and_consts[mod.ns_alias].insert(t);
-            if (mod.ns_alias != "build") {
-                std::string base_t = t;
-                if (auto br = base_t.find('['); br != std::string::npos) {
-                    base_t.erase(br);
-                }
-                if (!base_t.empty()) {
+            std::string base_t = t;
+            if (auto br = base_t.find('['); br != std::string::npos) {
+                base_t.erase(br);
+            }
+            if (!base_t.empty()) {
+                ns_types_and_consts[mod.ns_alias].insert(base_t);
+                if (mod.ns_alias != "build") {
                     (void)type_methods[mod.ns_alias + "." + base_t];
                 }
             }

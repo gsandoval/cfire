@@ -3575,6 +3575,176 @@
                     cf_.fn_sigs.contains(mem.field)) {
                     return {};
                 }
+                const auto& catalog_idx = StdlibCatalogIndex::instance();
+                if (!callee_members_.contains(&mem) && !is_ident_in_scope_sema(obj_id->name) &&
+                    !is_vendor_alias_sema(obj_id->name) && obj_id->name != "cpp" && !is_cpp_qualifier_sema(obj_id->name)) {
+                    std::string resolved_ns = resolve_stdlib_ns_sema(obj_id->name);
+                    if (!resolved_ns.empty() && catalog_idx.has_namespace(resolved_ns) &&
+                        !catalog_idx.is_known_ns_member(resolved_ns, mem.field) &&
+                        !find_removed_stdlib_type(resolved_ns, mem.field)) {
+                        bool is_pkg_gv = cf_.global_var_types.contains(resolved_ns + "." + mem.field);
+                        if (!is_pkg_gv) {
+                            if (auto pit = cf_.pkg_global_var_types.find(resolved_ns); pit != cf_.pkg_global_var_types.end()) {
+                                is_pkg_gv = pit->second.contains(mem.field);
+                            }
+                        }
+                        if (!is_pkg_gv) {
+                            std::string sugg = catalog_idx.suggest_closest_fn(resolved_ns, mem.field);
+                            std::string hint = sugg.empty() ? "" : std::format("; did you mean '{}.{}'?", obj_id->name, sugg);
+                            return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
+                                std::format("unknown member '{}.{}' in module '{}'{}", obj_id->name, mem.field, catalog_idx.import_path_for(resolved_ns), hint)));
+                        }
+                    } else if (resolved_ns.empty() && !is_unresolved_local_pkg_alias_sema(obj_id->name)) {
+                        std::string resolved_pkg = resolve_pkg_for_qualifier_sema(obj_id->name);
+                        if (!resolved_pkg.empty()) {
+                            const bool is_pkg_fn = cf_.fn_sigs.contains(resolved_pkg + "." + mem.field);
+                            bool is_pkg_gv = cf_.global_var_types.contains(resolved_pkg + "." + mem.field);
+                            if (!is_pkg_gv) {
+                                if (auto pit = cf_.pkg_global_var_types.find(resolved_pkg); pit != cf_.pkg_global_var_types.end()) {
+                                    is_pkg_gv = pit->second.contains(mem.field);
+                                }
+                            }
+                            if (!is_pkg_gv && cf_.all_global_var_names.contains(mem.field)) {
+                                for (const auto& gv : cf_.ast.global_vars) {
+                                    if (gv.name == mem.field && gv.package_name == resolved_pkg) {
+                                        is_pkg_gv = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            const bool is_pkg_type =
+                                cf_.type_visibility.contains(cf_.normalize_pkg(resolved_pkg) + "." + mem.field) ||
+                                cf_.type_aliases.contains(mem.field) ||
+                                cf_.type_aliases.contains(resolved_pkg + "." + mem.field);
+                            if (!is_pkg_fn && !is_pkg_gv && !is_pkg_type) {
+                                return emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
+                                    std::format("unknown member '{}.{}' in package '{}'", obj_id->name, mem.field, resolved_pkg)));
+                            }
+                        }
+                    }
+                }
+                if (!is_ident_in_scope_sema(obj_id->name) && !is_namespace_ident_sema(obj_id->name) &&
+                    (cf_.struct_defs.contains(obj_id->name) || cf_.struct_tags.contains(obj_id->name))) {
+                    const bool has_static =
+                        resolve_member_call_sig(mem) != nullptr ||
+                        cf_.methods.contains(obj_id->name + "::" + mem.field) ||
+                        cf_.methods.contains(obj_id->name + "." + mem.field);
+                    if (!has_static) {
+                        if (callee_members_.contains(&mem)) {
+                            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                std::format("unknown {} static method '{}'", obj_id->name, mem.field),
+                                {{"method", mem.field}, {"replacement", ""}}));
+                        }
+                        return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                            std::format("type '{}' has no associated item '{}'", obj_id->name, mem.field)));
+                    }
+                }
+            } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
+                if (const auto* ns_id = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr;
+                    ns_id && !is_ident_in_scope_sema(ns_id->name) && !is_vendor_alias_sema(ns_id->name) &&
+                    ns_id->name != "cpp" && !is_cpp_qualifier_sema(ns_id->name)) {
+                    const auto& catalog_idx = StdlibCatalogIndex::instance();
+                    std::string resolved_ns = resolve_stdlib_ns_sema(ns_id->name);
+                    if (!resolved_ns.empty() && catalog_idx.has_namespace(resolved_ns)) {
+                        auto ns_types_it = catalog_idx.ns_types_and_consts.find(resolved_ns);
+                        const bool is_type_or_const = (ns_types_it != catalog_idx.ns_types_and_consts.end() && ns_types_it->second.contains(sub_mem->field));
+                        if (!is_type_or_const && catalog_idx.find_ns_fn(resolved_ns, sub_mem->field) != nullptr) {
+                            if (callee_members_.contains(&mem)) {
+                                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                    std::format("function '{}.{}' has no method '{}'", ns_id->name, sub_mem->field, mem.field),
+                                    {{"method", mem.field}, {"replacement", ""}}));
+                            }
+                            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                std::format("function '{}.{}' has no field or method '{}'", ns_id->name, sub_mem->field, mem.field)));
+                        }
+                        if (is_type_or_const && !mem.is_namespace) {
+                            bool is_ns_const = !catalog_idx.find_ns_const_type(resolved_ns, sub_mem->field).empty() ||
+                                cf_.global_var_types.contains(resolved_ns + "." + sub_mem->field);
+                            if (!is_ns_const) {
+                                if (auto pit = cf_.pkg_global_var_types.find(resolved_ns); pit != cf_.pkg_global_var_types.end()) {
+                                    is_ns_const = pit->second.contains(sub_mem->field);
+                                }
+                            }
+                            const bool is_enum_name =
+                                cf_.enums.contains(sub_mem->field) ||
+                                resolve_enum_by_prefix_sema(ns_id->name + "." + sub_mem->field) != nullptr ||
+                                sub_mem->field == "Level" || sub_mem->field == "OpenMode" || sub_mem->field == "Waveform" ||
+                                sub_mem->field == "SfxPreset" || sub_mem->field == "SessionMode" ||
+                                sub_mem->field == "Align" || sub_mem->field == "Icon" ||
+                                sub_mem->field == "FrameMode" || sub_mem->field == "TouchKind" ||
+                                sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
+                                sub_mem->field == "Format";
+                            if (!is_ns_const && !is_enum_name) {
+                                const bool has_static =
+                                    catalog_idx.find_ns_fn(resolved_ns, sub_mem->field + "." + mem.field) != nullptr ||
+                                    resolve_member_call_sig(mem) != nullptr ||
+                                    cf_.methods.contains(resolved_ns + "." + sub_mem->field + "::" + mem.field) ||
+                                    cf_.methods.contains(resolved_ns + "." + sub_mem->field + "." + mem.field);
+                                if (!has_static) {
+                                    if (callee_members_.contains(&mem)) {
+                                        return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                            std::format("unknown {}.{} static method '{}'", ns_id->name, sub_mem->field, mem.field),
+                                            {{"method", mem.field}, {"replacement", ""}}));
+                                    }
+                                    return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                        std::format("type '{}.{}' has no associated item '{}'", ns_id->name, sub_mem->field, mem.field)));
+                                }
+                            }
+                        }
+                    } else if (resolved_ns.empty() && !is_unresolved_local_pkg_alias_sema(ns_id->name)) {
+                        std::string resolved_pkg = resolve_pkg_for_qualifier_sema(ns_id->name);
+                        if (!resolved_pkg.empty()) {
+                            const bool is_pkg_fn = cf_.fn_sigs.contains(resolved_pkg + "." + sub_mem->field);
+                            auto tvit = cf_.type_visibility.find(cf_.normalize_pkg(resolved_pkg) + "." + sub_mem->field);
+                            const bool is_pkg_type = (tvit != cf_.type_visibility.end());
+                            bool is_pkg_gv = cf_.global_var_types.contains(resolved_pkg + "." + sub_mem->field);
+                            if (!is_pkg_gv) {
+                                if (auto pit = cf_.pkg_global_var_types.find(resolved_pkg); pit != cf_.pkg_global_var_types.end()) {
+                                    is_pkg_gv = pit->second.contains(sub_mem->field);
+                                }
+                            }
+                            if (!is_pkg_gv && cf_.all_global_var_names.contains(sub_mem->field)) {
+                                for (const auto& gv : cf_.ast.global_vars) {
+                                    if (gv.name == sub_mem->field && gv.package_name == resolved_pkg) {
+                                        is_pkg_gv = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (is_pkg_fn && !is_pkg_type && !is_pkg_gv) {
+                                if (callee_members_.contains(&mem)) {
+                                    return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                        std::format("function '{}.{}' has no method '{}'", ns_id->name, sub_mem->field, mem.field),
+                                        {{"method", mem.field}, {"replacement", ""}}));
+                                }
+                                return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                    std::format("function '{}.{}' has no field or method '{}'", ns_id->name, sub_mem->field, mem.field)));
+                            }
+                            if (is_pkg_type && !is_pkg_gv && !mem.is_namespace && tvit->second.kind != "enum") {
+                                const std::string p_unmangled = resolved_pkg + "." + sub_mem->field;
+                                const std::string p_std = "cfire_std_" + resolved_pkg + "__" + sub_mem->field;
+                                const std::string p_pkg = "cfire_pkg_" + resolved_pkg + "__" + sub_mem->field;
+                                const bool has_static =
+                                    resolve_member_call_sig(mem) != nullptr ||
+                                    cf_.methods.contains(p_unmangled + "::" + mem.field) ||
+                                    cf_.methods.contains(p_unmangled + "." + mem.field) ||
+                                    cf_.methods.contains(p_std + "::" + mem.field) ||
+                                    cf_.methods.contains(p_std + "." + mem.field) ||
+                                    cf_.methods.contains(p_pkg + "::" + mem.field) ||
+                                    cf_.methods.contains(p_pkg + "." + mem.field);
+                                if (!has_static) {
+                                    if (callee_members_.contains(&mem)) {
+                                        return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
+                                            std::format("unknown {}.{} static method '{}'", ns_id->name, sub_mem->field, mem.field),
+                                            {{"method", mem.field}, {"replacement", ""}}));
+                                    }
+                                    return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-FIELD",
+                                        std::format("type '{}.{}' has no associated item '{}'", ns_id->name, sub_mem->field, mem.field)));
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (callee_members_.contains(&mem)) {
                 if (const auto* st_sig = resolve_member_call_sig(mem); st_sig && st_sig->is_static_method) {
