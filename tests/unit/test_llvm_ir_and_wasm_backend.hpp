@@ -1606,6 +1606,179 @@ fn main() {
 #endif
         }
 
+        // str(<view>) & escaping string-view materialization UAF regression across cpp/c/llvm + c+ASan
+        {
+            ScopedTempDir sdir("str_view_uaf_parity");
+            auto main_cf = sdir.file("main.cf", R"CF(package main
+import "core:regex"
+
+fn mk(n: i64) -> str {
+    mut out := ""
+    for i in 0..n {
+        out = out + "x{i}"
+    }
+    return out + "/"
+}
+
+fn bound() -> str {
+    s := mk(3)
+    t := str(s[..2])
+    return t
+}
+
+fn returned() -> str {
+    s := mk(3)
+    return str(s[..2])
+}
+
+fn reassigned() -> str {
+    mut s := mk(3)
+    s = str(s[..2])
+    return s
+}
+
+fn pushed() -> []str {
+    s := mk(3)
+    mut l: []str = []
+    l.push(str(s[..2]))
+    return l
+}
+
+fn tupled() -> (str, str) {
+    s := mk(3)
+    return (str(s[..2]), str(s[2..4]))
+}
+
+fn trimmed_owned() -> str {
+    mut raw := "  "
+    raw = raw + mk(2) + "  "
+    t := str(raw.trim())
+    return t
+}
+
+fn stripped_owned() -> str {
+    mut raw := "pre:"
+    raw = raw + mk(2)
+    t := str(raw.strip_prefix("pre:") or "")
+    return t
+}
+
+fn formatted_view() -> str {
+    s := mk(3)
+    return format(s[..2])
+}
+
+fn error_view() -> str! {
+    s := mk(3)
+    return error(s[..2])
+}
+
+fn or_error_view() -> str! {
+    s := mk(3)
+    opt: str? = none
+    v := try opt.or_error(s[..2])
+    return v
+}
+
+fn regex_pat_owned() -> str! {
+    mut pat := "ab"
+    pat = pat + "c+"
+    re := try regex.compile(pat)
+    return re.pattern()
+}
+
+fn main() {
+    (a, b) := tupled()
+    mut e1 := ""
+    match error_view() {
+        Ok(v) => { e1 = v }
+        Err(err) => { e1 = err.message() }
+    }
+    mut e2 := ""
+    match or_error_view() {
+        Ok(v) => { e2 = v }
+        Err(err) => { e2 = err.message() }
+    }
+    rp := try regex_pat_owned()
+    println("{}|{}|{}|{}|{},{}|{}|{}|{}|{}|{}|{}",
+        bound(), returned(), reassigned(), pushed()[0], a, b,
+        trimmed_owned(), stripped_owned(), formatted_view(),
+        e1, e2, rp)
+}
+)CF");
+            const std::string want = "x0|x0|x0|x0|x0,x1|x0x1/|x0x1/|x0|x0|x0|abc+";
+            const std::array<std::string_view, 2> backends = {"cpp", "c"};
+            for (auto be : backends) {
+                auto out_bin = sdir.path / std::format("str_view_{}", be);
+                cfire::build::g_backend_mode = std::string(be);
+                cfire::build::g_no_shard = false;
+                cfire::build::g_no_binary_cache = true;
+                cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+                auto br = cfire::build::build_native(main_cf, rt_dir, out_bin, false, false);
+                require(br.has_value(), std::format("str-view parity build ({}) failed: {}", be, br ? "" : br.error()));
+                int rc = 0;
+                std::string out = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc);
+                require(rc == 0 && out.contains(want),
+                    std::format("str-view parity ({}) rc={} expected '{}' got '{}'", be, rc, want, out));
+            }
+            // LLVM backend parity (without strip_prefix, which LLVM backend does not yet implement)
+            {
+                auto llvm_cf = sdir.file("main_llvm.cf", R"CF(package main
+import "core:regex"
+fn mk(n: i64) -> str {
+    mut out := ""
+    for i in 0..n { out = out + "x{i}" }
+    return out + "/"
+}
+fn bound() -> str { s := mk(3); t := str(s[..2]); return t }
+fn returned() -> str { s := mk(3); return str(s[..2]) }
+fn reassigned() -> str { mut s := mk(3); s = str(s[..2]); return s }
+fn pushed() -> []str { s := mk(3); mut l: []str = []; l.push(str(s[..2])); return l }
+fn tupled() -> (str, str) { s := mk(3); return (str(s[..2]), str(s[2..4])) }
+fn trimmed_owned() -> str { mut raw := "  "; raw = raw + mk(2) + "  "; t := str(raw.trim()); return t }
+fn formatted_view() -> str { s := mk(3); return format(s[..2]) }
+fn regex_pat_owned() -> str! { mut pat := "ab"; pat = pat + "c+"; re := try regex.compile(pat); return re.pattern() }
+fn main() {
+    (a, b) := tupled()
+    rp := try regex_pat_owned()
+    println("{}|{}|{}|{}|{},{}|{}|{}|{}",
+        bound(), returned(), reassigned(), pushed()[0], a, b,
+        trimmed_owned(), formatted_view(), rp)
+}
+)CF");
+                auto out_bin = sdir.path / "str_view_llvm";
+                cfire::build::g_backend_mode = "llvm";
+                cfire::build::g_no_shard = false;
+                cfire::build::g_no_binary_cache = true;
+                cfire::build::set_build_profile(cfire::build::BuildProfile::DevDebug);
+                auto br = cfire::build::build_native(llvm_cf, rt_dir, out_bin, false, false);
+                require(br.has_value(), std::format("str-view parity build (llvm) failed: {}", br ? "" : br.error()));
+                int rc = 0;
+                std::string out = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_bin.string()) + " 2>&1", rc);
+                const std::string want_ll = "x0|x0|x0|x0|x0,x1|x0x1/|x0|abc+";
+                require(rc == 0 && out.contains(want_ll),
+                    std::format("str-view parity (llvm) rc={} expected '{}' got '{}'", rc, want_ll, out));
+            }
+            cfire::build::g_backend_mode = "auto";
+            cfire::build::g_no_binary_cache = false;
+#if !defined(_WIN32)
+            {
+                auto asan_bin = sdir.path / "str_view_c_asan";
+                int rc_b = 0;
+                std::string out_b = cfire::bridge::run_command_capture(
+                    std::format("{} build --backend=c --sanitize=address --no-bin-cache {} -o {} 2>&1",
+                        cfire_exe(), cfire::bridge::shell_quote(main_cf.string()), cfire::bridge::shell_quote(asan_bin.string())),
+                    rc_b);
+                require(rc_b == 0, std::format("str-view parity c+ASan build failed (rc={}): {}", rc_b, out_b));
+                int rc_r = 0;
+                std::string out_r = cfire::bridge::run_command_capture(
+                    cfire::bridge::shell_quote(asan_bin.string()) + " 2>&1", rc_r);
+                require(rc_r == 0 && out_r.contains(want),
+                    std::format("str-view parity c+ASan run failed (rc={}) expected '{}' got '{}'", rc_r, want, out_r));
+            }
+#endif
+        }
+
         // Incremental cache-hit test (dom + app + app_test.cf) on --backend=c and --backend=llvm
         {
             for (std::string_view be : {"c", "llvm"}) {

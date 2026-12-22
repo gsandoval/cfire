@@ -971,5 +971,25 @@ fn main() {
         require(ir_failures == 0, std::format("typo harness: 0 Sema->HIR verifier holes (found {})", ir_failures));
     }
 
+    // 6. C11 string-view naming/ownership hygiene invariant
+    {
+        auto read_all = [](const std::filesystem::path& p) -> std::string {
+            std::ifstream ifs(p);
+            if (!ifs) return {};
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            return ss.str();
+        };
+        const std::string c11_rt = read_all("runtime/cfire_c11_rt.h");
+        const std::string c11_body = read_all("src/codegen/c11/c11_emit_body.hpp");
+        require(!c11_rt.empty() && !c11_body.empty(), "C11 runtime & emitter headers readable for hygiene check");
+        require(!c11_rt.contains("cfire_c11_str_from_view"),
+            "runtime/cfire_c11_rt.h must not define or call ambiguous cfire_c11_str_from_view");
+        require(!c11_body.contains("cfire_c11_str_from_view"),
+            "src/codegen/c11/c11_emit_body.hpp must not call ambiguous cfire_c11_str_from_view");
+        require(!c11_body.contains("cfire_c11_str_copy_if_owned(cfire_c11_str_borrow_view("),
+            "src/codegen/c11/c11_emit_body.hpp must never wrap cfire_c11_str_borrow_view in cfire_c11_str_copy_if_owned");
+    }
+
     std::println("--- PASS: test_typed_hir_lowering_and_verifier");
 }

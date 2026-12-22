@@ -237,7 +237,7 @@
                     const auto& itd = tt_.get(idx_t);
                     std::string ks = (kt == frontend::TypeId::Str() && idx_t.is_valid() &&
                                       itd.kind == frontend::TypeKind::Borrow && itd.elem_type == frontend::TypeId::Str())
-                        ? std::format("cfire_c11_str_from_view({})", idx_s)
+                        ? std::format("cfire_c11_str_borrow_view({})", idx_s)
                         : coerce_value_to_type(idx_s, idx_t, kt);
                     pre << std::format("        {} {} = {};\n", kc, kv, ks);
                     if (is_lvalue_target || ix->is_mut_access) {
@@ -267,7 +267,7 @@
                 } else if (cur_t.is_valid() && (tt_.get(cur_t).kind == frontend::TypeKind::Str ||
                            (tt_.get(cur_t).kind == frontend::TypeKind::Borrow && tt_.get(cur_t).elem_type == frontend::TypeId::Str()))) {
                     std::string sv = (tt_.get(cur_t).kind == frontend::TypeKind::Borrow)
-                        ? std::format("cfire_c11_str_from_view({})", cur_expr)
+                        ? std::format("cfire_c11_str_borrow_view({})", cur_expr)
                         : cur_expr;
                     cur_expr = std::format("cfire_c11_str_char_at({}, (int64_t)({}), {}, {})", sv, idx_s, fesc, sp.line);
                     cur_t = frontend::TypeId::Char();
@@ -1173,7 +1173,7 @@
         };
         auto as_owned_str = [&](const std::string& s, const frontend::TypeDesc& td) {
             return (td.kind == frontend::TypeKind::Borrow && td.elem_type == frontend::TypeId::Str())
-                ? std::format("cfire_c11_str_from_view({})", s)
+                ? std::format("cfire_c11_str_borrow_view({})", s)
                 : s;
         };
         if (is_str_like(ltd, lt) && is_str_like(rtd, rt)) {
@@ -1250,7 +1250,7 @@
         };
         auto as_owned_str = [&](const std::string& s, frontend::TypeId t, const frontend::TypeDesc& td) {
             return (td.kind == frontend::TypeKind::Borrow && td.elem_type == frontend::TypeId::Str())
-                ? std::format("cfire_c11_str_from_view({})", s)
+                ? std::format("cfire_c11_str_borrow_view({})", s)
                 : ((void)t, s);
         };
 
@@ -1457,7 +1457,7 @@
                 if (src_is_borrow_str) {
                     val = std::format("cfire_c11_str_materialize_view({})", val);
                 } else if (st.is_valid() && tt_.get(st).kind == frontend::TypeKind::Borrow) {
-                    val = std::format("cfire_c11_str_materialize(cfire_c11_str_from_view({}))", val);
+                    val = std::format("cfire_c11_str_materialize_view({})", val);
                 } else {
                     val = std::format("cfire_c11_str_materialize({})", val);
                 }
@@ -1598,7 +1598,7 @@
                     out << std::format("        {} {} = {};\n", c_type_name(st), av, val);
                     expr = std::format("cfire_owned_str_copy((const char*)({}.data), {}u)", av, std_.array_len);
                 }
-                else if (std_.kind == frontend::TypeKind::Borrow && std_.elem_type == frontend::TypeId::Str()) expr = std::format("cfire_c11_str_from_view({})", val);
+                else if (std_.kind == frontend::TypeKind::Borrow && std_.elem_type == frontend::TypeId::Str()) expr = std::format("cfire_c11_str_materialize_view({})", val);
                 else if ((std_.kind == frontend::TypeKind::RawPtr || std_.kind == frontend::TypeKind::MutPtr) &&
                          std_.elem_type.is_valid() && tt_.get(std_.elem_type).name == "c_char") expr = std::format("cfire_c11_str_from_cstr((const char*)({}))", val);
                 else if (st == frontend::TypeId::Char()) expr = std::format("cfire_c11_fmt_char_val((uint32_t)({}), {})", val, def_spec);
@@ -2057,7 +2057,7 @@
                     std::string av = emit_operand(fi, fn, me->payload[0], out, asg.span, false);
                     if (at.is_valid() && tt_.get(at).kind == frontend::TypeKind::Borrow &&
                         tt_.get(at).elem_type == frontend::TypeId::Str()) {
-                        av = std::format("cfire_c11_str_from_view({})", av);
+                        av = std::format("cfire_c11_str_borrow_view({})", av);
                     }
                     std::string oc = c_type_name(dst_t);
                     std::string ov = fresh_tmp("_efso");
@@ -2099,7 +2099,7 @@
             std::string en_s = sr->end ? emit_operand(fi, fn, *sr->end, out, asg.span) : "0";
             const auto& otd = tt_.get(ot);
             if (ot == frontend::TypeId::Str() || (otd.kind == frontend::TypeKind::Borrow && otd.elem_type == frontend::TypeId::Str())) {
-                std::string s_in = (otd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_from_view({})", os) : os;
+                std::string s_in = (otd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_borrow_view({})", os) : os;
                 std::string expr;
                 if (dst_t.is_valid() && tt_.get(dst_t).kind == frontend::TypeKind::Borrow) {
                     expr = std::format("cfire_c11_str_slice_view({}, {}, (int64_t)({}), {}, (int64_t)({}), {}, {})",
@@ -2151,7 +2151,7 @@
             const auto& otd = tt_.get(ot);
             std::string expr;
             if (ln->is_str || ot == frontend::TypeId::Str() || (otd.kind == frontend::TypeKind::Borrow && otd.elem_type == frontend::TypeId::Str())) {
-                std::string sv = (otd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_from_view({})", os) : os;
+                std::string sv = (otd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_borrow_view({})", os) : os;
                 expr = std::format("cfire_c11_str_char_len({})", sv);
             } else if (otd.kind == frontend::TypeKind::Array) {
                 expr = std::format("((int64_t){}ULL)", otd.array_len);
@@ -2238,7 +2238,7 @@
             } else if (ci->kind == ir::IrForKind::StrRunes) {
                 frontend::TypeId it_t = operand_mir_type(fn, lmap, ci->iterable);
                 const auto& itd = tt_.get(it_t);
-                std::string sv = (itd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_from_view({})", it_s) : it_s;
+                std::string sv = (itd.kind == frontend::TypeKind::Borrow) ? std::format("cfire_c11_str_borrow_view({})", it_s) : it_s;
                 out << std::format("        {{ cfire_owned_str _cs = {}; {} = (cfire_cursor_str){{ _cs.ptr, 0u, _cs.len, 0u }}; }}\n", sv, cur_v);
             } else if (ci->kind == ir::IrForKind::Channel) {
                 out << std::format("        {} = ({});\n", cur_v, it_s);
@@ -3364,7 +3364,7 @@
             std::string av = emit_operand(fi, fn, op, out, mc.span, false);
             if (target_t == frontend::TypeId::Str() && at.is_valid() &&
                 tt_.get(at).kind == frontend::TypeKind::Borrow && tt_.get(at).elem_type == frontend::TypeId::Str()) {
-                av = std::format("cfire_c11_str_from_view({})", av);
+                av = std::format("cfire_c11_str_borrow_view({})", av);
             } else {
                 av = coerce_value_to_type(av, at, target_t);
             }
@@ -6329,8 +6329,8 @@
             auto slots = resolve_labeled_args(mc.args, mc.arg_labels, {"name", "description"});
             std::string tv = fresh_tmp("_atd");
             out << std::format("        cfire_ai_tool_val {} = {{0}};\n", tv);
-            out << std::format("        {}.name = cfire_c11_str_copy_if_owned(cfire_c11_str_from_view({}));\n", tv, emit_sv(slots[0], ""));
-            out << std::format("        {}.description = cfire_c11_str_copy_if_owned(cfire_c11_str_from_view({}));\n", tv, emit_sv(slots[1], ""));
+            out << std::format("        {}.name = cfire_c11_str_materialize_view({});\n", tv, emit_sv(slots[0], ""));
+            out << std::format("        {}.description = cfire_c11_str_materialize_view({});\n", tv, emit_sv(slots[1], ""));
             out << std::format("        {}.schema_json = cfire_c11_str_lit({}, {}u);\n", tv, c_escape_string(sch), sch.size());
             out << std::format("        {}.parameters_schema = cfire_c11_str_copy_if_owned({}.schema_json);\n", tv, tv);
             store_res(tv); return;
@@ -8270,7 +8270,7 @@
                 if (sn == "cfire::abi::is_null") { store_call_res(std::format("(({}) == NULL)", arg_s(0))); return; }
                 if (sn == "cfire::abi::borrow_handle") { store_call_res(std::format("((cfire_handle_t)({}))", arg_s(0))); return; }
                 if (sn == "cfire::abi::null_owned_str_ptr") { store_call_res("((cfire_owned_str*)NULL)"); return; }
-                if (sn == "cfire::abi::to_str") { store_call_res(std::format("cfire_c11_str_from_view({})", arg_s(0))); return; }
+                if (sn == "cfire::abi::to_str") { store_call_res(std::format("cfire_c11_str_materialize_view({})", arg_s(0))); return; }
                 if (sn == "cfire::abi::to_sv") { store_call_res(std::format("cfire_c11_str_view_of({})", arg_s(0))); return; }
                 if (sn == "cfire::abi::app_version") {
                     std::string v = plan_.version.empty() ? "0.0.0" : plan_.version;
@@ -9077,7 +9077,7 @@
         auto owned_str = [&](const std::string& s, frontend::TypeId t) {
             const auto& d = tt_.get(t);
             return (d.kind == frontend::TypeKind::Borrow && d.elem_type == frontend::TypeId::Str())
-                ? std::format("cfire_c11_str_from_view({})", s)
+                ? std::format("cfire_c11_str_borrow_view({})", s)
                 : s;
         };
 
@@ -9158,7 +9158,7 @@
                 seq_len_and_ptr(rval, ec, slv, spv);
                 std::string tv = fresh_tmp("_ctgt");
                 std::string a0_c = (el_t == frontend::TypeId::Str() && a0t.is_valid() && tt_.get(a0t).kind == frontend::TypeKind::Borrow)
-                    ? std::format("cfire_c11_str_from_view({})", a0)
+                    ? std::format("cfire_c11_str_borrow_view({})", a0)
                     : coerce_value_to_type(a0, a0t, el_t);
                 out << std::format("        {} {} = {};\n", ec, tv, a0_c);
                 std::string fv = fresh_tmp("_cfnd");
@@ -9306,7 +9306,7 @@
                 seq_len_and_ptr(rval, ec, slv, spv);
                 std::string tv = fresh_tmp("_itgt");
                 std::string a0_c = (el_t == frontend::TypeId::Str() && a0t.is_valid() && tt_.get(a0t).kind == frontend::TypeKind::Borrow)
-                    ? std::format("cfire_c11_str_from_view({})", a0)
+                    ? std::format("cfire_c11_str_borrow_view({})", a0)
                     : coerce_value_to_type(a0, a0t, el_t);
                 out << std::format("        {} {} = {};\n", ec, tv, a0_c);
                 std::string idxv = fresh_tmp("_ii");
@@ -10186,7 +10186,7 @@
             const auto& d = tt_.get(t);
             const std::string def_spec = "((cfire_fmt_spec){ .fill = ' ', .align = 0, .sign = 0, .type = 0, .alt = 0, .zero = 0, ._pad = 0, .width = -1, .prec = -1 })";
             if (t == frontend::TypeId::Str()) return std::format("cfire_c11_str_copy_if_owned({})", v);
-            if (d.kind == frontend::TypeKind::Borrow && d.elem_type == frontend::TypeId::Str()) return std::format("cfire_c11_str_from_view({})", v);
+            if (d.kind == frontend::TypeKind::Borrow && d.elem_type == frontend::TypeId::Str()) return std::format("cfire_c11_str_materialize_view({})", v);
             if (t == frontend::TypeId::Bool()) return std::format("cfire_fmt_bool(({}) ? 1 : 0, {})", v, def_spec);
             if (t == frontend::TypeId::Char()) return std::format("cfire_c11_fmt_char_val((uint32_t)({}), {})", v, def_spec);
             if (is_json_value_type(tt_, t)) return std::format("cfire_json_stringify_dynamic({}, 0)", v);
@@ -10506,7 +10506,7 @@
                 std::string raw_s = mc.args.empty() ? "((cfire_owned_str){ (char*)\"\", 0u, 0u })" : emit_operand(fi, fn, mc.args[0], out, mc.span, false);
                 frontend::TypeId st_t = mc.args.empty() ? frontend::TypeId::Str() : operand_mir_type(fn, lmap, mc.args[0]);
                 std::string s = (!mc.args.empty() && tt_.get(st_t).kind == frontend::TypeKind::Borrow)
-                    ? std::format("cfire_c11_str_from_view({})", raw_s)
+                    ? std::format("cfire_c11_str_borrow_view({})", raw_s)
                     : raw_s;
                 frontend::TypeId it = (dst_t.is_valid() && tt_.get(dst_t).kind == frontend::TypeKind::Fallible) ? tt_.unwrap_fallible(dst_t) : dst_t;
                 const auto& itd = tt_.get(it);
@@ -10596,7 +10596,7 @@
                 if (at == frontend::TypeId::Str()) {
                     store_res(std::format("cfire_c11_str_bytes({})", av));
                 } else if (atd.kind == frontend::TypeKind::Borrow && atd.elem_type == frontend::TypeId::Str()) {
-                    store_res(std::format("cfire_c11_str_bytes(cfire_c11_str_from_view({}))", av));
+                    store_res(std::format("cfire_c11_str_bytes(cfire_c11_str_borrow_view({}))", av));
                 } else if (atd.kind == frontend::TypeKind::Slice ||
                            (atd.kind == frontend::TypeKind::Borrow && atd.elem_type.is_valid() &&
                             tt_.get(atd.elem_type).kind == frontend::TypeKind::Slice)) {

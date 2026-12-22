@@ -362,7 +362,8 @@ static inline cfire_owned_str cfire_c11_str_from_cstr(const char* s) {
     return out;
 }
 
-static inline cfire_owned_str cfire_c11_str_from_view(cfire_str_view sv) {
+/* Non-owning cap=0 wrapper for read-only in-statement helpers ONLY; never store or return as an owned str (use cfire_c11_str_materialize_view). */
+static inline cfire_owned_str cfire_c11_str_borrow_view(cfire_str_view sv) {
     cfire_owned_str s;
     s.ptr = (char*)(sv.ptr ? sv.ptr : "");
     s.len = sv.len;
@@ -621,7 +622,7 @@ static inline cfire_str_view cfire_c11_str_trim_end_view(cfire_owned_str s) {
 
 static inline cfire_str_view cfire_c11_str_trim_view(cfire_owned_str s) {
     cfire_str_view st = cfire_c11_str_trim_start_view(s);
-    return cfire_c11_str_trim_end_view(cfire_c11_str_from_view(st));
+    return cfire_c11_str_trim_end_view(cfire_c11_str_borrow_view(st));
 }
 
 static inline cfire_owned_str cfire_c11_str_trim(cfire_owned_str s) {

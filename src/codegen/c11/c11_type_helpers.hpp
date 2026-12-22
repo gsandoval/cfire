@@ -811,7 +811,7 @@
         if (tid == frontend::TypeId::Str()) return std::format("cfire_c11_str_eq({}, {})", a, b);
         if (is_json_value_type(tt_, tid)) return std::format("cfire_json_eq({}, {})", a, b);
         if (td.kind == frontend::TypeKind::Borrow && td.elem_type == frontend::TypeId::Str()) {
-            return std::format("cfire_c11_str_eq(cfire_c11_str_from_view({}), cfire_c11_str_from_view({}))", a, b);
+            return std::format("cfire_c11_str_eq(cfire_c11_str_borrow_view({}), cfire_c11_str_borrow_view({}))", a, b);
         }
         if (needs_eq_helper(tid)) {
             std::string fn_nm = ensure_eq_helper(tid);
@@ -845,7 +845,7 @@
         const auto& td = tt_.get(tid);
         if (tid == frontend::TypeId::Str()) return std::format("cfire_c11_str_cmp({}, {})", a, b);
         if (td.kind == frontend::TypeKind::Borrow && td.elem_type == frontend::TypeId::Str()) {
-            return std::format("cfire_c11_str_cmp(cfire_c11_str_from_view({}), cfire_c11_str_from_view({}))", a, b);
+            return std::format("cfire_c11_str_cmp(cfire_c11_str_borrow_view({}), cfire_c11_str_borrow_view({}))", a, b);
         }
         if (needs_cmp_helper(tid)) {
             return std::format("{}({}, {})", ensure_cmp_helper(tid), a, b);

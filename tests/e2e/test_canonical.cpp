@@ -210,12 +210,18 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
     std::filesystem::create_directories(tmp_dir);
 
     std::string saved_backend_mode = cfire::build::g_backend_mode;
+    bool saved_no_binary_cache = cfire::build::g_no_binary_cache;
     struct BackendModeGuard {
         std::string saved;
-        ~BackendModeGuard() { cfire::build::g_backend_mode = saved; }
-    } _bm_guard{saved_backend_mode};
+        bool saved_no_cache;
+        ~BackendModeGuard() {
+            cfire::build::g_backend_mode = saved;
+            cfire::build::g_no_binary_cache = saved_no_cache;
+        }
+    } _bm_guard{saved_backend_mode, saved_no_binary_cache};
     // This suite explicitly verifies C++23 codegen snippets and PCH usage.
     cfire::build::g_backend_mode = "cpp";
+    cfire::build::g_no_binary_cache = true;
 
     for (const auto& tc : cases) {
         std::println("=== RUN   test_end_to_end_canonical_examples/{}", tc.name);
