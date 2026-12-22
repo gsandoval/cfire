@@ -111,7 +111,7 @@ RT_HOST_LIB      := .cfire_rt_build/libcfire_rt_host.a
 RT_ASAN_LIB      := .cfire_rt_build/libcfire_rt_asan.a
 RT_TSAN_LIB      := .cfire_rt_build/libcfire_rt_tsan.a
 
-.PHONY: FORCE all build hooks install uninstall doctor setup check check-fast check-single-tu check-warnings check-deep check-platforms check-all vm-setup-linux vm-setup-windows test test-unit test-stdlib test-e2e test-guide test-conformance test-asan test-tsan test-vm-linux test-vm-windows fuzz fuzz-replay fuzz-smoke fuzz-lib bench docs fmt review-check release clean
+.PHONY: FORCE all build hooks install uninstall doctor setup check check-fast check-single-tu check-warnings check-deep check-platforms check-all vm-setup-linux vm-setup-windows test test-unit test-stdlib test-e2e test-guide test-conformance test-asan test-asan-suites test-asan-conformance test-tsan test-vm-linux test-vm-windows fuzz fuzz-replay fuzz-smoke fuzz-lib bench docs fmt review-check release clean
 
 all: build
 
@@ -354,13 +354,18 @@ $(TEST_ASAN_OBJS): %.asan.o: %.cpp .cfire_test_asan.pch
 .cfire_test_runner_asan$(EXE): $(TEST_ASAN_OBJS) $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB)
 	$(CXX) $(ASAN_CXXFLAGS) $(TEST_ASAN_OBJS) $(CFIRE_ASAN_OBJS) $(GIT_SHA_ASAN_OBJ) $(RT_ASAN_LIB) $(ASAN_LDFLAGS) -o $@
 
-test-asan:
+test-asan-suites:
 	@echo "=== Building & Running All C++ Suites under AddressSanitizer & UndefinedBehaviorSanitizer ==="
 	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	@MAKEFLAGS= $(MAKE) -j$(SAN_JOBS) --no-print-directory .cfire_test_runner_asan$(EXE)
 	./.cfire_test_runner_asan$(EXE) --jobs $(SAN_RUN_JOBS)
+
+test-asan-conformance:
 	@echo "=== Running the Conformance Corpus with Generated Programs under ASan/UBSan ==="
+	@$(MAKE) $(MAKE_J) --no-print-directory build .cfire_test_runner$(EXE)
 	./.cfire_test_runner$(EXE) conformance --jobs $(SAN_RUN_JOBS) --run-flags=--sanitize $(CONFORMANCE_FLAGS)
+
+test-asan: test-asan-suites test-asan-conformance
 
 TSAN_CXXFLAGS := -std=c++2b -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) -Iruntime -Isrc
 

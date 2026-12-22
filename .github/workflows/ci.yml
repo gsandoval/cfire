@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
+  macos-check:
     runs-on: macos-latest
     steps:
       - name: Checkout Repository
@@ -26,10 +26,34 @@ jobs:
       - name: make check (every-commit tier)
         run: make check CONFORMANCE_FLAGS=--strict
 
-      - name: make check-deep (ASan/UBSan, TSan, fuzz replay)
-        run: make check-deep CONFORMANCE_FLAGS=--strict
+      - name: Single-TU, TSan & Fuzz Replay
+        run: |
+          make check-single-tu
+          make test-tsan
+          make fuzz-replay
 
-  linux:
+  macos-asan:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Install Native Dependencies
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install libsodium libssh zstd
+
+      - name: ASan/UBSan Suites & Conformance
+        run: make test-asan CONFORMANCE_FLAGS=--strict
+
+  linux-musl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Verify Dockerfile musl Release Stage
+        run: docker build --target release-linux-musl .
+
+  linux-check:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -38,15 +62,12 @@ jobs:
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends pkg-config clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
 
       - name: Build cfire Toolchain
         run: make build
-
-      - name: Verify Dockerfile musl Release Stage
-        run: docker build --target release-linux-musl .
 
       - name: Pollute /tmp to prove the LSP suites are hermetic
         run: |
@@ -59,8 +80,43 @@ jobs:
       - name: make check (every-commit tier)
         run: make check CONFORMANCE_FLAGS=--strict
 
-      - name: make check-deep (ASan/UBSan, TSan, fuzz replay)
-        run: make check-deep CONFORMANCE_FLAGS=--strict
+      - name: Single-TU Syntax Check
+        run: make check-single-tu
+
+  linux-asan-suites:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+
+      - name: ASan/UBSan C++ Suites
+        run: make test-asan-suites
+
+  linux-deep-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+
+      - name: ASan Conformance, TSan & Fuzz Replay
+        run: |
+          make test-asan-conformance CONFORMANCE_FLAGS=--strict
+          make test-tsan
+          make fuzz-replay
 
   fuzz-smoke:
     runs-on: ubuntu-latest
@@ -71,7 +127,7 @@ jobs:
       - name: Install LLVM 18 with libFuzzer
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev
+          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev libzstd-dev libsimdjson-dev libsqlite3-dev libsodium-dev libssh-dev
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
 
