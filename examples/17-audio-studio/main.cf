@@ -1,0 +1,71 @@
+package main
+
+import "core:fs"
+import "core:json"
+import "ext:audio"
+import "ext:audio/synth"
+
+fn main() {
+    try audio.init(48000, 2)
+    defer audio.close()
+    audio.set_master_volume(0.85)
+
+    // 1. Editable felt piano + lo-fi drum groove as a seamless looping bed
+    mut seq := synth.sequence(96.0, 8.0)
+    seq.swing = 0.14
+    seq.drum_grid(synth.kick_808(), "X.......x..x....|X.......x.....o.")
+    seq.drum_grid(synth.snare_lofi(), "....X.......X...|....X.......X..o")
+    seq.drum_grid(synth.hihat_closed(), "x.o.x.o.x.o.x.oo|x.o.x.o.x.o.x.o.", 0.25, 0.25, -4.0)
+
+    mut felt := synth.piano_felt()
+    felt.warmth = 0.78
+    seq.chord(synth.Instrument::Key(felt), 0.0, audio.chord_notes("Cmaj7"), 3.5, 0.03)
+    seq.chord(synth.Instrument::Key(felt), 4.0, audio.chord_notes("Am9"), 3.5, 0.03)
+    bg_loop := seq.render(true)
+
+    // 2. Rhodes victory arpeggio with stereo shimmer
+    mut keys := synth.rhodes()
+    keys.reverb = 0.30
+    win_wave := keys.render_chord(["C5", "E5", "G5", "C6"], 0.85, 0.048, 0.85)
+
+    // 3. Expressive character speech bark
+    mut npc := synth.char_bark_friendly()
+    npc.formant_shift = 1.18
+    bark_wave := npc.render_bark("Ready to play?", "E4", 1.1)
+
+    // 4. Guided 3-layer UI click bank (Transient + Body + Tail)
+    mut click_design := synth.design(0.08)
+    click_design.add_transient(5.0, 3400.0, 2.0, -9.0)
+    click_design.add_drum(synth.ui_click_mech(), 0.0, -3.0)
+    click_design.add_note(synth.Instrument::Key(synth.ui_crystal()), "G6", 0.004, 0.045, -14.0)
+    mut click_bank := audio.sound_bank(click_design.render_variants(4), 20)
+    click_bank.play(audio.PlayOpts{pitch_jitter: 0.35, gain_jitter: 1.0})
+
+    // 5. JSON preset round-trip
+    preset_json := json.stringify(keys)
+    loaded_keys := try json.parse[synth.KeyProfile](preset_json)
+    assert(loaded_keys.reverb > 0.29)
+
+    // 6. Real-time PolySynth streaming into audio.Stream
+    mut ps := synth.poly_synth(48000, 16)
+    ps.set_instrument(synth.Instrument::Synth(synth.warm_pad()))
+    ps.note_on(1, "C4", 0.7)
+    ps.note_on(2, "G4", 0.7)
+    stream := try audio.open_stream(48000, 2)
+    ps.pump(stream, 2048, 512)
+    ps.all_notes_off()
+    stream.close()
+
+    // Export studio WAV previews cleanly
+    loop_path := "studio_loop.wav"
+    win_path := "studio_win.wav"
+    bark_path := "studio_bark.wav"
+    defer fs.remove(loop_path)
+    defer fs.remove(win_path)
+    defer fs.remove(bark_path)
+    try audio.save_wav(bg_loop, loop_path)
+    try audio.save_wav(win_wave, win_path)
+    try audio.save_wav(bark_wave, bark_path)
+
+    println("Studio renders: loop={}f, win={}f, bark={}f, json={}B", bg_loop.frame_count(), win_wave.frame_count(), bark_wave.frame_count(), preset_json.length())
+}

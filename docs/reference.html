@@ -2053,7 +2053,7 @@ syncCfireThemeBtn();
           <span class="material-symbols-outlined sidebar-chevron" aria-hidden="true">expand_more</span>
         </button>
         <select class="mobile-topic-select" id="ref-mobile-pane-select" aria-label="Jump to module" onchange="if(this.value)navigateToRefPane(this.value)">
-          <option value="overview">Overview (41 Modules)</option>
+          <option value="overview">Overview (42 Modules)</option>
           <option value="mod-builtin">builtin (203 fns)</option>
           <option value="mod-build">core:build (23 fns)</option>
           <option value="mod-cli">core:cli (6 fns)</option>
@@ -2084,7 +2084,8 @@ syncCfireThemeBtn();
           <option value="mod-time">core:time (42 fns)</option>
           <option value="mod-unicode">core:unicode (6 fns)</option>
           <option value="mod-ai">ext:ai (59 fns)</option>
-          <option value="mod-audio">ext:audio (47 fns)</option>
+          <option value="mod-audio">ext:audio (79 fns)</option>
+          <option value="mod-synth">ext:audio/synth (75 fns)</option>
           <option value="mod-zstd">ext:compress/zstd (4 fns)</option>
           <option value="mod-sodium">ext:crypto/sodium (9 fns)</option>
           <option value="mod-sqlite">ext:db/sqlite (15 fns)</option>
@@ -2105,7 +2106,7 @@ syncCfireThemeBtn();
           <div id="ref-search-results" class="search-results-dropdown"></div>
         </div>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0; margin-bottom: 0.75rem;">
-          <li class="nav-item"><a href="#overview" id="nav-pane-overview" class="active" onclick="navigateToRefPane('overview'); return false;"><strong>Overview (All 41 Modules)</strong></a></li>
+          <li class="nav-item"><a href="#overview" id="nav-pane-overview" class="active" onclick="navigateToRefPane('overview'); return false;"><strong>Overview (All 42 Modules)</strong></a></li>
         </ul>
         <h4>Builtin Types</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
@@ -2142,10 +2143,11 @@ syncCfireThemeBtn();
           <li class="nav-item"><a href="#mod-time" id="nav-pane-mod-time" onclick="navigateToRefPane('mod-time'); return false;"><code>core:time</code> <span style="color:var(--muted);font-size:0.75rem;">(42)</span></a></li>
           <li class="nav-item"><a href="#mod-unicode" id="nav-pane-mod-unicode" onclick="navigateToRefPane('mod-unicode'); return false;"><code>core:unicode</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
         </ul>
-        <h4 style="margin-top:1rem;">Domain Extensions (12)</h4>
+        <h4 style="margin-top:1rem;">Domain Extensions (13)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
           <li class="nav-item"><a href="#mod-ai" id="nav-pane-mod-ai" onclick="navigateToRefPane('mod-ai'); return false;"><code>ext:ai</code> <span style="color:var(--muted);font-size:0.75rem;">(59)</span></a></li>
-          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(47)</span></a></li>
+          <li class="nav-item"><a href="#mod-audio" id="nav-pane-mod-audio" onclick="navigateToRefPane('mod-audio'); return false;"><code>ext:audio</code> <span style="color:var(--muted);font-size:0.75rem;">(79)</span></a></li>
+          <li class="nav-item"><a href="#mod-synth" id="nav-pane-mod-synth" onclick="navigateToRefPane('mod-synth'); return false;"><code>ext:audio/synth</code> <span style="color:var(--muted);font-size:0.75rem;">(75)</span></a></li>
           <li class="nav-item"><a href="#mod-zstd" id="nav-pane-mod-zstd" onclick="navigateToRefPane('mod-zstd'); return false;"><code>ext:compress/zstd</code> <span style="color:var(--muted);font-size:0.75rem;">(4)</span></a></li>
           <li class="nav-item"><a href="#mod-sodium" id="nav-pane-mod-sodium" onclick="navigateToRefPane('mod-sodium'); return false;"><code>ext:crypto/sodium</code> <span style="color:var(--muted);font-size:0.75rem;">(9)</span></a></li>
           <li class="nav-item"><a href="#mod-sqlite" id="nav-pane-mod-sqlite" onclick="navigateToRefPane('mod-sqlite'); return false;"><code>ext:db/sqlite</code> <span style="color:var(--muted);font-size:0.75rem;">(15)</span></a></li>
@@ -2223,12 +2225,12 @@ syncCfireThemeBtn();
           <span>/</span>
           <a href="#overview" onclick="navigateToRefPane('overview'); return false;">Stdlib Reference</a>
           <span>/</span>
-          <span class="crumb-current" id="ref-active-crumb">Overview (All 41 Modules)</span>
+          <span class="crumb-current" id="ref-active-crumb">Overview (All 42 Modules)</span>
         </div>
         <div class="toolbar-actions">
           <div class="reader-mode-toggle" role="group" aria-label="Reference Reading Mode">
             <button type="button" class="mode-btn active" id="btn-ref-module" onclick="setRefMode('module')" title="Single-module focused view">Module View</button>
-            <button type="button" class="mode-btn" id="btn-ref-all" onclick="setRefMode('all')" title="Continuous all-modules view">View All (41)</button>
+            <button type="button" class="mode-btn" id="btn-ref-all" onclick="setRefMode('all')" title="Continuous all-modules view">View All (42)</button>
           </div>
           <button type="button" class="btn-toolbar-ai" onclick="openAiModal()" title="Generate context-rich AI prompt for this module">
             <span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">auto_awesome</span>
@@ -2236,9 +2238,9 @@ syncCfireThemeBtn();
           </button>
         </div>
       </div>
-      <article class="ref-pane active" id="ref-pane-overview" data-pane-id="overview" data-pane-short="Overview" data-pane-title="Overview (All 41 Modules)">
+      <article class="ref-pane active" id="ref-pane-overview" data-pane-id="overview" data-pane-short="Overview" data-pane-title="Overview (All 42 Modules)">
         <h1>Standard Library &amp; Diagnostics Reference</h1>
-        <p class="subtitle" style="margin:0 0 1.5rem;">41 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (12 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 41 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
+        <p class="subtitle" style="margin:0 0 1.5rem;">42 modules organized into three explicit package namespaces — <strong><code>core:*</code> Foundational Core</strong> (28 zero-setup ISO C++23 &amp; baseline OS modules), <strong><code>ext:*</code> Domain Extensions</strong> (13 opt-in native C library, WebUI, and AI engine modules), and <strong><code>vendor:*</code> Third-Party Libraries</strong> (0 bundled C/C++ graphics engines) — plus 41 semantic diagnostics, verified by <code>cfire doc --check</code>.</p>
         <div class="ref-category-title">core:* — Text, Containers, Math &amp; Data Formats</div>
         <div class="ref-category-grid">
           <a href="#mod-unicode" class="ref-mod-card" onclick="navigateToRefPane('mod-unicode'); return false;">
@@ -2536,7 +2538,7 @@ and an MCP JSON-RPC server.</div>
           <a href="#mod-audio" class="ref-mod-card" onclick="navigateToRefPane('mod-audio'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">ext:audio</span>
-              <span class="ref-mod-card-count">47 fns</span>
+              <span class="ref-mod-card-count">79 fns</span>
             </div>
             <div class="ref-mod-card-title">Audio Engine, Polyphonic Mixer, Synth &amp; WAV (`ext:audio`)</div>
             <div class="ref-mod-card-desc">Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback
@@ -2850,10 +2852,10 @@ streaming (<code>app.on</code>, <code>app.emit</code>), reactive key-value state
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#overview" class="pager-card prev" onclick="navigateToRefPane('overview'); return false;">
             <span class="pager-dir">&larr; Overview</span>
-            <span class="pager-title">All 41 Standard Library Modules</span>
+            <span class="pager-title">All 42 Standard Library Modules</span>
           </a>
           <a href="#mod-build" class="pager-card next" onclick="navigateToRefPane('mod-build'); return false;">
-            <span class="pager-dir">Next Module (2/41) &rarr;</span>
+            <span class="pager-dir">Next Module (2/42) &rarr;</span>
             <span class="pager-title">core:build &mdash; Declarative Project &amp; Cross-Platform Build System (`build.cf`) (`core:build`)</span>
           </a>
         </nav>
@@ -2947,11 +2949,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-builtin" class="pager-card prev" onclick="navigateToRefPane('mod-builtin'); return false;">
-            <span class="pager-dir">&larr; Previous Module (1/41)</span>
+            <span class="pager-dir">&larr; Previous Module (1/42)</span>
             <span class="pager-title">builtin &mdash; Builtin Types: Methods, Associated Items &amp; make</span>
           </a>
           <a href="#mod-cli" class="pager-card next" onclick="navigateToRefPane('mod-cli'); return false;">
-            <span class="pager-dir">Next Module (3/41) &rarr;</span>
+            <span class="pager-dir">Next Module (3/42) &rarr;</span>
             <span class="pager-title">core:cli &mdash; Command-Line Argument Parser &amp; Interactive Prompts (`core:cli`)</span>
           </a>
         </nav>
@@ -2992,11 +2994,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-build" class="pager-card prev" onclick="navigateToRefPane('mod-build'); return false;">
-            <span class="pager-dir">&larr; Previous Module (2/41)</span>
+            <span class="pager-dir">&larr; Previous Module (2/42)</span>
             <span class="pager-title">core:build &mdash; Declarative Project &amp; Cross-Platform Build System (`build.cf`) (`core:build`)</span>
           </a>
           <a href="#mod-collections" class="pager-card next" onclick="navigateToRefPane('mod-collections'); return false;">
-            <span class="pager-dir">Next Module (4/41) &rarr;</span>
+            <span class="pager-dir">Next Module (4/42) &rarr;</span>
             <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque) (`core:collections`)</span>
           </a>
         </nav>
@@ -3146,11 +3148,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-cli" class="pager-card prev" onclick="navigateToRefPane('mod-cli'); return false;">
-            <span class="pager-dir">&larr; Previous Module (3/41)</span>
+            <span class="pager-dir">&larr; Previous Module (3/42)</span>
             <span class="pager-title">core:cli &mdash; Command-Line Argument Parser &amp; Interactive Prompts (`core:cli`)</span>
           </a>
           <a href="#mod-aes" class="pager-card next" onclick="navigateToRefPane('mod-aes'); return false;">
-            <span class="pager-dir">Next Module (5/41) &rarr;</span>
+            <span class="pager-dir">Next Module (5/42) &rarr;</span>
             <span class="pager-title">core:crypto/aes &mdash; AES-256 Symmetric Encryption &amp; GCM AEAD (`core:crypto/aes`)</span>
           </a>
         </nav>
@@ -3200,11 +3202,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-collections" class="pager-card prev" onclick="navigateToRefPane('mod-collections'); return false;">
-            <span class="pager-dir">&larr; Previous Module (4/41)</span>
+            <span class="pager-dir">&larr; Previous Module (4/42)</span>
             <span class="pager-title">core:collections &mdash; Generic Containers (Set, Map, SortedSet, SortedMap, PriorityQueue, MinQueue, Deque) (`core:collections`)</span>
           </a>
           <a href="#mod-blake3" class="pager-card next" onclick="navigateToRefPane('mod-blake3'); return false;">
-            <span class="pager-dir">Next Module (6/41) &rarr;</span>
+            <span class="pager-dir">Next Module (6/42) &rarr;</span>
             <span class="pager-title">core:crypto/blake3 &mdash; Cryptographic 256-Bit Digest (`core:crypto/blake3`)</span>
           </a>
         </nav>
@@ -3231,11 +3233,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-aes" class="pager-card prev" onclick="navigateToRefPane('mod-aes'); return false;">
-            <span class="pager-dir">&larr; Previous Module (5/41)</span>
+            <span class="pager-dir">&larr; Previous Module (5/42)</span>
             <span class="pager-title">core:crypto/aes &mdash; AES-256 Symmetric Encryption &amp; GCM AEAD (`core:crypto/aes`)</span>
           </a>
           <a href="#mod-hmac" class="pager-card next" onclick="navigateToRefPane('mod-hmac'); return false;">
-            <span class="pager-dir">Next Module (7/41) &rarr;</span>
+            <span class="pager-dir">Next Module (7/42) &rarr;</span>
             <span class="pager-title">core:crypto/hmac &mdash; Keyed Authentication &amp; Key Derivation (`core:crypto/hmac`)</span>
           </a>
         </nav>
@@ -3274,11 +3276,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-blake3" class="pager-card prev" onclick="navigateToRefPane('mod-blake3'); return false;">
-            <span class="pager-dir">&larr; Previous Module (6/41)</span>
+            <span class="pager-dir">&larr; Previous Module (6/42)</span>
             <span class="pager-title">core:crypto/blake3 &mdash; Cryptographic 256-Bit Digest (`core:crypto/blake3`)</span>
           </a>
           <a href="#mod-sha256" class="pager-card next" onclick="navigateToRefPane('mod-sha256'); return false;">
-            <span class="pager-dir">Next Module (8/41) &rarr;</span>
+            <span class="pager-dir">Next Module (8/42) &rarr;</span>
             <span class="pager-title">core:crypto/sha256 &mdash; Cryptographic SHA-256 Digest &amp; CSPRNG (`core:crypto/sha256`)</span>
           </a>
         </nav>
@@ -3309,11 +3311,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-hmac" class="pager-card prev" onclick="navigateToRefPane('mod-hmac'); return false;">
-            <span class="pager-dir">&larr; Previous Module (7/41)</span>
+            <span class="pager-dir">&larr; Previous Module (7/42)</span>
             <span class="pager-title">core:crypto/hmac &mdash; Keyed Authentication &amp; Key Derivation (`core:crypto/hmac`)</span>
           </a>
           <a href="#mod-base64" class="pager-card next" onclick="navigateToRefPane('mod-base64'); return false;">
-            <span class="pager-dir">Next Module (9/41) &rarr;</span>
+            <span class="pager-dir">Next Module (9/42) &rarr;</span>
             <span class="pager-title">core:encoding/base64 &mdash; RFC 4648 Base64 &amp; URL-Safe Encoding/Decoding (`core:encoding/base64`)</span>
           </a>
         </nav>
@@ -3345,11 +3347,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sha256" class="pager-card prev" onclick="navigateToRefPane('mod-sha256'); return false;">
-            <span class="pager-dir">&larr; Previous Module (8/41)</span>
+            <span class="pager-dir">&larr; Previous Module (8/42)</span>
             <span class="pager-title">core:crypto/sha256 &mdash; Cryptographic SHA-256 Digest &amp; CSPRNG (`core:crypto/sha256`)</span>
           </a>
           <a href="#mod-csv" class="pager-card next" onclick="navigateToRefPane('mod-csv'); return false;">
-            <span class="pager-dir">Next Module (10/41) &rarr;</span>
+            <span class="pager-dir">Next Module (10/42) &rarr;</span>
             <span class="pager-title">core:encoding/csv &mdash; RFC 4180 CSV Parsing &amp; Stringification (`core:encoding/csv`)</span>
           </a>
         </nav>
@@ -3384,11 +3386,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-base64" class="pager-card prev" onclick="navigateToRefPane('mod-base64'); return false;">
-            <span class="pager-dir">&larr; Previous Module (9/41)</span>
+            <span class="pager-dir">&larr; Previous Module (9/42)</span>
             <span class="pager-title">core:encoding/base64 &mdash; RFC 4648 Base64 &amp; URL-Safe Encoding/Decoding (`core:encoding/base64`)</span>
           </a>
           <a href="#mod-hex" class="pager-card next" onclick="navigateToRefPane('mod-hex'); return false;">
-            <span class="pager-dir">Next Module (11/41) &rarr;</span>
+            <span class="pager-dir">Next Module (11/42) &rarr;</span>
             <span class="pager-title">core:encoding/hex &mdash; Hexadecimal Encoding &amp; Decoding (`core:encoding/hex`)</span>
           </a>
         </nav>
@@ -3420,11 +3422,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-csv" class="pager-card prev" onclick="navigateToRefPane('mod-csv'); return false;">
-            <span class="pager-dir">&larr; Previous Module (10/41)</span>
+            <span class="pager-dir">&larr; Previous Module (10/42)</span>
             <span class="pager-title">core:encoding/csv &mdash; RFC 4180 CSV Parsing &amp; Stringification (`core:encoding/csv`)</span>
           </a>
           <a href="#mod-fs" class="pager-card next" onclick="navigateToRefPane('mod-fs'); return false;">
-            <span class="pager-dir">Next Module (12/41) &rarr;</span>
+            <span class="pager-dir">Next Module (12/42) &rarr;</span>
             <span class="pager-title">core:fs &mdash; Filesystem &amp; Zero-Copy Byte I/O (`core:fs`)</span>
           </a>
         </nav>
@@ -3518,11 +3520,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-hex" class="pager-card prev" onclick="navigateToRefPane('mod-hex'); return false;">
-            <span class="pager-dir">&larr; Previous Module (11/41)</span>
+            <span class="pager-dir">&larr; Previous Module (11/42)</span>
             <span class="pager-title">core:encoding/hex &mdash; Hexadecimal Encoding &amp; Decoding (`core:encoding/hex`)</span>
           </a>
           <a href="#mod-json" class="pager-card next" onclick="navigateToRefPane('mod-json'); return false;">
-            <span class="pager-dir">Next Module (13/41) &rarr;</span>
+            <span class="pager-dir">Next Module (13/42) &rarr;</span>
             <span class="pager-title">core:json &mdash; Compile-Time SIMD JSON Reflection &amp; Dynamic DOM (`core:json`)</span>
           </a>
         </nav>
@@ -3594,11 +3596,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-fs" class="pager-card prev" onclick="navigateToRefPane('mod-fs'); return false;">
-            <span class="pager-dir">&larr; Previous Module (12/41)</span>
+            <span class="pager-dir">&larr; Previous Module (12/42)</span>
             <span class="pager-title">core:fs &mdash; Filesystem &amp; Zero-Copy Byte I/O (`core:fs`)</span>
           </a>
           <a href="#mod-keychain" class="pager-card next" onclick="navigateToRefPane('mod-keychain'); return false;">
-            <span class="pager-dir">Next Module (14/41) &rarr;</span>
+            <span class="pager-dir">Next Module (14/42) &rarr;</span>
             <span class="pager-title">core:keychain &mdash; Native OS Credential Keychain &amp; Apple Biometric Auth (`core:keychain`)</span>
           </a>
         </nav>
@@ -3633,11 +3635,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-json" class="pager-card prev" onclick="navigateToRefPane('mod-json'); return false;">
-            <span class="pager-dir">&larr; Previous Module (13/41)</span>
+            <span class="pager-dir">&larr; Previous Module (13/42)</span>
             <span class="pager-title">core:json &mdash; Compile-Time SIMD JSON Reflection &amp; Dynamic DOM (`core:json`)</span>
           </a>
           <a href="#mod-log" class="pager-card next" onclick="navigateToRefPane('mod-log'); return false;">
-            <span class="pager-dir">Next Module (15/41) &rarr;</span>
+            <span class="pager-dir">Next Module (15/42) &rarr;</span>
             <span class="pager-title">core:log &mdash; Structured Leveled Logging (`core:log`)</span>
           </a>
         </nav>
@@ -3683,11 +3685,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-keychain" class="pager-card prev" onclick="navigateToRefPane('mod-keychain'); return false;">
-            <span class="pager-dir">&larr; Previous Module (14/41)</span>
+            <span class="pager-dir">&larr; Previous Module (14/42)</span>
             <span class="pager-title">core:keychain &mdash; Native OS Credential Keychain &amp; Apple Biometric Auth (`core:keychain`)</span>
           </a>
           <a href="#mod-math" class="pager-card next" onclick="navigateToRefPane('mod-math'); return false;">
-            <span class="pager-dir">Next Module (16/41) &rarr;</span>
+            <span class="pager-dir">Next Module (16/42) &rarr;</span>
             <span class="pager-title">core:math &mdash; Math Constants &amp; Multi-Input Functions (`core:math`)</span>
           </a>
         </nav>
@@ -3728,11 +3730,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-log" class="pager-card prev" onclick="navigateToRefPane('mod-log'); return false;">
-            <span class="pager-dir">&larr; Previous Module (15/41)</span>
+            <span class="pager-dir">&larr; Previous Module (15/42)</span>
             <span class="pager-title">core:log &mdash; Structured Leveled Logging (`core:log`)</span>
           </a>
           <a href="#mod-net" class="pager-card next" onclick="navigateToRefPane('mod-net'); return false;">
-            <span class="pager-dir">Next Module (17/41) &rarr;</span>
+            <span class="pager-dir">Next Module (17/42) &rarr;</span>
             <span class="pager-title">core:net &mdash; POSIX BSD TCP Sockets &amp; Loopback Networking (`core:net`)</span>
           </a>
         </nav>
@@ -3798,11 +3800,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-math" class="pager-card prev" onclick="navigateToRefPane('mod-math'); return false;">
-            <span class="pager-dir">&larr; Previous Module (16/41)</span>
+            <span class="pager-dir">&larr; Previous Module (16/42)</span>
             <span class="pager-title">core:math &mdash; Math Constants &amp; Multi-Input Functions (`core:math`)</span>
           </a>
           <a href="#mod-http" class="pager-card next" onclick="navigateToRefPane('mod-http'); return false;">
-            <span class="pager-dir">Next Module (18/41) &rarr;</span>
+            <span class="pager-dir">Next Module (18/42) &rarr;</span>
             <span class="pager-title">core:net/http &mdash; HTTP/1.1 &amp; HTTPS Client, Server &amp; Router (`core:net/http`)</span>
           </a>
         </nav>
@@ -3903,11 +3905,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-net" class="pager-card prev" onclick="navigateToRefPane('mod-net'); return false;">
-            <span class="pager-dir">&larr; Previous Module (17/41)</span>
+            <span class="pager-dir">&larr; Previous Module (17/42)</span>
             <span class="pager-title">core:net &mdash; POSIX BSD TCP Sockets &amp; Loopback Networking (`core:net`)</span>
           </a>
           <a href="#mod-ipc" class="pager-card next" onclick="navigateToRefPane('mod-ipc'); return false;">
-            <span class="pager-dir">Next Module (19/41) &rarr;</span>
+            <span class="pager-dir">Next Module (19/42) &rarr;</span>
             <span class="pager-title">core:net/ipc &mdash; Cross-Platform Local IPC &amp; Peer Credentials (`core:net/ipc`)</span>
           </a>
         </nav>
@@ -3973,11 +3975,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-http" class="pager-card prev" onclick="navigateToRefPane('mod-http'); return false;">
-            <span class="pager-dir">&larr; Previous Module (18/41)</span>
+            <span class="pager-dir">&larr; Previous Module (18/42)</span>
             <span class="pager-title">core:net/http &mdash; HTTP/1.1 &amp; HTTPS Client, Server &amp; Router (`core:net/http`)</span>
           </a>
           <a href="#mod-tls" class="pager-card next" onclick="navigateToRefPane('mod-tls'); return false;">
-            <span class="pager-dir">Next Module (20/41) &rarr;</span>
+            <span class="pager-dir">Next Module (20/42) &rarr;</span>
             <span class="pager-title">core:net/tls &mdash; TLS 1.2 / 1.3 &amp; X.509 Certificate Engine (`core:net/tls`)</span>
           </a>
         </nav>
@@ -4027,11 +4029,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-ipc" class="pager-card prev" onclick="navigateToRefPane('mod-ipc'); return false;">
-            <span class="pager-dir">&larr; Previous Module (19/41)</span>
+            <span class="pager-dir">&larr; Previous Module (19/42)</span>
             <span class="pager-title">core:net/ipc &mdash; Cross-Platform Local IPC &amp; Peer Credentials (`core:net/ipc`)</span>
           </a>
           <a href="#mod-url" class="pager-card next" onclick="navigateToRefPane('mod-url'); return false;">
-            <span class="pager-dir">Next Module (21/41) &rarr;</span>
+            <span class="pager-dir">Next Module (21/42) &rarr;</span>
             <span class="pager-title">core:net/url &mdash; RFC 3986 URL Parsing &amp; Percent-Encoding (`core:net/url`)</span>
           </a>
         </nav>
@@ -4070,11 +4072,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-tls" class="pager-card prev" onclick="navigateToRefPane('mod-tls'); return false;">
-            <span class="pager-dir">&larr; Previous Module (20/41)</span>
+            <span class="pager-dir">&larr; Previous Module (20/42)</span>
             <span class="pager-title">core:net/tls &mdash; TLS 1.2 / 1.3 &amp; X.509 Certificate Engine (`core:net/tls`)</span>
           </a>
           <a href="#mod-websocket" class="pager-card next" onclick="navigateToRefPane('mod-websocket'); return false;">
-            <span class="pager-dir">Next Module (22/41) &rarr;</span>
+            <span class="pager-dir">Next Module (22/42) &rarr;</span>
             <span class="pager-title">core:net/websocket &mdash; RFC 6455 High-Level WebSockets &amp; WSS Client &amp; Server (`core:net/websocket`)</span>
           </a>
         </nav>
@@ -4150,11 +4152,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-url" class="pager-card prev" onclick="navigateToRefPane('mod-url'); return false;">
-            <span class="pager-dir">&larr; Previous Module (21/41)</span>
+            <span class="pager-dir">&larr; Previous Module (21/42)</span>
             <span class="pager-title">core:net/url &mdash; RFC 3986 URL Parsing &amp; Percent-Encoding (`core:net/url`)</span>
           </a>
           <a href="#mod-os" class="pager-card next" onclick="navigateToRefPane('mod-os'); return false;">
-            <span class="pager-dir">Next Module (23/41) &rarr;</span>
+            <span class="pager-dir">Next Module (23/42) &rarr;</span>
             <span class="pager-title">core:os &mdash; Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses (`core:os`)</span>
           </a>
         </nav>
@@ -4223,11 +4225,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-websocket" class="pager-card prev" onclick="navigateToRefPane('mod-websocket'); return false;">
-            <span class="pager-dir">&larr; Previous Module (22/41)</span>
+            <span class="pager-dir">&larr; Previous Module (22/42)</span>
             <span class="pager-title">core:net/websocket &mdash; RFC 6455 High-Level WebSockets &amp; WSS Client &amp; Server (`core:net/websocket`)</span>
           </a>
           <a href="#mod-rand" class="pager-card next" onclick="navigateToRefPane('mod-rand'); return false;">
-            <span class="pager-dir">Next Module (24/41) &rarr;</span>
+            <span class="pager-dir">Next Module (24/42) &rarr;</span>
             <span class="pager-title">core:rand &mdash; Pseudo-Random &amp; CSPRNG Generation (`core:rand`)</span>
           </a>
         </nav>
@@ -4271,11 +4273,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-os" class="pager-card prev" onclick="navigateToRefPane('mod-os'); return false;">
-            <span class="pager-dir">&larr; Previous Module (23/41)</span>
+            <span class="pager-dir">&larr; Previous Module (23/42)</span>
             <span class="pager-title">core:os &mdash; Environment, App Directories, Terminal, Pipes, URLs &amp; Subprocesses (`core:os`)</span>
           </a>
           <a href="#mod-regex" class="pager-card next" onclick="navigateToRefPane('mod-regex'); return false;">
-            <span class="pager-dir">Next Module (25/41) &rarr;</span>
+            <span class="pager-dir">Next Module (25/42) &rarr;</span>
             <span class="pager-title">core:regex &mdash; ECMAScript Regular Expressions (`core:regex`)</span>
           </a>
         </nav>
@@ -4324,11 +4326,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-rand" class="pager-card prev" onclick="navigateToRefPane('mod-rand'); return false;">
-            <span class="pager-dir">&larr; Previous Module (24/41)</span>
+            <span class="pager-dir">&larr; Previous Module (24/42)</span>
             <span class="pager-title">core:rand &mdash; Pseudo-Random &amp; CSPRNG Generation (`core:rand`)</span>
           </a>
           <a href="#mod-sync" class="pager-card next" onclick="navigateToRefPane('mod-sync'); return false;">
-            <span class="pager-dir">Next Module (26/41) &rarr;</span>
+            <span class="pager-dir">Next Module (26/42) &rarr;</span>
             <span class="pager-title">core:sync &mdash; Thread-Safe Typed Channels &amp; Mutexes (`core:sync`)</span>
           </a>
         </nav>
@@ -4407,11 +4409,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-regex" class="pager-card prev" onclick="navigateToRefPane('mod-regex'); return false;">
-            <span class="pager-dir">&larr; Previous Module (25/41)</span>
+            <span class="pager-dir">&larr; Previous Module (25/42)</span>
             <span class="pager-title">core:regex &mdash; ECMAScript Regular Expressions (`core:regex`)</span>
           </a>
           <a href="#mod-context" class="pager-card next" onclick="navigateToRefPane('mod-context'); return false;">
-            <span class="pager-dir">Next Module (27/41) &rarr;</span>
+            <span class="pager-dir">Next Module (27/42) &rarr;</span>
             <span class="pager-title">core:sync/context &mdash; Cancellation Tokens &amp; Deadline Contexts (`core:sync/context`)</span>
           </a>
         </nav>
@@ -4458,11 +4460,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sync" class="pager-card prev" onclick="navigateToRefPane('mod-sync'); return false;">
-            <span class="pager-dir">&larr; Previous Module (26/41)</span>
+            <span class="pager-dir">&larr; Previous Module (26/42)</span>
             <span class="pager-title">core:sync &mdash; Thread-Safe Typed Channels &amp; Mutexes (`core:sync`)</span>
           </a>
           <a href="#mod-time" class="pager-card next" onclick="navigateToRefPane('mod-time'); return false;">
-            <span class="pager-dir">Next Module (28/41) &rarr;</span>
+            <span class="pager-dir">Next Module (28/42) &rarr;</span>
             <span class="pager-title">core:time &mdash; Time, Calendar Dates, Durations &amp; RFC 3339 Formatting (`core:time`)</span>
           </a>
         </nav>
@@ -4541,11 +4543,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-context" class="pager-card prev" onclick="navigateToRefPane('mod-context'); return false;">
-            <span class="pager-dir">&larr; Previous Module (27/41)</span>
+            <span class="pager-dir">&larr; Previous Module (27/42)</span>
             <span class="pager-title">core:sync/context &mdash; Cancellation Tokens &amp; Deadline Contexts (`core:sync/context`)</span>
           </a>
           <a href="#mod-unicode" class="pager-card next" onclick="navigateToRefPane('mod-unicode'); return false;">
-            <span class="pager-dir">Next Module (29/41) &rarr;</span>
+            <span class="pager-dir">Next Module (29/42) &rarr;</span>
             <span class="pager-title">core:unicode &mdash; Unicode &amp; UTF-8 Text Processing (`core:unicode`)</span>
           </a>
         </nav>
@@ -4586,11 +4588,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-time" class="pager-card prev" onclick="navigateToRefPane('mod-time'); return false;">
-            <span class="pager-dir">&larr; Previous Module (28/41)</span>
+            <span class="pager-dir">&larr; Previous Module (28/42)</span>
             <span class="pager-title">core:time &mdash; Time, Calendar Dates, Durations &amp; RFC 3339 Formatting (`core:time`)</span>
           </a>
           <a href="#mod-ai" class="pager-card next" onclick="navigateToRefPane('mod-ai'); return false;">
-            <span class="pager-dir">Next Module (30/41) &rarr;</span>
+            <span class="pager-dir">Next Module (30/42) &rarr;</span>
             <span class="pager-title">ext:ai &mdash; On-Device &amp; Cloud AI, Agent Orchestration, Document Ingestion &amp; MCP (`ext:ai`)</span>
           </a>
         </nav>
@@ -4728,11 +4730,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-unicode" class="pager-card prev" onclick="navigateToRefPane('mod-unicode'); return false;">
-            <span class="pager-dir">&larr; Previous Module (29/41)</span>
+            <span class="pager-dir">&larr; Previous Module (29/42)</span>
             <span class="pager-title">core:unicode &mdash; Unicode &amp; UTF-8 Text Processing (`core:unicode`)</span>
           </a>
           <a href="#mod-audio" class="pager-card next" onclick="navigateToRefPane('mod-audio'); return false;">
-            <span class="pager-dir">Next Module (31/41) &rarr;</span>
+            <span class="pager-dir">Next Module (31/42) &rarr;</span>
             <span class="pager-title">ext:audio &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV (`ext:audio`)</span>
           </a>
         </nav>
@@ -4741,7 +4743,7 @@ fn main() {
         <h2 id="mod-audio" style="margin-top:0.25rem;"><code>import "ext:audio"</code> &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV (`ext:audio`)</h2>
         <p>Multi-target audio synthesis, RIFF/WAV encoding and decoding, polyphonic <code>Sound</code> playback
 with pitch/pan/looping, and real-time float32 <code>Stream</code> DSP across macOS, iOS, Windows,
-WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WinMM / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 47 exported functions</small></p>
+WebAssembly, and Linux. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WinMM / WebAudio / ALSA)</code> &bull; Namespace: <code>audio.*</code> &bull; 79 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -4770,17 +4772,31 @@ fn main() {
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
           <tbody>
+            <tr><td><code>audio.FilterOpts</code></td><td>struct</td><td>Parameters for static or exponentially swept biquad filtering on a <code>Wave</code>.<br/>Fields: <code>kind: FilterKind</code>, <code>cutoff_hz: f32</code>, <code>end_hz: f32</code>, <code>q: f32</code>, <code>gain_db: f32</code></td></tr>
+            <tr><td><code>audio.ReverbOpts</code></td><td>struct</td><td>Parameters for the 4x4 Hadamard FDN stereo room reverb.<br/>Fields: <code>room: f32</code>, <code>damp: f32</code>, <code>predelay_ms: f32</code>, <code>width: f32</code>, <code>wet: f32</code>, <code>tail_sec: f32</code></td></tr>
+            <tr><td><code>audio.DelayOpts</code></td><td>struct</td><td>Parameters for damped stereo / ping-pong feedback delay.<br/>Fields: <code>time_sec: f32</code>, <code>feedback: f32</code>, <code>damp_hz: f32</code>, <code>ping_pong: bool</code>, <code>wet: f32</code>, <code>tail_sec: f32</code></td></tr>
+            <tr><td><code>audio.MixOpts</code></td><td>struct</td><td>Placement parameters for layering one <code>Wave</code> into another via <code>Wave.mix</code>.<br/>Fields: <code>offset_sec: f32</code>, <code>gain: f32</code>, <code>pan: f32</code></td></tr>
+            <tr><td><code>audio.PlayOpts</code></td><td>struct</td><td>Per-voice playback overrides and anti-fatigue jitter options for <code>Sound.play_ex</code> and <code>SoundBank.play</code>.<br/>Fields: <code>volume: f32</code>, <code>pitch: f32</code>, <code>pan: f32</code>, <code>pitch_jitter: f32</code>, <code>gain_jitter: f32</code>, <code>seed: u32</code></td></tr>
+            <tr><td><code>audio.SoundBank</code></td><td>struct</td><td>Round-robin anti-fatigue pool of sound variations with minimum retrigger cooldown.</td></tr>
             <tr><td><code>audio.Wave</code></td><td>struct</td><td>Interleaved 32-bit float PCM wave buffer.<br/>Fields: <code>samples: []f32</code>, <code>sample_rate: i32</code>, <code>channels: i32</code></td></tr>
             <tr><td><code>audio.Sound</code></td><td>struct</td><td>Polyphonic playable sound handle backed by mixer storage.</td></tr>
             <tr><td><code>audio.Stream</code></td><td>struct</td><td>Real-time push audio stream for custom float32 DSP synthesis.</td></tr>
             <tr><td><code>audio.SessionMode</code></td><td>enum</td><td>OS audio session mixing category.<br/>Variants: <code>Ambient</code>, <code>Playback</code>, <code>Solo</code></td></tr>
-            <tr><td><code>audio.Waveform</code></td><td>enum</td><td>Procedural oscillator waveform shape.<br/>Variants: <code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code></td></tr>
+            <tr><td><code>audio.Waveform</code></td><td>enum</td><td>Procedural oscillator waveform shape (<code>Square</code>, <code>Saw</code>, and <code>Triangle</code> are PolyBLEP anti-aliased).<br/>Variants: <code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code>, <code>PinkNoise</code>, <code>BrownNoise</code></td></tr>
+            <tr><td><code>audio.Scale</code></td><td>enum</td><td>Musical scale intervals for procedural melody and chord helpers.<br/>Variants: <code>Major</code>, <code>Minor</code>, <code>PentatonicMajor</code>, <code>PentatonicMinor</code>, <code>Dorian</code>, <code>Lydian</code>, <code>Mixolydian</code>, <code>Chromatic</code></td></tr>
+            <tr><td><code>audio.FilterKind</code></td><td>enum</td><td>Biquad filter topology for <code>Wave.filter</code> and <code>Wave.filter_sweep</code>.<br/>Variants: <code>Lowpass</code>, <code>Highpass</code>, <code>Bandpass</code>, <code>Notch</code>, <code>PeakEq</code>, <code>LowShelf</code>, <code>HighShelf</code></td></tr>
             <tr><td><code>audio.SfxPreset</code></td><td>enum</td><td>Zero-asset procedural sound effect presets.<br/>Variants: <code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code></td></tr>
           </tbody>
         </table></div>
         <div class="table-wrap api-table-wrap"><table>
           <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
           <tbody>
+            <tr><td><code>fn midi_hz(midi: f32) -&gt; f32</code></td><td><code>cfire_std_ext_audio__midi_hz(...)</code></td><td>Converts a MIDI note number (<code>69.0</code> = A4) to frequency in Hz.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>midi: f32</code> — </li></ul><br/><code>hz := audio.midi_hz(69.0)</code></td></tr>
+            <tr><td><code>fn semitones(base_hz: f32, semis: f32) -&gt; f32</code></td><td><code>cfire_std_ext_audio__semitones(...)</code></td><td>Shifts a frequency by a signed number of semitones.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>base_hz: f32</code> — </li><li><code>semis: f32</code> — </li></ul><br/><code>fifth := audio.semitones(440.0, 7.0)</code></td></tr>
+            <tr><td><code>fn db(decibels: f32) -&gt; f32</code></td><td><code>cfire_std_ext_audio__db(...)</code></td><td>Converts a gain value in decibels (<code>-6.0</code> ≈ <code>0.501</code>) to a linear multiplier.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>decibels: f32</code> — </li></ul><br/><code>gain := audio.db(-6.0)</code></td></tr>
+            <tr><td><code>fn note(name: str) -&gt; f32</code></td><td><code>cfire_std_ext_audio__note(...)</code></td><td>Parses a musical note name (<code>&quot;A4&quot;</code>, <code>&quot;C#5&quot;</code>, <code>&quot;Bb3&quot;</code>) into its frequency in Hz.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>name: str</code> — </li></ul><br/><code>freq := audio.note(&quot;C5&quot;)</code></td></tr>
+            <tr><td><code>fn scale_notes(root: str, scale: Scale, count: i32) -&gt; []str</code></td><td><code>cfire_std_ext_audio__scale_notes(...)</code></td><td>Generates <code>count</code> ascending note names starting at <code>root</code> in the given <code>Scale</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>root: str</code> — </li><li><code>scale: Scale</code> — </li><li><code>count: i32</code> — </li></ul><br/><code>arp := audio.scale_notes(&quot;C5&quot;, audio.Scale::PentatonicMajor, 5)</code></td></tr>
+            <tr><td><code>fn chord_notes(symbol: str) -&gt; []str</code></td><td><code>cfire_std_ext_audio__chord_notes(...)</code></td><td>Expands a chord symbol (<code>&quot;C&quot;</code>, <code>&quot;Am9&quot;</code>, <code>&quot;Cmaj7&quot;</code>, <code>&quot;F#m7&quot;</code>, <code>&quot;G5&quot;</code>) into note names.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>symbol: str</code> — </li></ul><br/><code>chord := audio.chord_notes(&quot;Cmaj7&quot;)</code></td></tr>
             <tr><td><code>fn init(sample_rate: i32 = ..., channels: i32 = ...) -&gt; void!</code></td><td><code>cfire_std_ext_audio__init(...)</code></td><td>Initializes the hardware audio output queue (or headless software mixer in CI).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>sample_rate: i32</code> <em>(default: <code>...</code>)</em> — </li><li><code>channels: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>try audio.init(48000, 2)</code></td></tr>
             <tr><td><code>fn close()</code></td><td><code>cfire_std_ext_audio__close(...)</code></td><td>Stops all active sounds and streams and releases audio hardware resources.<br/><code>defer audio.close()</code></td></tr>
             <tr><td><code>fn is_ready() -&gt; bool</code></td><td><code>cfire_std_ext_audio__is_ready(...)</code></td><td>Returns <code>true</code> if the audio subsystem is initialized.<br/><code>if audio.is_ready() { ... }</code></td></tr>
@@ -4802,6 +4818,27 @@ fn main() {
             <tr><td><code>fn (mut self: Wave) mix_tone_burst(start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32 = ..., kind: Waveform = ...)</code></td><td><code>self.mix_tone_burst()</code></td><td>Mixes an exponentially decaying swept oscillator burst into an existing <code>Wave</code> buffer.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>start_sec: f32</code> — </li><li><code>duration_sec: f32</code> — </li><li><code>start_hz: f32</code> — </li><li><code>end_hz: f32</code> — </li><li><code>amp: f32</code> — </li><li><code>decay_rate: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>kind: Waveform</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.mix_tone_burst(0.0, 0.12, 880.0, 440.0, 0.4, 12.0, audio.Waveform::Sine)</code></td></tr>
             <tr><td><code>fn (mut self: Wave) mix_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = ..., seed: u32 = ...)</code></td><td><code>self.mix_noise_burst()</code></td><td>Mixes an exponentially decaying deterministic noise transient into an existing <code>Wave</code> buffer.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>start_sec: f32</code> — </li><li><code>duration_sec: f32</code> — </li><li><code>amp: f32</code> — </li><li><code>decay_rate: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.mix_noise_burst(0.0, 0.08, 0.35, 18.0)</code></td></tr>
             <tr><td><code>fn (mut self: Wave) clamp_samples(limit: f32 = ...)</code></td><td><code>self.clamp_samples()</code></td><td>Clamps all samples in the <code>Wave</code> buffer to <code>[-limit, limit]</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>limit: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.clamp_samples(0.95)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) filter(opts: FilterOpts)</code></td><td><code>self.filter()</code></td><td>Applies a static or exponentially swept biquad filter in place.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>opts: FilterOpts</code> — </li></ul><br/><code>w.filter(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 1600.0})</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) lowpass(cutoff_hz: f32, q: f32 = ...)</code></td><td><code>self.lowpass()</code></td><td>Applies an in-place lowpass filter with cutoff <code>cutoff_hz</code> and resonance <code>q</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>cutoff_hz: f32</code> — </li><li><code>q: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.lowpass(1200.0)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) highpass(cutoff_hz: f32, q: f32 = ...)</code></td><td><code>self.highpass()</code></td><td>Applies an in-place highpass filter with cutoff <code>cutoff_hz</code> and resonance <code>q</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>cutoff_hz: f32</code> — </li><li><code>q: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.highpass(180.0)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) bandpass(center_hz: f32, q: f32 = ...)</code></td><td><code>self.bandpass()</code></td><td>Applies an in-place bandpass filter centered at <code>center_hz</code> with resonance <code>q</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>center_hz: f32</code> — </li><li><code>q: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.bandpass(2400.0, 1.8)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) filter_sweep(kind: FilterKind, start_hz: f32, end_hz: f32, q: f32 = ...)</code></td><td><code>self.filter_sweep()</code></td><td>Sweeps a biquad filter exponentially from <code>start_hz</code> to <code>end_hz</code> across the <code>Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>kind: FilterKind</code> — </li><li><code>start_hz: f32</code> — </li><li><code>end_hz: f32</code> — </li><li><code>q: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.filter_sweep(audio.FilterKind::Lowpass, 4200.0, 380.0, 1.1)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) saturate(drive: f32 = ...)</code></td><td><code>self.saturate()</code></td><td>Applies smooth <code>tanh</code> tape saturation (<code>drive</code> in <code>0.0..1.0</code>) for analog warmth and glue.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>drive: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.saturate(0.3)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) soft_limit(ceiling: f32 = ...)</code></td><td><code>self.soft_limit()</code></td><td>Soft-limits peaks smoothly to <code>[-ceiling, ceiling]</code> without harsh clipping artifacts.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>ceiling: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.soft_limit(0.95)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) normalize(target_db: f32 = ...)</code></td><td><code>self.normalize()</code></td><td>Peak-normalizes the <code>Wave</code> to <code>target_db</code> and softly limits to <code>0.98</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>target_db: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.normalize(-1.5)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) gain_db(decibels: f32)</code></td><td><code>self.gain_db()</code></td><td>Scales the <code>Wave</code> amplitude by <code>decibels</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>decibels: f32</code> — </li></ul><br/><code>w.gain_db(-6.0)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) fade_in(sec: f32)</code></td><td><code>self.fade_in()</code></td><td>Applies a click-free raised-cosine fade-in over <code>sec</code> seconds.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>sec: f32</code> — </li></ul><br/><code>w.fade_in(0.01)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) fade_out(sec: f32)</code></td><td><code>self.fade_out()</code></td><td>Applies a click-free raised-cosine fade-out over <code>sec</code> seconds.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>sec: f32</code> — </li></ul><br/><code>w.fade_out(0.04)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) trim_silence(threshold_db: f32 = ...)</code></td><td><code>self.trim_silence()</code></td><td>Trims leading and trailing silence below <code>threshold_db</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>threshold_db: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.trim_silence(-54.0)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) set_pan(pan: f32)</code></td><td><code>self.set_pan()</code></td><td>Applies constant-power stereo panning (<code>-1.0</code> left, <code>0.0</code> center, <code>+1.0</code> right).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>pan: f32</code> — </li></ul><br/><code>w.set_pan(-0.35)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) stereo_widen(amount: f32 = ...)</code></td><td><code>self.stereo_widen()</code></td><td>Widens the stereo image using Haas micro-delay and mid/side scaling (<code>0.0..1.0</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>amount: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.stereo_widen(0.4)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) chorus(depth_ms: f32 = ..., rate_hz: f32 = ..., wet: f32 = ...)</code></td><td><code>self.chorus()</code></td><td>Applies a stereo quadrature-LFO chorus modulation effect.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>depth_ms: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>rate_hz: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>wet: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.chorus(3.5, 0.8, 0.3)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) apply_reverb(opts: ReverbOpts)</code></td><td><code>self.apply_reverb()</code></td><td>Applies a configured stereo FDN room reverb (extending the buffer when <code>tail_sec &gt; 0</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>opts: ReverbOpts</code> — </li></ul><br/><code>w.apply_reverb(audio.ReverbOpts{room: 0.5, wet: 0.25, tail_sec: 0.4})</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) reverb(room: f32 = ..., wet: f32 = ...)</code></td><td><code>self.reverb()</code></td><td>Convenience shortcut for adding tasteful stereo room reverb.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>room: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>wet: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w.reverb(0.35, 0.18)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) delay(opts: DelayOpts)</code></td><td><code>self.delay()</code></td><td>Applies damped stereo / ping-pong feedback delay.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>opts: DelayOpts</code> — </li></ul><br/><code>w.delay(audio.DelayOpts{time_sec: 0.2, feedback: 0.35, wet: 0.25, tail_sec: 0.35})</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) mix(other: Wave, opts: MixOpts = ...)</code></td><td><code>self.mix()</code></td><td>Mixes <code>other</code> into <code>self</code> at <code>opts.offset_sec</code> with gain/pan and automatic length growth.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>other: Wave</code> — </li><li><code>opts: MixOpts</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>base.mix(layer, audio.MixOpts{offset_sec: 0.02, gain: audio.db(-3.0), pan: 0.2})</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) append(other: Wave, crossfade_sec: f32 = ...)</code></td><td><code>self.append()</code></td><td>Appends <code>other</code> after <code>self</code> with an optional equal-power crossfade.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>other: Wave</code> — </li><li><code>crossfade_sec: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>a.append(b, 0.02)</code></td></tr>
+            <tr><td><code>fn (mut self: Wave) wrap_loop(loop_sec: f32)</code></td><td><code>self.wrap_loop()</code></td><td>Folds any tail beyond <code>loop_sec</code> additively onto the start so the <code>Wave</code> loops seamlessly without clicks.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>loop_sec: f32</code> — </li></ul><br/><code>w.wrap_loop(4.0)</code></td></tr>
             <tr><td><code>fn encode_wav(wave: Wave) -&gt; []byte</code></td><td><code>cfire_std_ext_audio__encode_wav(...)</code></td><td>Encodes an in-memory <code>Wave</code> into a 16-bit PCM RIFF/WAV byte slice.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>wave: Wave</code> — </li></ul><br/><code>wav_bytes := audio.encode_wav(w)</code></td></tr>
             <tr><td><code>fn decode_wav(data: []byte) -&gt; Wave!</code></td><td><code>cfire_std_ext_audio__decode_wav(...)</code></td><td>Decodes a RIFF/WAV byte slice into a <code>Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>data: []byte</code> — </li></ul><br/><code>w := try audio.decode_wav(wav_bytes)</code></td></tr>
             <tr><td><code>fn save_wav(wave: Wave, path: str) -&gt; void!</code></td><td><code>cfire_std_ext_audio__save_wav(...)</code></td><td>Writes a <code>Wave</code> to disk as a standard <code>.wav</code> file.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>wave: Wave</code> — </li><li><code>path: str</code> — </li></ul><br/><code>try audio.save_wav(w, &quot;tone.wav&quot;)</code></td></tr>
@@ -4809,6 +4846,11 @@ fn main() {
             <tr><td><code>fn load_sound_from_wave(wave: Wave) -&gt; Sound</code></td><td><code>cfire_std_ext_audio__load_sound_from_wave(...)</code></td><td>Registers an in-memory <code>Wave</code> with the polyphonic mixer and returns a playable <code>Sound</code> handle.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>wave: Wave</code> — </li></ul><br/><code>sfx := audio.load_sound_from_wave(coin)</code></td></tr>
             <tr><td><code>fn load_sound(path: str) -&gt; Sound!</code></td><td><code>cfire_std_ext_audio__load_sound(...)</code></td><td>Loads a <code>.wav</code> file from disk into a playable polyphonic <code>Sound</code> handle.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>path: str</code> — </li></ul><br/><code>sfx := try audio.load_sound(&quot;click.wav&quot;)</code></td></tr>
             <tr><td><code>fn (self: Sound) play()</code></td><td><code>self.play()</code></td><td>Triggers polyphonic playback of the sound.<br/><code>sfx.play()</code></td></tr>
+            <tr><td><code>fn (self: Sound) play_ex(opts: PlayOpts)</code></td><td><code>self.play_ex()</code></td><td>Triggers polyphonic playback with per-voice volume, pitch, pan, and jitter without altering shared <code>Sound</code> state.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>opts: PlayOpts</code> — </li></ul><br/><code>sfx.play_ex(audio.PlayOpts{pitch: 1.1, pan: -0.3, pitch_jitter: 0.35})</code></td></tr>
+            <tr><td><code>fn sound_bank(waves: []Wave, cooldown_ms: i32 = ...) -&gt; SoundBank</code></td><td><code>cfire_std_ext_audio__sound_bank(...)</code></td><td>Creates a round-robin <code>SoundBank</code> from synthesized or loaded <code>Wave</code> variations with a retrigger cooldown.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>waves: []Wave</code> — </li><li><code>cooldown_ms: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>mut bank := audio.sound_bank([w1, w2], 25)</code></td></tr>
+            <tr><td><code>fn (mut self: SoundBank) play(opts: PlayOpts = ...)</code></td><td><code>self.play()</code></td><td>Triggers the next variation in the bank if the cooldown window has elapsed.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>opts: PlayOpts</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>bank.play(audio.PlayOpts{pitch_jitter: 0.3, gain_jitter: 1.0})</code></td></tr>
+            <tr><td><code>fn (mut self: SoundBank) set_cooldown_ms(ms: i32)</code></td><td><code>self.set_cooldown_ms()</code></td><td>Updates the minimum retrigger cooldown in milliseconds (<code>0</code> disables throttling).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>ms: i32</code> — </li></ul><br/><code>bank.set_cooldown_ms(30)</code></td></tr>
+            <tr><td><code>fn (self: SoundBank) stop_all()</code></td><td><code>self.stop_all()</code></td><td>Stops all currently playing voices across every variation in the bank.<br/><code>bank.stop_all()</code></td></tr>
             <tr><td><code>fn (self: Sound) stop()</code></td><td><code>self.stop()</code></td><td>Stops active voices playing this sound.<br/><code>sfx.stop()</code></td></tr>
             <tr><td><code>fn (self: Sound) pause()</code></td><td><code>self.pause()</code></td><td>Pauses active voices for this sound.<br/><code>sfx.pause()</code></td></tr>
             <tr><td><code>fn (self: Sound) resume()</code></td><td><code>self.resume()</code></td><td>Resumes paused voices for this sound.<br/><code>sfx.resume()</code></td></tr>
@@ -4832,11 +4874,147 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-ai" class="pager-card prev" onclick="navigateToRefPane('mod-ai'); return false;">
-            <span class="pager-dir">&larr; Previous Module (30/41)</span>
+            <span class="pager-dir">&larr; Previous Module (30/42)</span>
             <span class="pager-title">ext:ai &mdash; On-Device &amp; Cloud AI, Agent Orchestration, Document Ingestion &amp; MCP (`ext:ai`)</span>
           </a>
+          <a href="#mod-synth" class="pager-card next" onclick="navigateToRefPane('mod-synth'); return false;">
+            <span class="pager-dir">Next Module (32/42) &rarr;</span>
+            <span class="pager-title">ext:audio/synth &mdash; Procedural Instruments, Acoustic Profiles, SFX Designer &amp; Sequencer (`ext:audio/synth`)</span>
+          </a>
+        </nav>
+      </article>
+      <article class="ref-pane" id="ref-pane-mod-synth" data-pane-id="mod-synth" data-pane-short="ext:audio/synth" data-pane-title="ext:audio/synth — Procedural Instruments, Acoustic Profiles, SFX Designer &amp; Sequencer (`ext:audio/synth`)">
+        <h2 id="mod-synth" style="margin-top:0.25rem;"><code>import "ext:audio/synth"</code> &mdash; Procedural Instruments, Acoustic Profiles, SFX Designer &amp; Sequencer (`ext:audio/synth`)</h2>
+        <p>Editable acoustic instrument profiles (Drums, Piano/Keys/Mallets, Plucked Strings,
+Formant Voice &amp; Character Barks, Analog/FM Synth), guided 3-layer <code>SoundDesign</code> SFX
+composition, beat-synced <code>Sequence</code> rendering with seamless loop tail wrapping, and
+real-time streaming <code>PolySynth</code> synthesis — all backed by deterministic <code>libcfire_audio.a</code>
+DSP kernels with zero external dependencies. <br/><small style="color:var(--muted)">Auto-linked flags: <code>(AudioToolbox / WinMM / WebAudio / ALSA)</code> &bull; Namespace: <code>synth.*</code> &bull; 75 exported functions</small></p>
+        <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
+        <pre><code>package main
+
+import &quot;ext:audio&quot;
+import &quot;ext:audio/synth&quot;
+
+fn main() {
+    // 1. Editable instrument profile -&gt; chord
+    mut keys := synth.rhodes()
+    keys.warmth = 0.7
+    chord := keys.render_chord(audio.chord_notes(&quot;Cmaj7&quot;), 0.8, 0.03, 0.85)
+
+    // 2. Seamless 1-bar drum loop
+    mut seq := synth.sequence(110.0, 4.0)
+    seq.drum_grid(synth.kick_808(),     &quot;X...x...X...x...&quot;)
+    seq.drum_grid(synth.snare_lofi(),   &quot;....X.......X...&quot;)
+    seq.drum_grid(synth.hihat_closed(), &quot;x.x.x.x.x.x.x.x.&quot;, 0.25, 0.2, -4.0)
+    loop_w := seq.render(true)
+
+    println(&quot;Chord frames: {}, Loop frames: {}&quot;, chord.frame_count(), loop_w.frame_count())
+}</code></pre>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th>Type</th><th>Kind</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>synth.DrumProfile</code></td><td>struct</td><td>Editable drum and percussion synthesis profile (JSON-serializable via <code>core:json</code>).<br/>Fields: <code>kind: DrumKind</code>, <code>pitch_hz: f32</code>, <code>pitch_drop: f32</code>, <code>sweep_ms: f32</code>, <code>decay_sec: f32</code>, <code>click: f32</code>, <code>tone: f32</code>, <code>snare_wire: f32</code>, <code>wire_hz: f32</code>, <code>metal: f32</code>, <code>drive: f32</code>, <code>room: f32</code></td></tr>
+            <tr><td><code>synth.KeyProfile</code></td><td>struct</td><td>Editable piano, electric piano, mallet, and bell profile (JSON-serializable via <code>core:json</code>).<br/>Fields: <code>material: KeyMaterial</code>, <code>brightness: f32</code>, <code>inharmonicity: f32</code>, <code>hammer: f32</code>, <code>tine_fm: f32</code>, <code>decay_sec: f32</code>, <code>release_sec: f32</code>, <code>warmth: f32</code>, <code>detune_cents: f32</code>, <code>stereo_width: f32</code>, <code>reverb: f32</code></td></tr>
+            <tr><td><code>synth.PluckProfile</code></td><td>struct</td><td>Editable Karplus-Strong plucked string profile (JSON-serializable via <code>core:json</code>).<br/>Fields: <code>pick_position: f32</code>, <code>damping: f32</code>, <code>brightness: f32</code>, <code>body_resonance: f32</code>, <code>body_hz: f32</code>, <code>decay_sec: f32</code>, <code>stereo_width: f32</code>, <code>reverb: f32</code></td></tr>
+            <tr><td><code>synth.VoiceProfile</code></td><td>struct</td><td>Editable formant-synthesized vocal, choir, and character bark profile.<br/>Fields: <code>vowel: Vowel</code>, <code>formant_shift: f32</code>, <code>breathiness: f32</code>, <code>vibrato_hz: f32</code>, <code>vibrato_cents: f32</code>, <code>unison: i32</code>, <code>attack_sec: f32</code>, <code>release_sec: f32</code>, <code>reverb: f32</code></td></tr>
+            <tr><td><code>synth.SynthProfile</code></td><td>struct</td><td>Editable PolyBLEP analog subtractive + 2-op FM synth profile (JSON-serializable via <code>core:json</code>).<br/>Fields: <code>wave: audio.Waveform</code>, <code>sub_level: f32</code>, <code>unison: i32</code>, <code>detune_cents: f32</code>, <code>fm_ratio: f32</code>, <code>fm_index: f32</code>, <code>cutoff_hz: f32</code>, <code>filter_env_hz: f32</code>, <code>resonance: f32</code>, <code>attack_sec: f32</code>, <code>decay_sec: f32</code>, <code>sustain: f32</code>, <code>release_sec: f32</code>, <code>drive: f32</code>, <code>reverb: f32</code></td></tr>
+            <tr><td><code>synth.SoundDesign</code></td><td>struct</td><td>Multi-layer SFX builder guiding designers toward Transient + Body + Tail sound design with master glue.<br/>Fields: <code>duration_sec: f32</code>, <code>sample_rate: i32</code>, <code>drive: f32</code>, <code>reverb: audio.ReverbOpts</code>, <code>normalize_db: f32</code></td></tr>
+            <tr><td><code>synth.Sequence</code></td><td>struct</td><td>Musical motif, drum-grid, and seamless ambient loop sequencer.<br/>Fields: <code>bpm: f32</code>, <code>swing: f32</code>, <code>beats: f32</code>, <code>sample_rate: i32</code>, <code>master_reverb: audio.ReverbOpts</code>, <code>master_drive: f32</code>, <code>normalize_db: f32</code></td></tr>
+            <tr><td><code>synth.PolySynth</code></td><td>struct</td><td>Real-time polyphonic synthesizer capable of streaming dynamic notes into <code>audio.Stream</code>.<br/>Fields: <code>sample_rate: i32</code></td></tr>
+            <tr><td><code>synth.DrumKind</code></td><td>enum</td><td>Drum or percussive synthesis topology.<br/>Variants: <code>Kick</code>, <code>Snare</code>, <code>HiHat</code>, <code>Clap</code>, <code>Tom</code>, <code>Cymbal</code>, <code>Rimshot</code>, <code>Woodblock</code>, <code>Shaker</code>, <code>Impact</code></td></tr>
+            <tr><td><code>synth.KeyMaterial</code></td><td>enum</td><td>Modal synthesis material for keyboard, mallet, and bell instruments.<br/>Variants: <code>AcousticPiano</code>, <code>ElectricTine</code>, <code>Marimba</code>, <code>Kalimba</code>, <code>GlassBell</code>, <code>MetalChime</code></td></tr>
+            <tr><td><code>synth.Vowel</code></td><td>enum</td><td>Vocal tract vowel formant shape.<br/>Variants: <code>Ah</code>, <code>Eh</code>, <code>Ee</code>, <code>Oh</code>, <code>Oo</code>, <code>Uh</code></td></tr>
+            <tr><td><code>synth.Instrument</code></td><td>enum</td><td>Tagged wrapper over any editable instrument profile for <code>SoundDesign</code>, <code>Sequence</code>, and <code>PolySynth</code>.<br/>Variants: <code>Drum</code>, <code>Key</code>, <code>Pluck</code>, <code>Voice</code>, <code>Synth</code></td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap api-table-wrap"><table>
+          <thead><tr><th><code>.cf</code> Signature</th><th>C++23 Lowering</th><th>Description &amp; Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>fn kick_808() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__kick_808(...)</code></td><td>Deep punchy 808-style electronic kick drum profile.<br/><code>w := synth.kick_808().render()</code></td></tr>
+            <tr><td><code>fn kick_acoustic() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__kick_acoustic(...)</code></td><td>Tight acoustic kick drum with beater click and warm shell resonance.<br/><code>w := synth.kick_acoustic().render()</code></td></tr>
+            <tr><td><code>fn kick_sub() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__kick_sub(...)</code></td><td>Cinematic sub-bass boom impact profile.<br/><code>w := synth.kick_sub().render()</code></td></tr>
+            <tr><td><code>fn snare_crisp() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__snare_crisp(...)</code></td><td>Crisp modern snare drum with tight shell body and bright wire snap.<br/><code>w := synth.snare_crisp().render()</code></td></tr>
+            <tr><td><code>fn snare_lofi() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__snare_lofi(...)</code></td><td>Warm, muted lo-fi snare drum for chill menus and indie soundtracks.<br/><code>w := synth.snare_lofi().render()</code></td></tr>
+            <tr><td><code>fn hihat_closed() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__hihat_closed(...)</code></td><td>Tight closed metallic hi-hat built from a 6-oscillator inharmonic cluster.<br/><code>w := synth.hihat_closed().render()</code></td></tr>
+            <tr><td><code>fn hihat_open() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__hihat_open(...)</code></td><td>Shimmering open hi-hat with extended decay.<br/><code>w := synth.hihat_open().render()</code></td></tr>
+            <tr><td><code>fn clap_909() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__clap_909(...)</code></td><td>Classic 909-inspired multi-tap stereo hand clap.<br/><code>w := synth.clap_909().render()</code></td></tr>
+            <tr><td><code>fn tom_floor() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__tom_floor(...)</code></td><td>Resonant floor tom with modal overtone decay.<br/><code>w := synth.tom_floor().render()</code></td></tr>
+            <tr><td><code>fn woodblock() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__woodblock(...)</code></td><td>Hollow wooden percussion block ideal for rhythmic ticks and UI confirmation.<br/><code>w := synth.woodblock().render()</code></td></tr>
+            <tr><td><code>fn rimshot() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__rimshot(...)</code></td><td>Tight acoustic rimshot click.<br/><code>w := synth.rimshot().render()</code></td></tr>
+            <tr><td><code>fn ui_click_mech() -&gt; DrumProfile</code></td><td><code>cfire_std_ext_audio_synth__ui_click_mech(...)</code></td><td>Crisp tactile mechanical detent click for camera dials, toggles, and puzzle UIs.<br/><code>w := synth.ui_click_mech().render()</code></td></tr>
+            <tr><td><code>fn (self: DrumProfile) render(velocity: f32 = ..., seed: u32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders a single hit from this <code>DrumProfile</code> into a stereo <code>audio.Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>kick := synth.kick_808().render(0.9, u32(1), 48000)</code></td></tr>
+            <tr><td><code>fn (self: DrumProfile) render_variants(count: i32 = ..., jitter: f32 = ..., sr: i32 = ...) -&gt; []audio.Wave</code></td><td><code>self.render_variants()</code></td><td>Renders <code>count</code> subtly varied takes for anti-fatigue <code>audio.sound_bank</code> playback.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>count: i32</code> <em>(default: <code>...</code>)</em> — </li><li><code>jitter: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>takes := synth.ui_click_mech().render_variants(4)</code></td></tr>
+            <tr><td><code>fn piano_felt() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__piano_felt(...)</code></td><td>Intimate soft felt piano profile with warm overtones and muted hammers.<br/><code>w := synth.piano_felt().render(&quot;C4&quot;, 0.9)</code></td></tr>
+            <tr><td><code>fn piano_grand() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__piano_grand(...)</code></td><td>Bright expressive concert grand piano profile.<br/><code>w := synth.piano_grand().render(&quot;A4&quot;, 1.0)</code></td></tr>
+            <tr><td><code>fn rhodes() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__rhodes(...)</code></td><td>Classic warm electric tine piano (Rhodes-inspired) with bell attack and stereo tremolo.<br/><code>w := synth.rhodes().render_chord(audio.chord_notes(&quot;Cmaj7&quot;))</code></td></tr>
+            <tr><td><code>fn marimba() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__marimba(...)</code></td><td>Hollow wooden marimba profile (<code>1:4:10</code> tuned bars).<br/><code>w := synth.marimba().render(&quot;G4&quot;, 0.5)</code></td></tr>
+            <tr><td><code>fn kalimba() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__kalimba(...)</code></td><td>Delicate thumb-piano kalimba profile for cozy games and gentle notifications.<br/><code>w := synth.kalimba().render(&quot;E5&quot;, 0.6)</code></td></tr>
+            <tr><td><code>fn vibraphone() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__vibraphone(...)</code></td><td>Smooth metallic vibraphone profile with sustained shimmer.<br/><code>w := synth.vibraphone().render(&quot;F5&quot;, 1.1)</code></td></tr>
+            <tr><td><code>fn glass_chime() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__glass_chime(...)</code></td><td>Crystalline glass bell chime ideal for achievements and pickups.<br/><code>w := synth.glass_chime().render(&quot;C6&quot;, 0.8)</code></td></tr>
+            <tr><td><code>fn ui_crystal() -&gt; KeyProfile</code></td><td><code>cfire_std_ext_audio_synth__ui_crystal(...)</code></td><td>Clean optical UI crystal tone crafted for premium app interactions.<br/><code>w := synth.ui_crystal().render_chord([&quot;C5&quot;, &quot;E5&quot;, &quot;G5&quot;])</code></td></tr>
+            <tr><td><code>fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_hz()</code></td><td>Renders a note at frequency <code>hz</code> into a stereo <code>audio.Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>hz: f32</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.piano_felt().render_hz(440.0, 0.8, 0.85)</code></td></tr>
+            <tr><td><code>fn (self: KeyProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders a named note (e.g. <code>&quot;C5&quot;</code>, <code>&quot;F#4&quot;</code>) into a stereo <code>audio.Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>note: str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.rhodes().render(&quot;E5&quot;, 0.75, 0.85)</code></td></tr>
+            <tr><td><code>fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_chord()</code></td><td>Renders a strummed stereo chord from note names.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>notes: []str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>strum_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.ui_crystal().render_chord([&quot;C5&quot;, &quot;E5&quot;, &quot;G5&quot;, &quot;C6&quot;], 0.85, 0.04)</code></td></tr>
+            <tr><td><code>fn guitar_nylon() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__guitar_nylon(...)</code></td><td>Warm classical nylon-string guitar profile.<br/><code>w := synth.guitar_nylon().render(&quot;A3&quot;, 1.0)</code></td></tr>
+            <tr><td><code>fn guitar_steel() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__guitar_steel(...)</code></td><td>Bright articulate steel-string acoustic guitar profile.<br/><code>w := synth.guitar_steel().render(&quot;D4&quot;, 1.0)</code></td></tr>
+            <tr><td><code>fn harp() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__harp(...)</code></td><td>Shimmering concert harp profile.<br/><code>w := synth.harp().render_chord([&quot;C4&quot;, &quot;G4&quot;, &quot;D5&quot;, &quot;E5&quot;], 1.3, 0.045)</code></td></tr>
+            <tr><td><code>fn pizzicato() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__pizzicato(...)</code></td><td>Short playful orchestral pizzicato pluck.<br/><code>w := synth.pizzicato().render(&quot;G4&quot;, 0.35)</code></td></tr>
+            <tr><td><code>fn upright_bass() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__upright_bass(...)</code></td><td>Deep woody upright acoustic bass pluck.<br/><code>w := synth.upright_bass().render(&quot;E2&quot;, 0.8)</code></td></tr>
+            <tr><td><code>fn koto() -&gt; PluckProfile</code></td><td><code>cfire_std_ext_audio_synth__koto(...)</code></td><td>Crisp expressive koto pluck picked close to the bridge.<br/><code>w := synth.koto().render(&quot;D5&quot;, 0.7)</code></td></tr>
+            <tr><td><code>fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_hz()</code></td><td>Renders a plucked string at frequency <code>hz</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>hz: f32</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.harp().render_hz(523.25, 0.9, 0.85)</code></td></tr>
+            <tr><td><code>fn (self: PluckProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders a named note on this plucked string profile.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>note: str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.guitar_nylon().render(&quot;G4&quot;, 0.9)</code></td></tr>
+            <tr><td><code>fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_chord()</code></td><td>Renders a strummed chord across all strings in <code>notes</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>notes: []str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>strum_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.guitar_steel().render_chord(audio.chord_notes(&quot;G&quot;), 1.1, 0.032)</code></td></tr>
+            <tr><td><code>fn choir_pad() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__choir_pad(...)</code></td><td>Lush wide stereo choir pad profile.<br/><code>w := synth.choir_pad().render_chord(audio.chord_notes(&quot;Am7&quot;), 1.6)</code></td></tr>
+            <tr><td><code>fn solo_vocal() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__solo_vocal(...)</code></td><td>Expressive solo vocal formant profile.<br/><code>w := synth.solo_vocal().render(&quot;A4&quot;, 0.9)</code></td></tr>
+            <tr><td><code>fn whisper_voice() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__whisper_voice(...)</code></td><td>Breathy ghostly whisper profile ideal for ambience and stealth cues.<br/><code>w := synth.whisper_voice().render(&quot;D4&quot;, 0.8)</code></td></tr>
+            <tr><td><code>fn robot_vocoder() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__robot_vocoder(...)</code></td><td>Crisp synthetic robot / sci-fi announcer formant profile.<br/><code>w := synth.robot_vocoder().render_bark(&quot;System online&quot;, &quot;G3&quot;, 1.0)</code></td></tr>
+            <tr><td><code>fn char_bark_friendly() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__char_bark_friendly(...)</code></td><td>Warm friendly indie-game character dialogue voice bark profile.<br/><code>w := synth.char_bark_friendly().render_bark(&quot;Hello!&quot;, &quot;E4&quot;, 1.1)</code></td></tr>
+            <tr><td><code>fn char_bark_gruff() -&gt; VoiceProfile</code></td><td><code>cfire_std_ext_audio_synth__char_bark_gruff(...)</code></td><td>Deeper gruff character dialogue voice bark profile.<br/><code>w := synth.char_bark_gruff().render_bark(&quot;Watch out!&quot;, &quot;A2&quot;, 0.95)</code></td></tr>
+            <tr><td><code>fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_hz()</code></td><td>Renders a vocal note at frequency <code>hz</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>hz: f32</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.solo_vocal().render_hz(261.63, 0.8)</code></td></tr>
+            <tr><td><code>fn (self: VoiceProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders a named vocal note into a stereo <code>audio.Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>note: str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.choir_pad().render(&quot;C4&quot;, 1.2)</code></td></tr>
+            <tr><td><code>fn (self: VoiceProfile) render_morph(note: str, from: Vowel, to: Vowel, duration_sec: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_morph()</code></td><td>Renders a smooth vowel-to-vowel formant morph (e.g. <code>Oo -&gt; Ah</code> or <code>Ah -&gt; Ee</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>note: str</code> — </li><li><code>from: Vowel</code> — </li><li><code>to: Vowel</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.solo_vocal().render_morph(&quot;C4&quot;, synth.Vowel::Ah, synth.Vowel::Ee, 0.8)</code></td></tr>
+            <tr><td><code>fn (self: VoiceProfile) render_chord(notes: []str, duration_sec: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_chord()</code></td><td>Renders a sustained vocal/choir chord from note names.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>notes: []str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.choir_pad().render_chord(audio.chord_notes(&quot;Cmaj7&quot;), 1.6)</code></td></tr>
+            <tr><td><code>fn (self: VoiceProfile) render_bark(text: str, base_note: str = &quot;C4&quot;, rate: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_bark()</code></td><td>Synthesizes expressive game-dialogue syllable barks from <code>text</code> (questions automatically rise in pitch).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>text: str</code> — </li><li><code>base_note: str</code> <em>(default: <code>&quot;C4&quot;</code>)</em> — </li><li><code>rate: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>hi := synth.char_bark_friendly().render_bark(&quot;Ready to play?&quot;, &quot;E4&quot;, 1.1)</code></td></tr>
+            <tr><td><code>fn warm_pad() -&gt; SynthProfile</code></td><td><code>cfire_std_ext_audio_synth__warm_pad(...)</code></td><td>Wide lush analog saw pad profile.<br/><code>w := synth.warm_pad().render_chord(audio.chord_notes(&quot;Fmaj7&quot;), 1.5)</code></td></tr>
+            <tr><td><code>fn analog_bass() -&gt; SynthProfile</code></td><td><code>cfire_std_ext_audio_synth__analog_bass(...)</code></td><td>Punchy analog subtractive bass with rich sub weight.<br/><code>w := synth.analog_bass().render(&quot;C2&quot;, 0.5)</code></td></tr>
+            <tr><td><code>fn synth_pluck() -&gt; SynthProfile</code></td><td><code>cfire_std_ext_audio_synth__synth_pluck(...)</code></td><td>Snappy stereo synth pluck ideal for arpeggios and retro-modern leads.<br/><code>w := synth.synth_pluck().render(&quot;E5&quot;, 0.35)</code></td></tr>
+            <tr><td><code>fn fm_bell() -&gt; SynthProfile</code></td><td><code>cfire_std_ext_audio_synth__fm_bell(...)</code></td><td>Classic 2-op FM bell tone with crystalline harmonic decay.<br/><code>w := synth.fm_bell().render(&quot;A5&quot;, 0.9)</code></td></tr>
+            <tr><td><code>fn sci_fi_ui() -&gt; SynthProfile</code></td><td><code>cfire_std_ext_audio_synth__sci_fi_ui(...)</code></td><td>Futuristic resonant sci-fi UI chirp/confirmation synth.<br/><code>w := synth.sci_fi_ui().render(&quot;G5&quot;, 0.18)</code></td></tr>
+            <tr><td><code>fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_hz()</code></td><td>Renders a synth note at frequency <code>hz</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>hz: f32</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.analog_bass().render_hz(110.0, 0.4)</code></td></tr>
+            <tr><td><code>fn (self: SynthProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders a named note on this synth profile.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>note: str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.synth_pluck().render(&quot;C5&quot;, 0.35)</code></td></tr>
+            <tr><td><code>fn (self: SynthProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>self.render_chord()</code></td><td>Renders a stereo chord across all notes in <code>notes</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>notes: []str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>strum_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.warm_pad().render_chord(audio.chord_notes(&quot;Cmaj7&quot;), 1.4, 0.02)</code></td></tr>
+            <tr><td><code>fn render_instrument(inst: Instrument, note_name: str, duration_sec: f32 = ..., velocity: f32 = ..., seed: u32 = ..., sr: i32 = ...) -&gt; audio.Wave</code></td><td><code>cfire_std_ext_audio_synth__render_instrument(...)</code></td><td>Renders one note or hit from any <code>Instrument</code> variant.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>inst: Instrument</code> — </li><li><code>note_name: str</code> — </li><li><code>duration_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := synth.render_instrument(synth.Instrument::Key(synth.rhodes()), &quot;C5&quot;, 0.5)</code></td></tr>
+            <tr><td><code>fn design(duration_sec: f32, sr: i32 = ...) -&gt; SoundDesign</code></td><td><code>cfire_std_ext_audio_synth__design(...)</code></td><td>Creates a new <code>SoundDesign</code> canvas with master saturation, reverb, and peak normalization.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>duration_sec: f32</code> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>mut sfx := synth.design(0.30, 48000)</code></td></tr>
+            <tr><td><code>fn (mut self: SoundDesign) add_wave(w: audio.Wave, offset_sec: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)</code></td><td><code>self.add_wave()</code></td><td>Adds a pre-rendered <code>audio.Wave</code> layer at <code>offset_sec</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>w: audio.Wave</code> — </li><li><code>offset_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>gain_db: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>pan: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>sfx.add_wave(custom_w, 0.02, -3.0, 0.15)</code></td></tr>
+            <tr><td><code>fn (mut self: SoundDesign) add_transient(ms: f32, filter_hz: f32, q: f32 = ..., gain_db: f32 = ..., noise: audio.Waveform = ...)</code></td><td><code>self.add_transient()</code></td><td>Adds a crisp bandpass-filtered noise attack transient (<code>ms</code> duration, <code>filter_hz</code> center).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>ms: f32</code> — </li><li><code>filter_hz: f32</code> — </li><li><code>q: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>gain_db: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>noise: audio.Waveform</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>sfx.add_transient(6.0, 3200.0, 2.0, -8.0)</code></td></tr>
+            <tr><td><code>fn (mut self: SoundDesign) add_note(inst: Instrument, note_name: str, offset_sec: f32 = ..., len_sec: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)</code></td><td><code>self.add_note()</code></td><td>Adds a pitched instrument layer (body or harmonic tail).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>inst: Instrument</code> — </li><li><code>note_name: str</code> — </li><li><code>offset_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>len_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>gain_db: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>pan: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>sfx.add_note(synth.Instrument::Key(synth.ui_crystal()), &quot;D6&quot;, 0.018, 0.22, -6.0, 0.15)</code></td></tr>
+            <tr><td><code>fn (mut self: SoundDesign) add_drum(drum: DrumProfile, offset_sec: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)</code></td><td><code>self.add_drum()</code></td><td>Adds a percussive <code>DrumProfile</code> layer.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>drum: DrumProfile</code> — </li><li><code>offset_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>gain_db: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>pan: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>sfx.add_drum(synth.ui_click_mech(), 0.0, -4.0, 0.0)</code></td></tr>
+            <tr><td><code>fn (self: SoundDesign) render(seed: u32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders all layers through master drive, reverb, and peak normalization into a stereo <code>audio.Wave</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>w := sfx.render()</code></td></tr>
+            <tr><td><code>fn (self: SoundDesign) render_variants(count: i32 = ..., seed: u32 = ...) -&gt; []audio.Wave</code></td><td><code>self.render_variants()</code></td><td>Renders <code>count</code> subtly varied takes ready for <code>audio.sound_bank</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>count: i32</code> <em>(default: <code>...</code>)</em> — </li><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>bank := audio.sound_bank(sfx.render_variants(4), 20)</code></td></tr>
+            <tr><td><code>fn sequence(bpm: f32 = ..., beats: f32 = ..., sr: i32 = ...) -&gt; Sequence</code></td><td><code>cfire_std_ext_audio_synth__sequence(...)</code></td><td>Creates a beat-synced <code>Sequence</code> at <code>bpm</code> over <code>beats</code> beats.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>bpm: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>beats: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>sr: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>mut seq := synth.sequence(110.0, 4.0, 48000)</code></td></tr>
+            <tr><td><code>fn (mut self: Sequence) note(inst: Instrument, at_beat: f32, note_name: str, len_beats: f32 = ..., velocity: f32 = ..., pan: f32 = ...)</code></td><td><code>self.note()</code></td><td>Schedules a melodic or harmonic note on the beat timeline.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>inst: Instrument</code> — </li><li><code>at_beat: f32</code> — </li><li><code>note_name: str</code> — </li><li><code>len_beats: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>pan: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>seq.note(synth.Instrument::Key(synth.piano_felt()), 0.0, &quot;C5&quot;, 1.0, 0.85)</code></td></tr>
+            <tr><td><code>fn (mut self: Sequence) chord(inst: Instrument, at_beat: f32, notes: []str, len_beats: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ...)</code></td><td><code>self.chord()</code></td><td>Schedules a strummed chord at <code>at_beat</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>inst: Instrument</code> — </li><li><code>at_beat: f32</code> — </li><li><code>notes: []str</code> — </li><li><code>len_beats: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>strum_sec: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>seq.chord(synth.Instrument::Key(synth.rhodes()), 0.0, audio.chord_notes(&quot;Cmaj7&quot;), 3.5, 0.03)</code></td></tr>
+            <tr><td><code>fn (mut self: Sequence) drum_grid(drum: DrumProfile, pattern: str, step_beats: f32 = ..., pan: f32 = ..., gain_db: f32 = ...)</code></td><td><code>self.drum_grid()</code></td><td>Schedules drums from an ASCII step grid (<code>'X'</code>=accent, <code>'x'</code>=hit, <code>'o'</code>=ghost, <code>'.'</code>=rest, <code>'|'</code>=bar separator).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>drum: DrumProfile</code> — </li><li><code>pattern: str</code> — </li><li><code>step_beats: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>pan: f32</code> <em>(default: <code>...</code>)</em> — </li><li><code>gain_db: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>seq.drum_grid(synth.kick_808(), &quot;X...|..x.|X...|..o.&quot;, 0.25)</code></td></tr>
+            <tr><td><code>fn (self: Sequence) render(loop_seamless: bool = false, seed: u32 = ...) -&gt; audio.Wave</code></td><td><code>self.render()</code></td><td>Renders the sequence to a stereo <code>audio.Wave</code>; <code>loop_seamless=true</code> wraps decay/reverb tails onto beat 0.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>loop_seamless: bool</code> <em>(default: <code>false</code>)</em> — </li><li><code>seed: u32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>bg := seq.render(true)</code></td></tr>
+            <tr><td><code>fn poly_synth(sample_rate: i32 = ..., max_voices: i32 = ...) -&gt; PolySynth</code></td><td><code>cfire_std_ext_audio_synth__poly_synth(...)</code></td><td>Creates a new real-time <code>PolySynth</code> voice pool with up to <code>max_voices</code> simultaneous notes.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>sample_rate: i32</code> <em>(default: <code>...</code>)</em> — </li><li><code>max_voices: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>mut ps := synth.poly_synth(48000, 16)</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) set_instrument(inst: Instrument)</code></td><td><code>self.set_instrument()</code></td><td>Loads any <code>Instrument</code> profile into the real-time voice pool (<code>Drum</code> maps to a percussive synth voice).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>inst: Instrument</code> — </li></ul><br/><code>ps.set_instrument(synth.Instrument::Synth(synth.warm_pad()))</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) note_on_hz(voice_id: i32, hz: f32, velocity: f32 = ...)</code></td><td><code>self.note_on_hz()</code></td><td>Triggers a note by frequency in Hz under the caller-chosen <code>voice_id</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>voice_id: i32</code> — </li><li><code>hz: f32</code> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>ps.note_on_hz(1, 440.0, 0.85)</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) note_on(voice_id: i32, note_name: str, velocity: f32 = ...)</code></td><td><code>self.note_on()</code></td><td>Triggers a named note (e.g. <code>&quot;E4&quot;</code>) under <code>voice_id</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>voice_id: i32</code> — </li><li><code>note_name: str</code> — </li><li><code>velocity: f32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>ps.note_on(1, &quot;E4&quot;, 0.85)</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) note_off(voice_id: i32)</code></td><td><code>self.note_off()</code></td><td>Releases the voice identified by <code>voice_id</code> into its envelope release tail.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>voice_id: i32</code> — </li></ul><br/><code>ps.note_off(1)</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) all_notes_off()</code></td><td><code>self.all_notes_off()</code></td><td>Releases all currently active voices.<br/><code>ps.all_notes_off()</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) active_voices() -&gt; i32</code></td><td><code>self.active_voices()</code></td><td>Returns the number of currently active or releasing voices.<br/><code>n := ps.active_voices()</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) render_block(frames: i32 = ...) -&gt; []f32</code></td><td><code>self.render_block()</code></td><td>Renders <code>frames</code> stereo interleaved float32 samples (<code>frames * 2</code> floats).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>frames: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>chunk := ps.render_block(512)</code></td></tr>
+            <tr><td><code>fn (self: PolySynth) pump(stream: audio.Stream, target_frames: i32 = ..., block_frames: i32 = ...)</code></td><td><code>self.pump()</code></td><td>Pumps synthesized audio blocks into <code>stream</code> until at least <code>target_frames</code> are queued.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>stream: audio.Stream</code> — </li><li><code>target_frames: i32</code> <em>(default: <code>...</code>)</em> — </li><li><code>block_frames: i32</code> <em>(default: <code>...</code>)</em> — </li></ul><br/><code>ps.pump(stream, 2048, 512)</code></td></tr>
+          </tbody>
+        </table></div>
+        <nav class="chapter-pager" aria-label="Module Pagination">
+          <a href="#mod-audio" class="pager-card prev" onclick="navigateToRefPane('mod-audio'); return false;">
+            <span class="pager-dir">&larr; Previous Module (31/42)</span>
+            <span class="pager-title">ext:audio &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV (`ext:audio`)</span>
+          </a>
           <a href="#mod-zstd" class="pager-card next" onclick="navigateToRefPane('mod-zstd'); return false;">
-            <span class="pager-dir">Next Module (32/41) &rarr;</span>
+            <span class="pager-dir">Next Module (33/42) &rarr;</span>
             <span class="pager-title">ext:compress/zstd &mdash; Native Zstandard Frame Compression (`ext:compress/zstd`)</span>
           </a>
         </nav>
@@ -4871,12 +5049,12 @@ fn main() {
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
-          <a href="#mod-audio" class="pager-card prev" onclick="navigateToRefPane('mod-audio'); return false;">
-            <span class="pager-dir">&larr; Previous Module (31/41)</span>
-            <span class="pager-title">ext:audio &mdash; Audio Engine, Polyphonic Mixer, Synth &amp; WAV (`ext:audio`)</span>
+          <a href="#mod-synth" class="pager-card prev" onclick="navigateToRefPane('mod-synth'); return false;">
+            <span class="pager-dir">&larr; Previous Module (32/42)</span>
+            <span class="pager-title">ext:audio/synth &mdash; Procedural Instruments, Acoustic Profiles, SFX Designer &amp; Sequencer (`ext:audio/synth`)</span>
           </a>
           <a href="#mod-sodium" class="pager-card next" onclick="navigateToRefPane('mod-sodium'); return false;">
-            <span class="pager-dir">Next Module (33/41) &rarr;</span>
+            <span class="pager-dir">Next Module (34/42) &rarr;</span>
             <span class="pager-title">ext:crypto/sodium &mdash; Memory-Hard Argon2id KDF, BLAKE2b, Subkey Derivation &amp; XChaCha20-Poly1305 AEAD (`ext:crypto/sodium`)</span>
           </a>
         </nav>
@@ -4917,11 +5095,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-zstd" class="pager-card prev" onclick="navigateToRefPane('mod-zstd'); return false;">
-            <span class="pager-dir">&larr; Previous Module (32/41)</span>
+            <span class="pager-dir">&larr; Previous Module (33/42)</span>
             <span class="pager-title">ext:compress/zstd &mdash; Native Zstandard Frame Compression (`ext:compress/zstd`)</span>
           </a>
           <a href="#mod-sqlite" class="pager-card next" onclick="navigateToRefPane('mod-sqlite'); return false;">
-            <span class="pager-dir">Next Module (34/41) &rarr;</span>
+            <span class="pager-dir">Next Module (35/42) &rarr;</span>
             <span class="pager-title">ext:db/sqlite &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping (`ext:db/sqlite`)</span>
           </a>
         </nav>
@@ -4991,11 +5169,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sodium" class="pager-card prev" onclick="navigateToRefPane('mod-sodium'); return false;">
-            <span class="pager-dir">&larr; Previous Module (33/41)</span>
+            <span class="pager-dir">&larr; Previous Module (34/42)</span>
             <span class="pager-title">ext:crypto/sodium &mdash; Memory-Hard Argon2id KDF, BLAKE2b, Subkey Derivation &amp; XChaCha20-Poly1305 AEAD (`ext:crypto/sodium`)</span>
           </a>
           <a href="#mod-raster" class="pager-card next" onclick="navigateToRefPane('mod-raster'); return false;">
-            <span class="pager-dir">Next Module (35/41) &rarr;</span>
+            <span class="pager-dir">Next Module (36/42) &rarr;</span>
             <span class="pager-title">ext:gfx/raster &mdash; CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs (`ext:gfx/raster`)</span>
           </a>
         </nav>
@@ -5074,11 +5252,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-sqlite" class="pager-card prev" onclick="navigateToRefPane('mod-sqlite'); return false;">
-            <span class="pager-dir">&larr; Previous Module (34/41)</span>
+            <span class="pager-dir">&larr; Previous Module (35/42)</span>
             <span class="pager-title">ext:db/sqlite &mdash; Embedded SQLite3 &amp; SQLCipher with WAL, Vector Search &amp; Row Mapping (`ext:db/sqlite`)</span>
           </a>
           <a href="#mod-surface" class="pager-card next" onclick="navigateToRefPane('mod-surface'); return false;">
-            <span class="pager-dir">Next Module (36/41) &rarr;</span>
+            <span class="pager-dir">Next Module (37/42) &rarr;</span>
             <span class="pager-title">ext:gfx/surface &mdash; Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop (`ext:gfx/surface`)</span>
           </a>
         </nav>
@@ -5192,11 +5370,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-raster" class="pager-card prev" onclick="navigateToRefPane('mod-raster'); return false;">
-            <span class="pager-dir">&larr; Previous Module (35/41)</span>
+            <span class="pager-dir">&larr; Previous Module (36/42)</span>
             <span class="pager-title">ext:gfx/raster &mdash; CPU 2D SDF Drawing, Typography &amp; PNG/JPEG Image Codecs (`ext:gfx/raster`)</span>
           </a>
           <a href="#mod-haptics" class="pager-card next" onclick="navigateToRefPane('mod-haptics'); return false;">
-            <span class="pager-dir">Next Module (37/41) &rarr;</span>
+            <span class="pager-dir">Next Module (38/42) &rarr;</span>
             <span class="pager-title">ext:haptics &mdash; Cross-Platform Tactile Haptics &amp; Detent Engine (`ext:haptics`)</span>
           </a>
         </nav>
@@ -5237,11 +5415,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-surface" class="pager-card prev" onclick="navigateToRefPane('mod-surface'); return false;">
-            <span class="pager-dir">&larr; Previous Module (36/41)</span>
+            <span class="pager-dir">&larr; Previous Module (37/42)</span>
             <span class="pager-title">ext:gfx/surface &mdash; Immediate-Mode Native GPU 2D SDF Surface &amp; Adaptive Display Loop (`ext:gfx/surface`)</span>
           </a>
           <a href="#mod-ssh" class="pager-card next" onclick="navigateToRefPane('mod-ssh'); return false;">
-            <span class="pager-dir">Next Module (38/41) &rarr;</span>
+            <span class="pager-dir">Next Module (39/42) &rarr;</span>
             <span class="pager-title">ext:net/ssh &mdash; First-Class SSH Client, PTY, SFTP &amp; Port Forwarding (`ext:net/ssh`)</span>
           </a>
         </nav>
@@ -5320,11 +5498,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-haptics" class="pager-card prev" onclick="navigateToRefPane('mod-haptics'); return false;">
-            <span class="pager-dir">&larr; Previous Module (37/41)</span>
+            <span class="pager-dir">&larr; Previous Module (38/42)</span>
             <span class="pager-title">ext:haptics &mdash; Cross-Platform Tactile Haptics &amp; Detent Engine (`ext:haptics`)</span>
           </a>
           <a href="#mod-platform" class="pager-card next" onclick="navigateToRefPane('mod-platform'); return false;">
-            <span class="pager-dir">Next Module (39/41) &rarr;</span>
+            <span class="pager-dir">Next Module (40/42) &rarr;</span>
             <span class="pager-title">ext:platform &mdash; OS Share Sheets &amp; File Reveal Integration (`ext:platform`)</span>
           </a>
         </nav>
@@ -5364,11 +5542,11 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-ssh" class="pager-card prev" onclick="navigateToRefPane('mod-ssh'); return false;">
-            <span class="pager-dir">&larr; Previous Module (38/41)</span>
+            <span class="pager-dir">&larr; Previous Module (39/42)</span>
             <span class="pager-title">ext:net/ssh &mdash; First-Class SSH Client, PTY, SFTP &amp; Port Forwarding (`ext:net/ssh`)</span>
           </a>
           <a href="#mod-tako" class="pager-card next" onclick="navigateToRefPane('mod-tako'); return false;">
-            <span class="pager-dir">Next Module (40/41) &rarr;</span>
+            <span class="pager-dir">Next Module (41/42) &rarr;</span>
             <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge) (`ext:tako`)</span>
           </a>
         </nav>
@@ -5555,11 +5733,11 @@ fn main() -&gt; void! {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-platform" class="pager-card prev" onclick="navigateToRefPane('mod-platform'); return false;">
-            <span class="pager-dir">&larr; Previous Module (39/41)</span>
+            <span class="pager-dir">&larr; Previous Module (40/42)</span>
             <span class="pager-title">ext:platform &mdash; OS Share Sheets &amp; File Reveal Integration (`ext:platform`)</span>
           </a>
           <a href="#mod-webui" class="pager-card next" onclick="navigateToRefPane('mod-webui'); return false;">
-            <span class="pager-dir">Next Module (41/41) &rarr;</span>
+            <span class="pager-dir">Next Module (42/42) &rarr;</span>
             <span class="pager-title">ext:webui &mdash; Hybrid Native WebView &amp; Two-Way Typed RPC Application Framework (`ext:webui`)</span>
           </a>
         </nav>
@@ -5704,7 +5882,7 @@ fn main() {
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">
           <a href="#mod-tako" class="pager-card prev" onclick="navigateToRefPane('mod-tako'); return false;">
-            <span class="pager-dir">&larr; Previous Module (40/41)</span>
+            <span class="pager-dir">&larr; Previous Module (41/42)</span>
             <span class="pager-title">ext:tako &mdash; Tako Cloud SDK Primitives (S3, SQS, Runtime Bridge) (`ext:tako`)</span>
           </a>
           <a href="#diagnostics" class="pager-card next" onclick="navigateToRefPane('diagnostics'); return false;">
@@ -6263,7 +6441,7 @@ mut ss := make(collections.SortedSet[Point], by: |p| (p.x, p.y)) // OK</code></p
           </a>
           <a href="#overview" class="pager-card next" onclick="navigateToRefPane('overview'); return false;">
             <span class="pager-dir">Back to Overview &rarr;</span>
-            <span class="pager-title">All 41 Standard Library Modules</span>
+            <span class="pager-title">All 42 Standard Library Modules</span>
           </a>
         </nav>
       </article>

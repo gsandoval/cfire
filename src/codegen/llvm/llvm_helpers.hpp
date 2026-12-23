@@ -327,7 +327,7 @@ inline auto is_llvm_supported_stdlib_module(std::string_view path) -> bool {
         path == "core:cli" || path == "core:keychain" || path == "core:rand" ||
         path == "core:unicode" || path == "core:net" || path == "core:net/ipc" ||
         path == "core:net/tls" ||
-        path == "ext:audio" || path == "ext:compress/zstd" || path == "ext:crypto/sodium" ||
+        path == "ext:audio" || path == "ext:audio/synth" || path == "ext:compress/zstd" || path == "ext:crypto/sodium" ||
         path == "ext:gfx/raster" || path == "ext:gfx/surface" || path == "ext:haptics" ||
         path == "ext:net/ssh" || path == "ext:platform" ||
         path == "core:collections" || path == "core:json" ||

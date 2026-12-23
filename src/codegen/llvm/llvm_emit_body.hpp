@@ -3612,13 +3612,41 @@
             store_res(to_str_view_val(args[0]), "%cfire.str_view");
             return;
         }
+        auto emit_slice_borrow_val = [&](const ir::MirOperand& op, frontend::TypeId at) -> std::string {
+            std::string vll = llvm_type(at);
+            if (const auto* cp = std::get_if<ir::MirOpCopy>(&op)) {
+                const auto& li = cur_locals_.at(cp->local);
+                std::string r = fresh_reg("sb");
+                fn_body_ << std::format("  {} = load {}, ptr {}{}\n", r, li.ll_type, li.alloca_name, dbg);
+                return r;
+            }
+            if (const auto* br = std::get_if<ir::MirOpBorrow>(&op)) {
+                const auto& li = cur_locals_.at(br->local);
+                std::string r = fresh_reg("sb");
+                fn_body_ << std::format("  {} = load {}, ptr {}{}\n", r, li.ll_type, li.alloca_name, dbg);
+                return r;
+            }
+            if (const auto* mb = std::get_if<ir::MirOpMutBorrow>(&op)) {
+                const auto& li = cur_locals_.at(mb->local);
+                std::string r = fresh_reg("sb");
+                fn_body_ << std::format("  {} = load {}, ptr {}{}\n", r, li.ll_type, li.alloca_name, dbg);
+                return r;
+            }
+            if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&op)) {
+                std::string ptr = emit_place_ptr(pr->place, span);
+                std::string r = fresh_reg("sb");
+                fn_body_ << std::format("  {} = load {}, ptr {}{}\n", r, vll, ptr, dbg);
+                return r;
+            }
+            return emit_operand(op, at, span);
+        };
         if (sn == "cfire::abi::bytes_view" && !args.empty()) {
             frontend::TypeId at = resolve_type(operand_type(args[0]));
             std::string ptr_v, len_v;
             if (is_any_str_type(at)) {
                 std::tie(ptr_v, len_v) = str_data_and_len(args[0], span);
             } else {
-                std::string vv = emit_operand(args[0], at, span);
+                std::string vv = emit_slice_borrow_val(args[0], at);
                 std::string vll = llvm_type(at);
                 ptr_v = fresh_reg("bvp");
                 len_v = fresh_reg("bvl");
@@ -3634,7 +3662,7 @@
         if ((sn == "cfire::abi::bytes_mut_ptr" || sn == "cfire::abi::slice_data" ||
              sn == "cfire::abi::str_views_ptr" || sn == "cfire::abi::f32_ptr" || sn == "cfire::abi::f32_mut_ptr") && !args.empty()) {
             frontend::TypeId at = resolve_type(operand_type(args[0]));
-            std::string v = emit_operand(args[0], at, span);
+            std::string v = emit_slice_borrow_val(args[0], at);
             std::string vll = llvm_type(at);
             std::string p = fresh_reg("ap");
             fn_body_ << std::format("  {} = extractvalue {} {}, 0\n", p, vll, v);
@@ -3643,7 +3671,7 @@
         }
         if (sn == "cfire::abi::slice_len" && !args.empty()) {
             frontend::TypeId at = resolve_type(operand_type(args[0]));
-            std::string v = emit_operand(args[0], at, span);
+            std::string v = emit_slice_borrow_val(args[0], at);
             std::string vll = llvm_type(at);
             std::string l = fresh_reg("al");
             fn_body_ << std::format("  {} = extractvalue {} {}, 1\n", l, vll, v);

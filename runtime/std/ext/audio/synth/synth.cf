@@ -1,0 +1,1738 @@
+//! # Procedural Instruments, Acoustic Profiles, SFX Designer & Sequencer (`ext:audio/synth`)
+//!
+//! Archive: audio
+//! CoreKey: audio
+//! LinkFlags: (AudioToolbox / WinMM / WebAudio / ALSA)
+//!
+//! Editable acoustic instrument profiles (Drums, Piano/Keys/Mallets, Plucked Strings,
+//! Formant Voice & Character Barks, Analog/FM Synth), guided 3-layer `SoundDesign` SFX
+//! composition, beat-synced `Sequence` rendering with seamless loop tail wrapping, and
+//! real-time streaming `PolySynth` synthesis — all backed by deterministic `libcfire_audio.a`
+//! DSP kernels with zero external dependencies.
+
+package synth
+
+import "ext:audio"
+
+extern "C" fn cfire_audio_synth_drum_out(
+    kind: i32,
+    pitch_hz: f32,
+    pitch_drop: f32,
+    sweep_ms: f32,
+    decay_sec: f32,
+    click: f32,
+    tone: f32,
+    snare_wire: f32,
+    wire_hz: f32,
+    metal: f32,
+    drive: f32,
+    room: f32,
+    velocity: f32,
+    seed: u32,
+    sample_rate: i32,
+    out_pcm: *mut abi.OwnedBytes,
+    out_sr: *mut i32,
+    out_ch: *mut i32,
+)
+extern "C" fn cfire_audio_synth_key_out(
+    material: i32,
+    hz: f32,
+    duration_sec: f32,
+    velocity: f32,
+    brightness: f32,
+    inharmonicity: f32,
+    hammer: f32,
+    tine_fm: f32,
+    decay_sec: f32,
+    release_sec: f32,
+    warmth: f32,
+    detune_cents: f32,
+    stereo_width: f32,
+    reverb: f32,
+    seed: u32,
+    sample_rate: i32,
+    out_pcm: *mut abi.OwnedBytes,
+    out_sr: *mut i32,
+    out_ch: *mut i32,
+)
+extern "C" fn cfire_audio_synth_pluck_out(
+    hz: f32,
+    duration_sec: f32,
+    velocity: f32,
+    pick_position: f32,
+    damping: f32,
+    brightness: f32,
+    body_resonance: f32,
+    body_hz: f32,
+    decay_sec: f32,
+    stereo_width: f32,
+    reverb: f32,
+    seed: u32,
+    sample_rate: i32,
+    out_pcm: *mut abi.OwnedBytes,
+    out_sr: *mut i32,
+    out_ch: *mut i32,
+)
+extern "C" fn cfire_audio_synth_voice_out(
+    vowel_from: i32,
+    vowel_to: i32,
+    hz: f32,
+    duration_sec: f32,
+    velocity: f32,
+    formant_shift: f32,
+    breathiness: f32,
+    vibrato_hz: f32,
+    vibrato_cents: f32,
+    unison: i32,
+    attack_sec: f32,
+    release_sec: f32,
+    reverb: f32,
+    seed: u32,
+    sample_rate: i32,
+    out_pcm: *mut abi.OwnedBytes,
+    out_sr: *mut i32,
+    out_ch: *mut i32,
+)
+extern "C" fn cfire_audio_synth_analog_fm_out(
+    wave_kind: i32,
+    hz: f32,
+    duration_sec: f32,
+    velocity: f32,
+    sub_level: f32,
+    unison: i32,
+    detune_cents: f32,
+    fm_ratio: f32,
+    fm_index: f32,
+    cutoff_hz: f32,
+    filter_env_hz: f32,
+    resonance: f32,
+    attack_sec: f32,
+    decay_sec: f32,
+    sustain: f32,
+    release_sec: f32,
+    drive: f32,
+    reverb: f32,
+    seed: u32,
+    sample_rate: i32,
+    out_pcm: *mut abi.OwnedBytes,
+    out_sr: *mut i32,
+    out_ch: *mut i32,
+)
+
+extern "C" fn cfire_audio_polysynth_create(sample_rate: i32, max_voices: i32) -> abi.Handle
+extern "C" fn cfire_audio_polysynth_release(ps: abi.Handle)
+extern "C" fn cfire_audio_polysynth_set_synth(
+    ps: abi.Handle,
+    wave_kind: i32,
+    sub_level: f32,
+    unison: i32,
+    detune_cents: f32,
+    fm_ratio: f32,
+    fm_index: f32,
+    cutoff_hz: f32,
+    filter_env_hz: f32,
+    resonance: f32,
+    attack_sec: f32,
+    decay_sec: f32,
+    sustain: f32,
+    release_sec: f32,
+    drive: f32,
+    reverb_wet: f32,
+)
+extern "C" fn cfire_audio_polysynth_set_key(
+    ps: abi.Handle,
+    material: i32,
+    brightness: f32,
+    inharmonicity: f32,
+    hammer: f32,
+    tine_fm: f32,
+    decay_sec: f32,
+    release_sec: f32,
+    warmth: f32,
+    detune_cents: f32,
+    stereo_width: f32,
+    reverb_wet: f32,
+)
+extern "C" fn cfire_audio_polysynth_set_voice(
+    ps: abi.Handle,
+    vowel: i32,
+    formant_shift: f32,
+    breathiness: f32,
+    vibrato_hz: f32,
+    vibrato_cents: f32,
+    attack_sec: f32,
+    release_sec: f32,
+    reverb_wet: f32,
+)
+extern "C" fn cfire_audio_polysynth_set_pluck(
+    ps: abi.Handle,
+    pick_position: f32,
+    damping: f32,
+    brightness: f32,
+    body_resonance: f32,
+    body_hz: f32,
+    decay_sec: f32,
+    reverb_wet: f32,
+)
+extern "C" fn cfire_audio_polysynth_note_on(ps: abi.Handle, voice_id: i32, hz: f32, velocity: f32)
+extern "C" fn cfire_audio_polysynth_note_off(ps: abi.Handle, voice_id: i32)
+extern "C" fn cfire_audio_polysynth_all_notes_off(ps: abi.Handle)
+extern "C" fn cfire_audio_polysynth_active_voices(ps: abi.Handle) -> i32
+extern "C" fn cfire_audio_polysynth_render_block_out(ps: abi.Handle, frames: i32, out_pcm: *mut abi.OwnedBytes)
+
+fn _drum_kind_to_i32(k: DrumKind) -> i32 {
+    match k {
+        DrumKind::Kick => return i32(0)
+        DrumKind::Snare => return i32(1)
+        DrumKind::HiHat => return i32(2)
+        DrumKind::Clap => return i32(3)
+        DrumKind::Tom => return i32(4)
+        DrumKind::Cymbal => return i32(5)
+        DrumKind::Rimshot => return i32(6)
+        DrumKind::Woodblock => return i32(7)
+        DrumKind::Shaker => return i32(8)
+        DrumKind::Impact => return i32(9)
+    }
+}
+
+fn _key_material_to_i32(m: KeyMaterial) -> i32 {
+    match m {
+        KeyMaterial::AcousticPiano => return i32(0)
+        KeyMaterial::ElectricTine => return i32(1)
+        KeyMaterial::Marimba => return i32(2)
+        KeyMaterial::Kalimba => return i32(3)
+        KeyMaterial::GlassBell => return i32(4)
+        KeyMaterial::MetalChime => return i32(5)
+    }
+}
+
+fn _vowel_to_i32(v: Vowel) -> i32 {
+    match v {
+        Vowel::Ah => return i32(0)
+        Vowel::Eh => return i32(1)
+        Vowel::Ee => return i32(2)
+        Vowel::Oh => return i32(3)
+        Vowel::Oo => return i32(4)
+        Vowel::Uh => return i32(5)
+    }
+}
+
+fn _waveform_to_i32(w: audio.Waveform) -> i32 {
+    match w {
+        audio.Waveform::Sine => return i32(0)
+        audio.Waveform::Square => return i32(1)
+        audio.Waveform::Saw => return i32(2)
+        audio.Waveform::Triangle => return i32(3)
+        audio.Waveform::Noise => return i32(4)
+        audio.Waveform::PinkNoise => return i32(5)
+        audio.Waveform::BrownNoise => return i32(6)
+    }
+}
+
+// =========================================================================
+// 1. Drums & Percussion
+// =========================================================================
+
+/// Drum or percussive synthesis topology.
+/// ```cf
+/// mut d := synth.kick_808()
+/// ```
+pub type DrumKind enum {
+    Kick,
+    Snare,
+    HiHat,
+    Clap,
+    Tom,
+    Cymbal,
+    Rimshot,
+    Woodblock,
+    Shaker,
+    Impact,
+}
+
+/// Editable drum and percussion synthesis profile (JSON-serializable via `core:json`).
+/// ```cf
+/// mut kick := synth.kick_808()
+/// kick.decay_sec = 0.45
+/// w := kick.render()
+/// ```
+pub type DrumProfile struct {
+    /// Synthesis topology (default `Kick`).
+    kind: DrumKind
+    /// Fundamental resonant body pitch in Hz.
+    pitch_hz: f32 = 52.0
+    /// Starting pitch multiplier for exponential attack sweep.
+    pitch_drop: f32 = 3.2
+    /// Pitch sweep decay time in milliseconds.
+    sweep_ms: f32 = 38.0
+    /// Amplitude decay duration in seconds.
+    decay_sec: f32 = 0.32
+    /// Sharp transient beater/stick attack (`0.0..1.0`).
+    click: f32 = 0.25
+    /// Lowpass tone brightness (`0.0..1.0`).
+    tone: f32 = 0.50
+    /// Bandpass noise snare wire rattle (`0.0..1.0`).
+    snare_wire: f32 = 0.0
+    /// Center frequency of snare wire / clap bandpass in Hz.
+    wire_hz: f32 = 2800.0
+    /// Inharmonic 6-oscillator metallic shimmer (`0.0..1.0`).
+    metal: f32 = 0.0
+    /// Soft tape saturation drive (`0.0..1.0`).
+    drive: f32 = 0.20
+    /// Subtle stereo room ambience (`0.0..1.0`).
+    room: f32 = 0.08
+}
+
+/// Deep punchy 808-style electronic kick drum profile.
+/// ```cf
+/// w := synth.kick_808().render()
+/// ```
+pub fn kick_808() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Kick, pitch_hz: f32(48.0), pitch_drop: f32(3.4), sweep_ms: f32(42.0),
+        decay_sec: f32(0.46), click: f32(0.22), tone: f32(0.42), drive: f32(0.24), room: f32(0.06),
+    }
+}
+
+/// Tight acoustic kick drum with beater click and warm shell resonance.
+/// ```cf
+/// w := synth.kick_acoustic().render()
+/// ```
+pub fn kick_acoustic() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Kick, pitch_hz: f32(58.0), pitch_drop: f32(2.6), sweep_ms: f32(26.0),
+        decay_sec: f32(0.28), click: f32(0.45), tone: f32(0.55), drive: f32(0.18), room: f32(0.16),
+    }
+}
+
+/// Cinematic sub-bass boom impact profile.
+/// ```cf
+/// w := synth.kick_sub().render()
+/// ```
+pub fn kick_sub() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Impact, pitch_hz: f32(38.0), pitch_drop: f32(2.8), sweep_ms: f32(85.0),
+        decay_sec: f32(0.95), click: f32(0.15), tone: f32(0.28), drive: f32(0.22), room: f32(0.32),
+    }
+}
+
+/// Crisp modern snare drum with tight shell body and bright wire snap.
+/// ```cf
+/// w := synth.snare_crisp().render()
+/// ```
+pub fn snare_crisp() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Snare, pitch_hz: f32(185.0), pitch_drop: f32(1.8), sweep_ms: f32(18.0),
+        decay_sec: f32(0.22), click: f32(0.35), tone: f32(0.72),
+        snare_wire: f32(0.82), wire_hz: f32(3200.0), drive: f32(0.18), room: f32(0.14),
+    }
+}
+
+/// Warm, muted lo-fi snare drum for chill menus and indie soundtracks.
+/// ```cf
+/// w := synth.snare_lofi().render()
+/// ```
+pub fn snare_lofi() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Snare, pitch_hz: f32(158.0), pitch_drop: f32(1.5), sweep_ms: f32(22.0),
+        decay_sec: f32(0.18), click: f32(0.20), tone: f32(0.42),
+        snare_wire: f32(0.58), wire_hz: f32(1950.0), drive: f32(0.26), room: f32(0.18),
+    }
+}
+
+/// Tight closed metallic hi-hat built from a 6-oscillator inharmonic cluster.
+/// ```cf
+/// w := synth.hihat_closed().render()
+/// ```
+pub fn hihat_closed() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::HiHat, pitch_hz: f32(620.0), pitch_drop: f32(1.0), sweep_ms: f32(8.0),
+        decay_sec: f32(0.065), click: f32(0.22), tone: f32(0.78),
+        metal: f32(0.92), drive: f32(0.10), room: f32(0.06),
+    }
+}
+
+/// Shimmering open hi-hat with extended decay.
+/// ```cf
+/// w := synth.hihat_open().render()
+/// ```
+pub fn hihat_open() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::HiHat, pitch_hz: f32(590.0), pitch_drop: f32(1.0), sweep_ms: f32(12.0),
+        decay_sec: f32(0.36), click: f32(0.18), tone: f32(0.75),
+        metal: f32(0.95), drive: f32(0.08), room: f32(0.16),
+    }
+}
+
+/// Classic 909-inspired multi-tap stereo hand clap.
+/// ```cf
+/// w := synth.clap_909().render()
+/// ```
+pub fn clap_909() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Clap, pitch_hz: f32(220.0), pitch_drop: f32(1.0), sweep_ms: f32(10.0),
+        decay_sec: f32(0.24), click: f32(0.20), tone: f32(0.66),
+        snare_wire: f32(0.75), wire_hz: f32(1450.0), drive: f32(0.16), room: f32(0.22),
+    }
+}
+
+/// Resonant floor tom with modal overtone decay.
+/// ```cf
+/// w := synth.tom_floor().render()
+/// ```
+pub fn tom_floor() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Tom, pitch_hz: f32(98.0), pitch_drop: f32(2.1), sweep_ms: f32(34.0),
+        decay_sec: f32(0.38), click: f32(0.28), tone: f32(0.55), drive: f32(0.12), room: f32(0.18),
+    }
+}
+
+/// Hollow wooden percussion block ideal for rhythmic ticks and UI confirmation.
+/// ```cf
+/// w := synth.woodblock().render()
+/// ```
+pub fn woodblock() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Woodblock, pitch_hz: f32(760.0), pitch_drop: f32(1.12), sweep_ms: f32(10.0),
+        decay_sec: f32(0.095), click: f32(0.42), tone: f32(0.68), drive: f32(0.08), room: f32(0.12),
+    }
+}
+
+/// Tight acoustic rimshot click.
+/// ```cf
+/// w := synth.rimshot().render()
+/// ```
+pub fn rimshot() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Rimshot, pitch_hz: f32(430.0), pitch_drop: f32(1.65), sweep_ms: f32(8.0),
+        decay_sec: f32(0.075), click: f32(0.62), tone: f32(0.78),
+        snare_wire: f32(0.25), wire_hz: f32(2400.0), drive: f32(0.16), room: f32(0.10),
+    }
+}
+
+/// Crisp tactile mechanical detent click for camera dials, toggles, and puzzle UIs.
+/// ```cf
+/// w := synth.ui_click_mech().render()
+/// ```
+pub fn ui_click_mech() -> DrumProfile {
+    return DrumProfile{
+        kind: DrumKind::Woodblock, pitch_hz: f32(1580.0), pitch_drop: f32(1.35), sweep_ms: f32(6.0),
+        decay_sec: f32(0.028), click: f32(0.55), tone: f32(0.76), drive: f32(0.06), room: f32(0.03),
+    }
+}
+
+/// Renders a single hit from this `DrumProfile` into a stereo `audio.Wave`.
+/// ```cf
+/// kick := synth.kick_808().render(0.9, u32(1), 48000)
+/// ```
+fn (self: DrumProfile) render(velocity: f32 = f32(0.9), seed: u32 = u32(1), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    cfire_audio_synth_drum_out(
+        _drum_kind_to_i32(self.kind),
+        self.pitch_hz, self.pitch_drop, self.sweep_ms, self.decay_sec,
+        self.click, self.tone, self.snare_wire, self.wire_hz, self.metal,
+        self.drive, self.room, velocity, seed, sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders `count` subtly varied takes for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.ui_click_mech().render_variants(4)
+/// ```
+fn (self: DrumProfile) render_variants(count: i32 = i32(4), jitter: f32 = f32(0.08), sr: i32 = i32(48000)) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    for i in 0..n {
+        mut d := self
+        offset := (f32(i) - f32(n - i32(1)) * f32(0.5)) * jitter
+        d.pitch_hz = self.pitch_hz * (f32(1.0) + offset * f32(0.35))
+        d.tone = self.tone + offset * f32(0.25)
+        if d.tone < f32(0.05) { d.tone = f32(0.05) }
+        if d.tone > f32(0.98) { d.tone = f32(0.98) }
+        out.push(d.render(f32(0.9), (u32(i + i32(1)) * u32(40503)) ^ u32(0x9E3779B9), sr))
+    }
+    return out
+}
+
+// =========================================================================
+// 2. Piano, Electric Keys, Mallets & Bells
+// =========================================================================
+
+/// Modal synthesis material for keyboard, mallet, and bell instruments.
+/// ```cf
+/// mut k := synth.piano_felt()
+/// ```
+pub type KeyMaterial enum {
+    AcousticPiano,
+    ElectricTine,
+    Marimba,
+    Kalimba,
+    GlassBell,
+    MetalChime,
+}
+
+/// Editable piano, electric piano, mallet, and bell profile (JSON-serializable via `core:json`).
+/// ```cf
+/// mut keys := synth.rhodes()
+/// keys.warmth = 0.75
+/// w := keys.render("C5", 0.9, 0.85)
+/// ```
+pub type KeyProfile struct {
+    /// Physical resonator material (default `AcousticPiano`).
+    material: KeyMaterial
+    /// Harmonic brightness and filter tilt (`0.05..1.0`).
+    brightness: f32 = 0.55
+    /// String/bar stiffness inharmonicity (`0.0` pure, `0.15` piano, `0.7` bell).
+    inharmonicity: f32 = 0.15
+    /// Felt hammer or mallet impact transient (`0.0..1.0`).
+    hammer: f32 = 0.35
+    /// 2-op FM bell tine shimmer amount (`0.0..1.0`).
+    tine_fm: f32 = 0.0
+    /// Fundamental decay time in seconds.
+    decay_sec: f32 = 1.20
+    /// Damper release duration in seconds.
+    release_sec: f32 = 0.18
+    /// Low-mid body shelf boost and soft tape warmth (`0.0..1.0`).
+    warmth: f32 = 0.45
+    /// Unison string detune spread in cents.
+    detune_cents: f32 = 4.0
+    /// Stereo spread width (`0.0..1.0`).
+    stereo_width: f32 = 0.40
+    /// Room reverb amount (`0.0..1.0`).
+    reverb: f32 = 0.22
+}
+
+/// Intimate soft felt piano profile with warm overtones and muted hammers.
+/// ```cf
+/// w := synth.piano_felt().render("C4", 0.9)
+/// ```
+pub fn piano_felt() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::AcousticPiano, brightness: f32(0.34), inharmonicity: f32(0.14),
+        hammer: f32(0.42), tine_fm: f32(0.0), decay_sec: f32(1.45), release_sec: f32(0.26),
+        warmth: f32(0.72), detune_cents: f32(3.8), stereo_width: f32(0.45), reverb: f32(0.28),
+    }
+}
+
+/// Bright expressive concert grand piano profile.
+/// ```cf
+/// w := synth.piano_grand().render("A4", 1.0)
+/// ```
+pub fn piano_grand() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::AcousticPiano, brightness: f32(0.76), inharmonicity: f32(0.18),
+        hammer: f32(0.36), tine_fm: f32(0.0), decay_sec: f32(1.85), release_sec: f32(0.22),
+        warmth: f32(0.42), detune_cents: f32(5.2), stereo_width: f32(0.58), reverb: f32(0.26),
+    }
+}
+
+/// Classic warm electric tine piano (Rhodes-inspired) with bell attack and stereo tremolo.
+/// ```cf
+/// w := synth.rhodes().render_chord(audio.chord_notes("Cmaj7"))
+/// ```
+pub fn rhodes() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::ElectricTine, brightness: f32(0.54), inharmonicity: f32(0.08),
+        hammer: f32(0.18), tine_fm: f32(0.42), decay_sec: f32(1.65), release_sec: f32(0.28),
+        warmth: f32(0.62), detune_cents: f32(3.0), stereo_width: f32(0.55), reverb: f32(0.25),
+    }
+}
+
+/// Hollow wooden marimba profile (`1:4:10` tuned bars).
+/// ```cf
+/// w := synth.marimba().render("G4", 0.5)
+/// ```
+pub fn marimba() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::Marimba, brightness: f32(0.52), inharmonicity: f32(0.05),
+        hammer: f32(0.34), tine_fm: f32(0.0), decay_sec: f32(0.55), release_sec: f32(0.12),
+        warmth: f32(0.58), detune_cents: f32(1.8), stereo_width: f32(0.32), reverb: f32(0.20),
+    }
+}
+
+/// Delicate thumb-piano kalimba profile for cozy games and gentle notifications.
+/// ```cf
+/// w := synth.kalimba().render("E5", 0.6)
+/// ```
+pub fn kalimba() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::Kalimba, brightness: f32(0.66), inharmonicity: f32(0.08),
+        hammer: f32(0.24), tine_fm: f32(0.15), decay_sec: f32(0.88), release_sec: f32(0.18),
+        warmth: f32(0.48), detune_cents: f32(2.2), stereo_width: f32(0.38), reverb: f32(0.24),
+    }
+}
+
+/// Smooth metallic vibraphone profile with sustained shimmer.
+/// ```cf
+/// w := synth.vibraphone().render("F5", 1.1)
+/// ```
+pub fn vibraphone() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::MetalChime, brightness: f32(0.58), inharmonicity: f32(0.10),
+        hammer: f32(0.16), tine_fm: f32(0.22), decay_sec: f32(1.90), release_sec: f32(0.30),
+        warmth: f32(0.40), detune_cents: f32(4.2), stereo_width: f32(0.52), reverb: f32(0.34),
+    }
+}
+
+/// Crystalline glass bell chime ideal for achievements and pickups.
+/// ```cf
+/// w := synth.glass_chime().render("C6", 0.8)
+/// ```
+pub fn glass_chime() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::GlassBell, brightness: f32(0.82), inharmonicity: f32(0.36),
+        hammer: f32(0.12), tine_fm: f32(0.35), decay_sec: f32(1.40), release_sec: f32(0.25),
+        warmth: f32(0.20), detune_cents: f32(5.5), stereo_width: f32(0.65), reverb: f32(0.38),
+    }
+}
+
+/// Clean optical UI crystal tone crafted for premium app interactions.
+/// ```cf
+/// w := synth.ui_crystal().render_chord(["C5", "E5", "G5"])
+/// ```
+pub fn ui_crystal() -> KeyProfile {
+    return KeyProfile{
+        material: KeyMaterial::GlassBell, brightness: f32(0.64), inharmonicity: f32(0.16),
+        hammer: f32(0.08), tine_fm: f32(0.24), decay_sec: f32(0.75), release_sec: f32(0.18),
+        warmth: f32(0.42), detune_cents: f32(3.5), stereo_width: f32(0.52), reverb: f32(0.26),
+    }
+}
+
+/// Renders a note at frequency `hz` into a stereo `audio.Wave`.
+/// ```cf
+/// w := synth.piano_felt().render_hz(440.0, 0.8, 0.85)
+/// ```
+fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    cfire_audio_synth_key_out(
+        _key_material_to_i32(self.material), hz, duration_sec, velocity,
+        self.brightness, self.inharmonicity, self.hammer, self.tine_fm,
+        self.decay_sec, self.release_sec, self.warmth, self.detune_cents,
+        self.stereo_width, self.reverb, u32(1), sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders a named note (e.g. `"C5"`, `"F#4"`) into a stereo `audio.Wave`.
+/// ```cf
+/// w := synth.rhodes().render("E5", 0.75, 0.85)
+/// ```
+fn (self: KeyProfile) render(note: str, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sr)
+}
+
+/// Renders a strummed stereo chord from note names.
+/// ```cf
+/// w := synth.ui_crystal().render_chord(["C5", "E5", "G5", "C6"], 0.85, 0.04)
+/// ```
+fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = f32(0.9), strum_sec: f32 = f32(0.03), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+    if notes.length() == i64(0) {
+        return mix_w
+    }
+    gain := f32(0.88) / f32(notes.length()) * f32(1.45)
+    mut idx := i64(0)
+    for n in notes {
+        mut pan := f32(0.0)
+        if notes.length() > i64(1) {
+            pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * self.stereo_width
+        }
+        note_w := self.render(n, duration_sec, velocity, sr)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
+        idx = idx + i64(1)
+    }
+    mix_w.soft_limit(f32(0.95))
+    return mix_w
+}
+
+// =========================================================================
+// 3. Plucked Strings (Karplus-Strong Waveguide)
+// =========================================================================
+
+/// Editable Karplus-Strong plucked string profile (JSON-serializable via `core:json`).
+/// ```cf
+/// mut g := synth.guitar_nylon()
+/// g.damping = 0.35
+/// w := g.render("E4", 0.9)
+/// ```
+pub type PluckProfile struct {
+    /// Pick position along the string (`0.05` bridge/bright .. `0.5` hollow middle).
+    pick_position: f32 = 0.22
+    /// High-frequency loop damping (`0.02` bright .. `0.92` muted).
+    damping: f32 = 0.45
+    /// Exciter noise lowpass brightness (`0.05..1.0`).
+    brightness: f32 = 0.60
+    /// Wooden body resonance EQ boost (`0.0..1.0`).
+    body_resonance: f32 = 0.40
+    /// Wooden body cavity resonance frequency in Hz.
+    body_hz: f32 = 190.0
+    /// String ring-out decay time in seconds.
+    decay_sec: f32 = 1.40
+    /// Stereo spread width (`0.0..1.0`).
+    stereo_width: f32 = 0.30
+    /// Room reverb wet blend (`0.0..1.0`).
+    reverb: f32 = 0.18
+}
+
+/// Warm classical nylon-string guitar profile.
+/// ```cf
+/// w := synth.guitar_nylon().render("A3", 1.0)
+/// ```
+pub fn guitar_nylon() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.28), damping: f32(0.52), brightness: f32(0.48),
+        body_resonance: f32(0.55), body_hz: f32(195.0), decay_sec: f32(1.55),
+        stereo_width: f32(0.35), reverb: f32(0.22),
+    }
+}
+
+/// Bright articulate steel-string acoustic guitar profile.
+/// ```cf
+/// w := synth.guitar_steel().render("D4", 1.0)
+/// ```
+pub fn guitar_steel() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.16), damping: f32(0.30), brightness: f32(0.78),
+        body_resonance: f32(0.46), body_hz: f32(220.0), decay_sec: f32(1.85),
+        stereo_width: f32(0.42), reverb: f32(0.20),
+    }
+}
+
+/// Shimmering concert harp profile.
+/// ```cf
+/// w := synth.harp().render_chord(["C4", "G4", "D5", "E5"], 1.3, 0.045)
+/// ```
+pub fn harp() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.38), damping: f32(0.26), brightness: f32(0.68),
+        body_resonance: f32(0.42), body_hz: f32(260.0), decay_sec: f32(2.15),
+        stereo_width: f32(0.55), reverb: f32(0.34),
+    }
+}
+
+/// Short playful orchestral pizzicato pluck.
+/// ```cf
+/// w := synth.pizzicato().render("G4", 0.35)
+/// ```
+pub fn pizzicato() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.34), damping: f32(0.68), brightness: f32(0.52),
+        body_resonance: f32(0.58), body_hz: f32(240.0), decay_sec: f32(0.42),
+        stereo_width: f32(0.25), reverb: f32(0.18),
+    }
+}
+
+/// Deep woody upright acoustic bass pluck.
+/// ```cf
+/// w := synth.upright_bass().render("E2", 0.8)
+/// ```
+pub fn upright_bass() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.35), damping: f32(0.72), brightness: f32(0.36),
+        body_resonance: f32(0.65), body_hz: f32(125.0), decay_sec: f32(1.15),
+        stereo_width: f32(0.18), reverb: f32(0.12),
+    }
+}
+
+/// Crisp expressive koto pluck picked close to the bridge.
+/// ```cf
+/// w := synth.koto().render("D5", 0.7)
+/// ```
+pub fn koto() -> PluckProfile {
+    return PluckProfile{
+        pick_position: f32(0.10), damping: f32(0.22), brightness: f32(0.88),
+        body_resonance: f32(0.48), body_hz: f32(340.0), decay_sec: f32(1.25),
+        stereo_width: f32(0.38), reverb: f32(0.22),
+    }
+}
+
+/// Renders a plucked string at frequency `hz`.
+/// ```cf
+/// w := synth.harp().render_hz(523.25, 0.9, 0.85)
+/// ```
+fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    cfire_audio_synth_pluck_out(
+        hz, duration_sec, velocity,
+        self.pick_position, self.damping, self.brightness,
+        self.body_resonance, self.body_hz, self.decay_sec,
+        self.stereo_width, self.reverb, u32(1), sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders a named note on this plucked string profile.
+/// ```cf
+/// w := synth.guitar_nylon().render("G4", 0.9)
+/// ```
+fn (self: PluckProfile) render(note: str, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sr)
+}
+
+/// Renders a strummed chord across all strings in `notes`.
+/// ```cf
+/// w := synth.guitar_steel().render_chord(audio.chord_notes("G"), 1.1, 0.032)
+/// ```
+fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.1), strum_sec: f32 = f32(0.035), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+    if notes.length() == i64(0) {
+        return mix_w
+    }
+    gain := f32(0.9) / f32(notes.length()) * f32(1.5)
+    mut idx := i64(0)
+    for n in notes {
+        mut pan := f32(0.0)
+        if notes.length() > i64(1) {
+            pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * self.stereo_width
+        }
+        note_w := self.render(n, duration_sec, velocity, sr)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
+        idx = idx + i64(1)
+    }
+    mix_w.soft_limit(f32(0.95))
+    return mix_w
+}
+
+// =========================================================================
+// 4. Voice, Choir & Character Speech Barks (4-Band Formant Bank)
+// =========================================================================
+
+/// Vocal tract vowel formant shape.
+/// ```cf
+/// w := synth.choir_pad().render_morph("C4", synth.Vowel::Oo, synth.Vowel::Ah, 1.2)
+/// ```
+pub type Vowel enum {
+    Ah,
+    Eh,
+    Ee,
+    Oh,
+    Oo,
+    Uh,
+}
+
+/// Editable formant-synthesized vocal, choir, and character bark profile.
+/// ```cf
+/// mut npc := synth.char_bark_friendly()
+/// hello := npc.render_bark("Ready?", "E4", 1.1)
+/// ```
+pub type VoiceProfile struct {
+    /// Target vowel formant filter shape.
+    vowel: Vowel
+    /// Vocal tract scale (`<1.0` deeper/larger, `>1.0` brighter/smaller).
+    formant_shift: f32 = 1.0
+    /// Aspirated pink-noise air blend (`0.0..1.0`).
+    breathiness: f32 = 0.18
+    /// Vibrato LFO rate in Hz.
+    vibrato_hz: f32 = 5.2
+    /// Vibrato pitch depth in cents.
+    vibrato_cents: f32 = 18.0
+    /// Number of stereo detuned vocalists (`1` solo, `3..5` choir).
+    unison: i32 = 1
+    /// Amplitude attack time in seconds.
+    attack_sec: f32 = 0.08
+    /// Amplitude release time in seconds.
+    release_sec: f32 = 0.25
+    /// Room reverb amount (`0.0..1.0`).
+    reverb: f32 = 0.35
+}
+
+/// Lush wide stereo choir pad profile.
+/// ```cf
+/// w := synth.choir_pad().render_chord(audio.chord_notes("Am7"), 1.6)
+/// ```
+pub fn choir_pad() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Oh, formant_shift: f32(1.0), breathiness: f32(0.22),
+        vibrato_hz: f32(4.8), vibrato_cents: f32(20.0), unison: i32(5),
+        attack_sec: f32(0.24), release_sec: f32(0.45), reverb: f32(0.48),
+    }
+}
+
+/// Expressive solo vocal formant profile.
+/// ```cf
+/// w := synth.solo_vocal().render("A4", 0.9)
+/// ```
+pub fn solo_vocal() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Ah, formant_shift: f32(1.04), breathiness: f32(0.16),
+        vibrato_hz: f32(5.4), vibrato_cents: f32(22.0), unison: i32(1),
+        attack_sec: f32(0.08), release_sec: f32(0.22), reverb: f32(0.30),
+    }
+}
+
+/// Breathy ghostly whisper profile ideal for ambience and stealth cues.
+/// ```cf
+/// w := synth.whisper_voice().render("D4", 0.8)
+/// ```
+pub fn whisper_voice() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Eh, formant_shift: f32(1.12), breathiness: f32(0.88),
+        vibrato_hz: f32(4.0), vibrato_cents: f32(8.0), unison: i32(2),
+        attack_sec: f32(0.12), release_sec: f32(0.32), reverb: f32(0.44),
+    }
+}
+
+/// Crisp synthetic robot / sci-fi announcer formant profile.
+/// ```cf
+/// w := synth.robot_vocoder().render_bark("System online", "G3", 1.0)
+/// ```
+pub fn robot_vocoder() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Eh, formant_shift: f32(0.92), breathiness: f32(0.04),
+        vibrato_hz: f32(1.5), vibrato_cents: f32(0.0), unison: i32(3),
+        attack_sec: f32(0.015), release_sec: f32(0.08), reverb: f32(0.18),
+    }
+}
+
+/// Warm friendly indie-game character dialogue voice bark profile.
+/// ```cf
+/// w := synth.char_bark_friendly().render_bark("Hello!", "E4", 1.1)
+/// ```
+pub fn char_bark_friendly() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Ah, formant_shift: f32(1.24), breathiness: f32(0.14),
+        vibrato_hz: f32(6.0), vibrato_cents: f32(14.0), unison: i32(1),
+        attack_sec: f32(0.012), release_sec: f32(0.055), reverb: f32(0.12),
+    }
+}
+
+/// Deeper gruff character dialogue voice bark profile.
+/// ```cf
+/// w := synth.char_bark_gruff().render_bark("Watch out!", "A2", 0.95)
+/// ```
+pub fn char_bark_gruff() -> VoiceProfile {
+    return VoiceProfile{
+        vowel: Vowel::Oh, formant_shift: f32(0.76), breathiness: f32(0.24),
+        vibrato_hz: f32(4.5), vibrato_cents: f32(12.0), unison: i32(1),
+        attack_sec: f32(0.016), release_sec: f32(0.065), reverb: f32(0.14),
+    }
+}
+
+/// Renders a vocal note at frequency `hz`.
+/// ```cf
+/// w := synth.solo_vocal().render_hz(261.63, 0.8)
+/// ```
+fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    vi := _vowel_to_i32(self.vowel)
+    cfire_audio_synth_voice_out(
+        vi, vi, hz, duration_sec, velocity,
+        self.formant_shift, self.breathiness, self.vibrato_hz, self.vibrato_cents,
+        self.unison, self.attack_sec, self.release_sec, self.reverb, u32(1), sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders a named vocal note into a stereo `audio.Wave`.
+/// ```cf
+/// w := synth.choir_pad().render("C4", 1.2)
+/// ```
+fn (self: VoiceProfile) render(note: str, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sr)
+}
+
+/// Renders a smooth vowel-to-vowel formant morph (e.g. `Oo -> Ah` or `Ah -> Ee`).
+/// ```cf
+/// w := synth.solo_vocal().render_morph("C4", synth.Vowel::Ah, synth.Vowel::Ee, 0.8)
+/// ```
+fn (self: VoiceProfile) render_morph(note: str, from: Vowel, to: Vowel, duration_sec: f32 = f32(1.0), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    cfire_audio_synth_voice_out(
+        _vowel_to_i32(from), _vowel_to_i32(to), audio.note(note), duration_sec, f32(0.85),
+        self.formant_shift, self.breathiness, self.vibrato_hz, self.vibrato_cents,
+        self.unison, self.attack_sec, self.release_sec, self.reverb, u32(1), sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders a sustained vocal/choir chord from note names.
+/// ```cf
+/// w := synth.choir_pad().render_chord(audio.chord_notes("Cmaj7"), 1.6)
+/// ```
+fn (self: VoiceProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.6), sr: i32 = i32(48000)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+    if notes.length() == i64(0) {
+        return mix_w
+    }
+    gain := f32(0.9) / f32(notes.length()) * f32(1.35)
+    mut idx := i64(0)
+    for n in notes {
+        mut pan := f32(0.0)
+        if notes.length() > i64(1) {
+            pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * f32(0.75)
+        }
+        note_w := self.render(n, duration_sec, f32(0.85), sr)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(0.0), gain: gain, pan: pan})
+        idx = idx + i64(1)
+    }
+    mix_w.soft_limit(f32(0.95))
+    return mix_w
+}
+
+fn _char_to_vowel(ch: u8) -> Vowel {
+    mut c := ch
+    if c >= u8(65) && c <= u8(90) { c = c + u8(32) }
+    if c == u8(97) { return Vowel::Ah }
+    if c == u8(101) { return Vowel::Eh }
+    if c == u8(105) || c == u8(121) { return Vowel::Ee }
+    if c == u8(111) { return Vowel::Oh }
+    if c == u8(117) { return Vowel::Oo }
+    return Vowel::Uh
+}
+
+/// Synthesizes expressive game-dialogue syllable barks from `text` (questions automatically rise in pitch).
+/// ```cf
+/// hi := synth.char_bark_friendly().render_bark("Ready to play?", "E4", 1.1)
+/// ```
+fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 = f32(1.0), sr: i32 = i32(48000)) -> audio.Wave {
+    raw := text.bytes()
+    safe_rate := if rate < f32(0.25) { f32(0.25) } else { rate }
+    base_hz := audio.note(base_note)
+    mut is_question := false
+    mut is_exclaim := false
+    if raw.length() > i64(0) {
+        last := raw[usize(raw.length() - i64(1))]
+        if last == u8(63) { is_question = true }
+        if last == u8(33) { is_exclaim = true }
+    }
+    syll_dur := f32(0.072) / safe_rate
+    step_sec := f32(0.088) / safe_rate
+    mut out := audio.create_wave(f32(0.05), sr, i32(2))
+    mut cursor := f32(0.0)
+    mut syl_idx := i32(0)
+    mut i := i64(0)
+    for i < raw.length() {
+        ch := raw[usize(i)]
+        if ch == u8(32) || ch == u8(44) || ch == u8(46) || ch == u8(33) || ch == u8(63) {
+            cursor = cursor + (f32(0.055) / safe_rate)
+            i = i + i64(1)
+            continue
+        }
+        mut lower := ch
+        if lower >= u8(65) && lower <= u8(90) { lower = lower + u8(32) }
+        if lower >= u8(97) && lower <= u8(122) {
+            v := _char_to_vowel(lower)
+            // Group up to 2 letters per syllable so short words sound natural
+            mut semi_off := f32(((syl_idx * i32(7)) % i32(5)) - i32(2)) * f32(0.85)
+            progress := f32(i) / f32(raw.length())
+            if is_question && progress > f32(0.55) {
+                semi_off = semi_off + (progress - f32(0.55)) * f32(11.0)
+            } else if is_exclaim {
+                semi_off = semi_off + f32(1.5)
+            }
+            hz := audio.semitones(base_hz, semi_off)
+            mut vp := self
+            vp.vowel = v
+            vp.attack_sec = f32(0.01)
+            vp.release_sec = f32(0.04)
+            vp.reverb = f32(0.0)
+            sw := vp.render_hz(hz, syll_dur, f32(0.82), sr)
+            out.mix(sw, audio.MixOpts{offset_sec: cursor, gain: f32(0.95), pan: f32(0.0)})
+            cursor = cursor + step_sec
+            syl_idx = syl_idx + i32(1)
+            i = i + i64(2)
+        } else {
+            i = i + i64(1)
+        }
+    }
+    if self.reverb > f32(0.01) {
+        out.apply_reverb(audio.ReverbOpts{room: f32(0.32), wet: self.reverb * f32(0.55), tail_sec: f32(0.18)})
+    }
+    out.soft_limit(f32(0.95))
+    return out
+}
+
+// =========================================================================
+// 5. Analog Subtractive & 2-Op FM Synth
+// =========================================================================
+
+/// Editable PolyBLEP analog subtractive + 2-op FM synth profile (JSON-serializable via `core:json`).
+/// ```cf
+/// mut bass := synth.analog_bass()
+/// bass.cutoff_hz = 620.0
+/// w := bass.render("E2", 0.45)
+/// ```
+pub type SynthProfile struct {
+    /// Primary oscillator waveform (`Square`, `Saw`, and `Triangle` are PolyBLEP anti-aliased).
+    wave: audio.Waveform
+    /// Sub-oscillator level one octave below fundamental (`0.0..1.0`).
+    sub_level: f32 = 0.25
+    /// Number of stereo-panned unison voices (`1..7`).
+    unison: i32 = 3
+    /// Detune spread across unison voices in cents.
+    detune_cents: f32 = 12.0
+    /// 2-op FM modulator frequency ratio.
+    fm_ratio: f32 = 2.0
+    /// 2-op FM modulation index (`0.0` disables FM).
+    fm_index: f32 = 0.0
+    /// Base state-variable lowpass cutoff in Hz.
+    cutoff_hz: f32 = 1600.0
+    /// Filter envelope cutoff boost in Hz.
+    filter_env_hz: f32 = 2400.0
+    /// Filter resonance (`Q`).
+    resonance: f32 = 1.1
+    /// Amplitude/filter attack time in seconds.
+    attack_sec: f32 = 0.01
+    /// Amplitude/filter decay time in seconds.
+    decay_sec: f32 = 0.22
+    /// Amplitude/filter sustain level (`0.0..1.0`).
+    sustain: f32 = 0.45
+    /// Release time in seconds.
+    release_sec: f32 = 0.20
+    /// Soft tape saturation drive (`0.0..1.0`).
+    drive: f32 = 0.15
+    /// Stereo room reverb amount (`0.0..1.0`).
+    reverb: f32 = 0.15
+}
+
+/// Wide lush analog saw pad profile.
+/// ```cf
+/// w := synth.warm_pad().render_chord(audio.chord_notes("Fmaj7"), 1.5)
+/// ```
+pub fn warm_pad() -> SynthProfile {
+    return SynthProfile{
+        wave: audio.Waveform::Saw, sub_level: f32(0.20), unison: i32(5), detune_cents: f32(16.0),
+        fm_ratio: f32(2.0), fm_index: f32(0.0), cutoff_hz: f32(950.0), filter_env_hz: f32(1200.0),
+        resonance: f32(0.95), attack_sec: f32(0.28), decay_sec: f32(0.55), sustain: f32(0.75),
+        release_sec: f32(0.55), drive: f32(0.18), reverb: f32(0.36),
+    }
+}
+
+/// Punchy analog subtractive bass with rich sub weight.
+/// ```cf
+/// w := synth.analog_bass().render("C2", 0.5)
+/// ```
+pub fn analog_bass() -> SynthProfile {
+    return SynthProfile{
+        wave: audio.Waveform::Saw, sub_level: f32(0.55), unison: i32(2), detune_cents: f32(6.5),
+        fm_ratio: f32(1.0), fm_index: f32(0.0), cutoff_hz: f32(360.0), filter_env_hz: f32(1800.0),
+        resonance: f32(1.8), attack_sec: f32(0.005), decay_sec: f32(0.19), sustain: f32(0.42),
+        release_sec: f32(0.10), drive: f32(0.32), reverb: f32(0.05),
+    }
+}
+
+/// Snappy stereo synth pluck ideal for arpeggios and retro-modern leads.
+/// ```cf
+/// w := synth.synth_pluck().render("E5", 0.35)
+/// ```
+pub fn synth_pluck() -> SynthProfile {
+    return SynthProfile{
+        wave: audio.Waveform::Square, sub_level: f32(0.12), unison: i32(3), detune_cents: f32(9.0),
+        fm_ratio: f32(2.0), fm_index: f32(0.0), cutoff_hz: f32(680.0), filter_env_hz: f32(3800.0),
+        resonance: f32(1.4), attack_sec: f32(0.004), decay_sec: f32(0.24), sustain: f32(0.12),
+        release_sec: f32(0.16), drive: f32(0.12), reverb: f32(0.24),
+    }
+}
+
+/// Classic 2-op FM bell tone with crystalline harmonic decay.
+/// ```cf
+/// w := synth.fm_bell().render("A5", 0.9)
+/// ```
+pub fn fm_bell() -> SynthProfile {
+    return SynthProfile{
+        wave: audio.Waveform::Sine, sub_level: f32(0.0), unison: i32(2), detune_cents: f32(4.0),
+        fm_ratio: f32(3.5), fm_index: f32(3.2), cutoff_hz: f32(6200.0), filter_env_hz: f32(2400.0),
+        resonance: f32(0.75), attack_sec: f32(0.003), decay_sec: f32(0.85), sustain: f32(0.12),
+        release_sec: f32(0.38), drive: f32(0.06), reverb: f32(0.34),
+    }
+}
+
+/// Futuristic resonant sci-fi UI chirp/confirmation synth.
+/// ```cf
+/// w := synth.sci_fi_ui().render("G5", 0.18)
+/// ```
+pub fn sci_fi_ui() -> SynthProfile {
+    return SynthProfile{
+        wave: audio.Waveform::Triangle, sub_level: f32(0.08), unison: i32(2), detune_cents: f32(7.0),
+        fm_ratio: f32(2.5), fm_index: f32(1.6), cutoff_hz: f32(1800.0), filter_env_hz: f32(3200.0),
+        resonance: f32(2.2), attack_sec: f32(0.004), decay_sec: f32(0.14), sustain: f32(0.20),
+        release_sec: f32(0.12), drive: f32(0.08), reverb: f32(0.22),
+    }
+}
+
+/// Renders a synth note at frequency `hz`.
+/// ```cf
+/// w := synth.analog_bass().render_hz(110.0, 0.4)
+/// ```
+fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut pcm := abi.owned_bytes_empty()
+    mut out_sr := sr
+    mut out_ch := i32(2)
+    cfire_audio_synth_analog_fm_out(
+        _waveform_to_i32(self.wave), hz, duration_sec, velocity,
+        self.sub_level, self.unison, self.detune_cents, self.fm_ratio, self.fm_index,
+        self.cutoff_hz, self.filter_env_hz, self.resonance,
+        self.attack_sec, self.decay_sec, self.sustain, self.release_sec,
+        self.drive, self.reverb, u32(1), sr,
+        &mut pcm, &mut out_sr, &mut out_ch)
+    return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
+}
+
+/// Renders a named note on this synth profile.
+/// ```cf
+/// w := synth.synth_pluck().render("C5", 0.35)
+/// ```
+fn (self: SynthProfile) render(note: str, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sr)
+}
+
+/// Renders a stereo chord across all notes in `notes`.
+/// ```cf
+/// w := synth.warm_pad().render_chord(audio.chord_notes("Cmaj7"), 1.4, 0.02)
+/// ```
+fn (self: SynthProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.2), strum_sec: f32 = f32(0.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+    if notes.length() == i64(0) {
+        return mix_w
+    }
+    gain := f32(0.86) / f32(notes.length()) * f32(1.4)
+    mut idx := i64(0)
+    for n in notes {
+        note_w := self.render(n, duration_sec, velocity, sr)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: f32(0.0)})
+        idx = idx + i64(1)
+    }
+    mix_w.soft_limit(f32(0.95))
+    return mix_w
+}
+
+// =========================================================================
+// 6. Unified Instrument Wrapper
+// =========================================================================
+
+/// Tagged wrapper over any editable instrument profile for `SoundDesign`, `Sequence`, and `PolySynth`.
+/// ```cf
+/// inst := synth.Instrument::Key(synth.piano_felt())
+/// ```
+pub type Instrument enum {
+    Drum(DrumProfile),
+    Key(KeyProfile),
+    Pluck(PluckProfile),
+    Voice(VoiceProfile),
+    Synth(SynthProfile),
+}
+
+/// Renders one note or hit from any `Instrument` variant.
+/// ```cf
+/// w := synth.render_instrument(synth.Instrument::Key(synth.rhodes()), "C5", 0.5)
+/// ```
+pub fn render_instrument(
+    inst: Instrument,
+    note_name: str,
+    duration_sec: f32 = f32(0.5),
+    velocity: f32 = f32(0.85),
+    seed: u32 = u32(1),
+    sr: i32 = i32(48000),
+) -> audio.Wave {
+    match inst {
+        Instrument::Drum(d) => return d.render(velocity, seed, sr)
+        Instrument::Key(k) => return k.render(note_name, duration_sec, velocity, sr)
+        Instrument::Pluck(p) => return p.render(note_name, duration_sec, velocity, sr)
+        Instrument::Voice(v) => return v.render(note_name, duration_sec, velocity, sr)
+        Instrument::Synth(s) => return s.render(note_name, duration_sec, velocity, sr)
+    }
+}
+
+// =========================================================================
+// 7. Guided 3-Layer SFX Designer (`SoundDesign`)
+// =========================================================================
+
+type _DesignLayer struct {
+    kind: i32 = 0 // 0=wave, 1=transient, 2=note, 3=drum
+    wave: audio.Wave
+    inst: Instrument
+    drum: DrumProfile
+    note_name: str = "C5"
+    offset_sec: f32 = 0.0
+    len_sec: f32 = 0.25
+    gain_db: f32 = 0.0
+    pan: f32 = 0.0
+    filter_hz: f32 = 2400.0
+    filter_q: f32 = 1.8
+    noise_kind: audio.Waveform
+}
+
+/// Multi-layer SFX builder guiding designers toward Transient + Body + Tail sound design with master glue.
+/// ```cf
+/// mut sfx := synth.design(0.25)
+/// sfx.add_transient(6.0, 3200.0, 2.0, -9.0)
+/// sfx.add_note(synth.Instrument::Key(synth.ui_crystal()), "G5", 0.0, 0.22, -2.0)
+/// w := sfx.render()
+/// ```
+pub type SoundDesign struct {
+    /// Minimum output duration in seconds.
+    duration_sec: f32 = 0.35
+    /// Sample rate in Hz.
+    sample_rate: i32 = 48000
+    /// Master soft tape saturation drive (`0.0..1.0`).
+    drive: f32 = 0.15
+    /// Master stereo room reverb applied across all layers.
+    reverb: audio.ReverbOpts
+    /// Master peak normalization target in dB (`<= -120.0` skips normalization).
+    normalize_db: f32 = -1.5
+    _layers: []_DesignLayer = []
+}
+
+/// Creates a new `SoundDesign` canvas with master saturation, reverb, and peak normalization.
+/// ```cf
+/// mut sfx := synth.design(0.30, 48000)
+/// ```
+pub fn design(duration_sec: f32, sr: i32 = i32(48000)) -> SoundDesign {
+    return SoundDesign{
+        duration_sec: duration_sec,
+        sample_rate: sr,
+        reverb: audio.ReverbOpts{room: f32(0.30), wet: f32(0.14)},
+    }
+}
+
+/// Adds a pre-rendered `audio.Wave` layer at `offset_sec`.
+/// ```cf
+/// sfx.add_wave(custom_w, 0.02, -3.0, 0.15)
+/// ```
+fn (mut self: SoundDesign) add_wave(w: audio.Wave, offset_sec: f32 = f32(0.0), gain_db: f32 = f32(0.0), pan: f32 = f32(0.0)) {
+    self._layers.push(_DesignLayer{
+        kind: i32(0), wave: w, offset_sec: offset_sec, gain_db: gain_db, pan: pan,
+    })
+}
+
+/// Adds a crisp bandpass-filtered noise attack transient (`ms` duration, `filter_hz` center).
+/// ```cf
+/// sfx.add_transient(6.0, 3200.0, 2.0, -8.0)
+/// ```
+fn (mut self: SoundDesign) add_transient(
+    ms: f32,
+    filter_hz: f32,
+    q: f32 = f32(1.8),
+    gain_db: f32 = f32(-8.0),
+    noise: audio.Waveform = audio.Waveform::PinkNoise,
+) {
+    self._layers.push(_DesignLayer{
+        kind: i32(1), len_sec: ms * f32(0.001), filter_hz: filter_hz,
+        filter_q: q, gain_db: gain_db, noise_kind: noise,
+    })
+}
+
+/// Adds a pitched instrument layer (body or harmonic tail).
+/// ```cf
+/// sfx.add_note(synth.Instrument::Key(synth.ui_crystal()), "D6", 0.018, 0.22, -6.0, 0.15)
+/// ```
+fn (mut self: SoundDesign) add_note(
+    inst: Instrument,
+    note_name: str,
+    offset_sec: f32 = f32(0.0),
+    len_sec: f32 = f32(0.25),
+    gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
+) {
+    self._layers.push(_DesignLayer{
+        kind: i32(2), inst: inst, note_name: note_name,
+        offset_sec: offset_sec, len_sec: len_sec, gain_db: gain_db, pan: pan,
+    })
+}
+
+/// Adds a percussive `DrumProfile` layer.
+/// ```cf
+/// sfx.add_drum(synth.ui_click_mech(), 0.0, -4.0, 0.0)
+/// ```
+fn (mut self: SoundDesign) add_drum(
+    drum: DrumProfile,
+    offset_sec: f32 = f32(0.0),
+    gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
+) {
+    self._layers.push(_DesignLayer{
+        kind: i32(3), drum: drum, offset_sec: offset_sec, gain_db: gain_db, pan: pan,
+    })
+}
+
+/// Renders all layers through master drive, reverb, and peak normalization into a stereo `audio.Wave`.
+/// ```cf
+/// w := sfx.render()
+/// ```
+fn (self: SoundDesign) render(seed: u32 = u32(1)) -> audio.Wave {
+    mut out := audio.create_wave(self.duration_sec, self.sample_rate, i32(2))
+    mut li := u32(0)
+    for layer in self._layers {
+        layer_seed := seed ^ ((li + u32(1)) * u32(40503)) ^ u32(0x9E3779B9)
+        g := audio.db(layer.gain_db)
+        if layer.kind == i32(0) {
+            out.mix(layer.wave, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
+        } else if layer.kind == i32(1) {
+            dur := if layer.len_sec < f32(0.002) { f32(0.002) } else { layer.len_sec }
+            mut tr := audio.create_wave(dur, self.sample_rate, i32(2))
+            if layer.noise_kind == audio.Waveform::Noise {
+                tr.mix_noise_burst(f32(0.0), dur, f32(0.85), f32(12.0), layer_seed)
+            } else {
+                tr.mix_tone_burst(f32(0.0), dur, f32(220.0), f32(220.0), f32(0.85), f32(12.0), layer.noise_kind)
+            }
+            tr.bandpass(layer.filter_hz, layer.filter_q)
+            tr.fade_out(dur * f32(0.45))
+            out.mix(tr, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
+        } else if layer.kind == i32(2) {
+            nw := render_instrument(layer.inst, layer.note_name, layer.len_sec, f32(0.85), layer_seed, self.sample_rate)
+            out.mix(nw, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
+        } else if layer.kind == i32(3) {
+            dw := layer.drum.render(f32(0.9), layer_seed, self.sample_rate)
+            out.mix(dw, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
+        }
+        li = li + u32(1)
+    }
+    if self.drive > f32(0.005) {
+        out.saturate(self.drive)
+    }
+    if self.reverb.wet > f32(0.005) {
+        out.apply_reverb(self.reverb)
+    }
+    out.normalize(self.normalize_db)
+    return out
+}
+
+/// Renders `count` subtly varied takes ready for `audio.sound_bank`.
+/// ```cf
+/// bank := audio.sound_bank(sfx.render_variants(4), 20)
+/// ```
+fn (self: SoundDesign) render_variants(count: i32 = i32(4), seed: u32 = u32(1)) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    for i in 0..n {
+        out.push(self.render(seed + u32(i) * u32(40503)))
+    }
+    return out
+}
+
+// =========================================================================
+// 8. Beat-Synced Sequencer with Seamless Loop Wrapping (`Sequence`)
+// =========================================================================
+
+type _SeqEvent struct {
+    kind: i32 = 0 // 0=note, 1=drum
+    inst: Instrument
+    drum: DrumProfile
+    note_name: str = "C4"
+    at_beat: f32 = 0.0
+    len_beats: f32 = 0.5
+    velocity: f32 = 0.85
+    pan: f32 = 0.0
+    gain_db: f32 = 0.0
+    offset_sec: f32 = 0.0
+}
+
+/// Musical motif, drum-grid, and seamless ambient loop sequencer.
+/// ```cf
+/// mut seq := synth.sequence(96.0, 8.0)
+/// seq.drum_grid(synth.kick_808(), "X...x...X...x...")
+/// loop_w := seq.render(true)
+/// ```
+pub type Sequence struct {
+    /// Tempo in beats per minute.
+    bpm: f32 = 120.0
+    /// Off-beat swing feel (`0.0` straight .. `0.35` triplet groove).
+    swing: f32 = 0.0
+    /// Total sequence length in beats.
+    beats: f32 = 4.0
+    /// Output sample rate in Hz.
+    sample_rate: i32 = 48000
+    /// Master stereo room reverb applied across the rendered mix.
+    master_reverb: audio.ReverbOpts
+    /// Master soft tape saturation drive (`0.0..1.0`).
+    master_drive: f32 = 0.12
+    /// Master peak normalization target in dB.
+    normalize_db: f32 = -1.5
+    _events: []_SeqEvent = []
+}
+
+/// Creates a beat-synced `Sequence` at `bpm` over `beats` beats.
+/// ```cf
+/// mut seq := synth.sequence(110.0, 4.0, 48000)
+/// ```
+pub fn sequence(bpm: f32 = f32(120.0), beats: f32 = f32(4.0), sr: i32 = i32(48000)) -> Sequence {
+    return Sequence{
+        bpm: bpm,
+        beats: beats,
+        sample_rate: sr,
+        master_reverb: audio.ReverbOpts{room: f32(0.35), wet: f32(0.12)},
+    }
+}
+
+/// Schedules a melodic or harmonic note on the beat timeline.
+/// ```cf
+/// seq.note(synth.Instrument::Key(synth.piano_felt()), 0.0, "C5", 1.0, 0.85)
+/// ```
+fn (mut self: Sequence) note(
+    inst: Instrument,
+    at_beat: f32,
+    note_name: str,
+    len_beats: f32 = f32(0.5),
+    velocity: f32 = f32(0.85),
+    pan: f32 = f32(0.0),
+) {
+    self._events.push(_SeqEvent{
+        kind: i32(0), inst: inst, note_name: note_name,
+        at_beat: at_beat, len_beats: len_beats, velocity: velocity, pan: pan,
+    })
+}
+
+/// Schedules a strummed chord at `at_beat`.
+/// ```cf
+/// seq.chord(synth.Instrument::Key(synth.rhodes()), 0.0, audio.chord_notes("Cmaj7"), 3.5, 0.03)
+/// ```
+fn (mut self: Sequence) chord(
+    inst: Instrument,
+    at_beat: f32,
+    notes: []str,
+    len_beats: f32 = f32(1.0),
+    strum_sec: f32 = f32(0.025),
+    velocity: f32 = f32(0.8),
+) {
+    if notes.length() == i64(0) {
+        return
+    }
+    chord_gain_db := f32(-4.5)
+    mut idx := i64(0)
+    for n in notes {
+        mut pan := f32(0.0)
+        if notes.length() > i64(1) {
+            pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * f32(0.45)
+        }
+        self._events.push(_SeqEvent{
+            kind: i32(0), inst: inst, note_name: n,
+            at_beat: at_beat, len_beats: len_beats, velocity: velocity,
+            pan: pan, gain_db: chord_gain_db, offset_sec: f32(idx) * strum_sec,
+        })
+        idx = idx + i64(1)
+    }
+}
+
+/// Schedules drums from an ASCII step grid (`'X'`=accent, `'x'`=hit, `'o'`=ghost, `'.'`=rest, `'|'`=bar separator).
+/// ```cf
+/// seq.drum_grid(synth.kick_808(), "X...|..x.|X...|..o.", 0.25)
+/// ```
+fn (mut self: Sequence) drum_grid(
+    drum: DrumProfile,
+    pattern: str,
+    step_beats: f32 = f32(0.25),
+    pan: f32 = f32(0.0),
+    gain_db: f32 = f32(0.0),
+) {
+    raw := pattern.bytes()
+    mut step := i32(0)
+    for ch in raw {
+        if ch == u8(124) { // '|' visual bar separator
+            continue
+        }
+        mut vel := f32(0.0)
+        if ch == u8(88) { vel = f32(1.0) }        // 'X'
+        else if ch == u8(120) { vel = f32(0.78) } // 'x'
+        else if ch == u8(111) { vel = f32(0.42) } // 'o'
+        if vel > f32(0.0) {
+            self._events.push(_SeqEvent{
+                kind: i32(1), drum: drum, at_beat: f32(step) * step_beats,
+                velocity: vel, pan: pan, gain_db: gain_db,
+            })
+        }
+        step = step + i32(1)
+    }
+}
+
+/// Renders the sequence to a stereo `audio.Wave`; `loop_seamless=true` wraps decay/reverb tails onto beat 0.
+/// ```cf
+/// bg := seq.render(true)
+/// ```
+fn (self: Sequence) render(loop_seamless: bool = false, seed: u32 = u32(1)) -> audio.Wave {
+    safe_bpm := if self.bpm < f32(20.0) { f32(120.0) } else { self.bpm }
+    sec_per_beat := f32(60.0) / safe_bpm
+    loop_sec := self.beats * sec_per_beat
+    mut mix_w := audio.create_wave(loop_sec, self.sample_rate, i32(2))
+
+    mut ei := u32(0)
+    for ev in self._events {
+        mut beat_pos := ev.at_beat
+        // Apply subtle swing to odd 16th/8th subdivisions
+        half_step := (beat_pos * f32(2.0)).floor()
+        frac := beat_pos * f32(2.0) - half_step
+        if frac > f32(0.35) && frac < f32(0.65) {
+            beat_pos = beat_pos + self.swing * f32(0.25)
+        }
+        t_sec := beat_pos * sec_per_beat + ev.offset_sec
+        ev_seed := seed ^ ((ei + u32(1)) * u32(40503)) ^ u32(0x9E3779B9)
+        g := audio.db(ev.gain_db)
+        if ev.kind == i32(1) {
+            dw := ev.drum.render(ev.velocity, ev_seed, self.sample_rate)
+            mix_w.mix(dw, audio.MixOpts{offset_sec: t_sec, gain: g, pan: ev.pan})
+        } else {
+            dur := ev.len_beats * sec_per_beat
+            nw := render_instrument(ev.inst, ev.note_name, dur, ev.velocity, ev_seed, self.sample_rate)
+            mix_w.mix(nw, audio.MixOpts{offset_sec: t_sec, gain: g, pan: ev.pan})
+        }
+        ei = ei + u32(1)
+    }
+
+    if self.master_drive > f32(0.005) {
+        mix_w.saturate(self.master_drive)
+    }
+    if self.master_reverb.wet > f32(0.005) {
+        mut rev := self.master_reverb
+        if loop_seamless && rev.tail_sec < f32(0.35) {
+            rev.tail_sec = f32(0.45)
+        }
+        mix_w.apply_reverb(rev)
+    }
+
+    if loop_seamless {
+        mix_w.wrap_loop(loop_sec)
+    }
+
+    mix_w.normalize(self.normalize_db)
+    return mix_w
+}
+
+// =========================================================================
+// 9. Real-Time Polyphonic Synth Engine (`PolySynth`)
+// =========================================================================
+
+type _PolySynthInner struct {
+    _h: abi.Handle
+}
+
+fn (mut self: _PolySynthInner) drop() {
+    if !abi.is_null(self._h) {
+        cfire_audio_polysynth_release(self._h)
+        self._h = abi.null_handle()
+    }
+}
+
+/// Real-time polyphonic synthesizer capable of streaming dynamic notes into `audio.Stream`.
+/// ```cf
+/// mut ps := synth.poly_synth(48000, 16)
+/// ps.set_instrument(synth.Instrument::Key(synth.rhodes()))
+/// ps.note_on(1, "C4", 0.85)
+/// ```
+pub type PolySynth struct {
+    _inner: shared[_PolySynthInner]
+    /// Sample rate in Hz.
+    sample_rate: i32 = 48000
+}
+
+/// Creates a new real-time `PolySynth` voice pool with up to `max_voices` simultaneous notes.
+/// ```cf
+/// mut ps := synth.poly_synth(48000, 16)
+/// ```
+pub fn poly_synth(sample_rate: i32 = i32(48000), max_voices: i32 = i32(16)) -> PolySynth {
+    h := cfire_audio_polysynth_create(sample_rate, max_voices)
+    mut box := _PolySynthInner{_h: move h}
+    return PolySynth{_inner: make(shared[_PolySynthInner], move box), sample_rate: sample_rate}
+}
+
+/// Loads any `Instrument` profile into the real-time voice pool (`Drum` maps to a percussive synth voice).
+/// ```cf
+/// ps.set_instrument(synth.Instrument::Synth(synth.warm_pad()))
+/// ```
+fn (self: PolySynth) set_instrument(inst: Instrument) {
+    match inst {
+        Instrument::Synth(s) => {
+            cfire_audio_polysynth_set_synth(
+                self._inner._h, _waveform_to_i32(s.wave), s.sub_level, s.unison, s.detune_cents,
+                s.fm_ratio, s.fm_index, s.cutoff_hz, s.filter_env_hz, s.resonance,
+                s.attack_sec, s.decay_sec, s.sustain, s.release_sec, s.drive, s.reverb)
+        }
+        Instrument::Key(k) => {
+            cfire_audio_polysynth_set_key(
+                self._inner._h, _key_material_to_i32(k.material), k.brightness, k.inharmonicity,
+                k.hammer, k.tine_fm, k.decay_sec, k.release_sec, k.warmth, k.detune_cents,
+                k.stereo_width, k.reverb)
+        }
+        Instrument::Voice(v) => {
+            cfire_audio_polysynth_set_voice(
+                self._inner._h, _vowel_to_i32(v.vowel), v.formant_shift, v.breathiness,
+                v.vibrato_hz, v.vibrato_cents, v.attack_sec, v.release_sec, v.reverb)
+        }
+        Instrument::Pluck(p) => {
+            cfire_audio_polysynth_set_pluck(
+                self._inner._h, p.pick_position, p.damping, p.brightness,
+                p.body_resonance, p.body_hz, p.decay_sec, p.reverb)
+        }
+        Instrument::Drum(d) => {
+            cfire_audio_polysynth_set_synth(
+                self._inner._h, i32(0), f32(0.0), i32(1), f32(0.0),
+                f32(1.0), f32(0.0), f32(120.0) + d.tone * f32(3600.0), f32(800.0), f32(1.2),
+                f32(0.002), d.decay_sec, f32(0.0), f32(0.04), d.drive, d.room)
+        }
+    }
+}
+
+/// Triggers a note by frequency in Hz under the caller-chosen `voice_id`.
+/// ```cf
+/// ps.note_on_hz(1, 440.0, 0.85)
+/// ```
+fn (self: PolySynth) note_on_hz(voice_id: i32, hz: f32, velocity: f32 = f32(0.85)) {
+    cfire_audio_polysynth_note_on(self._inner._h, voice_id, hz, velocity)
+}
+
+/// Triggers a named note (e.g. `"E4"`) under `voice_id`.
+/// ```cf
+/// ps.note_on(1, "E4", 0.85)
+/// ```
+fn (self: PolySynth) note_on(voice_id: i32, note_name: str, velocity: f32 = f32(0.85)) {
+    cfire_audio_polysynth_note_on(self._inner._h, voice_id, audio.note(note_name), velocity)
+}
+
+/// Releases the voice identified by `voice_id` into its envelope release tail.
+/// ```cf
+/// ps.note_off(1)
+/// ```
+fn (self: PolySynth) note_off(voice_id: i32) {
+    cfire_audio_polysynth_note_off(self._inner._h, voice_id)
+}
+
+/// Releases all currently active voices.
+/// ```cf
+/// ps.all_notes_off()
+/// ```
+fn (self: PolySynth) all_notes_off() {
+    cfire_audio_polysynth_all_notes_off(self._inner._h)
+}
+
+/// Returns the number of currently active or releasing voices.
+/// ```cf
+/// n := ps.active_voices()
+/// ```
+fn (self: PolySynth) active_voices() -> i32 {
+    return cfire_audio_polysynth_active_voices(self._inner._h)
+}
+
+/// Renders `frames` stereo interleaved float32 samples (`frames * 2` floats).
+/// ```cf
+/// chunk := ps.render_block(512)
+/// ```
+fn (self: PolySynth) render_block(frames: i32 = i32(512)) -> []f32 {
+    mut pcm := abi.owned_bytes_empty()
+    cfire_audio_polysynth_render_block_out(self._inner._h, frames, &mut pcm)
+    return abi.take_f32_from_bytes(pcm)
+}
+
+/// Pumps synthesized audio blocks into `stream` until at least `target_frames` are queued.
+/// ```cf
+/// ps.pump(stream, 2048, 512)
+/// ```
+fn (self: PolySynth) pump(stream: audio.Stream, target_frames: i32 = i32(2048), block_frames: i32 = i32(512)) {
+    mut safety := i32(0)
+    for stream.needs_data(target_frames) && safety < i32(16) {
+        chunk := self.render_block(block_frames)
+        if chunk.length() == i64(0) {
+            break
+        }
+        stream.push_samples(chunk)
+        safety = safety + i32(1)
+    }
+}

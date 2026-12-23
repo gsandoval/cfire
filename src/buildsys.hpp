@@ -830,7 +830,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                     }
                 }
             }
-            if (imp.path == "ext:audio") {
+            if (imp.path == "ext:audio" || imp.path == "ext:audio/synth") {
                 if (!is_wasm) {
                     if (plan.is_ios) {
                         plan.ldflags.insert(plan.ldflags.end(), {
@@ -1686,7 +1686,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             else if (imp == "core:json" || imp == "core:encoding/json") add_req("json");
             else if (imp == "ext:db/sqlite") add_req("sqlite");
             else if (imp == "ext:net/ssh") add_req("ssh");
-            else if (imp == "ext:audio") add_req("audio");
+            else if (imp == "ext:audio" || imp == "ext:audio/synth") add_req("audio");
             else if (imp == "core:net/url") add_req("net_url");
             else if (imp == "core:net/tcp") add_req("net_tcp");
             else if (imp == "core:net/tls") add_req("net_tls");

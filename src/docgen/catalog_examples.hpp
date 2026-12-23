@@ -588,6 +588,28 @@ fn main() {
     println("Audio RMS: {}, Peak: {}", audio.rms_level(), audio.peak_level())
 })CF";
     }
+    if (mod == "ext:audio/synth") {
+        return R"CF(package main
+
+import "ext:audio"
+import "ext:audio/synth"
+
+fn main() {
+    // 1. Editable instrument profile -> chord
+    mut keys := synth.rhodes()
+    keys.warmth = 0.7
+    chord := keys.render_chord(audio.chord_notes("Cmaj7"), 0.8, 0.03, 0.85)
+
+    // 2. Seamless 1-bar drum loop
+    mut seq := synth.sequence(110.0, 4.0)
+    seq.drum_grid(synth.kick_808(),     "X...x...X...x...")
+    seq.drum_grid(synth.snare_lofi(),   "....X.......X...")
+    seq.drum_grid(synth.hihat_closed(), "x.x.x.x.x.x.x.x.", 0.25, 0.2, -4.0)
+    loop_w := seq.render(true)
+
+    println("Chord frames: {}, Loop frames: {}", chord.frame_count(), loop_w.frame_count())
+})CF";
+    }
     if (mod == "ext:gfx/raster") {
         return R"CF(package main
 

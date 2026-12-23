@@ -69,6 +69,9 @@ struct ResolvedImport {
     if (raw_path == "core:audio") {
         return "ext:audio";
     }
+    if (raw_path == "core:audio/synth" || raw_path == "ext:synth" || raw_path == "core:synth") {
+        return "ext:audio/synth";
+    }
     if (raw_path == "core:haptics") {
         return "ext:haptics";
     }

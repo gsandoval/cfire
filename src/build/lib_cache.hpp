@@ -919,6 +919,7 @@ namespace detail {
             .abi_header = "abi/cfire_audio_abi.h",
             .units = {
                 RuntimeArchiveUnit{.rel_path = "src/audio.cpp", .lang = RuntimeArchiveLang::Cxx},
+                RuntimeArchiveUnit{.rel_path = "src/audio_dsp.cpp", .lang = RuntimeArchiveLang::Cxx},
                 RuntimeArchiveUnit{
                     .rel_path = "apple/cfire_ios_audio.swift",
                     .lang = RuntimeArchiveLang::Swift,

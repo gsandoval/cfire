@@ -91,6 +91,7 @@ RT_MODULE_SRCS   := runtime/src/haptics.cpp \
                     runtime/src/collections.cpp \
                     runtime/src/ssh.cpp \
                     runtime/src/audio.cpp \
+                    runtime/src/audio_dsp.cpp \
                     runtime/src/net_url.cpp \
                     runtime/src/net_tcp.cpp \
                     runtime/src/net_tls.cpp \

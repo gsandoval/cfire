@@ -158,17 +158,94 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 
-auto sample_oscillator(int32_t kind, float phase, std::uint32_t& rng_state) noexcept -> float {
+struct OscNoiseState {
+    std::uint32_t rng = 0x12345678u;
+    float b0 = 0.0f;
+    float b1 = 0.0f;
+    float b2 = 0.0f;
+    float b3 = 0.0f;
+    float b4 = 0.0f;
+    float b5 = 0.0f;
+    float b6 = 0.0f;
+    float brown = 0.0f;
+    float tri_int = 0.0f;
+};
+
+inline auto next_white_noise(std::uint32_t& rng_state) noexcept -> float {
+    rng_state = rng_state * 1664525u + 1013904223u;
+    float norm = static_cast<float>(rng_state & 0x00FFFFFFu) / static_cast<float>(0x00800000u);
+    return norm - 1.0f;
+}
+
+inline auto polyblep_residual(float t, float dt) noexcept -> float {
+    if (dt <= 0.0f || dt >= 0.5f) return 0.0f;
+    if (t < dt) {
+        float x = t / dt;
+        return x + x - x * x - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        float x = (t - 1.0f) / dt;
+        return x * x + x + x + 1.0f;
+    }
+    return 0.0f;
+}
+
+auto sample_oscillator_blep(int32_t kind, float phase, float phase_inc, OscNoiseState& st) noexcept -> float {
     float p = phase - std::floor(phase);
+    float dt = std::clamp(phase_inc, 0.0f, 0.49f);
     switch (kind) {
         case 0: return std::sin(p * kTwoPi);
-        case 1: return p < 0.5f ? 1.0f : -1.0f;
-        case 2: return 2.0f * p - 1.0f;
-        case 3: return 1.0f - 4.0f * std::abs(p - 0.5f);
-        case 4: {
-            rng_state = rng_state * 1664525u + 1013904223u;
-            float norm = static_cast<float>(rng_state & 0x00FFFFFFu) / static_cast<float>(0x00800000u);
-            return norm - 1.0f;
+        case 1: { // PolyBLEP anti-aliased Square
+            float val = p < 0.5f ? 1.0f : -1.0f;
+            val += polyblep_residual(p, dt);
+            float p2 = p + 0.5f;
+            if (p2 >= 1.0f) p2 -= 1.0f;
+            val -= polyblep_residual(p2, dt);
+            return std::clamp(val, -1.2f, 1.2f);
+        }
+        case 2: { // PolyBLEP anti-aliased Saw
+            float val = 2.0f * p - 1.0f;
+            val -= polyblep_residual(p, dt);
+            return std::clamp(val, -1.2f, 1.2f);
+        }
+        case 3: { // Leaky-integrated PolyBLEP Triangle (falls back smoothly to naive at very low dt)
+            if (dt > 1e-5f) {
+                float sq = p < 0.5f ? 1.0f : -1.0f;
+                sq += polyblep_residual(p, dt);
+                float p2 = p + 0.5f;
+                if (p2 >= 1.0f) p2 -= 1.0f;
+                sq -= polyblep_residual(p2, dt);
+                st.tri_int = dt * sq + (1.0f - dt * 0.5f) * st.tri_int;
+                return std::clamp(st.tri_int * 4.0f, -1.0f, 1.0f);
+            }
+            return 1.0f - 4.0f * std::abs(p - 0.5f);
+        }
+        case 4: { // White noise
+            return next_white_noise(st.rng);
+        }
+        case 5: { // Pink noise (Paul Kellet 6-pole approximation, -3 dB/oct)
+            float w = next_white_noise(st.rng);
+            st.b0 = 0.99886f * st.b0 + w * 0.0555179f;
+            st.b1 = 0.99332f * st.b1 + w * 0.0750759f;
+            st.b2 = 0.96900f * st.b2 + w * 0.1538520f;
+            st.b3 = 0.86650f * st.b3 + w * 0.3104856f;
+            st.b4 = 0.55000f * st.b4 + w * 0.5329522f;
+            st.b5 = -0.7616f * st.b5 - w * 0.0168980f;
+            float pink = st.b0 + st.b1 + st.b2 + st.b3 + st.b4 + st.b5 + st.b6 + w * 0.5362f;
+            st.b6 = w * 0.115926f;
+            if (std::abs(st.b0) < 1e-20f) st.b0 = 0.0f;
+            if (std::abs(st.b1) < 1e-20f) st.b1 = 0.0f;
+            if (std::abs(st.b2) < 1e-20f) st.b2 = 0.0f;
+            if (std::abs(st.b3) < 1e-20f) st.b3 = 0.0f;
+            if (std::abs(st.b4) < 1e-20f) st.b4 = 0.0f;
+            if (std::abs(st.b5) < 1e-20f) st.b5 = 0.0f;
+            return std::clamp(pink * 0.18f, -1.0f, 1.0f);
+        }
+        case 6: { // Brown noise (leaky integrator, -6 dB/oct)
+            float w = next_white_noise(st.rng);
+            st.brown = (st.brown + 0.04f * w) * 0.992f;
+            if (std::abs(st.brown) < 1e-20f) st.brown = 0.0f;
+            return std::clamp(st.brown * 3.0f, -1.0f, 1.0f);
         }
         default: break;
     }
@@ -180,7 +257,13 @@ struct ActiveVoice {
     double cursor_frame = 0.0;
     bool paused = false;
     bool active = false;
+    bool use_overrides = false;
+    float gain_override = 1.0f;
+    float pitch_override = 1.0f;
+    float pan_override = 0.0f;
 };
+
+std::atomic<std::uint32_t> g_play_jitter_seq{0x9E3779B9u};
 
 #if CFIRE_TARGET_IOS
 inline void activate_ios_audio_session(int32_t mode = 1) noexcept {
@@ -286,6 +369,11 @@ struct Engine {
                 float svol = sd.volume.load(std::memory_order_relaxed);
                 float spitch = std::clamp(sd.pitch.load(std::memory_order_relaxed), 0.125f, 4.0f);
                 float span = std::clamp(sd.pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
+                if (v.use_overrides) {
+                    svol = std::clamp(svol * v.gain_override, 0.0f, 4.0f);
+                    spitch = std::clamp(v.pitch_override, 0.125f, 4.0f);
+                    span = std::clamp(v.pan_override, -1.0f, 1.0f);
+                }
                 bool loop = sd.looping.load(std::memory_order_relaxed);
 
                 float pan_angle = (span + 1.0f) * (kPi * 0.25f);
@@ -572,9 +660,10 @@ cfire_audio_wave_buf gen_tone_impl(int32_t kind, float freq_hz, float duration_s
     float phase = 0.0f;
     float phase_inc = std::max(1.0f, freq_hz) / static_cast<float>(sr);
     float gain = std::clamp(volume, 0.0f, 1.0f);
-    std::uint32_t rng = 0x12345678u;
+    OscNoiseState st{};
+    st.rng = 0x12345678u;
     for (int32_t f = 0; f < frames; ++f) {
-        float s = sample_oscillator(kind, phase, rng) * gain;
+        float s = sample_oscillator_blep(kind, phase, phase_inc, st) * gain;
         samples[static_cast<std::size_t>(f * 2)] = s;
         samples[static_cast<std::size_t>(f * 2 + 1)] = s;
         phase += phase_inc;
@@ -591,14 +680,16 @@ cfire_audio_wave_buf gen_chirp_impl(
     std::vector<float> samples(static_cast<std::size_t>(frames * 2));
     float phase = 0.0f;
     float gain = std::clamp(volume, 0.0f, 1.0f);
-    std::uint32_t rng = 0x87654321u;
+    OscNoiseState st{};
+    st.rng = 0x87654321u;
     for (int32_t f = 0; f < frames; ++f) {
         float t = static_cast<float>(f) / static_cast<float>(std::max<int32_t>(1, frames - 1));
         float freq = start_hz + (end_hz - start_hz) * t;
-        float s = sample_oscillator(kind, phase, rng) * gain;
+        float phase_inc = std::max(1.0f, freq) / static_cast<float>(sr);
+        float s = sample_oscillator_blep(kind, phase, phase_inc, st) * gain;
         samples[static_cast<std::size_t>(f * 2)] = s;
         samples[static_cast<std::size_t>(f * 2 + 1)] = s;
-        phase += std::max(1.0f, freq) / static_cast<float>(sr);
+        phase += phase_inc;
     }
     apply_adsr_impl(samples.data(), samples.size(), sr, 2, 0.003f, 0.02f, 0.8f, std::min(0.05f, duration_sec * 0.3f));
     return pack_wave(samples, sr, 2);
@@ -855,6 +946,11 @@ float cfire_audio_peak_level(void) {
     return eng.master_peak.load(std::memory_order_relaxed);
 }
 
+int64_t cfire_audio_monotonic_ms(void) {
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+}
+
 void cfire_audio_wave_apply_adsr(
     float* samples, size_t sample_count, int32_t sample_rate, int32_t channels,
     float attack_sec, float decay_sec, float sustain_level, float release_sec
@@ -877,20 +973,22 @@ void cfire_audio_wave_mix_tone_burst(
     if (start_f >= end_f) return;
 
     float phase = 0.0f;
-    std::uint32_t rng = 0x2468ACE1u;
+    OscNoiseState st{};
+    st.rng = 0x2468ACE1u;
     float atk_sec = std::min(0.004f, duration_sec * 0.25f);
     for (std::int32_t f = start_f; f < end_f; ++f) {
         float local_t = static_cast<float>(f - start_f) / sr;
         float norm_t = static_cast<float>(f - start_f) / static_cast<float>(std::max<std::int32_t>(1, len_f));
         float freq = start_hz + (end_hz - start_hz) * norm_t;
+        float phase_inc = std::max(1.0f, freq) / sr;
         float env = std::exp(-std::max(0.0f, decay_rate) * local_t);
         if (atk_sec > 0.0f && local_t < atk_sec) env *= (local_t / atk_sec);
-        float osc = sample_oscillator(kind, phase, rng);
+        float osc = sample_oscillator_blep(kind, phase, phase_inc, st);
         float val = osc * amp * env;
         for (std::int32_t c = 0; c < channels; ++c) {
             samples[static_cast<std::size_t>(f * channels + c)] += val;
         }
-        phase += std::max(1.0f, freq) / sr;
+        phase += phase_inc;
     }
 }
 
@@ -1227,13 +1325,94 @@ void cfire_audio_sound_play(cfire_audio_sound_t s) {
                 v.cursor_frame = 0.0;
                 v.paused = false;
                 v.active = true;
+                v.use_overrides = false;
+                v.gain_override = 1.0f;
+                v.pitch_override = 1.0f;
+                v.pan_override = 0.0f;
                 placed = true;
                 break;
             }
         }
         if (!placed && eng.voices.size() < 64) {
             cfire_audio_sound_retain(s);
-            eng.voices.push_back(ActiveVoice{s, 0.0, false, true});
+            eng.voices.push_back(ActiveVoice{s, 0.0, false, true, false, 1.0f, 1.0f, 0.0f});
+        }
+    }
+    if (eng.headless.load(std::memory_order_relaxed)) {
+        cfire_audio_step_mixer(256);
+    }
+#if defined(__EMSCRIPTEN__) || defined(PLATFORM_WEB)
+    wasm_pump_audio();
+#endif
+}
+
+void cfire_audio_sound_play_ex(
+    cfire_audio_sound_t s,
+    float volume,
+    float pitch,
+    float pan,
+    float pitch_jitter_semis,
+    float gain_jitter_db,
+    uint32_t seed
+) {
+    if (!s) return;
+    auto& eng = engine();
+    if (!eng.ready.load(std::memory_order_relaxed)) {
+        cfire_error ignore{};
+        (void)cfire_audio_init(48000, 2, &ignore);
+        cfire_error_free(&ignore);
+    }
+    wake_if_idle_suspended();
+#if CFIRE_TARGET_IOS && defined(CFIRE_IOS_AUDIO_SWIFT)
+    if (!eng.headless.load(std::memory_order_relaxed)) {
+        cfire_ios_audio_ensure_running();
+    }
+#endif
+    std::uint32_t rng = seed;
+    if (rng == 0u) {
+        rng = g_play_jitter_seq.fetch_add(0x7F4A7C15u, std::memory_order_relaxed);
+        if (rng == 0u) rng = 0x51A7F00Du;
+    }
+    auto next_signed = [&]() noexcept -> float {
+        rng = rng * 1664525u + 1013904223u;
+        return static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x00800000u) - 1.0f;
+    };
+    float p_jit = std::isfinite(pitch_jitter_semis) ? std::max(0.0f, pitch_jitter_semis) : 0.0f;
+    float g_jit = std::isfinite(gain_jitter_db) ? std::max(0.0f, gain_jitter_db) : 0.0f;
+    float semi_delta = p_jit > 0.0f ? next_signed() * p_jit : 0.0f;
+    float db_delta = g_jit > 0.0f ? next_signed() * g_jit : 0.0f;
+
+    float safe_vol = std::isfinite(volume) ? volume : 1.0f;
+    float safe_pitch = std::isfinite(pitch) ? pitch : 1.0f;
+    float safe_pan = std::isfinite(pan) ? pan : 0.0f;
+    float final_gain = std::clamp(safe_vol * std::pow(10.0f, db_delta / 20.0f), 0.0f, 4.0f);
+    float final_pitch = std::clamp(safe_pitch * std::pow(2.0f, semi_delta / 12.0f), 0.125f, 4.0f);
+    float final_pan = std::clamp(safe_pan, -1.0f, 1.0f);
+
+    {
+        std::lock_guard<std::mutex> lock(eng.mtx);
+        bool placed = false;
+        for (auto& v : eng.voices) {
+            if (!v.active) {
+                if (v.data != s) {
+                    if (v.data) cfire_audio_sound_release(v.data);
+                    cfire_audio_sound_retain(s);
+                    v.data = s;
+                }
+                v.cursor_frame = 0.0;
+                v.paused = false;
+                v.active = true;
+                v.use_overrides = true;
+                v.gain_override = final_gain;
+                v.pitch_override = final_pitch;
+                v.pan_override = final_pan;
+                placed = true;
+                break;
+            }
+        }
+        if (!placed && eng.voices.size() < 64) {
+            cfire_audio_sound_retain(s);
+            eng.voices.push_back(ActiveVoice{s, 0.0, false, true, true, final_gain, final_pitch, final_pan});
         }
     }
     if (eng.headless.load(std::memory_order_relaxed)) {

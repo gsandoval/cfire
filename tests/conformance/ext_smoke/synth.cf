@@ -1,0 +1,309 @@
+// expect: stdout
+// | ext:audio/synth ok
+package main
+
+import "core:json"
+import "core:os"
+import "ext:audio"
+import "ext:audio/synth"
+
+fn check_bounded(w: audio.Wave, limit: f32) -> bool {
+    if w.samples.length() == i64(0) {
+        return false
+    }
+    for s in w.samples {
+        if !(s >= -limit && s <= limit) {
+            return false
+        }
+    }
+    return true
+}
+
+fn wave_rms(w: audio.Wave) -> f32 {
+    if w.samples.length() == i64(0) {
+        return f32(0.0)
+    }
+    mut sum := f64(0.0)
+    for s in w.samples {
+        sum = sum + f64(s) * f64(s)
+    }
+    return f32((sum / f64(w.samples.length())).sqrt())
+}
+
+fn norm_hf_diff(w: audio.Wave) -> f32 {
+    if w.samples.length() < i64(4) {
+        return f32(0.0)
+    }
+    mut diff := f64(0.0)
+    mut mag := f64(0.0)
+    mut i := i64(2)
+    for i < w.samples.length() {
+        a := f64(w.samples[usize(i)])
+        b := f64(w.samples[usize(i - i64(2))])
+        diff = diff + (a - b).abs()
+        mag = mag + a.abs()
+        i = i + i64(2)
+    }
+    if mag < 1e-9 {
+        return f32(0.0)
+    }
+    return f32(diff / mag)
+}
+
+fn approx_autocorr_hz(w: audio.Wave, min_hz: i32, max_hz: i32) -> f32 {
+    frames := i64(w.frame_count())
+    min_lag := i64(w.sample_rate / max_hz)
+    max_lag := i64(w.sample_rate / min_hz)
+    win_len := i64(1536)
+    start_f := frames / i64(3)
+    if start_f + win_len + max_lag >= frames {
+        return f32(0.0)
+    }
+    mut best_lag := min_lag
+    mut best_corr := f64(-1000000000.0)
+    mut lag := min_lag
+    for lag <= max_lag {
+        mut num := f64(0.0)
+        mut i := i64(0)
+        for i < win_len {
+            a := f64(w.samples[usize((start_f + i) * i64(w.channels))])
+            b := f64(w.samples[usize((start_f + i + lag) * i64(w.channels))])
+            num = num + a * b
+            i = i + i64(1)
+        }
+        if num > best_corr {
+            best_corr = num
+            best_lag = lag
+        }
+        lag = lag + i64(1)
+    }
+    return f32(f64(w.sample_rate) / f64(best_lag))
+}
+
+fn main() {
+    os.setenv("CFIRE_HEADLESS_TEST", "1")
+    try audio.init(48000, 2)
+    defer audio.close()
+
+    // 1. Musical helpers
+    a4 := audio.note("A4")
+    assert(a4 > 439.5 && a4 < 440.5)
+    assert(audio.midi_hz(69.0) > 439.5 && audio.midi_hz(69.0) < 440.5)
+    c5 := audio.note("C5")
+    assert(c5 > 522.5 && c5 < 524.0)
+    assert(audio.semitones(440.0, 12.0) > 879.0 && audio.semitones(440.0, 12.0) < 881.0)
+    g6 := audio.db(-6.0)
+    assert(g6 > 0.49 && g6 < 0.51)
+    assert_eq(audio.scale_notes("C4", audio.Scale::PentatonicMajor, 5).length(), i64(5))
+    assert_eq(audio.chord_notes("Cmaj7").length(), i64(4))
+    assert_eq(audio.chord_notes("Am9").length(), i64(5))
+
+    // 2. Upgraded noise & DSP chain
+    pink := audio.gen_tone(audio.Waveform::PinkNoise, 440.0, 0.25, 0.6)
+    brown := audio.gen_tone(audio.Waveform::BrownNoise, 440.0, 0.25, 0.6)
+    saw := audio.gen_tone(audio.Waveform::Saw, 440.0, 0.20, 0.5)
+    sq := audio.gen_tone(audio.Waveform::Square, 440.0, 0.20, 0.5)
+    assert(check_bounded(pink, 1.0))
+    assert(check_bounded(brown, 1.0))
+    assert(check_bounded(saw, 1.0))
+    assert(check_bounded(sq, 1.0))
+
+    mut lp := audio.gen_tone(audio.Waveform::PinkNoise, 440.0, 0.25, 0.6)
+    lp.lowpass(400.0)
+    mut hp := audio.gen_tone(audio.Waveform::PinkNoise, 440.0, 0.25, 0.6)
+    hp.highpass(2000.0)
+    raw_hf := norm_hf_diff(pink)
+    lp_hf := norm_hf_diff(lp)
+    hp_hf := norm_hf_diff(hp)
+    assert(lp_hf < raw_hf)
+    assert(hp_hf > raw_hf)
+
+    mut fx := audio.gen_tone(audio.Waveform::Saw, 220.0, 0.15, 0.5)
+    fx.bandpass(900.0, 1.4)
+    fx.filter_sweep(audio.FilterKind::Lowpass, 3600.0, 420.0, 1.0)
+    fx.saturate(0.35)
+    fx.gain_db(2.0)
+    fx.fade_in(0.01)
+    fx.fade_out(0.02)
+    fx.set_pan(-0.2)
+    fx.stereo_widen(0.35)
+    fx.chorus(3.0, 0.9, 0.25)
+    fx.delay(audio.DelayOpts{time_sec: 0.08, feedback: 0.3, wet: 0.2, tail_sec: 0.12})
+    fx.apply_reverb(audio.ReverbOpts{room: 0.35, wet: 0.18, tail_sec: 0.15})
+    fx.normalize(-1.5)
+    fx.soft_limit(0.95)
+    assert(check_bounded(fx, 0.96))
+    fx.trim_silence(-60.0)
+    assert(fx.samples.length() > i64(0))
+
+    mut combo := audio.create_wave(0.10, 48000, 2)
+    combo.mix(saw, audio.MixOpts{offset_sec: 0.02, gain: 0.6, pan: 0.25})
+    combo.append(sq, 0.01)
+    assert(check_bounded(combo, 1.0))
+
+    // 3. Per-voice playback & SoundBank anti-fatigue pool
+    snd := audio.load_sound_from_wave(saw)
+    snd.play_ex(audio.PlayOpts{volume: 0.8, pitch: 1.0, pan: -0.4, pitch_jitter: 0.3, gain_jitter: 1.0, seed: u32(11)})
+    snd.play_ex(audio.PlayOpts{volume: 0.8, pitch: 1.25, pan: 0.4, pitch_jitter: 0.3, gain_jitter: 1.0, seed: u32(22)})
+    audio.step_mixer(64)
+    snd.stop()
+
+    mut click_vars := synth.ui_click_mech().render_variants(4)
+    assert_eq(click_vars.length(), i64(4))
+    assert(click_vars[0].samples[usize(40)] != click_vars[3].samples[usize(40)] || click_vars[0].samples.length() != click_vars[3].samples.length())
+    mut bank := audio.sound_bank(click_vars, 0)
+    bank.play(audio.PlayOpts{pitch_jitter: 0.25})
+    bank.set_cooldown_ms(10)
+    bank.stop_all()
+
+    // 4. All 5 instrument families + pitch & spectral sanity
+    drums := [
+        synth.kick_808().render(),
+        synth.kick_acoustic().render(),
+        synth.kick_sub().render(),
+        synth.snare_crisp().render(),
+        synth.snare_lofi().render(),
+        synth.hihat_closed().render(),
+        synth.hihat_open().render(),
+        synth.clap_909().render(),
+        synth.tom_floor().render(),
+        synth.woodblock().render(),
+        synth.rimshot().render(),
+        synth.ui_click_mech().render(),
+    ]
+    for dw in drums {
+        assert(check_bounded(dw, 1.0))
+        assert(wave_rms(dw) > 0.005)
+    }
+
+    mut kp_dark := synth.piano_felt()
+    kp_dark.brightness = 0.2
+    kp_dark.reverb = 0.0
+    kp_dark.hammer = 0.0
+    mut kp_bright := kp_dark
+    kp_bright.brightness = 0.9
+    w_dark := kp_dark.render("A4", 0.35, 0.85)
+    w_bright := kp_bright.render("A4", 0.35, 0.85)
+    assert(norm_hf_diff(w_bright) > norm_hf_diff(w_dark))
+    assert(check_bounded(synth.piano_grand().render("C4", 0.3), 1.0))
+    assert(check_bounded(synth.rhodes().render_chord(audio.chord_notes("Cmaj7"), 0.35, 0.02), 1.0))
+    assert(check_bounded(synth.marimba().render("G4", 0.25), 1.0))
+    assert(check_bounded(synth.kalimba().render("E5", 0.25), 1.0))
+    assert(check_bounded(synth.vibraphone().render("F5", 0.25), 1.0))
+    assert(check_bounded(synth.glass_chime().render("C6", 0.25), 1.0))
+    assert(check_bounded(synth.ui_crystal().render("G5", 0.25), 1.0))
+    assert(check_bounded(synth.piano_felt().render_hz(440.0, 0.2, 0.8), 1.0))
+
+    pluck_a4 := synth.guitar_steel().render("A4", 0.45, 0.9)
+    assert(check_bounded(pluck_a4, 1.0))
+    p_hz := approx_autocorr_hz(pluck_a4, 220, 880)
+    assert(p_hz > 425.0 && p_hz < 455.0)
+    assert(check_bounded(synth.guitar_nylon().render("E4", 0.25), 1.0))
+    assert(check_bounded(synth.guitar_nylon().render_hz(330.0, 0.2, 0.8), 1.0))
+    assert(check_bounded(synth.harp().render_chord(["C4", "G4", "E5"], 0.3, 0.02), 1.0))
+    assert(check_bounded(synth.pizzicato().render("G4", 0.2), 1.0))
+    assert(check_bounded(synth.upright_bass().render("E2", 0.3), 1.0))
+    assert(check_bounded(synth.koto().render("D5", 0.25), 1.0))
+
+    voice_ah := synth.solo_vocal().render("A3", 0.35, 0.85)
+    voice_morph := synth.choir_pad().render_morph("C4", synth.Vowel::Ah, synth.Vowel::Ee, 0.35)
+    voice_bark := synth.char_bark_friendly().render_bark("Ready?", "E4", 1.2)
+    assert(check_bounded(voice_ah, 1.0))
+    assert(check_bounded(voice_morph, 1.0))
+    assert(check_bounded(voice_bark, 1.0))
+    assert(check_bounded(synth.solo_vocal().render_hz(220.0, 0.2, 0.8), 1.0))
+    assert(check_bounded(synth.choir_pad().render_chord(["C4", "E4", "G4"], 0.25), 1.0))
+    assert(check_bounded(synth.whisper_voice().render("D4", 0.2), 1.0))
+    assert(check_bounded(synth.robot_vocoder().render("G3", 0.2), 1.0))
+    assert(check_bounded(synth.char_bark_gruff().render_bark("Halt!", "A2", 1.0), 1.0))
+
+    mut pure_saw := synth.synth_pluck()
+    pure_saw.unison = i32(1)
+    pure_saw.sub_level = f32(0.0)
+    pure_saw.reverb = f32(0.0)
+    pure_saw.cutoff_hz = f32(3600.0)
+    pure_saw.sustain = f32(0.9)
+    synth_a4 := pure_saw.render("A4", 0.35, 0.85)
+    assert(check_bounded(synth_a4, 1.0))
+    s_hz := approx_autocorr_hz(synth_a4, 220, 880)
+    assert(s_hz > 425.0 && s_hz < 455.0)
+    assert(check_bounded(pure_saw.render_hz(220.0, 0.2, 0.8), 1.0))
+    assert(check_bounded(synth.warm_pad().render_chord(audio.chord_notes("Am7"), 0.3, 0.0), 1.0))
+    assert(check_bounded(synth.analog_bass().render("C2", 0.25), 1.0))
+    assert(check_bounded(synth.fm_bell().render("A5", 0.25), 1.0))
+    assert(check_bounded(synth.sci_fi_ui().render("G5", 0.15), 1.0))
+    assert(check_bounded(synth.render_instrument(synth.Instrument::Key(synth.ui_crystal()), "C5", 0.2), 1.0))
+
+    // 5. Guided 3-layer SoundDesign + variants
+    mut sd := synth.design(0.18, 48000)
+    sd.add_wave(synth.ui_click_mech().render(), 0.0, -8.0, 0.0)
+    sd.add_transient(6.0, 3200.0, 2.0, -9.0)
+    sd.add_drum(synth.ui_click_mech(), 0.0, -4.0)
+    sd.add_note(synth.Instrument::Key(synth.ui_crystal()), "G5", 0.01, 0.14, -6.0, 0.1)
+    sd_vars := sd.render_variants(3)
+    assert_eq(sd_vars.length(), i64(3))
+    assert(check_bounded(sd.render(u32(7)), 0.99))
+    assert(check_bounded(sd_vars[0], 0.99))
+
+    // 6. Seamless loop Sequence
+    mut seq := synth.sequence(120.0, 2.0, 48000)
+    seq.swing = 0.1
+    seq.drum_grid(synth.kick_808(), "X...x...", 0.25)
+    seq.drum_grid(synth.hihat_closed(), "x.o.x.o.", 0.25, 0.2, -4.0)
+    seq.note(synth.Instrument::Pluck(synth.harp()), 0.5, "E5", 0.5, 0.7)
+    seq.chord(synth.Instrument::Key(synth.rhodes()), 0.0, ["C4", "E4", "G4"], 1.5, 0.02)
+    loop_w := seq.render(true)
+    assert(check_bounded(loop_w, 0.99))
+    assert_eq(loop_w.frame_count(), i32(48000))
+
+    // 7. JSON preset round-trip
+    orig := synth.rhodes()
+    encoded := json.stringify(orig)
+    decoded := try json.parse[synth.KeyProfile](encoded)
+    assert(decoded.tine_fm > 0.40 && decoded.tine_fm < 0.44)
+    assert(decoded.warmth > 0.60 && decoded.warmth < 0.64)
+
+    // 8. Real-time PolySynth
+    mut ps := synth.poly_synth(48000, 8)
+    ps.set_instrument(synth.Instrument::Synth(synth.synth_pluck()))
+    ps.note_on(1, "A4", 0.9)
+    ps.note_on_hz(9, 220.0, 0.5)
+    ps.note_off(9)
+    assert(ps.active_voices() >= i32(1))
+    b1 := ps.render_block(512)
+    assert_eq(b1.length(), i64(1024))
+    mut peak_on := f32(0.0)
+    for v in b1 {
+        if v.abs() > peak_on { peak_on = v.abs() }
+    }
+    assert(peak_on > 0.01)
+
+    ps.note_off(1)
+    mut last_peak := f32(0.0)
+    for _ in 0..40 {
+        blk := ps.render_block(512)
+        last_peak = f32(0.0)
+        for v in blk {
+            if v.abs() > last_peak { last_peak = v.abs() }
+        }
+    }
+    assert(last_peak < peak_on * 0.25)
+
+    // Verify all other PolySynth instrument modes render cleanly
+    ps.set_instrument(synth.Instrument::Key(synth.piano_felt()))
+    ps.note_on(2, "C4", 0.8)
+    assert_eq(ps.render_block(256).length(), i64(512))
+    ps.set_instrument(synth.Instrument::Voice(synth.choir_pad()))
+    ps.note_on(3, "E4", 0.8)
+    assert_eq(ps.render_block(256).length(), i64(512))
+    ps.set_instrument(synth.Instrument::Pluck(synth.harp()))
+    ps.note_on(4, "G4", 0.8)
+    assert_eq(ps.render_block(256).length(), i64(512))
+    ps.all_notes_off()
+
+    stream := try audio.open_stream(48000, 2)
+    ps.pump(stream, 1024, 256)
+    stream.close()
+
+    println("ext:audio/synth ok")
+}
