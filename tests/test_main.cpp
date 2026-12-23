@@ -63,7 +63,7 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_concurrency_match_and_flow_control", test_concurrency_match_and_flow_control, false, false, 10},
     {"unit", "test_advanced_language_and_safety", test_advanced_language_and_safety, false, false, 10},
     {"unit", "test_lsp_refactor_and_docgen_depth", test_lsp_refactor_and_docgen_depth, false, false, 10},
-    {"unit", "test_negative_parser_corpus_and_fuzz_runtime", test_negative_parser_corpus_and_fuzz_runtime, false, false, 40},
+    {"unit", "test_negative_parser_corpus_and_fuzz_runtime", test_negative_parser_corpus_and_fuzz_runtime, false, false, 10},
     {"unit", "test_crash_proof_frontend_and_tools", test_crash_proof_frontend_and_tools, false, false, 10},
     {"unit", "test_sync_context_parent_lifetime", test_sync_context_parent_lifetime, false, false, 5},
     {"unit", "test_secure_temp_storage", test_secure_temp_storage, false, false, 10},

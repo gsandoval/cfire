@@ -22,11 +22,11 @@ inline void run_parity(
     auto bin_ll = tmp.path / std::format("{}_ll", name);
     std::string extra = dev_mode ? " --debug" : "";
 
-    auto b_c = run_cfire(std::format("build --backend=c --verbose --no-cache{} \"{}\" -o \"{}\"",
+    auto b_c = run_cfire(std::format("build --backend=c --verbose{} \"{}\" -o \"{}\"",
         extra, cf.string(), bin_c.string()));
     require(b_c.exit_code == 0, std::format("[{}] --backend=c build failed:\n{}", name, b_c.output));
 
-    auto b_ll = run_cfire(std::format("build --backend=llvm --verbose --no-cache{} \"{}\" -o \"{}\"",
+    auto b_ll = run_cfire(std::format("build --backend=llvm --verbose{} \"{}\" -o \"{}\"",
         extra, cf.string(), bin_ll.string()));
     require(b_ll.exit_code == 0, std::format("[{}] --backend=llvm build failed:\n{}", name, b_ll.output));
     if (b_c.exit_code != 0 || b_ll.exit_code != 0) return;
@@ -711,7 +711,7 @@ inline void run_conformance_sweep(
             }
             auto bin_ll = sweep_dir / std::format("sw_{}_{}_ll", dname, stem);
             auto bin_c = sweep_dir / std::format("sw_{}_{}_c", dname, stem);
-            auto expl = run_cfire(std::format("build --backend=llvm --explain-backend --no-cache \"{}\" -o \"{}\"",
+            auto expl = run_cfire(std::format("build --backend=llvm --explain-backend \"{}\" -o \"{}\"",
                 local_cf.string(), bin_ll.string()));
             if (expl.exit_code != 0) {
                 if (expl.output.contains("Wave 8B") || expl.output.contains("C++ interop")) {
@@ -723,7 +723,7 @@ inline void run_conformance_sweep(
                 continue;
             }
             ++attempted;
-            auto bc = run_cfire(std::format("build --backend=c --no-cache \"{}\" -o \"{}\"",
+            auto bc = run_cfire(std::format("build --backend=c \"{}\" -o \"{}\"",
                 local_cf.string(), bin_c.string()));
             if (bc.exit_code != 0) {
                 ++passed;

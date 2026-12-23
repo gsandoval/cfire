@@ -112,14 +112,16 @@ jobs:
           }
           if [ -z "$LATEST_VER" ] || semver_gt "$FILE_VER" "$LATEST_VER"; then
             echo "Honoring pre-bumped VERSION=${FILE_VER} (latest tag: ${LATEST_TAG:-none})"
-            make check
+            make build
+            ./cfire fmt --check examples/
+            ./cfire doc --check
             if ! git rev-parse "v${FILE_VER}" >/dev/null 2>&1; then
               git tag -a "v${FILE_VER}" -m "cfire v${FILE_VER}"
             fi
             git push origin "v${FILE_VER}"
           else
             echo "Auto-bumping patch release from ${FILE_VER} (latest tag: ${LATEST_TAG})"
-            ./scripts/release.sh patch
+            CFIRE_RELEASE_FAST_CHECK=1 ./scripts/release.sh patch
             NEW_VER="$(tr -d '[:space:]' < VERSION)"
             git push origin HEAD:main "v${NEW_VER}"
           fi
@@ -238,21 +240,7 @@ jobs:
 
   build-macos:
     needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: macos-arm64
-            runner: macos-latest
-            arch: arm64
-            extra_flags: "-mmacosx-version-min=13.3"
-            smoke_native: "1"
-          - target: macos-x86_64
-            runner: macos-latest
-            arch: x86_64
-            extra_flags: "--target=x86_64-apple-macos13.3 -mmacosx-version-min=13.3"
-            smoke_native: "0"
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -260,56 +248,63 @@ jobs:
           ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
 
-      - name: Build Portable Bundle (${{ matrix.target }})
+      - name: Build Portable Bundles (macos-arm64 & macos-x86_64)
         env:
           TAG_VER: ${{ needs.prepare.outputs.version }}
           GIT_SHA: ${{ needs.prepare.outputs.sha }}
-          TARGET_NAME: ${{ matrix.target }}
-          EXTRA_FLAGS: ${{ matrix.extra_flags }}
         run: |
-          BUNDLE="cfire-v${TAG_VER}-${TARGET_NAME}"
-          make -j"$(sysctl -n hw.ncpu)" build \
+          BUNDLE_ARM64="cfire-v${TAG_VER}-macos-arm64"
+          BUNDLE_X64="cfire-v${TAG_VER}-macos-x86_64"
+          NCPU="$(sysctl -n hw.ncpu)"
+
+          # 1. Build & package macos-arm64
+          make -j"${NCPU}" build \
             GIT_SHA="${GIT_SHA}" \
-            EXTRA_CXXFLAGS="${EXTRA_FLAGS}" \
-            EXTRA_LDFLAGS="${EXTRA_FLAGS}"
+            EXTRA_CXXFLAGS="-mmacosx-version-min=13.3" \
+            EXTRA_LDFLAGS="-mmacosx-version-min=13.3"
           otool -L ./cfire
           otool -l ./cfire
           ! otool -L ./cfire | grep -E '/opt/homebrew|/usr/local'
           otool -L ./cfire | tail -n +2 | awk '{print $1}' | grep -vqE '^/usr/lib/(libc\+\+\.1|libSystem\.B)\.dylib$' && exit 1 || true
           otool -l ./cfire | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            ./cfire --version | grep -F "cfire ${TAG_VER} (${GIT_SHA},"
-            ./cfire install --portable "./dist/${BUNDLE}"
-          else
-            # Build native helper binary briefly to run install --portable, then swap in x86_64 cfire binary
-            mv -f ./cfire "${RUNNER_TEMP:-/tmp}/cfire.target_x86_64"
-            make clean
-            make -j"$(sysctl -n hw.ncpu)" build GIT_SHA="${GIT_SHA}"
-            ./cfire install --portable "./dist/${BUNDLE}"
-            mv -f "${RUNNER_TEMP:-/tmp}/cfire.target_x86_64" "./dist/${BUNDLE}/cfire"
-            chmod 755 "./dist/${BUNDLE}/cfire"
-          fi
-          lipo -archs "./dist/${BUNDLE}/cfire" | grep -Fx "${{ matrix.arch }}"
-          STRAY="$(find "./dist/${BUNDLE}" \( -name '*.pch' -o -name '*.a' -o -name '*.o' \))"
+          ./cfire --version | grep -F "cfire ${TAG_VER} (${GIT_SHA},"
+          rm -rf "./dist/${BUNDLE_ARM64}" "./dist/${BUNDLE_X64}"
+          ./cfire install --portable "./dist/${BUNDLE_ARM64}"
+          lipo -archs "./dist/${BUNDLE_ARM64}/cfire" | grep -Fx "arm64"
+          STRAY="$(find "./dist/${BUNDLE_ARM64}" \( -name '*.pch' -o -name '*.a' -o -name '*.o' \))"
           test -z "$STRAY"
-          test -f "./dist/${BUNDLE}/runtime/vendor/sqlite3/sqlite3.c"
-          test -f "./dist/${BUNDLE}/runtime/vendor/simdjson/simdjson.cpp"
-          test -f "./dist/${BUNDLE}/runtime/cfire-runtime.version"
-          tar -czf "${BUNDLE}.tar.gz" -C ./dist "${BUNDLE}"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/vendor/sqlite3/sqlite3.c"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/vendor/simdjson/simdjson.cpp"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/cfire-runtime.version"
+          tar -czf "${BUNDLE_ARM64}.tar.gz" -C ./dist "${BUNDLE_ARM64}"
 
-      - name: Run Native Quality Gate (macos-arm64)
-        if: matrix.smoke_native == '1'
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install libsodium libssh zstd
-          make check
+          # 2. Reuse installed runtime layout for macos-x86_64, then cross-compile x86_64 cfire binary
+          cp -R "./dist/${BUNDLE_ARM64}" "./dist/${BUNDLE_X64}"
+          make clean
+          make -j"${NCPU}" build \
+            GIT_SHA="${GIT_SHA}" \
+            EXTRA_CXXFLAGS="--target=x86_64-apple-macos13.3 -mmacosx-version-min=13.3" \
+            EXTRA_LDFLAGS="--target=x86_64-apple-macos13.3 -mmacosx-version-min=13.3"
+          otool -L ./cfire
+          otool -l ./cfire
+          ! otool -L ./cfire | grep -E '/opt/homebrew|/usr/local'
+          otool -L ./cfire | tail -n +2 | awk '{print $1}' | grep -vqE '^/usr/lib/(libc\+\+\.1|libSystem\.B)\.dylib$' && exit 1 || true
+          otool -l ./cfire | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
+          mv -f ./cfire "./dist/${BUNDLE_X64}/cfire"
+          chmod 755 "./dist/${BUNDLE_X64}/cfire"
+          lipo -archs "./dist/${BUNDLE_X64}/cfire" | grep -Fx "x86_64"
+          STRAY="$(find "./dist/${BUNDLE_X64}" \( -name '*.pch' -o -name '*.a' -o -name '*.o' \))"
+          test -z "$STRAY"
+          test -f "./dist/${BUNDLE_X64}/runtime/vendor/sqlite3/sqlite3.c"
+          test -f "./dist/${BUNDLE_X64}/runtime/vendor/simdjson/simdjson.cpp"
+          test -f "./dist/${BUNDLE_X64}/runtime/cfire-runtime.version"
+          tar -czf "${BUNDLE_X64}.tar.gz" -C ./dist "${BUNDLE_X64}"
 
       - name: Clean-Room Unpacked Smoke Test (macos-arm64)
-        if: matrix.smoke_native == '1'
         env:
           TAG_VER: ${{ needs.prepare.outputs.version }}
-          TARGET_NAME: ${{ matrix.target }}
         run: |
-          BUNDLE="cfire-v${TAG_VER}-${TARGET_NAME}"
+          BUNDLE="cfire-v${TAG_VER}-macos-arm64"
           SMOKE_DIR="$(mktemp -d)"
           tar -xzf "${BUNDLE}.tar.gz" -C "$SMOKE_DIR"
           cat > "$SMOKE_DIR/smoke.cf" << 'EOF'
@@ -337,11 +332,11 @@ jobs:
           otool -l "$SMOKE_DIR/smoke_app" | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
           "$SMOKE_DIR/smoke_app" | grep -Fx "cfire:ok"
 
-      - name: Upload Artifact (${{ matrix.target }})
+      - name: Upload Artifacts (macos-arm64 & macos-x86_64)
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.target }}
-          path: cfire-v*-${{ matrix.target }}.tar.gz
+          name: release-macos
+          path: cfire-v*-macos-*.tar.gz
 
   build-windows:
     needs: prepare

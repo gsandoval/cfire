@@ -159,9 +159,16 @@ if [ "${CFIRE_RELEASE_SKIP_BUILD:-0}" != "1" ]; then
     make build
     ./cfire doc
 
-    # 3. Rebuild cfire so any updated runtime header stamps are compiled in, then run full quality gate
-    echo "==> Running full conformance and documentation synchronization gates (make check)..."
-    make check
+    # 3. Rebuild cfire so any updated runtime header stamps are compiled in, then verify quality gate
+    if [ "${CFIRE_RELEASE_FAST_CHECK:-0}" = "1" ]; then
+        echo "==> Running fast verification gate (CI already verified full make check)..."
+        make build
+        ./cfire fmt --check examples/
+        ./cfire doc --check
+    else
+        echo "==> Running full conformance and documentation synchronization gates (make check)..."
+        make check
+    fi
 fi
 
 if [ "$DRY_RUN" = "1" ]; then

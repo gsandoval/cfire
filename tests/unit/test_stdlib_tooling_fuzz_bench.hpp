@@ -1431,7 +1431,8 @@ fn main() {
     println("vendor={}", rows[0].name)
 }
 )CF");
-            auto cache_dir = vdir.path / "cache";
+            auto shared_cache = shared_test_archive_cache_dir();
+            auto cache_dir = shared_cache.empty() ? (vdir.path / "cache") : shared_cache;
             std::filesystem::create_directories(cache_dir, ec);
 #if !defined(_WIN32)
             int env_rc = 0;

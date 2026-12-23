@@ -1159,7 +1159,6 @@ void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir
                 !rel_yml.contains("-headers-git") &&
                 !rel_yml.contains("-crt-git") &&
                 !rel_yml.contains("-winpthreads-git") &&
-                rel_yml.contains("brew install libsodium libssh zstd") &&
                 rel_yml.contains("-print-resource-dir") &&
                 !rel_yml.contains("macos-14") &&
                 rel_yml.contains("macos-latest") &&

@@ -26,11 +26,10 @@ jobs:
       - name: make check (every-commit tier)
         run: make check CONFORMANCE_FLAGS=--strict
 
-      - name: Single-TU, TSan & Fuzz Replay
+      - name: Single-TU & TSan
         run: |
           make check-single-tu
           make test-tsan
-          make fuzz-replay
 
   macos-asan:
     runs-on: macos-latest
@@ -41,8 +40,10 @@ jobs:
       - name: Install Native Dependencies
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install libsodium libssh zstd
 
-      - name: ASan/UBSan Suites & Conformance
-        run: make test-asan CONFORMANCE_FLAGS=--strict
+      - name: ASan/UBSan Suites, Conformance & Fuzz Replay
+        run: |
+          make test-asan CONFORMANCE_FLAGS=--strict
+          make fuzz-replay
 
   linux-musl:
     runs-on: ubuntu-latest
@@ -96,8 +97,10 @@ jobs:
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
 
-      - name: ASan/UBSan C++ Suites
-        run: make test-asan-suites
+      - name: ASan/UBSan C++ Suites & Fuzz Replay
+        run: |
+          make test-asan-suites
+          make fuzz-replay
 
   linux-deep-extra:
     runs-on: ubuntu-latest
@@ -112,11 +115,10 @@ jobs:
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
 
-      - name: ASan Conformance, TSan & Fuzz Replay
+      - name: ASan Conformance & TSan
         run: |
           make test-asan-conformance CONFORMANCE_FLAGS=--strict
           make test-tsan
-          make fuzz-replay
 
   fuzz-smoke:
     runs-on: ubuntu-latest

@@ -257,10 +257,20 @@ check-single-tu:
 	@echo "✓ single-TU syntax check passed"
 
 check-deep:
-	@$(MAKE) --no-print-directory check-single-tu
-	@$(MAKE) --no-print-directory test-asan
-	@$(MAKE) --no-print-directory test-tsan
-	@$(MAKE) --no-print-directory fuzz-replay
+	@$(MAKE) --no-print-directory test-asan-suites
+	@set -e; \
+	rm -f .cfire_deep_single.log .cfire_deep_asan_conf.log .cfire_deep_tsan.log .cfire_deep_fuzz.log; \
+	$(MAKE) --no-print-directory check-single-tu > .cfire_deep_single.log 2>&1 & p_single=$$!; \
+	$(MAKE) --no-print-directory test-asan-conformance > .cfire_deep_asan_conf.log 2>&1 & p_aconf=$$!; \
+	$(MAKE) --no-print-directory test-tsan > .cfire_deep_tsan.log 2>&1 & p_tsan=$$!; \
+	$(MAKE) --no-print-directory fuzz-replay > .cfire_deep_fuzz.log 2>&1 & p_fuzz=$$!; \
+	fail=0; \
+	rc=0; wait $$p_single || rc=$$?; echo "=== check-single-tu (rc=$$rc)"; cat .cfire_deep_single.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_aconf || rc=$$?; echo "=== test-asan-conformance (rc=$$rc)"; cat .cfire_deep_asan_conf.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_tsan || rc=$$?; echo "=== test-tsan (rc=$$rc)"; cat .cfire_deep_tsan.log; [ $$rc -eq 0 ] || fail=1; \
+	rc=0; wait $$p_fuzz || rc=$$?; echo "=== fuzz-replay (rc=$$rc)"; cat .cfire_deep_fuzz.log; [ $$rc -eq 0 ] || fail=1; \
+	rm -f .cfire_deep_single.log .cfire_deep_asan_conf.log .cfire_deep_tsan.log .cfire_deep_fuzz.log; \
+	[ $$fail -eq 0 ]
 	@echo "✓ make check-deep passed"
 
 check-platforms: .vmtest
@@ -377,8 +387,8 @@ $(RT_TSAN_LIB): $(RT_TSAN_OBJS)
 	@mkdir -p $(@D)
 	rm -f $@ && $(AR) rcs $@ $^
 
-.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp $(RT_TSAN_LIB)
-	$(CXX) $(TSAN_CXXFLAGS) -MMD -MP -MF .cfire_tsan.d tests/tsan_main.cpp $(RT_TSAN_LIB) -fsanitize=thread $(LDFLAGS) -o $@
+.cfire_test_runner_tsan$(EXE): tests/tsan_main.cpp $(CFIRE_LIB_OBJS) $(RT_TSAN_LIB)
+	$(CXX) $(TSAN_CXXFLAGS) -DCFIRE_SPLIT_TUS=1 -MMD -MP -MF .cfire_tsan.d tests/tsan_main.cpp $(CFIRE_LIB_OBJS) $(RT_TSAN_LIB) -fsanitize=thread $(LDFLAGS) -o $@
 
 test-tsan:
 	@echo "=== Building & Running Runtime Concurrency Tests under ThreadSanitizer ==="
@@ -414,11 +424,23 @@ $(FUZZ_RUNTIME_REPLAY): .fuzz_replay_%: tests/fuzz/fuzz_%.cpp .fuzz_replay_main.
 # Replays every committed seed through every target under ASan+UBSan; works without libFuzzer.
 fuzz-replay:
 	@MAKEFLAGS= $(MAKE) -j$(SAN_JOBS) --no-print-directory $(FUZZ_REPLAY_BINS)
-	@set -e; for t in $(FUZZ_TARGETS); do \
-		echo "=== fuzz-replay $$t"; \
+	@set -e; pids=""; \
+	rm -f .cfire_fuzz_replay_*.log; \
+	for t in $(FUZZ_TARGETS); do \
 		case $$t in parser|sema|lower|fmt) seeds="$(FUZZ_CF_SEEDS)";; *) seeds="tests/fuzz/corpus/$$t";; esac; \
-		CFIRE_FUZZ_STRICT_IR=1 ./.fuzz_replay_$$t $$seeds; \
-	done
+		CFIRE_FUZZ_STRICT_IR=1 ./.fuzz_replay_$$t $$seeds > .cfire_fuzz_replay_$$t.log 2>&1 & \
+		pids="$$pids $$!:$$t"; \
+	done; \
+	fail=0; \
+	for item in $$pids; do \
+		pid=$${item%%:*}; t=$${item#*:}; \
+		rc=0; wait $$pid || rc=$$?; \
+		echo "=== fuzz-replay $$t (rc=$$rc)"; \
+		cat .cfire_fuzz_replay_$$t.log; \
+		rm -f .cfire_fuzz_replay_$$t.log; \
+		[ $$rc -eq 0 ] || fail=1; \
+	done; \
+	[ $$fail -eq 0 ]
 
 # Fast 20s-per-target libFuzzer smoke check (prints install hint if local clang lacks libclang_rt.fuzzer).
 fuzz-smoke:
@@ -467,6 +489,6 @@ clean:
 		./cfire$(EXE) clean tests; \
 		./cfire$(EXE) clean --cache; \
 	fi
-	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_asan_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_host_asan.pch .cfire_host_asan.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ) $(GIT_SHA_OBJ:=.log) $(GIT_SHA_OBJ:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log .cfire_phase_*.log
+	rm -rf cfire cfire.exe .cfire_gitsha .cfire_build.log .cfire_rt_build .cfire_asan_build .cfire_host.pch .cfire_host.pch.log .cfire_host.pch.d .cfire_host_asan.pch .cfire_host_asan.pch.d .cfire_test.pch .cfire_test.pch.log .cfire_test.pch.d .cfire_test_asan.pch .cfire_test_asan.pch.d $(CFIRE_OBJS) $(CFIRE_OBJS:=.log) $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ) $(GIT_SHA_OBJ:=.log) $(GIT_SHA_OBJ:.o=.d) .vmtest .vmtest.log $(TEST_OBJS:=.log) .cfire_test_runner.log .cfire_test_runner .cfire_test_runner.exe .cfire_test_runner_asan .cfire_test_runner_asan.exe .cfire_test_runner_tsan .cfire_test_runner_tsan.exe .cfire_tsan.d .fuzz_corpus .fuzz_crashes .fuzz_replay_* .fuzz_replay_main.o .fuzz_* $(TEST_OBJS) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS) $(TEST_ASAN_OBJS:.asan.o=.asan.d) tests/unit/*.o.tmp tests/e2e/*.o.tmp src/*.o.tmp src/*/*.o.tmp .cfire_test_runner_*.dSYM .fuzz_replay_*.dSYM cfire_cross_* cfire_wasm_gui_* .cfire_check*.log .cfire_phase_*.log .cfire_fuzz_replay_*.log .cfire_deep_*.log
 
 -include .cfire_host.pch.d .cfire_host_asan.pch.d .cfire_test.pch.d .cfire_test_asan.pch.d .cfire_tsan.d $(CFIRE_OBJS:.o=.d) $(GIT_SHA_OBJ:.o=.d) $(CFIRE_ASAN_OBJS:.o=.d) $(GIT_SHA_ASAN_OBJ:.o=.d) $(TEST_OBJS:.o=.d) $(TEST_ASAN_OBJS:.asan.o=.asan.d) $(RT_HOST_OBJS:.o=.d) $(RT_ASAN_OBJS:.o=.d) $(RT_TSAN_OBJS:.o=.d) $(FUZZ_REPLAY_BINS:=.d) .fuzz_replay_main.o.d
