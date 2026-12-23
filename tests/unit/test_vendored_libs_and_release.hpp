@@ -1162,6 +1162,11 @@ void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir
                 rel_yml.contains("-print-resource-dir") &&
                 !rel_yml.contains("macos-14") &&
                 rel_yml.contains("macos-latest") &&
+                rel_yml.contains("build-macos-fallback") &&
+                rel_yml.contains("macos-15-intel") &&
+                rel_yml.contains("--target=arm64-apple-macos13.3") &&
+                rel_yml.contains("needs.build-macos.result == 'cancelled'") &&
+                rel_yml.contains("needs.build-macos-fallback.result == 'success'") &&
                 rel_yml.contains("needs.prepare.outputs.sha") &&
                 !rel_yml.contains("git rev-parse --short=7 HEAD") &&
                 rel_yml.contains("/usr/bin/clang++-18"),
@@ -1200,8 +1205,8 @@ void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir
                 }
             }
         }
-        require(smoke_blocks.size() == 3,
-            std::format("release.yml contains 3 inline smoke.cf blocks, got {}", smoke_blocks.size()));
+        require(smoke_blocks.size() == 4,
+            std::format("release.yml contains 4 inline smoke.cf blocks, got {}", smoke_blocks.size()));
         for (std::size_t si = 0; si < smoke_blocks.size(); ++si) {
             auto s_ast = cfire::frontend::parse_source("release_smoke.cf", smoke_blocks[si]);
             require(s_ast.has_value(),
@@ -1258,6 +1263,15 @@ void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir
                 fuzz_yml.contains("update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18") &&
                 fuzz_yml.contains("include-hidden-files: true"),
             ".github/workflows/fuzz-nightly.yml installs libssh-dev, registers clang-18, and uploads hidden fuzz artifacts");
+
+        std::string retry_yml = read_text_file(repo_root / ".github" / "workflows" / "auto-retry-runner-timeout.yml");
+        require(retry_yml.contains("workflow_run") &&
+                retry_yml.contains("schedule:") &&
+                retry_yml.contains("actions: write") &&
+                retry_yml.contains("rerun-failed-jobs") &&
+                retry_yml.contains("run_attempt") &&
+                retry_yml.contains("runner_name"),
+            ".github/workflows/auto-retry-runner-timeout.yml defines workflow_run + schedule retry for 0-step runner timeouts");
 
         // Verify pkg:tako -> ext:tako fix-it, pkg:custom -> RETIRED-API, while relative ./pkg/... stays working
         require_sema_error("package main\nimport \"pkg:tako\" as t\nfn main() {}\n",

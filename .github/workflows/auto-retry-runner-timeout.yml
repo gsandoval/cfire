@@ -1,0 +1,130 @@
+name: Auto-Retry Runner Timeouts
+
+on:
+  workflow_run:
+    workflows: ["CI", "Release"]
+    types:
+      - completed
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: auto-retry-runner-timeout
+  cancel-in-progress: false
+
+jobs:
+  retry-timed-out-runners:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Retry CI/Release Runs Cancelled Before Starting Any Step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["REPO"]
+          event_name = os.environ["EVENT_NAME"]
+          trigger_id = os.environ.get("TRIGGER_RUN_ID", "").strip()
+          trigger_conclusion = os.environ.get("TRIGGER_CONCLUSION", "").strip()
+          max_attempt = 5  # initial run + up to 4 automatic retries
+          max_age = dt.timedelta(hours=6)
+          now = dt.datetime.now(dt.timezone.utc)
+
+          def gh_json(endpoint: str):
+              res = subprocess.run(
+                  ["gh", "api", endpoint],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              return json.loads(res.stdout)
+
+          def parse_ts(raw: str) -> dt.datetime:
+              return dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+
+          candidate_ids = []
+          if event_name == "workflow_run":
+              if trigger_conclusion in ("failure", "cancelled") and trigger_id:
+                  candidate_ids.append(int(trigger_id))
+              else:
+                  print(f"Skipping workflow_run with conclusion={trigger_conclusion!r}")
+                  sys.exit(0)
+          else:
+              seen = set()
+              for wf in ("ci.yml", "release.yml"):
+                  data = gh_json(f"repos/{repo}/actions/workflows/{wf}/runs?per_page=10&status=completed")
+                  for run in data.get("workflow_runs", []):
+                      rid = run["id"]
+                      if rid in seen:
+                          continue
+                      branch = run.get("head_branch") or ""
+                      if branch != "main" and not branch.startswith("v"):
+                          continue
+                      if run.get("conclusion") not in ("failure", "cancelled"):
+                          continue
+                      seen.add(rid)
+                      candidate_ids.append(rid)
+
+          retried = 0
+          for rid in candidate_ids:
+              run = gh_json(f"repos/{repo}/actions/runs/{rid}")
+              name = run.get("name", "")
+              status = run.get("status", "")
+              conclusion = run.get("conclusion", "")
+              attempt = int(run.get("run_attempt") or 1)
+              created_at = parse_ts(run["created_at"])
+
+              if status != "completed" or conclusion not in ("failure", "cancelled"):
+                  print(f"Skip run {rid} ({name}): status={status}, conclusion={conclusion}")
+                  continue
+              if attempt >= max_attempt:
+                  print(f"Skip run {rid} ({name}): run_attempt={attempt} reached cap ({max_attempt})")
+                  continue
+              if (now - created_at) > max_age:
+                  print(f"Skip run {rid} ({name}): older than {max_age}")
+                  continue
+
+              jobs_data = gh_json(f"repos/{repo}/actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+              jobs = jobs_data.get("jobs", [])
+              non_ok = [j for j in jobs if j.get("conclusion") not in ("success", "skipped")]
+              if not non_ok:
+                  print(f"Skip run {rid} ({name}): no failed/cancelled jobs")
+                  continue
+
+              all_queue_timeouts = all(
+                  j.get("conclusion") == "cancelled"
+                  and not j.get("runner_name")
+                  and len(j.get("steps") or []) == 0
+                  for j in non_ok
+              )
+              if not all_queue_timeouts:
+                  details = [
+                      (j.get("name"), j.get("conclusion"), j.get("runner_name"), len(j.get("steps") or []))
+                      for j in non_ok
+                  ]
+                  print(f"Skip run {rid} ({name}): not purely 0-step runner timeouts: {details}")
+                  continue
+
+              names = ", ".join(j.get("name", "?") for j in non_ok)
+              print(f"Retrying run {rid} ({name}, attempt {attempt} -> {attempt + 1}): {names}")
+              subprocess.run(
+                  ["gh", "api", "-X", "POST", f"repos/{repo}/actions/runs/{rid}/rerun-failed-jobs"],
+                  check=True,
+              )
+              retried += 1
+
+          print(f"Done. Retried {retried} run(s).")
+          PY

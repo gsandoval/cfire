@@ -338,6 +338,107 @@ jobs:
           name: release-macos
           path: cfire-v*-macos-*.tar.gz
 
+  build-macos-fallback:
+    needs: [prepare, build-macos]
+    if: always() && needs.prepare.result == 'success' && needs.build-macos.result == 'cancelled'
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Build Portable Bundles (macos-x86_64 & macos-arm64 fallback)
+        env:
+          TAG_VER: ${{ needs.prepare.outputs.version }}
+          GIT_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          BUNDLE_X64="cfire-v${TAG_VER}-macos-x86_64"
+          BUNDLE_ARM64="cfire-v${TAG_VER}-macos-arm64"
+          NCPU="$(sysctl -n hw.ncpu)"
+
+          # 1. Build & package macos-x86_64 natively on Intel fallback runner
+          make -j"${NCPU}" build \
+            GIT_SHA="${GIT_SHA}" \
+            EXTRA_CXXFLAGS="-mmacosx-version-min=13.3" \
+            EXTRA_LDFLAGS="-mmacosx-version-min=13.3"
+          otool -L ./cfire
+          otool -l ./cfire
+          ! otool -L ./cfire | grep -E '/opt/homebrew|/usr/local'
+          otool -L ./cfire | tail -n +2 | awk '{print $1}' | grep -vqE '^/usr/lib/(libc\+\+\.1|libSystem\.B)\.dylib$' && exit 1 || true
+          otool -l ./cfire | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
+          ./cfire --version | grep -F "cfire ${TAG_VER} (${GIT_SHA},"
+          rm -rf "./dist/${BUNDLE_X64}" "./dist/${BUNDLE_ARM64}"
+          ./cfire install --portable "./dist/${BUNDLE_X64}"
+          lipo -archs "./dist/${BUNDLE_X64}/cfire" | grep -Fx "x86_64"
+          STRAY="$(find "./dist/${BUNDLE_X64}" \( -name '*.pch' -o -name '*.a' -o -name '*.o' \))"
+          test -z "$STRAY"
+          test -f "./dist/${BUNDLE_X64}/runtime/vendor/sqlite3/sqlite3.c"
+          test -f "./dist/${BUNDLE_X64}/runtime/vendor/simdjson/simdjson.cpp"
+          test -f "./dist/${BUNDLE_X64}/runtime/cfire-runtime.version"
+          tar -czf "${BUNDLE_X64}.tar.gz" -C ./dist "${BUNDLE_X64}"
+
+          # 2. Reuse installed runtime layout for macos-arm64, then cross-compile arm64 cfire binary
+          cp -R "./dist/${BUNDLE_X64}" "./dist/${BUNDLE_ARM64}"
+          make clean
+          make -j"${NCPU}" build \
+            GIT_SHA="${GIT_SHA}" \
+            EXTRA_CXXFLAGS="--target=arm64-apple-macos13.3 -mmacosx-version-min=13.3" \
+            EXTRA_LDFLAGS="--target=arm64-apple-macos13.3 -mmacosx-version-min=13.3"
+          otool -L ./cfire
+          otool -l ./cfire
+          ! otool -L ./cfire | grep -E '/opt/homebrew|/usr/local'
+          otool -L ./cfire | tail -n +2 | awk '{print $1}' | grep -vqE '^/usr/lib/(libc\+\+\.1|libSystem\.B)\.dylib$' && exit 1 || true
+          otool -l ./cfire | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
+          mv -f ./cfire "./dist/${BUNDLE_ARM64}/cfire"
+          chmod 755 "./dist/${BUNDLE_ARM64}/cfire"
+          lipo -archs "./dist/${BUNDLE_ARM64}/cfire" | grep -Fx "arm64"
+          STRAY="$(find "./dist/${BUNDLE_ARM64}" \( -name '*.pch' -o -name '*.a' -o -name '*.o' \))"
+          test -z "$STRAY"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/vendor/sqlite3/sqlite3.c"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/vendor/simdjson/simdjson.cpp"
+          test -f "./dist/${BUNDLE_ARM64}/runtime/cfire-runtime.version"
+          tar -czf "${BUNDLE_ARM64}.tar.gz" -C ./dist "${BUNDLE_ARM64}"
+
+      - name: Clean-Room Unpacked Smoke Test (macos-x86_64)
+        env:
+          TAG_VER: ${{ needs.prepare.outputs.version }}
+        run: |
+          BUNDLE="cfire-v${TAG_VER}-macos-x86_64"
+          SMOKE_DIR="$(mktemp -d)"
+          tar -xzf "${BUNDLE}.tar.gz" -C "$SMOKE_DIR"
+          cat > "$SMOKE_DIR/smoke.cf" << 'EOF'
+          package main
+          import "core:json"
+          import "ext:db/sqlite"
+
+          type Item struct {
+              name: str `sql:"name" json:"name"`
+          }
+
+          fn main() {
+              obj := try json.parse[Item]("{\"name\":\"cfire\"}")
+              mut db := try sqlite.open(":memory:")
+              defer db.close()
+              try db.exec("CREATE TABLE t(name TEXT)")
+              try db.exec("INSERT INTO t(name) VALUES ('ok')")
+              rows := try db.query[Item]("SELECT name FROM t")
+              println("{}:{}", obj.name, rows[0].name)
+          }
+          EOF
+          HOME="$SMOKE_DIR/home" CFIRE_IGNORE_SYSTEM_LIBS=1 "$SMOKE_DIR/${BUNDLE}/cfire" build --portable "$SMOKE_DIR/smoke.cf" -o "$SMOKE_DIR/smoke_app"
+          otool -L "$SMOKE_DIR/smoke_app"
+          ! otool -L "$SMOKE_DIR/smoke_app" | grep -E '/opt/homebrew|/usr/local'
+          otool -l "$SMOKE_DIR/smoke_app" | grep -A3 'LC_BUILD_VERSION' | grep -q 'minos 13\.3'
+          "$SMOKE_DIR/smoke_app" | grep -Fx "cfire:ok"
+
+      - name: Upload Artifacts (macos-arm64 & macos-x86_64 fallback)
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: cfire-v*-macos-*.tar.gz
+
   build-windows:
     needs: prepare
     strategy:
@@ -457,7 +558,13 @@ jobs:
           path: cfire-v*-${{ matrix.target }}.zip
 
   publish:
-    needs: [prepare, build-linux, build-macos, build-windows]
+    needs: [prepare, build-linux, build-macos, build-macos-fallback, build-windows]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos-fallback.result == 'success')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Release Tag
