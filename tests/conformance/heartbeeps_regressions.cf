@@ -1,0 +1,142 @@
+// expect: stdout
+// | heartbeeps regressions ok
+// fixture: heartbeeps_fixture.txt
+// fixture: heartbeeps_fixture.bin
+package main
+
+import "core:json"
+import "core:net/http"
+import "ext:db/sqlite"
+
+type Repo struct {
+    prefix: str
+}
+
+fn (self: Repo) get(id: str) -> str {
+    return self.prefix + ":" + id
+}
+
+type Inner struct {
+    name: str `json:"name"`
+    count: i64 `json:"count"`
+}
+
+type Outer struct {
+    id: i64 `json:"id"`
+    inner: Inner `json:"inner"`
+    items: []Inner `json:"items"`
+}
+
+type ItemRow struct {
+    id: i64 `sql:"id"`
+    label: str `sql:"label"`
+}
+
+fn ok_i64() -> i64! {
+    return i64(9)
+}
+
+fn opt_i64(v: i64) -> i64? {
+    return v
+}
+
+fn strict_parse_ok(raw: str) -> bool {
+    _ = json.parse_strict[Outer](raw) or { return false }
+    return true
+}
+
+fn main() {
+    // Bug 3.1: iterating sub-slice of []str must not double-free
+    lines := "h\na\nb".lines()
+    mut collected: []str = []
+    for line in lines[1..] {
+        collected.push(line)
+    }
+    assert_eq(collected.length(), i64(2))
+    assert_eq(collected[0], "a")
+    assert_eq(collected[1], "b")
+
+    // Bug 3.2: custom Repo.get(id) alongside http.Router.get(...)
+    repo := Repo{prefix: "item"}
+    val_s := repo.get("42")
+    assert_eq(val_s, "item:42")
+    mut router := make(http.Router)
+    router.get("/ping", |req: http.Request| -> http.Response {
+        _ = req
+        return http.Response.text(200, "pong")
+    })
+    _ = router
+
+    // Bug 3.5: assert_eq / assert_ne with none
+    empty_opt: i64? = none
+    assert_eq(empty_opt, none)
+    some_opt: i64? = opt_i64(7)
+    assert_ne(some_opt, none)
+
+    // Bug 5.3: `x or panic("...")` for optional and fallible values
+    ov := opt_i64(42) or panic("unreachable optional")
+    assert_eq(ov, i64(42))
+    rv := ok_i64() or panic("unreachable result")
+    assert_eq(rv, i64(9))
+
+    // Wave 3.1: str.from_bytes_unchecked & http.Response.bytes
+    raw_in: []byte = [byte(0xFF), byte(0x00), byte(0x41)]
+    raw_str := str.from_bytes_unchecked(raw_in)
+    raw_out := raw_str.bytes()
+    assert_eq(raw_out.length(), i64(3))
+    assert_eq(raw_out[0], byte(0xFF))
+    assert_eq(raw_out[1], byte(0x00))
+    assert_eq(raw_out[2], byte(0x41))
+
+    wav_hdr: []byte = [byte(0x52), byte(0x49), byte(0x00), byte(0x46)]
+    res := http.Response.bytes(200, wav_hdr, "audio/wav")
+    assert_eq(res.status, i32(200))
+    res_bytes := res.body.bytes()
+    assert_eq(res_bytes.length(), i64(4))
+    assert_eq(res_bytes[0], byte(0x52))
+    assert_eq(res_bytes[1], byte(0x49))
+    assert_eq(res_bytes[2], byte(0x00))
+    assert_eq(res_bytes[3], byte(0x46))
+
+    // Wave 3.2: sqlite.Conn.exec_script executes runtime multi-statement SQL
+    mut db := try sqlite.open(":memory:")
+    defer db.close()
+    mut mig := "CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT);"
+    mig = mig + "INSERT INTO t VALUES (1, 'alpha');"
+    mig = mig + "INSERT INTO t VALUES (2, 'beta');"
+    try db.exec_script(mig)
+    rows := try db.query[ItemRow]("SELECT id, label FROM t ORDER BY id")
+    assert_eq(rows.length(), i64(2))
+    assert_eq(rows[0].label, "alpha")
+    assert_eq(rows[1].label, "beta")
+
+    // Wave 3.4: json.parse_strict[T] rejects unknown top-level and nested keys
+    good := "{\"id\":1,\"inner\":{\"name\":\"ok\",\"count\":3},\"items\":[{\"name\":\"a\",\"count\":2}]}"
+    parsed := try json.parse_strict[Outer](good)
+    assert_eq(parsed.id, i64(1))
+    assert_eq(parsed.inner.name, "ok")
+    assert_eq(parsed.items.length(), i64(1))
+
+    bad_top := "{\"id\":1,\"bogus\":9,\"inner\":{\"name\":\"ok\",\"count\":3},\"items\":[]}"
+    assert(!strict_parse_ok(bad_top))
+
+    bad_nested := "{\"id\":1,\"inner\":{\"name\":\"ok\",\"count\":3,\"extra\":true},\"items\":[]}"
+    assert(!strict_parse_ok(bad_nested))
+
+    bad_slice := "{\"id\":1,\"inner\":{\"name\":\"ok\",\"count\":3},\"items\":[{\"name\":\"a\",\"count\":2,\"typo\":1}]}"
+    assert(!strict_parse_ok(bad_slice))
+
+    // Wave 3.5: compile-time embed_str & embed_bytes (with embedded 0x00 and 0xFF)
+    emb_txt := embed_str("heartbeeps_fixture.txt")
+    assert(emb_txt.starts_with("hello embed!"))
+    assert(emb_txt.contains("line two"))
+    emb_bin := embed_bytes("heartbeeps_fixture.bin")
+    assert_eq(emb_bin.length(), i64(9))
+    assert_eq(emb_bin[0], byte(0x00))
+    assert_eq(emb_bin[1], byte(0x01))
+    assert_eq(emb_bin[2], byte(0x68))
+    assert_eq(emb_bin[7], byte(0x00))
+    assert_eq(emb_bin[8], byte(0xFF))
+
+    println("heartbeeps regressions ok")
+}

@@ -23,6 +23,7 @@ cfire_status_t cfire_sqlite_open_encrypted(
 void cfire_sqlite_close(void* db);
 
 cfire_status_t cfire_sqlite_exec_raw(void* db, cfire_str_view sql, cfire_error* out_err);
+cfire_status_t cfire_sqlite_exec_script(void* db, cfire_str_view sql, cfire_error* out_err);
 cfire_status_t cfire_sqlite_prepare(void* db, cfire_str_view sql, void** out_stmt, cfire_error* out_err);
 void cfire_sqlite_finalize(void* stmt);
 

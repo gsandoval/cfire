@@ -1077,22 +1077,40 @@
                         return false;
                     }
                 }
+                if (const auto* sig = resolve_member_call_sig(*mem)) {
+                    return sig->return_type.is_optional && !sig->return_type.is_fallible;
+                }
+                if (const auto* im = resolve_interface_method_sig_sema(*mem)) {
+                    return im->return_type.is_optional && !im->return_type.is_fallible;
+                }
                 if (mem->field == "try_recv" || mem->field == "recv_timeout" ||
                     mem->field == "read_line" ||
                     (mem->field == "ignore_error" && call->args.empty())) {
                     return true;
                 }
                 if (mem->field == "get" && call->args.size() == 1 && !call->block_arg) {
-                    return true;
+                    TypeId rt = infer_expr_type_id_sema(mem->object);
+                    for (int depth = 0; depth < 8 && rt.is_valid() && !rt.is_unknown(); ++depth) {
+                        const auto& d = cf_.type_table.get(rt);
+                        if ((d.kind == TypeKind::Borrow || d.kind == TypeKind::MutBorrow ||
+                             d.kind == TypeKind::Own || d.kind == TypeKind::Shared) && d.elem_type.is_valid()) {
+                            rt = d.elem_type;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (!rt.is_valid() || rt.is_unknown()) return true;
+                    const auto& rd = cf_.type_table.get(rt);
+                    if (rd.kind == TypeKind::Slice || rd.kind == TypeKind::Array ||
+                        rd.kind == TypeKind::Map || rd.kind == TypeKind::SeqView ||
+                        rd.name == "str" || rd.name.find("Map") != std::string::npos ||
+                        rd.name.find("Deque") != std::string::npos) {
+                        return true;
+                    }
+                    return false;
                 }
                 if (mem->field == "recv" && call->args.empty()) {
                     return true;
-                }
-                if (const auto* sig = resolve_member_call_sig(*mem)) {
-                    return sig->return_type.is_optional && !sig->return_type.is_fallible;
-                }
-                if (const auto* im = resolve_interface_method_sig_sema(*mem)) {
-                    return im->return_type.is_optional && !im->return_type.is_fallible;
                 }
             }
         }
@@ -1384,8 +1402,11 @@
                 if (cid->name == "panic" || cid->name == "exit") {
                     return TypeId::Never();
                 }
-                if (cid->name == "format") {
+                if (cid->name == "format" || cid->name == "embed_str") {
                     return TypeId::Str();
+                }
+                if (cid->name == "embed_bytes") {
+                    return cf_.type_table.make_slice(TypeId::Byte());
                 }
                 if (cid->name == "error") {
                     return type_id_of("Error");
@@ -2320,7 +2341,7 @@
                 mem && mem->object) {
                 if (const auto* id = std::get_if<IdentExpr>(&mem->object->node); id && !is_ident_in_scope_sema(id->name)) {
                     if (id->name == "str" && mem->field == "from_utf8") return cf_.type_table.make_fallible(TypeId::Str());
-                    if (id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) return TypeId::Str();
+                    if (id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "from_bytes_unchecked" || mem->field == "join")) return TypeId::Str();
                     if (id->name == "char" && mem->field == "from_u32") return cf_.type_table.make_optional(TypeId::Char());
                 }
             }

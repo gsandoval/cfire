@@ -1292,6 +1292,8 @@ struct CheckedFile {
     mutable std::unordered_set<const MatchArm*> match_catchall_bindings{};
     // `g.value` on a `sync.MutexGuard[T]`, which codegen lowers to the guarded value (`*g` in C++).
     mutable std::unordered_set<const void*> guard_value_members{};
+    // Canonical paths of files embedded via `embed_bytes("...")` / `embed_str("...")`.
+    mutable std::vector<std::string> embedded_files{};
     // `diagnostics` is the source of truth; `errors` / `warnings` are its rendered text forms
     // (kept for callers that only print). Always add through add_error / add_warning.
     std::vector<std::string> warnings{};
@@ -1330,6 +1332,15 @@ struct CheckedFile {
             }
         }
         return {};
+    }
+
+    [[nodiscard]] static auto extract_mangled_stdlib_leaf(std::string_view n) -> std::string {
+        if (!n.starts_with("cfire_std_")) return {};
+        auto sep = n.find("__");
+        if (sep == std::string_view::npos || sep <= 10) return {};
+        std::string_view mod = n.substr(10, sep - 10);
+        auto under = mod.rfind('_');
+        return std::string((under == std::string_view::npos) ? mod : mod.substr(under + 1));
     }
 
     [[nodiscard]] static auto is_stdlib_source_path(std::string_view p) noexcept -> bool {

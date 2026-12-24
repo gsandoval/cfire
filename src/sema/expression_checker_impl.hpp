@@ -826,7 +826,7 @@
         return name == "_" || name == "break" || name == "continue" ||
                name == "nullptr" || name == "null" ||
                name == "println" || name == "print" || name == "eprintln" || name == "eprint" ||
-               name == "format" || name == "readln" || name == "input" || name == "black_box" ||
+               name == "format" || name == "embed_bytes" || name == "embed_str" || name == "readln" || name == "input" || name == "black_box" ||
                name == "panic" || name == "assert" ||
                name == "assert_eq" || name == "assert_ne" || name == "assert_true" || name == "assert_false" ||
                name == "assert_err" || name == "assert_ok" || name == "error" || name == "make" ||
@@ -1681,7 +1681,7 @@
                         if (out_ret) *out_ret = "str!";
                         return true;
                     }
-                    if (obj_id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) return false;
+                    if (obj_id->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "from_bytes_unchecked" || mem->field == "join")) return false;
                     if (obj_id->name == "char" && mem->field == "from_u32") return false;
                 }
                 const auto& idx = StdlibCatalogIndex::instance();
@@ -2109,6 +2109,9 @@
                     if (!mp.empty() && mp != cf_.normalize_pkg(pkg_name_)) {
                         cf_.mark_qualifier_used(path_, mp);
                     }
+                    if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(prefix); !leaf.empty()) {
+                        cf_.mark_qualifier_used(path_, leaf);
+                    }
                     if (const auto* en = resolve_enum_by_prefix_sema(prefix)) {
                         cf_.mark_type_used(en->package_name, en->name);
                         cf_.mark_package_import_used(path_, pkg_name_, en->package_name);
@@ -2186,7 +2189,7 @@
             if (!non_value_ctx_exprs_.contains(e) && !is_ident_in_scope_sema(id->name)) {
                 auto is_builtin_callable = [](std::string_view n) -> bool {
                     return n == "println" || n == "print" || n == "eprintln" || n == "eprint" ||
-                           n == "format" || n == "readln" || n == "input" || n == "black_box" ||
+                           n == "format" || n == "embed_bytes" || n == "embed_str" || n == "readln" || n == "input" || n == "black_box" ||
                            n == "panic" || n == "assert" || n == "assert_eq" || n == "assert_ne" ||
                            n == "assert_true" || n == "assert_false" || n == "assert_err" || n == "assert_ok" ||
                            n == "error" || n == "make" || n == "len" || n == "cap" || n == "append" ||
@@ -2407,6 +2410,9 @@
                 std::string mp = CheckedFile::extract_mangled_pkg(st->type_name);
                 if (!mp.empty() && mp != cf_.normalize_pkg(pkg_name_)) {
                     cf_.mark_qualifier_used(path_, mp);
+                }
+                if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(st->type_name); !leaf.empty()) {
+                    cf_.mark_qualifier_used(path_, leaf);
                 }
                 if (const DeclVisInfo* dv = cf_.lookup_type_vis(st->type_name, pkg_name_)) {
                     cf_.mark_type_used(dv->package_name, dv->name);
@@ -3667,7 +3673,7 @@
         if (mem.object) {
             if (const auto* id = std::get_if<IdentExpr>(&mem.object->node);
                 id && !is_ident_in_scope_sema(id->name)) {
-                if (id->name == "str" && (mem.field == "from_utf8" || mem.field == "from_utf8_lossy" || mem.field == "join")) return {};
+                if (id->name == "str" && (mem.field == "from_utf8" || mem.field == "from_utf8_lossy" || mem.field == "from_bytes_unchecked" || mem.field == "join")) return {};
                 if (id->name == "char" && mem.field == "from_u32") return {};
             }
         }

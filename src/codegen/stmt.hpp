@@ -101,6 +101,11 @@ CFIRE_CG_INLINE void Emitter::emit_stmt(const cfire::ir::IrStmtPtr& s, bool in_m
             }
             const bool is_discard = (st.name == "_");
             std::string vname = st.cpp_name.empty() ? sanitize_cpp_ident(st.name) : st.cpp_name;
+            struct SavedInitVar {
+                std::string& ref;
+                std::string prev;
+                ~SavedInitVar() { ref = std::move(prev); }
+            } _saved_init_var{cur_init_var_name_, std::exchange(cur_init_var_name_, is_discard ? std::string{} : vname)};
             if (*eff_init) {
                 if (const auto* try_ex = std::get_if<cfire::ir::IrTry>(&(*eff_init)->node)) {
                     int id = ++try_count_;

@@ -444,6 +444,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         parsed->ldflags
     );
     add_bcf_sources_dep("__bcf_pkg_sources", parsed->sources, parsed->includes, {}, {});
+    if (g_backend_mode == "auto" && !parsed->backend.empty()) {
+        plan.backend_mode = parsed->backend;
+    }
     if (!parsed->executables.empty()) {
         const ExecutableSpec* matched_exe = &parsed->executables[0];
         bool exact_entry_match = false;
@@ -459,6 +462,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             }
         }
         if (plan.app_name.empty()) plan.app_name = matched_exe->app_name;
+        if (g_backend_mode == "auto" && !matched_exe->backend.empty()) {
+            plan.backend_mode = matched_exe->backend;
+        }
         if (plan.bundle_id.empty()) plan.bundle_id = matched_exe->bundle_id;
         if (plan.version.empty()) plan.version = matched_exe->version;
         if (plan.build_number.empty()) plan.build_number = matched_exe->build_number;
@@ -582,7 +588,14 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (!extra_link_libs.empty() && plan.extra_link_libs.empty()) {
         plan.extra_link_libs = extra_link_libs;
     }
-    plan.backend_mode = g_backend_mode;
+    if (plan.backend_mode.empty() || plan.backend_mode == "auto") {
+        plan.backend_mode = g_backend_mode;
+    }
+    for (const auto& ef : checked.embedded_files) {
+        if (std::ranges::find(plan.embedded_files, ef) == plan.embedded_files.end()) {
+            plan.embedded_files.push_back(ef);
+        }
+    }
     plan.has_cpp_interop = plan.has_cpp_interop || checked.has_cpp_interop ||
                            !checked.cpp_qualifiers.empty() || !checked.vendor_aliases.empty() ||
                            std::any_of(checked.ast.imports.begin(), checked.ast.imports.end(),
@@ -4185,6 +4198,7 @@ inline void prune_unpinned_shard_objects(
             add_input(cf_file);
             for (const auto& rf : plan.resolved_cf_files) add_input(rf);
             for (const auto& bc : plan.resolved_build_cfs) add_input(bc);
+            for (const auto& ef : plan.embedded_files) add_input(ef);
             if (!plan.cpp_headers.empty()) {
                 std::error_code hec;
                 for (const auto& [hdr_key, _] : plan.cpp_headers) {

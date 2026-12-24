@@ -190,6 +190,7 @@ cfire_owned_str cfire_rt_collapse_path(cfire_str_view path);
 // Formatting C-ABI primitives
 cfire_owned_str cfire_fmt_i64(int64_t val, cfire_fmt_spec spec);
 cfire_owned_str cfire_fmt_u64(uint64_t val, cfire_fmt_spec spec);
+cfire_owned_str cfire_fmt_f32(float val, cfire_fmt_spec spec);
 cfire_owned_str cfire_fmt_f64(double val, cfire_fmt_spec spec);
 cfire_owned_str cfire_fmt_bool(int32_t val, cfire_fmt_spec spec);
 cfire_owned_str cfire_fmt_str(cfire_str_view val, cfire_fmt_spec spec);

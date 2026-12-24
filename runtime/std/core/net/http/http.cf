@@ -330,6 +330,18 @@ fn (Response) html(code: i32, html: str) -> Response {
     return Response{}
 }
 
+/// Creates a binary HTTP `Response` from raw bytes without UTF-8 validation.
+/// - cpp: cfire::http::Response::bytes(code, payload, content_type)
+/// ```cf
+/// return http.Response.bytes(200, wav_bytes, "audio/wav")
+/// ```
+fn (Response) bytes(code: i32, payload: []byte, content_type: str = "application/octet-stream") -> Response {
+    _ = code
+    _ = payload
+    _ = content_type
+    return Response{}
+}
+
 /// Creates an HTTP redirect `Response` setting the `Location` header.
 /// - cpp: cfire::http::Response::redirect(location, code)
 /// ```cf

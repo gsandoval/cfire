@@ -556,7 +556,7 @@ inline auto set_json_err(JsonSupportError* err, std::string_view path, std::stri
                 }
                 seed_typeid(seed_typeid, TypeId{call->args[0].value->resolved_type_id}, tparams);
             }
-        } else if (method == "parse" || method == "schema") {
+        } else if (method == "parse" || method == "parse_strict" || method == "schema") {
             if (!call->type_args.empty()) {
                 seed_typeref(seed_typeref, call->type_args[0], cur_pkg, tparams);
             }

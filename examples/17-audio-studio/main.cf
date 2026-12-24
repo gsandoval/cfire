@@ -16,7 +16,7 @@ fn main() {
     seq.set_track("drums")
     seq.drum_grid(synth.kick_808(), "X....... x..x.... | X....... x.....o.")
     seq.drum_grid(synth.snare_lofi(), "....X... ....X... | ....X... ....X..o")
-    seq.drum_grid(synth.hihat_closed(), "x.o.x.o. x.o.x.oo | x.o.x.o. x.o.x.o.", 0.25, 0.25, -4.0)
+    seq.drum_grid(synth.hihat_closed(), "x.o.x.o. x.o.x.oo | x.o.x.o. x.o.x.o.", 0.25, -4.0, 0.25)
 
     mut felt := synth.piano_felt()
     felt.warmth = 0.78
@@ -54,7 +54,7 @@ fn main() {
     mut ps := synth.poly_synth(48000, 16)
     ps.note_on_with(1, synth.warm_pad().instrument(), "C4", 0.7)
     ps.note_on_with(2, synth.organ_hammond().instrument(), "G4", 0.6)
-    ps.note_on_with(3, synth.kick_808().instrument(), "C2", 0.85)
+    ps.trigger_drum(3, synth.kick_808(), 0.85)
     stream := try audio.open_stream(48000, 2)
     ps.pump(stream, 2048, 512)
     ps.all_notes_off()

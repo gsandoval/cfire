@@ -60,6 +60,7 @@ struct MergedTestConfig {
     std::filesystem::path manifest_dir{};
     std::string spec_name{};
     std::string filter{};
+    std::string backend{};
     std::string fuzz_runs{};
     std::string fuzz_seed{};
     std::string bench_time{};
@@ -141,6 +142,7 @@ struct MergedTestConfig {
     if (spec) {
         cfg.spec_name = spec->name;
         if (cfg.filter.empty()) cfg.filter = spec->filter;
+        if (args.backend == "auto" && !spec->backend.empty()) cfg.backend = spec->backend;
         if (cfg.fuzz_runs.empty() && spec->fuzz_runs > 0) cfg.fuzz_runs = std::to_string(spec->fuzz_runs);
         if (cfg.fuzz_seed.empty() && spec->seed > 0) cfg.fuzz_seed = std::to_string(spec->seed);
         if (cfg.bench_time.empty() && spec->bench_time_ms > 0) cfg.bench_time = std::to_string(spec->bench_time_ms);
@@ -794,11 +796,16 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     const char* bin_ext = cfire::build::is_windows_target(args.target_triple) ? ".exe" : "";
                     cfire::detail::SecureTempDir suite_dir("cfire-test");
                     auto tmp_bin = suite_dir.file(std::format("suite-{}{}", idx, bin_ext));
+                    const std::string saved_cfg_backend = cfire::build::g_backend_mode;
+                    if (saved_cfg_backend == "auto" && !cfg.backend.empty()) {
+                        cfire::build::g_backend_mode = cfg.backend;
+                    }
                     auto plan = cfire::build::build_native(
                         cfg.suite_file, runtime_dir, tmp_bin, true, cfg.sanitize, eff_test_triple,
                         args.sysroot, cfg.extra_link_libs, cfg.extra_includes, args.web_profile, args.subsystem,
                         args.app_name_override, args.bundle_id_override, args.icon_path_override, cfg.extra_pkg_configs, cfg.extra_defines
                     );
+                    cfire::build::g_backend_mode = saved_cfg_backend;
                     if (!plan) {
                         ++suite_failures;
                         if (!args.json_mode) {
@@ -1247,6 +1254,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         // Build and run from a private 0700 dir so no other user can swap the binary.
         cfire::detail::SecureTempDir run_dir(std::format("cfire-{}", sub));
         auto tmp_bin = run_dir.file(std::format("{}{}", sub, bin_ext));
+        const std::string saved_single_backend = cfire::build::g_backend_mode;
+        if (is_test && saved_single_backend == "auto" && !single_cfg.backend.empty()) {
+            cfire::build::g_backend_mode = single_cfg.backend;
+        }
         auto plan = cfire::build::build_native(
             args.target, runtime_dir, tmp_bin, is_test, is_test ? single_cfg.sanitize : args.sanitize, eff_single_triple,
             args.sysroot,
@@ -1257,6 +1268,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             is_test ? single_cfg.extra_pkg_configs : args.extra_pkg_configs,
             is_test ? single_cfg.extra_defines : args.extra_defines
         );
+        cfire::build::g_backend_mode = saved_single_backend;
         if (is_test) {
             cfire::build::set_build_profile(saved_single_profile);
         }

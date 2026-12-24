@@ -90,6 +90,14 @@ public:
         }
     }
 
+    [[nodiscard]] auto exec_script(std::string_view sql) -> std::expected<void, cfire::Error> {
+        cfire_error err{};
+        if (cfire_sqlite_exec_script(db_, cfire::abi::view(sql), &err) != CFIRE_OK) {
+            return cfire::abi::take_err(err);
+        }
+        return {};
+    }
+
     template <typename... Args>
     [[nodiscard]] auto exec(std::string_view sql, const Args&... args) -> std::expected<void, cfire::Error> {
         if constexpr (sizeof...(Args) == 0) {

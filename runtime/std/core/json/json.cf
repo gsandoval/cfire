@@ -31,6 +31,16 @@ pub fn parse[T](payload: any) -> T! {
     return error("unimplemented")
 }
 
+/// Parses UTF-8 JSON into a struct `T` and rejects any unknown/unrecognized object field (including nested structs and slices).
+/// - cpp: cfire::json::parse_strict<T>(payload)
+/// ```cf
+/// cfg := try json.parse_strict[Config](raw)
+/// ```
+pub fn parse_strict[T](payload: any) -> T! {
+    _ = payload
+    return error("unimplemented")
+}
+
 /// Serializes a struct `T` (`str`, `u64`, `i64`, `i32`, `f64`, `bool`, `T?`, slices, nested structs) into a JSON string.
 /// - guarantees: Compile-time serializer; rejects unsupported field types (maps, closures, smart pointers) unless tagged `` `json:"-"` `` (`cfire/JSON-UNSUPPORTED-TYPE`).
 /// - cpp: cfire::json::stringify<T>(val)

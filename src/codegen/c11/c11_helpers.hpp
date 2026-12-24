@@ -487,8 +487,8 @@ namespace c11_detail {
     if (ns == "http") {
         return lf == "get" || lf == "post" || lf == "put" || lf == "delete_" || lf == "patch" ||
                lf == "request" || lf == "post_sse" || lf == "serve_in_background" || lf == "parse_request" ||
-               lf == "Response::text" || lf == "Response::json" || lf == "Response::html" || lf == "Response::redirect" ||
-               lf == "Response.text" || lf == "Response.json" || lf == "Response.html" || lf == "Response.redirect" ||
+               lf == "Response::text" || lf == "Response::json" || lf == "Response::html" || lf == "Response::bytes" || lf == "Response::redirect" ||
+               lf == "Response.text" || lf == "Response.json" || lf == "Response.html" || lf == "Response.bytes" || lf == "Response.redirect" ||
                lf == "Router::make" || lf == "Router.make" ||
                lf == "HttpServer::make" || lf == "HttpServer.make" || lf == "Server::make" || lf == "Server.make";
     }
@@ -1059,13 +1059,13 @@ namespace c11_detail {
         "cfire::abi::time_cal_field", "cfire::abi::register_signal",
         "cfire::abi::ctx_on_cancel", "cfire::abi::surface_run",
         "cfire::abi::write_f32_rgba", "cfire::abi::surface_set_custom_cpu_fallback",
-        "cfire::str_from_utf8", "cfire::str_from_utf8_lossy"
+        "cfire::str_from_utf8", "cfire::str_from_utf8_lossy", "cfire::str_from_bytes_unchecked"
     };
     return kAbiFns.contains(sym);
 }
 
 [[nodiscard]] inline auto is_supported_builtin_method_name(std::string_view m, bool include_static_utf8) -> bool {
-    if (include_static_utf8 && (m == "from_utf8" || m == "from_utf8_lossy")) return true;
+    if (include_static_utf8 && (m == "from_utf8" || m == "from_utf8_lossy" || m == "from_bytes_unchecked")) return true;
     static const std::unordered_set<std::string_view> kBm = {
         "length", "is_empty", "bytes", "char_at", "contains",
         "starts_with", "ends_with", "trim", "trim_start", "trim_end",

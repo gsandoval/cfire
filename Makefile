@@ -15,7 +15,7 @@ PCH_INSTANTIATE := $(if $(filter Linux,$(UNAME_S)),,-fpch-instantiate-templates)
 WIN_CXXFLAGS := $(if $(IS_WIN),-static,)
 EXTRA_CXXFLAGS ?=
 EXTRA_LDFLAGS ?=
-CXXFLAGS := -std=c++2b -O2 -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) $(WIN_CXXFLAGS) -Iruntime -Isrc $(EXTRA_CXXFLAGS)
+CXXFLAGS := -std=c++2b -O2 -ffp-contract=off -Wall -Wextra -Wno-parentheses-equality $(LINUX_CXXFLAGS) $(WIN_CXXFLAGS) -Iruntime -Isrc $(EXTRA_CXXFLAGS)
 LDFLAGS  := $(if $(filter Darwin,$(UNAME_S)),-framework AudioToolbox -framework CoreFoundation -framework Security -lobjc,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid -lgdi32 -lwinmm -luser32 -ldwmapi -lcomdlg32 -lshlwapi -lopengl32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 CFIRE_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),,$(if $(IS_WIN),-static -lws2_32 -ladvapi32 -lshell32,-ldl -lpthread)) $(EXTRA_LDFLAGS)
 PREFIX   ?= /usr/local

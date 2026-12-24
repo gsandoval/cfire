@@ -210,6 +210,9 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
             writeln(std::format("auto cfire::json::parse_struct<{}>(simdjson::ondemand::object obj) -> std::expected<{}, cfire::Error>;", st.name, st.name));
             writeln();
             writeln("template <>");
+            writeln(std::format("auto cfire::json::check_strict_struct<{}>(const cfire::json::Value& v) -> std::expected<void, cfire::Error>;", st.name));
+            writeln();
+            writeln("template <>");
             writeln(std::format("auto cfire::json::stringify_struct<{}>(const {}& val) -> std::string;", st.name, st.name));
             writeln();
             writeln("template <>");
@@ -335,6 +338,33 @@ CFIRE_CG_INLINE void Emitter::emit_struct_reflection(const cfire::ir::IrStructDe
             }
         }
         writeln("return out;");
+        --indent_;
+        writeln("}");
+
+        writeln();
+        writeln("template <>");
+        writeln(std::format("{}auto cfire::json::check_strict_struct<{}>(const cfire::json::Value& v) -> std::expected<void, cfire::Error> {{", opt_inline, st.name));
+        ++indent_;
+        writeln("if (!v.is_object()) return {};");
+        writeln("for (const auto& _kv : v.as_object()) {");
+        ++indent_;
+        writeln("const auto& _k = _kv.first;");
+        writeln("const auto& _fv = _kv.second;");
+        for (const auto& t : tags) {
+            std::string jkey = (t.json_key == "-") ? "" : (!t.json_key.empty() ? t.json_key : t.field_name);
+            if (jkey.empty()) continue;
+            std::string fcpp = (t.field_type.is_slice && t.field_type.elem_type)
+                ? std::format("std::vector<{}>", lower_owning_type(*t.field_type.elem_type))
+                : lower_raw_owning_type(t.field_type);
+            if (t.field_type.is_optional) fcpp = std::format("std::optional<{}>", fcpp);
+            writeln(std::format("if (_k == \"{}\") {{ if (auto _r = cfire::json::check_strict_value<{}>(_fv); !_r) return _r; continue; }}", jkey, fcpp));
+        }
+        std::string short_st = st.name;
+        if (auto p = short_st.rfind("__"); p != std::string::npos) short_st = short_st.substr(p + 2);
+        writeln(std::format("return cfire::make_error(std::format(\"unknown JSON field '{{}}' for type '{}'\", _k));", short_st));
+        --indent_;
+        writeln("}");
+        writeln("return {};");
         --indent_;
         writeln("}");
 

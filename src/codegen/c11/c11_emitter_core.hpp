@@ -170,7 +170,7 @@ private:
     std::set<std::string> emitted_helper_types_{};
     std::unordered_set<std::uint32_t> eq_helper_emitted_{};
     std::unordered_set<ir::SymId> fn_wrap_emitted_{};
-    std::unordered_set<std::uint32_t> json_parse_emitted_{};
+    std::unordered_set<std::uint64_t> json_parse_emitted_{};
     std::unordered_set<std::uint32_t> json_stringify_emitted_{};
     std::unordered_map<std::string, std::string> struct_sig_to_c_name_{};
     std::unordered_set<std::uint64_t> tuple_cast_emitted_{};

@@ -193,6 +193,8 @@ extern "C" fn cfire_audio_polysynth_set_drum(
 )
 extern "C" fn cfire_audio_polysynth_set_pitch_bend(ps: abi.Handle, semitones: f32)
 extern "C" fn cfire_audio_polysynth_set_sustain_pedal(ps: abi.Handle, down: bool)
+extern "C" fn cfire_audio_polysynth_set_volume(ps: abi.Handle, volume: f32)
+extern "C" fn cfire_audio_polysynth_set_reverb(ps: abi.Handle, room: f32, damp: f32, predelay_ms: f32, width: f32, wet: f32)
 extern "C" fn cfire_audio_polysynth_note_on(ps: abi.Handle, voice_id: i32, hz: f32, velocity: f32)
 extern "C" fn cfire_audio_polysynth_note_off(ps: abi.Handle, voice_id: i32)
 extern "C" fn cfire_audio_polysynth_all_notes_off(ps: abi.Handle)
@@ -299,8 +301,8 @@ pub type DrumProfile struct {
     metal: f32 = 0.0
     /// Soft tape saturation drive (`0.0..1.0`).
     drive: f32 = 0.20
-    /// Subtle stereo room ambience (`0.0..1.0`).
-    room: f32 = 0.08
+    /// Subtle stereo room reverb amount (`0.0..1.0`).
+    reverb: f32 = 0.08
 }
 
 /// Deep punchy 808-style electronic kick drum profile.
@@ -310,7 +312,7 @@ pub type DrumProfile struct {
 pub fn kick_808() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Kick, pitch_hz: f32(48.0), pitch_drop: f32(3.4), sweep_ms: f32(42.0),
-        decay_sec: f32(0.46), click: f32(0.22), tone: f32(0.42), drive: f32(0.24), room: f32(0.06),
+        decay_sec: f32(0.46), click: f32(0.22), tone: f32(0.42), drive: f32(0.24), reverb: f32(0.06),
     }
 }
 
@@ -321,7 +323,7 @@ pub fn kick_808() -> DrumProfile {
 pub fn kick_acoustic() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Kick, pitch_hz: f32(58.0), pitch_drop: f32(2.6), sweep_ms: f32(26.0),
-        decay_sec: f32(0.28), click: f32(0.45), tone: f32(0.55), drive: f32(0.18), room: f32(0.16),
+        decay_sec: f32(0.28), click: f32(0.45), tone: f32(0.55), drive: f32(0.18), reverb: f32(0.16),
     }
 }
 
@@ -332,7 +334,7 @@ pub fn kick_acoustic() -> DrumProfile {
 pub fn kick_sub() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Impact, pitch_hz: f32(38.0), pitch_drop: f32(2.8), sweep_ms: f32(85.0),
-        decay_sec: f32(0.95), click: f32(0.15), tone: f32(0.28), drive: f32(0.22), room: f32(0.32),
+        decay_sec: f32(0.95), click: f32(0.15), tone: f32(0.28), drive: f32(0.22), reverb: f32(0.32),
     }
 }
 
@@ -344,7 +346,7 @@ pub fn snare_crisp() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Snare, pitch_hz: f32(185.0), pitch_drop: f32(1.8), sweep_ms: f32(18.0),
         decay_sec: f32(0.22), click: f32(0.35), tone: f32(0.72),
-        snare_wire: f32(0.82), wire_hz: f32(3200.0), drive: f32(0.18), room: f32(0.14),
+        snare_wire: f32(0.82), wire_hz: f32(3200.0), drive: f32(0.18), reverb: f32(0.14),
     }
 }
 
@@ -356,7 +358,7 @@ pub fn snare_lofi() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Snare, pitch_hz: f32(158.0), pitch_drop: f32(1.5), sweep_ms: f32(22.0),
         decay_sec: f32(0.18), click: f32(0.20), tone: f32(0.42),
-        snare_wire: f32(0.58), wire_hz: f32(1950.0), drive: f32(0.26), room: f32(0.18),
+        snare_wire: f32(0.58), wire_hz: f32(1950.0), drive: f32(0.26), reverb: f32(0.18),
     }
 }
 
@@ -368,7 +370,7 @@ pub fn hihat_closed() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::HiHat, pitch_hz: f32(620.0), pitch_drop: f32(1.0), sweep_ms: f32(8.0),
         decay_sec: f32(0.065), click: f32(0.22), tone: f32(0.78),
-        metal: f32(0.92), drive: f32(0.10), room: f32(0.06),
+        metal: f32(0.92), drive: f32(0.10), reverb: f32(0.06),
     }
 }
 
@@ -380,7 +382,7 @@ pub fn hihat_open() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::HiHat, pitch_hz: f32(590.0), pitch_drop: f32(1.0), sweep_ms: f32(12.0),
         decay_sec: f32(0.36), click: f32(0.18), tone: f32(0.75),
-        metal: f32(0.95), drive: f32(0.08), room: f32(0.16),
+        metal: f32(0.95), drive: f32(0.08), reverb: f32(0.16),
     }
 }
 
@@ -392,7 +394,7 @@ pub fn clap_909() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Clap, pitch_hz: f32(220.0), pitch_drop: f32(1.0), sweep_ms: f32(10.0),
         decay_sec: f32(0.24), click: f32(0.20), tone: f32(0.66),
-        snare_wire: f32(0.75), wire_hz: f32(1450.0), drive: f32(0.16), room: f32(0.22),
+        snare_wire: f32(0.75), wire_hz: f32(1450.0), drive: f32(0.16), reverb: f32(0.22),
     }
 }
 
@@ -403,7 +405,7 @@ pub fn clap_909() -> DrumProfile {
 pub fn tom_floor() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Tom, pitch_hz: f32(98.0), pitch_drop: f32(2.1), sweep_ms: f32(34.0),
-        decay_sec: f32(0.38), click: f32(0.28), tone: f32(0.55), drive: f32(0.12), room: f32(0.18),
+        decay_sec: f32(0.38), click: f32(0.28), tone: f32(0.55), drive: f32(0.12), reverb: f32(0.18),
     }
 }
 
@@ -414,7 +416,7 @@ pub fn tom_floor() -> DrumProfile {
 pub fn woodblock() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Woodblock, pitch_hz: f32(760.0), pitch_drop: f32(1.12), sweep_ms: f32(10.0),
-        decay_sec: f32(0.095), click: f32(0.42), tone: f32(0.68), drive: f32(0.08), room: f32(0.12),
+        decay_sec: f32(0.095), click: f32(0.42), tone: f32(0.68), drive: f32(0.08), reverb: f32(0.12),
     }
 }
 
@@ -426,7 +428,7 @@ pub fn rimshot() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Rimshot, pitch_hz: f32(430.0), pitch_drop: f32(1.65), sweep_ms: f32(8.0),
         decay_sec: f32(0.075), click: f32(0.62), tone: f32(0.78),
-        snare_wire: f32(0.25), wire_hz: f32(2400.0), drive: f32(0.16), room: f32(0.10),
+        snare_wire: f32(0.25), wire_hz: f32(2400.0), drive: f32(0.16), reverb: f32(0.10),
     }
 }
 
@@ -437,7 +439,7 @@ pub fn rimshot() -> DrumProfile {
 pub fn ui_click_mech() -> DrumProfile {
     return DrumProfile{
         kind: DrumKind::Woodblock, pitch_hz: f32(1580.0), pitch_drop: f32(1.35), sweep_ms: f32(6.0),
-        decay_sec: f32(0.028), click: f32(0.55), tone: f32(0.76), drive: f32(0.06), room: f32(0.03),
+        decay_sec: f32(0.028), click: f32(0.55), tone: f32(0.76), drive: f32(0.06), reverb: f32(0.03),
     }
 }
 
@@ -451,17 +453,17 @@ fn (self: DrumProfile) instrument() -> Instrument {
 
 /// Renders a single hit from this `DrumProfile` into a stereo `audio.Wave`.
 /// ```cf
-/// kick := synth.kick_808().render(0.9, u32(1), 48000)
+/// kick := synth.kick_808().render(0.9, 48000, u32(1))
 /// ```
-fn (self: DrumProfile) render(velocity: f32 = f32(0.9), seed: u32 = u32(1), sr: i32 = i32(48000)) -> audio.Wave {
+fn (self: DrumProfile) render(velocity: f32 = f32(0.9), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     cfire_audio_synth_drum_out(
         _drum_kind_to_i32(self.kind),
         self.pitch_hz, self.pitch_drop, self.sweep_ms, self.decay_sec,
         self.click, self.tone, self.snare_wire, self.wire_hz, self.metal,
-        self.drive, self.room, velocity, seed, sr,
+        self.drive, self.reverb, velocity, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
@@ -470,7 +472,12 @@ fn (self: DrumProfile) render(velocity: f32 = f32(0.9), seed: u32 = u32(1), sr: 
 /// ```cf
 /// takes := synth.ui_click_mech().render_variants(4)
 /// ```
-fn (self: DrumProfile) render_variants(count: i32 = i32(4), jitter: f32 = f32(0.08), sr: i32 = i32(48000)) -> []audio.Wave {
+fn (self: DrumProfile) render_variants(
+    count: i32 = i32(4),
+    jitter: f32 = f32(0.08),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
     mut out: []audio.Wave = []
     n := if count < i32(1) { i32(1) } else { count }
     for i in 0..n {
@@ -480,7 +487,8 @@ fn (self: DrumProfile) render_variants(count: i32 = i32(4), jitter: f32 = f32(0.
         d.tone = self.tone + offset * f32(0.25)
         if d.tone < f32(0.05) { d.tone = f32(0.05) }
         if d.tone > f32(0.98) { d.tone = f32(0.98) }
-        out.push(d.render(f32(0.9), (u32(i + i32(1)) * u32(40503)) ^ u32(0x9E3779B9), sr))
+        take_seed := seed ^ ((u32(i + i32(1)) * u32(40503)) ^ u32(0x9E3779B9))
+        out.push(d.render(f32(0.9), sample_rate, take_seed))
     }
     return out
 }
@@ -654,15 +662,15 @@ fn (self: KeyProfile) instrument() -> Instrument {
 /// ```cf
 /// w := synth.piano_felt().render_hz(440.0, 0.8, 0.85)
 /// ```
-fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     cfire_audio_synth_key_out(
         _key_material_to_i32(self.material), hz, duration_sec, velocity,
         self.brightness, self.inharmonicity, self.hammer, self.tine_fm,
         self.decay_sec, self.release_sec, self.warmth, self.detune_cents,
-        self.stereo_width, self.reverb, seed, sr,
+        self.stereo_width, self.reverb, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
@@ -671,16 +679,16 @@ fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.6), velocity:
 /// ```cf
 /// w := synth.rhodes().render("E5", 0.75, 0.85)
 /// ```
-fn (self: KeyProfile) render(note: str, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
-    return self.render_hz(audio.note(note), duration_sec, velocity, sr, seed)
+fn (self: KeyProfile) render(note: str, duration_sec: f32 = f32(0.6), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sample_rate, seed)
 }
 
 /// Renders a strummed stereo chord from note names.
 /// ```cf
 /// w := synth.ui_crystal().render_chord(["C5", "E5", "G5", "C6"], 0.85, 0.04)
 /// ```
-fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = f32(0.9), strum_sec: f32 = f32(0.03), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
-    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = f32(0.9), strum_sec: f32 = f32(0.03), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sample_rate, i32(2))
     if notes.length() == i64(0) {
         return mix_w
     }
@@ -691,12 +699,41 @@ fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = f32(0.9), s
         if notes.length() > i64(1) {
             pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * self.stereo_width
         }
-        note_w := self.render(n, duration_sec, velocity, sr)
+        note_seed := seed ^ ((u32(idx) + u32(1)) * u32(40503))
+        note_w := self.render(n, duration_sec, velocity, sample_rate, note_seed)
         mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
         idx = idx + i64(1)
     }
     mix_w.soft_limit(f32(0.95))
     return mix_w
+}
+
+/// Renders `count` subtly varied takes of `note` for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.piano_felt().render_variants("C4", 4)
+/// ```
+fn (self: KeyProfile) render_variants(
+    note: str,
+    count: i32 = i32(4),
+    duration_sec: f32 = f32(0.6),
+    jitter: f32 = f32(0.06),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    base_hz := audio.note(note)
+    for i in 0..n {
+        off := (f32(i) - f32(n - i32(1)) * f32(0.5)) * jitter
+        mut vel := velocity * (f32(1.0) + off * f32(0.3))
+        if vel < f32(0.1) { vel = f32(0.1) }
+        if vel > f32(1.0) { vel = f32(1.0) }
+        hz := audio.semitones(base_hz, off * f32(0.35))
+        take_seed := seed + u32(i + i32(1)) * u32(40503)
+        out.push(self.render_hz(hz, duration_sec, vel, sample_rate, take_seed))
+    }
+    return out
 }
 
 // =========================================================================
@@ -812,15 +849,15 @@ fn (self: PluckProfile) instrument() -> Instrument {
 /// ```cf
 /// w := synth.harp().render_hz(523.25, 0.9, 0.85)
 /// ```
-fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     cfire_audio_synth_pluck_out(
         hz, duration_sec, velocity,
         self.pick_position, self.damping, self.brightness,
         self.body_resonance, self.body_hz, self.decay_sec,
-        self.stereo_width, self.reverb, seed, sr,
+        self.stereo_width, self.reverb, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
@@ -829,16 +866,16 @@ fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.8), velocit
 /// ```cf
 /// w := synth.guitar_nylon().render("G4", 0.9)
 /// ```
-fn (self: PluckProfile) render(note: str, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
-    return self.render_hz(audio.note(note), duration_sec, velocity, sr, seed)
+fn (self: PluckProfile) render(note: str, duration_sec: f32 = f32(0.8), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sample_rate, seed)
 }
 
 /// Renders a strummed chord across all strings in `notes`.
 /// ```cf
 /// w := synth.guitar_steel().render_chord(audio.chord_notes("G"), 1.1, 0.032)
 /// ```
-fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.1), strum_sec: f32 = f32(0.035), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
-    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.1), strum_sec: f32 = f32(0.035), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sample_rate, i32(2))
     if notes.length() == i64(0) {
         return mix_w
     }
@@ -849,12 +886,41 @@ fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.1),
         if notes.length() > i64(1) {
             pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * self.stereo_width
         }
-        note_w := self.render(n, duration_sec, velocity, sr)
+        note_seed := seed ^ ((u32(idx) + u32(1)) * u32(40503))
+        note_w := self.render(n, duration_sec, velocity, sample_rate, note_seed)
         mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
         idx = idx + i64(1)
     }
     mix_w.soft_limit(f32(0.95))
     return mix_w
+}
+
+/// Renders `count` subtly varied takes of `note` for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.harp().render_variants("G4", 4)
+/// ```
+fn (self: PluckProfile) render_variants(
+    note: str,
+    count: i32 = i32(4),
+    duration_sec: f32 = f32(0.8),
+    jitter: f32 = f32(0.06),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    base_hz := audio.note(note)
+    for i in 0..n {
+        off := (f32(i) - f32(n - i32(1)) * f32(0.5)) * jitter
+        mut vel := velocity * (f32(1.0) + off * f32(0.3))
+        if vel < f32(0.1) { vel = f32(0.1) }
+        if vel > f32(1.0) { vel = f32(1.0) }
+        hz := audio.semitones(base_hz, off * f32(0.35))
+        take_seed := seed + u32(i + i32(1)) * u32(40503)
+        out.push(self.render_hz(hz, duration_sec, vel, sample_rate, take_seed))
+    }
+    return out
 }
 
 // =========================================================================
@@ -984,15 +1050,15 @@ fn (self: VoiceProfile) instrument() -> Instrument {
 /// ```cf
 /// w := synth.solo_vocal().render_hz(261.63, 0.8)
 /// ```
-fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     vi := _vowel_to_i32(self.vowel)
     cfire_audio_synth_voice_out(
         vi, vi, hz, duration_sec, velocity,
         self.formant_shift, self.breathiness, self.vibrato_hz, self.vibrato_cents,
-        self.unison, self.attack_sec, self.release_sec, self.reverb, seed, sr,
+        self.unison, self.attack_sec, self.release_sec, self.reverb, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
@@ -1001,32 +1067,47 @@ fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = f32(1.0), velocit
 /// ```cf
 /// w := synth.choir_pad().render("C4", 1.2)
 /// ```
-fn (self: VoiceProfile) render(note: str, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
-    return self.render_hz(audio.note(note), duration_sec, velocity, sr, seed)
+fn (self: VoiceProfile) render(note: str, duration_sec: f32 = f32(1.0), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sample_rate, seed)
 }
 
 /// Renders a smooth vowel-to-vowel formant morph (e.g. `Oo -> Ah` or `Ah -> Ee`).
 /// ```cf
 /// w := synth.solo_vocal().render_morph("C4", synth.Vowel::Ah, synth.Vowel::Ee, 0.8)
 /// ```
-fn (self: VoiceProfile) render_morph(note: str, from: Vowel, to: Vowel, duration_sec: f32 = f32(1.0), sr: i32 = i32(48000)) -> audio.Wave {
+fn (self: VoiceProfile) render_morph(
+    note: str,
+    from: Vowel,
+    to: Vowel,
+    duration_sec: f32 = f32(1.0),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     cfire_audio_synth_voice_out(
-        _vowel_to_i32(from), _vowel_to_i32(to), audio.note(note), duration_sec, f32(0.85),
+        _vowel_to_i32(from), _vowel_to_i32(to), audio.note(note), duration_sec, velocity,
         self.formant_shift, self.breathiness, self.vibrato_hz, self.vibrato_cents,
-        self.unison, self.attack_sec, self.release_sec, self.reverb, u32(1), sr,
+        self.unison, self.attack_sec, self.release_sec, self.reverb, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
 
-/// Renders a sustained vocal/choir chord from note names.
+/// Renders a sustained or strummed vocal/choir chord from note names.
 /// ```cf
-/// w := synth.choir_pad().render_chord(audio.chord_notes("Cmaj7"), 1.6)
+/// w := synth.choir_pad().render_chord(audio.chord_notes("Cmaj7"), 1.6, 0.0, 0.85)
 /// ```
-fn (self: VoiceProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.6), sr: i32 = i32(48000)) -> audio.Wave {
-    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+fn (self: VoiceProfile) render_chord(
+    notes: []str,
+    duration_sec: f32 = f32(1.6),
+    strum_sec: f32 = f32(0.0),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sample_rate, i32(2))
     if notes.length() == i64(0) {
         return mix_w
     }
@@ -1037,12 +1118,41 @@ fn (self: VoiceProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.6),
         if notes.length() > i64(1) {
             pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * f32(0.75)
         }
-        note_w := self.render(n, duration_sec, f32(0.85), sr)
-        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(0.0), gain: gain, pan: pan})
+        note_seed := seed ^ ((u32(idx) + u32(1)) * u32(40503))
+        note_w := self.render(n, duration_sec, velocity, sample_rate, note_seed)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
         idx = idx + i64(1)
     }
     mix_w.soft_limit(f32(0.95))
     return mix_w
+}
+
+/// Renders `count` subtly varied takes of `note` for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.solo_vocal().render_variants("A4", 4)
+/// ```
+fn (self: VoiceProfile) render_variants(
+    note: str,
+    count: i32 = i32(4),
+    duration_sec: f32 = f32(1.0),
+    jitter: f32 = f32(0.06),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    base_hz := audio.note(note)
+    for i in 0..n {
+        off := (f32(i) - f32(n - i32(1)) * f32(0.5)) * jitter
+        mut vel := velocity * (f32(1.0) + off * f32(0.3))
+        if vel < f32(0.1) { vel = f32(0.1) }
+        if vel > f32(1.0) { vel = f32(1.0) }
+        hz := audio.semitones(base_hz, off * f32(0.35))
+        take_seed := seed + u32(i + i32(1)) * u32(40503)
+        out.push(self.render_hz(hz, duration_sec, vel, sample_rate, take_seed))
+    }
+    return out
 }
 
 fn _char_to_vowel(ch: u8) -> Vowel {
@@ -1069,7 +1179,14 @@ fn _is_fricative_or_plosive(c: u8) -> bool {
 /// ```cf
 /// hi := synth.char_bark_friendly().render_bark("Ready to play?", "E4", 1.1)
 /// ```
-fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 = f32(1.0), sr: i32 = i32(48000)) -> audio.Wave {
+fn (self: VoiceProfile) render_bark(
+    text: str,
+    base_note: str = "C4",
+    rate: f32 = f32(1.0),
+    velocity: f32 = f32(0.82),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
     raw := text.bytes()
     safe_rate := if rate < f32(0.25) { f32(0.25) } else { rate }
     base_hz := audio.note(base_note)
@@ -1083,7 +1200,7 @@ fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 
     pentatonic := [i32(0), i32(2), i32(4), i32(7), i32(9)]
     syll_dur := f32(0.072) / safe_rate
     step_sec := f32(0.088) / safe_rate
-    mut out := audio.create_wave(f32(0.05), sr, i32(2))
+    mut out := audio.create_wave(f32(0.05), sample_rate, i32(2))
     mut cursor := f32(0.0)
     mut syl_idx := i32(0)
     mut i := i64(0)
@@ -1129,9 +1246,10 @@ fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 
                 semi_off = semi_off + f32(2.0)
             }
             if has_cons {
-                mut puff := audio.create_wave(f32(0.014), sr, i32(2))
+                mut puff := audio.create_wave(f32(0.014), sample_rate, i32(2))
                 puff_hz := if lower == u8(115) || lower == u8(102) { f32(4200.0) } else { f32(1800.0) }
-                puff.mix_colored_noise_burst(f32(0.0), f32(0.014), f32(0.32), f32(45.0), audio.Waveform::Noise, u32(syl_idx + i32(17)))
+                puff_seed := seed ^ u32(syl_idx + i32(17))
+                puff.mix_noise_burst(f32(0.0), f32(0.014), f32(0.32), f32(45.0), puff_seed, audio.Waveform::Noise)
                 puff.bandpass(puff_hz, f32(1.8))
                 out.mix(puff, audio.MixOpts{offset_sec: cursor, gain_db: f32(-10.0), pan: f32(0.0)})
             }
@@ -1141,7 +1259,8 @@ fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 
             vp.attack_sec = f32(0.01)
             vp.release_sec = f32(0.04)
             vp.reverb = f32(0.0)
-            sw := vp.render_hz(hz, syll_dur, f32(0.82), sr, u32(syl_idx + i32(1)))
+            syl_seed := seed ^ u32(syl_idx + i32(1))
+            sw := vp.render_hz(hz, syll_dur, velocity, sample_rate, syl_seed)
             out.mix(sw, audio.MixOpts{offset_sec: cursor, gain: f32(0.95), pan: f32(0.0)})
             cursor = cursor + step_sec
             syl_idx = syl_idx + i32(1)
@@ -1150,7 +1269,7 @@ fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 
         }
     }
     if self.reverb > f32(0.01) {
-        out.apply_reverb(audio.ReverbOpts{room: f32(0.32), wet: self.reverb * f32(0.55), tail_sec: f32(0.18)})
+        out.reverb_ex(audio.ReverbOpts{room: f32(0.32), wet: self.reverb * f32(0.55), tail_sec: f32(0.18)})
     }
     out.soft_limit(f32(0.95))
     return out
@@ -1302,16 +1421,16 @@ fn (self: SynthProfile) instrument() -> Instrument {
 /// ```cf
 /// w := synth.analog_bass().render_hz(110.0, 0.4)
 /// ```
-fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
     mut pcm := abi.owned_bytes_empty()
-    mut out_sr := sr
+    mut out_sr := sample_rate
     mut out_ch := i32(2)
     cfire_audio_synth_analog_fm_out(
         _waveform_to_i32(self.wave), hz, duration_sec, velocity,
         self.sub_level, self.unison, self.detune_cents, self.fm_ratio, self.fm_index,
         self.cutoff_hz, self.filter_env_hz, self.resonance,
         self.attack_sec, self.decay_sec, self.sustain, self.release_sec,
-        self.drive, self.reverb, seed, sr,
+        self.drive, self.reverb, seed, sample_rate,
         &mut pcm, &mut out_sr, &mut out_ch)
     return audio.Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: out_sr, channels: out_ch}
 }
@@ -1320,28 +1439,61 @@ fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = f32(0.5), velocit
 /// ```cf
 /// w := synth.synth_pluck().render("C5", 0.35)
 /// ```
-fn (self: SynthProfile) render(note: str, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sr: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
-    return self.render_hz(audio.note(note), duration_sec, velocity, sr, seed)
+fn (self: SynthProfile) render(note: str, duration_sec: f32 = f32(0.5), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    return self.render_hz(audio.note(note), duration_sec, velocity, sample_rate, seed)
 }
 
 /// Renders a stereo chord across all notes in `notes`.
 /// ```cf
 /// w := synth.warm_pad().render_chord(audio.chord_notes("Cmaj7"), 1.4, 0.02)
 /// ```
-fn (self: SynthProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.2), strum_sec: f32 = f32(0.0), velocity: f32 = f32(0.85), sr: i32 = i32(48000)) -> audio.Wave {
-    mut mix_w := audio.create_wave(f32(0.05), sr, i32(2))
+fn (self: SynthProfile) render_chord(notes: []str, duration_sec: f32 = f32(1.2), strum_sec: f32 = f32(0.0), velocity: f32 = f32(0.85), sample_rate: i32 = i32(48000), seed: u32 = u32(1)) -> audio.Wave {
+    mut mix_w := audio.create_wave(f32(0.05), sample_rate, i32(2))
     if notes.length() == i64(0) {
         return mix_w
     }
     gain := f32(0.86) / f32(notes.length()) * f32(1.4)
     mut idx := i64(0)
     for n in notes {
-        note_w := self.render(n, duration_sec, velocity, sr)
-        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: f32(0.0)})
+        mut pan := f32(0.0)
+        if notes.length() > i64(1) {
+            pan = (f32(idx) / f32(notes.length() - i64(1)) - f32(0.5)) * f32(0.4)
+        }
+        note_seed := seed ^ ((u32(idx) + u32(1)) * u32(40503))
+        note_w := self.render(n, duration_sec, velocity, sample_rate, note_seed)
+        mix_w.mix(note_w, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: gain, pan: pan})
         idx = idx + i64(1)
     }
     mix_w.soft_limit(f32(0.95))
     return mix_w
+}
+
+/// Renders `count` subtly varied takes of `note` for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.synth_pluck().render_variants("C5", 4)
+/// ```
+fn (self: SynthProfile) render_variants(
+    note: str,
+    count: i32 = i32(4),
+    duration_sec: f32 = f32(0.5),
+    jitter: f32 = f32(0.06),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
+    mut out: []audio.Wave = []
+    n := if count < i32(1) { i32(1) } else { count }
+    base_hz := audio.note(note)
+    for i in 0..n {
+        off := (f32(i) - f32(n - i32(1)) * f32(0.5)) * jitter
+        mut vel := velocity * (f32(1.0) + off * f32(0.3))
+        if vel < f32(0.1) { vel = f32(0.1) }
+        if vel > f32(1.0) { vel = f32(1.0) }
+        hz := audio.semitones(base_hz, off * f32(0.35))
+        take_seed := seed + u32(i + i32(1)) * u32(40503)
+        out.push(self.render_hz(hz, duration_sec, vel, sample_rate, take_seed))
+    }
+    return out
 }
 
 // =========================================================================
@@ -1360,32 +1512,120 @@ pub type Instrument enum {
     Synth(SynthProfile),
 }
 
-/// Renders one note or hit from any `Instrument` variant.
+/// Renders one note or hit from this `Instrument` variant.
+/// ```cf
+/// w := synth.rhodes().instrument().render("C5", 0.5)
+/// ```
+fn (self: Instrument) render(
+    note_name: str = "C4",
+    duration_sec: f32 = f32(0.5),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
+    match self {
+        Instrument::Drum(d) => return d.render(velocity, sample_rate, seed)
+        Instrument::Key(k) => return k.render(note_name, duration_sec, velocity, sample_rate, seed)
+        Instrument::Pluck(p) => return p.render(note_name, duration_sec, velocity, sample_rate, seed)
+        Instrument::Voice(v) => return v.render(note_name, duration_sec, velocity, sample_rate, seed)
+        Instrument::Synth(s) => return s.render(note_name, duration_sec, velocity, sample_rate, seed)
+    }
+}
+
+/// Renders one note at frequency `hz` (or a drum hit for `Instrument::Drum`).
+/// ```cf
+/// w := synth.rhodes().instrument().render_hz(440.0, 0.5)
+/// ```
+fn (self: Instrument) render_hz(
+    hz: f32,
+    duration_sec: f32 = f32(0.5),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
+    match self {
+        Instrument::Drum(d) => return d.render(velocity, sample_rate, seed)
+        Instrument::Key(k) => return k.render_hz(hz, duration_sec, velocity, sample_rate, seed)
+        Instrument::Pluck(p) => return p.render_hz(hz, duration_sec, velocity, sample_rate, seed)
+        Instrument::Voice(v) => return v.render_hz(hz, duration_sec, velocity, sample_rate, seed)
+        Instrument::Synth(s) => return s.render_hz(hz, duration_sec, velocity, sample_rate, seed)
+    }
+}
+
+/// Renders a chord across `notes` (or staggered drum hits separated by `strum_sec` for `Instrument::Drum`).
+/// ```cf
+/// w := synth.rhodes().instrument().render_chord(audio.chord_notes("Cmaj7"), 0.9)
+/// ```
+fn (self: Instrument) render_chord(
+    notes: []str,
+    duration_sec: f32 = f32(0.9),
+    strum_sec: f32 = f32(0.025),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> audio.Wave {
+    match self {
+        Instrument::Drum(d) => {
+            mut mix_w := audio.create_wave(f32(0.05), sample_rate, i32(2))
+            mut idx := i64(0)
+            for _ in notes {
+                hit_seed := seed ^ ((u32(idx) + u32(1)) * u32(40503))
+                dw := d.render(velocity, sample_rate, hit_seed)
+                mix_w.mix(dw, audio.MixOpts{offset_sec: f32(idx) * strum_sec, gain: f32(0.9)})
+                idx = idx + i64(1)
+            }
+            mix_w.soft_limit(f32(0.95))
+            return mix_w
+        }
+        Instrument::Key(k) => return k.render_chord(notes, duration_sec, strum_sec, velocity, sample_rate, seed)
+        Instrument::Pluck(p) => return p.render_chord(notes, duration_sec, strum_sec, velocity, sample_rate, seed)
+        Instrument::Voice(v) => return v.render_chord(notes, duration_sec, strum_sec, velocity, sample_rate, seed)
+        Instrument::Synth(s) => return s.render_chord(notes, duration_sec, strum_sec, velocity, sample_rate, seed)
+    }
+}
+
+/// Renders `count` subtly varied takes for anti-fatigue `audio.sound_bank` playback.
+/// ```cf
+/// takes := synth.ui_crystal().instrument().render_variants("C5", 4)
+/// ```
+fn (self: Instrument) render_variants(
+    note_name: str = "C4",
+    count: i32 = i32(4),
+    duration_sec: f32 = f32(0.5),
+    jitter: f32 = f32(0.06),
+    velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
+    seed: u32 = u32(1),
+) -> []audio.Wave {
+    match self {
+        Instrument::Drum(d) => return d.render_variants(count, jitter, sample_rate, seed)
+        Instrument::Key(k) => return k.render_variants(note_name, count, duration_sec, jitter, velocity, sample_rate, seed)
+        Instrument::Pluck(p) => return p.render_variants(note_name, count, duration_sec, jitter, velocity, sample_rate, seed)
+        Instrument::Voice(v) => return v.render_variants(note_name, count, duration_sec, jitter, velocity, sample_rate, seed)
+        Instrument::Synth(s) => return s.render_variants(note_name, count, duration_sec, jitter, velocity, sample_rate, seed)
+    }
+}
+
+/// Renders one note or hit from any `Instrument` variant (convenience wrapper for `inst.render(...)`).
 /// ```cf
 /// w := synth.render_instrument(synth.Instrument::Key(synth.rhodes()), "C5", 0.5)
 /// ```
 pub fn render_instrument(
     inst: Instrument,
-    note_name: str,
+    note_name: str = "C4",
     duration_sec: f32 = f32(0.5),
     velocity: f32 = f32(0.85),
+    sample_rate: i32 = i32(48000),
     seed: u32 = u32(1),
-    sr: i32 = i32(48000),
 ) -> audio.Wave {
-    match inst {
-        Instrument::Drum(d) => return d.render(velocity, seed, sr)
-        Instrument::Key(k) => return k.render(note_name, duration_sec, velocity, sr, seed)
-        Instrument::Pluck(p) => return p.render(note_name, duration_sec, velocity, sr, seed)
-        Instrument::Voice(v) => return v.render(note_name, duration_sec, velocity, sr, seed)
-        Instrument::Synth(s) => return s.render(note_name, duration_sec, velocity, sr, seed)
-    }
+    return inst.render(note_name, duration_sec, velocity, sample_rate, seed)
 }
 
 fn _strip_inst_reverb(inst: Instrument) -> Instrument {
     match inst {
         Instrument::Drum(d) => {
             mut c := d
-            c.room = f32(0.0)
+            c.reverb = f32(0.0)
             return Instrument::Drum(c)
         }
         Instrument::Key(k) => {
@@ -1416,15 +1656,18 @@ fn _strip_inst_reverb(inst: Instrument) -> Instrument {
 // =========================================================================
 
 type _DesignLayer struct {
-    kind: i32 = 0 // 0=wave, 1=transient, 2=note, 3=drum
+    kind: i32 = 0 // 0=wave, 1=transient, 2=note, 3=drum, 4=chord
     wave: audio.Wave
     inst: Instrument
     drum: DrumProfile
     note_name: str = "C5"
+    notes: []str = []
+    strum_sec: f32 = 0.025
     offset_sec: f32 = 0.0
     len_sec: f32 = 0.25
     gain_db: f32 = 0.0
     pan: f32 = 0.0
+    velocity: f32 = 0.85
     filter_hz: f32 = 2400.0
     filter_q: f32 = 1.8
     noise_kind: audio.Waveform
@@ -1448,6 +1691,8 @@ pub type SoundDesign struct {
     reverb: audio.ReverbOpts
     /// Master peak normalization target in dB (`<= -120.0` skips normalization).
     normalize_db: f32 = -1.5
+    /// Optional trailing-silence trim threshold in dB (`<= -119.0` keeps full reverb/decay tail).
+    trim_tail_db: f32 = -120.0
     _layers: []_DesignLayer = []
 }
 
@@ -1455,10 +1700,10 @@ pub type SoundDesign struct {
 /// ```cf
 /// mut sfx := synth.design(0.30, 48000)
 /// ```
-pub fn design(duration_sec: f32, sr: i32 = i32(48000)) -> SoundDesign {
+pub fn design(duration_sec: f32, sample_rate: i32 = i32(48000)) -> SoundDesign {
     return SoundDesign{
         duration_sec: duration_sec,
-        sample_rate: sr,
+        sample_rate: sample_rate,
         reverb: audio.ReverbOpts{room: f32(0.30), wet: f32(0.14)},
     }
 }
@@ -1483,10 +1728,13 @@ fn (mut self: SoundDesign) add_transient(
     q: f32 = f32(1.8),
     gain_db: f32 = f32(-8.0),
     noise: audio.Waveform = audio.Waveform::PinkNoise,
+    offset_sec: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
 ) {
     self._layers.push(_DesignLayer{
         kind: i32(1), len_sec: ms * f32(0.001), filter_hz: filter_hz,
         filter_q: q, gain_db: gain_db, noise_kind: noise,
+        offset_sec: offset_sec, pan: pan,
     })
 }
 
@@ -1501,10 +1749,33 @@ fn (mut self: SoundDesign) add_note(
     len_sec: f32 = f32(0.25),
     gain_db: f32 = f32(0.0),
     pan: f32 = f32(0.0),
+    velocity: f32 = f32(0.85),
 ) {
     self._layers.push(_DesignLayer{
         kind: i32(2), inst: inst, note_name: note_name,
         offset_sec: offset_sec, len_sec: len_sec, gain_db: gain_db, pan: pan,
+        velocity: velocity,
+    })
+}
+
+/// Adds a strummed chord layer from an `Instrument`.
+/// ```cf
+/// sfx.add_chord(synth.ui_crystal().instrument(), ["C5", "E5", "G5"], 0.01, 0.45, 0.025, -4.0)
+/// ```
+fn (mut self: SoundDesign) add_chord(
+    inst: Instrument,
+    notes: []str,
+    offset_sec: f32 = f32(0.0),
+    len_sec: f32 = f32(0.45),
+    strum_sec: f32 = f32(0.025),
+    gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
+    velocity: f32 = f32(0.85),
+) {
+    self._layers.push(_DesignLayer{
+        kind: i32(4), inst: inst, notes: notes, strum_sec: strum_sec,
+        offset_sec: offset_sec, len_sec: len_sec, gain_db: gain_db, pan: pan,
+        velocity: velocity,
     })
 }
 
@@ -1517,9 +1788,11 @@ fn (mut self: SoundDesign) add_drum(
     offset_sec: f32 = f32(0.0),
     gain_db: f32 = f32(0.0),
     pan: f32 = f32(0.0),
+    velocity: f32 = f32(0.9),
 ) {
     self._layers.push(_DesignLayer{
         kind: i32(3), drum: drum, offset_sec: offset_sec, gain_db: gain_db, pan: pan,
+        velocity: velocity,
     })
 }
 
@@ -1538,16 +1811,19 @@ fn (self: SoundDesign) render(seed: u32 = u32(1)) -> audio.Wave {
         } else if layer.kind == i32(1) {
             dur := if layer.len_sec < f32(0.002) { f32(0.002) } else { layer.len_sec }
             mut tr := audio.create_wave(dur, self.sample_rate, i32(2))
-            tr.mix_colored_noise_burst(f32(0.0), dur, f32(0.85), f32(12.0), layer.noise_kind, layer_seed)
+            tr.mix_noise_burst(f32(0.0), dur, f32(0.85), f32(12.0), layer_seed, layer.noise_kind)
             tr.bandpass(layer.filter_hz, layer.filter_q)
             tr.fade_out(dur * f32(0.45))
             out.mix(tr, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
         } else if layer.kind == i32(2) {
-            nw := render_instrument(layer.inst, layer.note_name, layer.len_sec, f32(0.85), layer_seed, self.sample_rate)
+            nw := layer.inst.render(layer.note_name, layer.len_sec, layer.velocity, self.sample_rate, layer_seed)
             out.mix(nw, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
         } else if layer.kind == i32(3) {
-            dw := layer.drum.render(f32(0.9), layer_seed, self.sample_rate)
+            dw := layer.drum.render(layer.velocity, self.sample_rate, layer_seed)
             out.mix(dw, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
+        } else if layer.kind == i32(4) {
+            cw := layer.inst.render_chord(layer.notes, layer.len_sec, layer.strum_sec, layer.velocity, self.sample_rate, layer_seed)
+            out.mix(cw, audio.MixOpts{offset_sec: layer.offset_sec, gain: g, pan: layer.pan})
         }
         li = li + u32(1)
     }
@@ -1555,9 +1831,12 @@ fn (self: SoundDesign) render(seed: u32 = u32(1)) -> audio.Wave {
         out.saturate(self.drive)
     }
     if self.reverb.wet > f32(0.005) {
-        out.apply_reverb(self.reverb)
+        out.reverb_ex(self.reverb)
     }
     out.normalize(self.normalize_db)
+    if self.trim_tail_db > f32(-119.0) {
+        out.trim_silence(self.trim_tail_db)
+    }
     return out
 }
 
@@ -1633,11 +1912,11 @@ pub type Sequence struct {
 /// ```cf
 /// mut seq := synth.sequence(110.0, 4.0, 48000)
 /// ```
-pub fn sequence(bpm: f32 = f32(120.0), beats: f32 = f32(4.0), sr: i32 = i32(48000)) -> Sequence {
+pub fn sequence(bpm: f32 = f32(120.0), beats: f32 = f32(4.0), sample_rate: i32 = i32(48000)) -> Sequence {
     return Sequence{
         bpm: bpm,
         beats: beats,
-        sample_rate: sr,
+        sample_rate: sample_rate,
         master_reverb: audio.ReverbOpts{room: f32(0.35), wet: f32(0.12)},
         _cur_track: "main",
     }
@@ -1661,8 +1940,8 @@ fn (mut self: Sequence) note(
     note_name: str,
     len_beats: f32 = f32(0.5),
     velocity: f32 = f32(0.85),
-    pan: f32 = f32(0.0),
     gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
 ) {
     self._events.push(_SeqEvent{
         kind: i32(0), inst: inst, note_name: note_name, track: self._cur_track,
@@ -1731,7 +2010,7 @@ fn (mut self: Sequence) arpeggio(
     mut cursor := at_beat
     for _ in 0..repeats {
         for n in notes {
-            self.note(inst, cursor, n, step_beats * f32(0.92), velocity, pan, gain_db)
+            self.note(inst, cursor, n, step_beats * f32(0.92), velocity, gain_db, pan)
             cursor = cursor + step_beats
         }
     }
@@ -1750,11 +2029,12 @@ fn (mut self: Sequence) progression(
     strum_sec: f32 = f32(0.025),
     velocity: f32 = f32(0.8),
     gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
 ) {
     mut cursor := at_beat
     for sym in chords {
         notes := audio.chord_notes(sym, octave)
-        self.chord(inst, cursor, notes, beats_per_chord * f32(0.92), strum_sec, velocity, gain_db, f32(0.0))
+        self.chord(inst, cursor, notes, beats_per_chord * f32(0.92), strum_sec, velocity, gain_db, pan)
         cursor = cursor + beats_per_chord
     }
 }
@@ -1767,8 +2047,8 @@ fn (mut self: Sequence) drum_grid(
     drum: DrumProfile,
     pattern: str,
     step_beats: f32 = f32(0.25),
-    pan: f32 = f32(0.0),
     gain_db: f32 = f32(0.0),
+    pan: f32 = f32(0.0),
 ) {
     raw := pattern.bytes()
     mut step := i32(0)
@@ -1819,13 +2099,13 @@ fn (self: Sequence) _render_filtered(track_filter: str, loop_seamless: bool, see
         g := audio.db(ev.gain_db)
         if ev.kind == i32(1) {
             mut d := ev.drum
-            if strip_rev { d.room = f32(0.0) }
-            dw := d.render(ev.velocity, ev_seed, self.sample_rate)
+            if strip_rev { d.reverb = f32(0.0) }
+            dw := d.render(ev.velocity, self.sample_rate, ev_seed)
             mix_w.mix(dw, audio.MixOpts{offset_sec: t_sec, gain: g, pan: ev.pan})
         } else {
             dur := ev.len_beats * sec_per_beat
             inst := if strip_rev { _strip_inst_reverb(ev.inst) } else { ev.inst }
-            nw := render_instrument(inst, ev.note_name, dur, ev.velocity, ev_seed, self.sample_rate)
+            nw := inst.render(ev.note_name, dur, ev.velocity, self.sample_rate, ev_seed)
             mix_w.mix(nw, audio.MixOpts{offset_sec: t_sec, gain: g, pan: ev.pan})
         }
         ei = ei + u32(1)
@@ -1839,7 +2119,7 @@ fn (self: Sequence) _render_filtered(track_filter: str, loop_seamless: bool, see
         if loop_seamless && rev.tail_sec < f32(0.35) {
             rev.tail_sec = f32(0.45)
         }
-        mix_w.apply_reverb(rev)
+        mix_w.reverb_ex(rev)
     }
 
     if loop_seamless {
@@ -1864,6 +2144,36 @@ fn (self: Sequence) render(loop_seamless: bool = false, seed: u32 = u32(1)) -> a
 /// ```
 fn (self: Sequence) render_track(name: str, loop_seamless: bool = false, seed: u32 = u32(1)) -> audio.Wave {
     return self._render_filtered(name, loop_seamless, seed)
+}
+
+/// Returns the exact loop duration in seconds for `self.beats` at `self.bpm`.
+/// ```cf
+/// w := seq.render_unwrapped()
+/// w.delay_ex(audio.DelayOpts{time_sec: 0.25, wet: 0.2})
+/// w.wrap_loop(seq.loop_sec())
+/// ```
+fn (self: Sequence) loop_sec() -> f32 {
+    safe_bpm := if self.bpm < f32(20.0) { f32(120.0) } else { self.bpm }
+    return self.beats * (f32(60.0) / safe_bpm)
+}
+
+/// Renders the sequence with natural decay/reverb tails intact (unwrapped) so callers can apply post-FX before `w.wrap_loop(seq.loop_sec())`.
+/// ```cf
+/// mut w := seq.render_unwrapped()
+/// w.chorus_ex(audio.ChorusOpts{wet: 0.2})
+/// w.wrap_loop(seq.loop_sec())
+/// ```
+fn (self: Sequence) render_unwrapped(seed: u32 = u32(1)) -> audio.Wave {
+    return self._render_filtered("", false, seed)
+}
+
+/// Renders a single named stem/track unwrapped so callers can apply per-stem FX before `wrap_loop(seq.loop_sec())`.
+/// ```cf
+/// mut stem := seq.render_track_unwrapped("keys")
+/// stem.wrap_loop(seq.loop_sec())
+/// ```
+fn (self: Sequence) render_track_unwrapped(name: str, seed: u32 = u32(1)) -> audio.Wave {
+    return self._render_filtered(name, false, seed)
 }
 
 // =========================================================================
@@ -1934,7 +2244,7 @@ fn (self: PolySynth) set_instrument(inst: Instrument) {
         Instrument::Drum(d) => {
             cfire_audio_polysynth_set_drum(
                 self._inner._h, _drum_kind_to_i32(d.kind), d.pitch_hz, d.pitch_drop, d.sweep_ms,
-                d.decay_sec, d.click, d.tone, d.snare_wire, d.wire_hz, d.metal, d.drive, d.room)
+                d.decay_sec, d.click, d.tone, d.snare_wire, d.wire_hz, d.metal, d.drive, d.reverb)
         }
     }
 }
@@ -1955,13 +2265,48 @@ fn (self: PolySynth) set_sustain_pedal(down: bool) {
     cfire_audio_polysynth_set_sustain_pedal(self._inner._h, down)
 }
 
+/// Sets the master output gain (`0.0..2.0`) for this `PolySynth`.
+/// ```cf
+/// ps.set_volume(0.8)
+/// ```
+fn (self: PolySynth) set_volume(vol: f32) {
+    cfire_audio_polysynth_set_volume(self._inner._h, vol)
+}
+
+/// Overrides the shared reverb bus with explicit `audio.ReverbOpts` (switching from per-voice send mode).
+/// ```cf
+/// ps.set_reverb(audio.ReverbOpts{room: 0.45, wet: 0.25})
+/// ```
+fn (self: PolySynth) set_reverb(opts: audio.ReverbOpts) {
+    cfire_audio_polysynth_set_reverb(
+        self._inner._h, opts.room, opts.damp, opts.predelay_ms, opts.width, opts.wet)
+}
+
 /// Triggers a named note with an explicit `Instrument` snapshot (enables multitimbral playback on one `PolySynth`).
 /// ```cf
-/// ps.note_on_with(10, synth.kick_808().instrument(), "C2", 0.95)
+/// ps.note_on_with(11, synth.organ_hammond().instrument(), "C4", 0.7)
 /// ```
 fn (self: PolySynth) note_on_with(voice_id: i32, inst: Instrument, note_name: str, velocity: f32 = f32(0.85)) {
     self.set_instrument(inst)
     self.note_on(voice_id, note_name, velocity)
+}
+
+/// Triggers a frequency in Hz with an explicit `Instrument` snapshot.
+/// ```cf
+/// ps.note_on_hz_with(12, synth.rhodes().instrument(), 440.0, 0.85)
+/// ```
+fn (self: PolySynth) note_on_hz_with(voice_id: i32, inst: Instrument, hz: f32, velocity: f32 = f32(0.85)) {
+    self.set_instrument(inst)
+    self.note_on_hz(voice_id, hz, velocity)
+}
+
+/// Triggers a real-time drum hit without requiring a dummy note name.
+/// ```cf
+/// ps.trigger_drum(10, synth.kick_808(), 0.95)
+/// ```
+fn (self: PolySynth) trigger_drum(voice_id: i32, drum: DrumProfile, velocity: f32 = f32(0.9)) {
+    self.set_instrument(drum.instrument())
+    self.note_on_hz(voice_id, drum.pitch_hz, velocity)
 }
 
 /// Triggers a note by frequency in Hz under the caller-chosen `voice_id`.

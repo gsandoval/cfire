@@ -1038,6 +1038,17 @@ inline void parse_fmt_pattern_chunks(
                 if (!args.empty()) args += ", ";
                 args += emit_closure(*ex.block_arg, expr_line);
             }
+            if (!ex.is_stdlib_fn && !callee.empty() &&
+                callee.find("::") == std::string::npos &&
+                callee.find('.') == std::string::npos &&
+                callee.find("->") == std::string::npos &&
+                callee.find('(') == std::string::npos &&
+                !std::isdigit(static_cast<unsigned char>(callee[0])) &&
+                (callee.starts_with("cfire_pkg_") || (!cur_init_var_name_.empty() && callee == cur_init_var_name_)) &&
+                callee != "error" && callee != "make" && callee != "move" &&
+                callee != "sizeof" && callee != "alignof") {
+                callee = "::" + callee;
+            }
             return std::format("{}({})", callee, args);
         } else if constexpr (std::is_same_v<T, cfire::ir::IrMethodCall>) {
             std::string recv_cpp = emit_in_mut_place(ex.receiver, ex.mut_receiver);
@@ -1349,6 +1360,17 @@ inline void parse_fmt_pattern_chunks(
                 if (const auto* arr_lit = std::get_if<cfire::ir::IrArrayLit>(&ex.fallback_val->node);
                     arr_lit && arr_lit->elements.empty()) {
                     return std::format("cfire::unwrap_or_default({})", emit_expr(ex.inner));
+                }
+                if (ex.fallback_val->type.is_void() || ex.fallback_val->type.is_never()) {
+                    std::string inner_s = emit_expr(ex.inner);
+                    std::string fb_s = emit_expr(ex.fallback_val);
+                    return std::format(
+                        "([&]() {{\n"
+                        "    auto&& _or_v = ({0});\n"
+                        "    if (_or_v.has_value()) return cfire::unwrap_val(std::forward<decltype(_or_v)>(_or_v));\n"
+                        "    ({1});\n"
+                        "    std::abort();\n"
+                        "}})()", inner_s, fb_s);
                 }
                 return std::format("cfire::unwrap_or({}, {})", emit_expr(ex.inner), emit_expr(ex.fallback_val));
             }

@@ -156,8 +156,11 @@
             return;
         }
         if (is_float_kind(k)) {
-            std::string vd = (k == frontend::TypeKind::Float32) ? [&]() { std::string r = fresh_reg("fd"); fn_body_ << std::format("  {} = fpext float {} to double\n", r, val); return r; }() : val;
-            fn_body_ << std::format("  call void @cfire_ll_fmt_buf_append_f64(ptr {}, double {}, {}){}\n", buf_ptr, vd, spec_args, dbg);
+            if (k == frontend::TypeKind::Float32) {
+                fn_body_ << std::format("  call void @cfire_ll_fmt_buf_append_f32(ptr {}, float {}, {}){}\n", buf_ptr, val, spec_args, dbg);
+            } else {
+                fn_body_ << std::format("  call void @cfire_ll_fmt_buf_append_f64(ptr {}, double {}, {}){}\n", buf_ptr, val, spec_args, dbg);
+            }
             return;
         }
         if (is_json_value_type(t)) {
@@ -1387,13 +1390,14 @@
         record_error(std::format("unsupported json.Value method '{}' in --backend=llvm", m));
     }
 
-    auto ensure_json_parse_helper(frontend::TypeId t) -> std::string {
+    auto ensure_json_parse_helper(frontend::TypeId t, bool strict = false) -> std::string {
         t = resolve_type(t);
         if (!t.is_valid() || t.is_unknown()) t = frontend::TypeId::Int64();
-        if (auto it = json_parse_helper_cache_.find(t.index); it != json_parse_helper_cache_.end()) return it->second;
-        std::string h = std::format("@__cf_json_parse_t{}", type_stable_tag(t));
-        json_parse_helper_cache_[t.index] = h;
-        pending_json_parse_types_.emplace_back(t, h);
+        const std::uint64_t key = (static_cast<std::uint64_t>(t.index) << 1) | (strict ? 1u : 0u);
+        if (auto it = json_parse_helper_cache_.find(key); it != json_parse_helper_cache_.end()) return it->second;
+        std::string h = std::format("@__cf_json_parse{}_t{}", strict ? "_strict" : "", type_stable_tag(t));
+        json_parse_helper_cache_[key] = h;
+        pending_json_parse_types_.emplace_back(t, h, strict);
         return h;
     }
 
@@ -1407,7 +1411,7 @@
         return h;
     }
 
-    void emit_json_parse_helper(frontend::TypeId t, const std::string& hname) {
+    void emit_json_parse_helper(frontend::TypeId t, const std::string& hname, bool strict = false) {
         t = resolve_type(t);
         std::string ll = llvm_type(t);
         if (ll == "void") ll = "i8";
@@ -1431,7 +1435,7 @@
             fn_body_ << "  %isn = call i8 @cfire_ll_json_is_null(ptr %jv)\n  %nc = icmp ne i8 %isn, 0\n  br i1 %nc, label %j.null, label %j.some\nj.null:\n";
             if (type_needs_drop(t)) emit_drop_ptr("%out", t, {});
             fn_body_ << std::format("  store {} zeroinitializer, ptr %out\n  ret i32 0\nj.some:\n", ll);
-            std::string fh = ensure_json_parse_helper(et);
+            std::string fh = ensure_json_parse_helper(et, strict);
             fn_body_ << std::format("  %vp = getelementptr inbounds {}, ptr %out, i32 0, i32 1\n  %st = call i32 {}(ptr %jv, ptr %kp, {} %kn, ptr %vp, ptr %err)\n  %ok = icmp eq i32 %st, 0\n  br i1 %ok, label %j.ok, label %j.err\nj.ok:\n  %tp = getelementptr inbounds {}, ptr %out, i32 0, i32 0\n  store i8 1, ptr %tp\n  ret i32 0\nj.err:\n  ret i32 1\n",
                                     ll, fh, size_ty_, ll);
         } else if (is_str_owned_type(t)) {
@@ -1472,7 +1476,7 @@
             frontend::TypeId el_t = resolve_type(td.elem_type);
             std::string el_ll = llvm_type(el_t);
             auto [esz, ea] = type_size_align(el_t);
-            std::string fh = ensure_json_parse_helper(el_t);
+            std::string fh = ensure_json_parse_helper(el_t, strict);
             extern_c_decls_.try_emplace("cfire_ll_json_is_array", "declare i8 @cfire_ll_json_is_array(ptr)");
             extern_c_decls_.try_emplace("cfire_ll_json_size", std::format("declare {} @cfire_ll_json_size(ptr)", size_ty_));
             extern_c_decls_.try_emplace("cfire_ll_json_index_at_borrowed", std::format("declare ptr @cfire_ll_json_index_at_borrowed(ptr, {})", size_ty_));
@@ -1496,6 +1500,36 @@
             set_err_lit("expected json object");
             fn_body_ << std::format("  ret i32 1\nj.obj:\n  %st_buf = alloca {}\n  store {} zeroinitializer, ptr %st_buf\n", ll, ll);
             auto fs = concrete_struct_fields(t);
+            if (strict) {
+                extern_c_decls_.try_emplace(
+                    "cfire_ll_json_check_known_keys",
+                    std::format("declare i32 @cfire_ll_json_check_known_keys(ptr, ptr, ptr, {}, ptr, {}, ptr)", size_ty_, size_ty_));
+                std::vector<std::string> jkeys;
+                for (std::size_t i = 0; i < sm->fields.size() && i < fs.size(); ++i) {
+                    const auto& f = sm->fields[i];
+                    std::string jkey = (f.json_key == "-") ? std::string{} : (!f.json_key.empty() ? f.json_key : f.name);
+                    if (!jkey.empty()) jkeys.push_back(std::move(jkey));
+                }
+                std::string kpa = fresh_reg("jkpa"), kla = fresh_reg("jkla"), kst = fresh_reg("jkst"), kok = fresh_reg("jkok");
+                std::string l_kbad = fresh_lbl("jk.bad"), l_kok = fresh_lbl("jk.ok");
+                if (jkeys.empty()) {
+                    fn_body_ << std::format("  {} = call i32 @cfire_ll_json_check_known_keys(ptr %jv, ptr null, ptr null, {} 0, ptr {}, {} {}, ptr %err)\n",
+                        kst, size_ty_, intern_str(sm->name), size_ty_, sm->name.size());
+                } else {
+                    fn_body_ << std::format("  {} = alloca [{} x ptr]\n  {} = alloca [{} x {}]\n", kpa, jkeys.size(), kla, jkeys.size(), size_ty_);
+                    for (std::size_t ki = 0; ki < jkeys.size(); ++ki) {
+                        std::string ep_ = fresh_reg("jkpe"), el_ = fresh_reg("jkle");
+                        fn_body_ << std::format("  {} = getelementptr inbounds [{} x ptr], ptr {}, i32 0, i32 {}\n  store ptr {}, ptr {}\n",
+                            ep_, jkeys.size(), kpa, ki, intern_str(jkeys[ki]), ep_);
+                        fn_body_ << std::format("  {} = getelementptr inbounds [{} x {}], ptr {}, i32 0, i32 {}\n  store {} {}, ptr {}\n",
+                            el_, jkeys.size(), size_ty_, kla, ki, size_ty_, jkeys[ki].size(), el_);
+                    }
+                    fn_body_ << std::format("  {} = call i32 @cfire_ll_json_check_known_keys(ptr %jv, ptr {}, ptr {}, {} {}, ptr {}, {} {}, ptr %err)\n",
+                        kst, kpa, kla, size_ty_, jkeys.size(), intern_str(sm->name), size_ty_, sm->name.size());
+                }
+                fn_body_ << std::format("  {} = icmp eq i32 {}, 0\n  br i1 {}, label %{}, label %{}\n{}:\n  ret i32 1\n{}:\n",
+                    kok, kst, kok, l_kok, l_kbad, l_kbad, l_kok);
+            }
             for (std::size_t i = 0; i < sm->fields.size() && i < fs.size(); ++i) {
                 const auto& f = sm->fields[i];
                 std::string jkey = (f.json_key == "-") ? std::string{} : (!f.json_key.empty() ? f.json_key : f.name);
@@ -1503,7 +1537,7 @@
                 frontend::TypeId ft = resolve_type(fs[i].second);
                 const bool is_opt = (tt_.get(ft).kind == frontend::TypeKind::Optional);
                 frontend::TypeId base_t = is_opt ? resolve_type(tt_.get(ft).elem_type) : ft;
-                std::string fh = ensure_json_parse_helper(ft);
+                std::string fh = ensure_json_parse_helper(ft, strict);
                 std::string fp = fresh_reg("jfp"), fv_a = fresh_reg("jfva"), fnd8 = fresh_reg("jfnd"), fnd = fresh_reg("jfc");
                 std::string fv = fresh_reg("jfv"), isn8 = fresh_reg("jisn"), go = fresh_reg("jgo");
                 std::string l_parse = fresh_lbl("jf.p"), l_after = fresh_lbl("jf.a"), l_fail = fresh_lbl("jf.e");
@@ -1635,9 +1669,11 @@
             fn_body_ << "  br label %jd\njd:\n";
         } else if (is_float_kind(td.kind)) {
             fn_body_ << std::format("  %fv = load {}, ptr %val\n", ll);
-            std::string vd = (td.kind == frontend::TypeKind::Float32) ? "%fd" : "%fv";
-            if (td.kind == frontend::TypeKind::Float32) fn_body_ << "  %fd = fpext float %fv to double\n";
-            fn_body_ << std::format("  call void @cfire_ll_fmt_buf_append_f64(ptr %buf, double {}, i8 32, i8 0, i8 0, i8 0, i8 0, i8 0, i32 -1, i32 -1)\n", vd);
+            if (td.kind == frontend::TypeKind::Float32) {
+                fn_body_ << "  call void @cfire_ll_fmt_buf_append_f32(ptr %buf, float %fv, i8 32, i8 0, i8 0, i8 0, i8 0, i8 0, i32 -1, i32 -1)\n";
+            } else {
+                fn_body_ << "  call void @cfire_ll_fmt_buf_append_f64(ptr %buf, double %fv, i8 32, i8 0, i8 0, i8 0, i8 0, i8 0, i32 -1, i32 -1)\n";
+            }
         } else if (is_signed_int_kind(td.kind)) {
             std::string iv = fresh_reg("iv");
             fn_body_ << std::format("  {} = load {}, ptr %val\n", iv, ll);
@@ -1768,7 +1804,8 @@
             if (dest) fn_body_ << std::format("  {} = load %cfire.str, ptr {}\n  store %cfire.str {}, ptr {}\n", ov, op, ov, emit_place_ptr(*dest, span, true));
             return;
         }
-        if (sn == "cfire::json::parse" && !args.empty() && dest) {
+        if ((sn == "cfire::json::parse" || sn == "cfire::json::parse_strict") && !args.empty() && dest) {
+            const bool is_strict_json = (sn == "cfire::json::parse_strict");
             extern_c_decls_.try_emplace("cfire_ll_json_parse_dynamic", std::format("declare i32 @cfire_ll_json_parse_dynamic(ptr, {}, ptr, ptr)", size_ty_));
             extern_c_decls_.try_emplace("cfire_ll_json_release", "declare void @cfire_ll_json_release(ptr)");
             frontend::TypeId dst_t = place_type(*dest);
@@ -1790,7 +1827,7 @@
                 fn_body_ << std::format("  {} = call i32 @cfire_ll_json_parse_dynamic(ptr {}, {} {}, ptr {}, ptr {}){}\n  {} = icmp eq i32 {}, 0\n  {} = zext i1 {} to i8\n  {} = getelementptr inbounds {}, ptr {}, i32 0, i32 0\n  store i8 {}, ptr {}\n",
                                         st, sp, size_ty_, sl, okp, ep, dbg, isok, st, ok8, isok, tp, rll, dp, ok8, tp);
             } else {
-                std::string fh = ensure_json_parse_helper(tt);
+                std::string fh = ensure_json_parse_helper(tt, is_strict_json);
                 std::string root_a = fresh_reg("jrta"), st1 = fresh_reg("jps1"), ok1 = fresh_reg("jpo1");
                 std::string l_dec = fresh_lbl("jp.dec"), l_d = fresh_lbl("jp.d"), l_ok = fresh_lbl("jp.ok");
                 fn_body_ << std::format("  {} = alloca ptr\n  store ptr null, ptr {}\n  {} = call i32 @cfire_ll_json_parse_dynamic(ptr {}, {} {}, ptr {}, ptr {}){}\n  {} = icmp eq i32 {}, 0\n  br i1 {}, label %{}, label %{}\n{}:\n",
@@ -2096,6 +2133,17 @@
             "  store {} zeroinitializer, ptr {}\n  {} = getelementptr inbounds {}, ptr {}, i32 0, i32 0\n  {} = getelementptr inbounds {}, ptr {}, i32 0, i32 {}\n",
             rll, dp, tp, rll, dp, ep, rll, dp, eidx);
 
+        if (m == "exec_script" && !args.empty()) {
+            auto [sp, sl] = str_data_and_len(args[0], span);
+            extern_c_decls_.try_emplace(
+                "cfire_ll_sqlite_exec_script",
+                std::format("declare i32 @cfire_ll_sqlite_exec_script(ptr, ptr, {}, ptr)", size_ty_));
+            std::string st = fresh_reg("sqex"), isok = fresh_reg("sqeo"), ok8 = fresh_reg("sqe8");
+            fn_body_ << std::format(
+                "  {} = call i32 @cfire_ll_sqlite_exec_script(ptr {}, ptr {}, {} {}, ptr {}){}\n  {} = icmp eq i32 {}, 0\n  {} = zext i1 {} to i8\n  store i8 {}, ptr {}\n",
+                st, dbp, sp, size_ty_, sl, ep, dbg, isok, st, ok8, isok, ok8, tp);
+            return;
+        }
         if (m == "exec" && !args.empty()) {
             auto [sp, sl] = str_data_and_len(args[0], span);
             if (args.size() == 1) {

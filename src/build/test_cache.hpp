@@ -278,6 +278,7 @@ struct TestCacheInputs {
     feed("san_set", sanitize ? g_sanitizer_set : "");
     feed("no_trap", g_no_trap ? "1" : "0");
     feed("target", target_triple);
+    feed("backend", g_backend_mode);
     feed("sysroot", sysroot);
     feed("filter", filter_pattern);
     feed("json", json_mode ? "1" : "0");
@@ -339,11 +340,32 @@ struct TestCacheInputs {
             std::filesystem::path p(raw_pat);
             if (p.is_relative()) p = base_dir / p;
             auto canon = canonical_or_abs_path(p);
-            bool ok = false;
-            std::string h = sha256_file_hex(canon, &ok);
-            if (!ok) h = "MISSING";
-            feed("in_file", canon.generic_string());
-            feed("in_sha", h);
+            std::error_code dec;
+            if (std::filesystem::is_directory(canon, dec) && !dec) {
+                std::vector<std::filesystem::path> dir_files;
+                for (const auto& de : std::filesystem::recursive_directory_iterator(canon, dec)) {
+                    if (dec) break;
+                    if (de.is_regular_file(dec) && !dec) {
+                        dir_files.push_back(canonical_or_abs_path(de.path()));
+                    }
+                }
+                std::sort(dir_files.begin(), dir_files.end());
+                feed("in_dir", canon.generic_string());
+                feed("in_dir_count", std::to_string(dir_files.size()));
+                for (const auto& df : dir_files) {
+                    bool ok = false;
+                    std::string h = sha256_file_hex(df, &ok);
+                    if (!ok) h = "MISSING";
+                    feed("in_file", df.generic_string());
+                    feed("in_sha", h);
+                }
+            } else {
+                bool ok = false;
+                std::string h = sha256_file_hex(canon, &ok);
+                if (!ok) h = "MISSING";
+                feed("in_file", canon.generic_string());
+                feed("in_sha", h);
+            }
             continue;
         }
         std::vector<std::filesystem::path> matched;
@@ -401,6 +423,81 @@ struct TestCacheInputs {
     feed_files("cf", deps.cf_files);
     feed_files("bcf", deps.build_cfs);
     feed_files("hdr", deps.cpp_headers);
+
+    // Scan .cf files for embed_bytes("...") / embed_str("...") literal paths and hash them.
+    {
+        std::vector<std::filesystem::path> embed_files;
+        auto scan_cf = [&](const std::filesystem::path& cf_path) {
+            std::string text;
+            if (!read_text_file(cf_path, text)) return;
+            const std::filesystem::path parent = cf_path.parent_path();
+            const std::size_t n = text.size();
+            for (std::size_t i = 0; i < n;) {
+                if (text[i] == '/' && i + 1 < n && text[i + 1] == '/') {
+                    while (i < n && text[i] != '\n') ++i;
+                    continue;
+                }
+                if (text[i] == '/' && i + 1 < n && text[i + 1] == '*') {
+                    i += 2;
+                    while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+                    i = (i + 1 < n) ? i + 2 : n;
+                    continue;
+                }
+                if (text[i] == '"') {
+                    ++i;
+                    while (i < n && text[i] != '"') {
+                        if (text[i] == '\\' && i + 1 < n) i += 2;
+                        else ++i;
+                    }
+                    if (i < n) ++i;
+                    continue;
+                }
+                bool is_eb = (i + 11 <= n && std::string_view(text.data() + i, 11) == "embed_bytes");
+                bool is_es = (!is_eb && i + 9 <= n && std::string_view(text.data() + i, 9) == "embed_str");
+                if (is_eb || is_es) {
+                    const bool prev_ok = (i == 0) || !(std::isalnum(static_cast<unsigned char>(text[i - 1])) || text[i - 1] == '_');
+                    const std::size_t kw_len = is_eb ? 11 : 9;
+                    const std::size_t after = i + kw_len;
+                    const bool next_ok = (after < n) && !(std::isalnum(static_cast<unsigned char>(text[after])) || text[after] == '_');
+                    if (prev_ok && next_ok) {
+                        std::size_t j = after;
+                        while (j < n && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n')) ++j;
+                        if (j < n && text[j] == '(') {
+                            ++j;
+                            while (j < n && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n')) ++j;
+                            bool raw = false;
+                            if (j + 1 < n && text[j] == 'r' && text[j + 1] == '"') { raw = true; j += 2; }
+                            else if (j < n && text[j] == '"') { ++j; }
+                            else { i = after; continue; }
+                            std::string lit;
+                            while (j < n && text[j] != '"') {
+                                if (!raw && text[j] == '\\' && j + 1 < n) {
+                                    char nc = text[++j];
+                                    if (nc == '\\' || nc == '"' || nc == '/') lit.push_back(nc);
+                                    else { lit.push_back('\\'); lit.push_back(nc); }
+                                    ++j;
+                                } else {
+                                    lit.push_back(text[j++]);
+                                }
+                            }
+                            if (!lit.empty()) {
+                                std::filesystem::path ep(lit);
+                                if (ep.is_relative() && !parent.empty()) ep = parent / ep;
+                                embed_files.push_back(canonical_or_abs_path(ep));
+                            }
+                            i = (j < n) ? j + 1 : n;
+                            continue;
+                        }
+                    }
+                }
+                ++i;
+            }
+        };
+        for (const auto& cf : deps.cf_files) scan_cf(cf);
+        std::sort(embed_files.begin(), embed_files.end());
+        embed_files.erase(std::unique(embed_files.begin(), embed_files.end()), embed_files.end());
+        feed_files("embed", embed_files);
+    }
 
     return st.final_hex();
 }

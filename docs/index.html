@@ -1078,7 +1078,7 @@ syncCfireThemeBtn();
       <div class="stat-lbl">Zero-Wrapper Interop</div>
     </div>
     <div class="stat-pill">
-      <div class="stat-val">109 Rules</div>
+      <div class="stat-val">112 Rules</div>
       <div class="stat-lbl">Static Intent &amp; Safety Checks</div>
     </div>
     <div class="stat-pill">
@@ -1333,7 +1333,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">b=42 p=100</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1533,7 +1533,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">result: alpha..(1)..gamma</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1626,7 +1626,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">received: ping-payload</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1723,6 +1723,20 @@ inline auto cfire::json::parse_struct&lt;Metric&gt;(simdjson::ondemand::object o
 }
 
 template &lt;&gt;
+inline auto cfire::json::check_strict_struct&lt;Metric&gt;(const cfire::json::Value&amp; v) -&gt; std::expected&lt;void, cfire::Error&gt; {
+    if (!v.is_object()) return {};
+    for (const auto&amp; _kv : v.as_object()) {
+        const auto&amp; _k = _kv.first;
+        const auto&amp; _fv = _kv.second;
+        if (_k == &quot;service&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;latency_ms&quot;) { if (auto _r = cfire::json::check_strict_value&lt;double&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;healthy&quot;) { if (auto _r = cfire::json::check_strict_value&lt;bool&gt;(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format(&quot;unknown JSON field '{}' for type 'Metric'&quot;, _k));
+    }
+    return {};
+}
+
+template &lt;&gt;
 inline auto cfire::json::stringify_struct&lt;Metric&gt;(const Metric&amp; val) -&gt; std::string {
     (void)val;
     cfire::rt_fmt::Buf _jbuf;
@@ -1780,7 +1794,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">service=auth latency=1.42ms</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1844,7 +1858,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">fnv1a hash: 0x268ccafd</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -1934,7 +1948,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rms=0.24 peak=0.40</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -2057,6 +2071,19 @@ inline auto cfire::json::parse_struct&lt;QueryPlan&gt;(simdjson::ondemand::objec
 }
 
 template &lt;&gt;
+inline auto cfire::json::check_strict_struct&lt;QueryPlan&gt;(const cfire::json::Value&amp; v) -&gt; std::expected&lt;void, cfire::Error&gt; {
+    if (!v.is_object()) return {};
+    for (const auto&amp; _kv : v.as_object()) {
+        const auto&amp; _k = _kv.first;
+        const auto&amp; _fv = _kv.second;
+        if (_k == &quot;target&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;top_k&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::int64_t&gt;(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format(&quot;unknown JSON field '{}' for type 'QueryPlan'&quot;, _k));
+    }
+    return {};
+}
+
+template &lt;&gt;
 inline auto cfire::json::stringify_struct&lt;QueryPlan&gt;(const QueryPlan&amp; val) -&gt; std::string {
     (void)val;
     cfire::rt_fmt::Buf _jbuf;
@@ -2128,6 +2155,20 @@ inline auto cfire::json::parse_struct&lt;DocEntry&gt;(simdjson::ondemand::object
     CFIRE_TRY_ASSIGN(out.title, cfire::json::get_str(obj, &quot;title&quot;, out.title));
     CFIRE_TRY_ASSIGN(out.snippet, cfire::json::get_str(obj, &quot;snippet&quot;, out.snippet));
     return out;
+}
+
+template &lt;&gt;
+inline auto cfire::json::check_strict_struct&lt;DocEntry&gt;(const cfire::json::Value&amp; v) -&gt; std::expected&lt;void, cfire::Error&gt; {
+    if (!v.is_object()) return {};
+    for (const auto&amp; _kv : v.as_object()) {
+        const auto&amp; _k = _kv.first;
+        const auto&amp; _fv = _kv.second;
+        if (_k == &quot;id&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::int64_t&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;title&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;snippet&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format(&quot;unknown JSON field '{}' for type 'DocEntry'&quot;, _k));
+    }
+    return {};
 }
 
 template &lt;&gt;
@@ -2253,7 +2294,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">Match [Native Compiler]: cfire lowers typed MIR directly to LLVM IR, C11, and ISO C++23.</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>
@@ -2361,6 +2402,19 @@ inline auto cfire::json::parse_struct&lt;GreetReq&gt;(simdjson::ondemand::object
 }
 
 template &lt;&gt;
+inline auto cfire::json::check_strict_struct&lt;GreetReq&gt;(const cfire::json::Value&amp; v) -&gt; std::expected&lt;void, cfire::Error&gt; {
+    if (!v.is_object()) return {};
+    for (const auto&amp; _kv : v.as_object()) {
+        const auto&amp; _k = _kv.first;
+        const auto&amp; _fv = _kv.second;
+        if (_k == &quot;name&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;count&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::int32_t&gt;(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format(&quot;unknown JSON field '{}' for type 'GreetReq'&quot;, _k));
+    }
+    return {};
+}
+
+template &lt;&gt;
 inline auto cfire::json::stringify_struct&lt;GreetReq&gt;(const GreetReq&amp; val) -&gt; std::string {
     (void)val;
     cfire::rt_fmt::Buf _jbuf;
@@ -2426,6 +2480,19 @@ inline auto cfire::json::parse_struct&lt;GreetRes&gt;(simdjson::ondemand::object
     CFIRE_TRY_ASSIGN(out.message, cfire::json::get_str(obj, &quot;message&quot;, out.message));
     CFIRE_TRY_ASSIGN(out.count, cfire::json::get_i32(obj, &quot;count&quot;, out.count));
     return out;
+}
+
+template &lt;&gt;
+inline auto cfire::json::check_strict_struct&lt;GreetRes&gt;(const cfire::json::Value&amp; v) -&gt; std::expected&lt;void, cfire::Error&gt; {
+    if (!v.is_object()) return {};
+    for (const auto&amp; _kv : v.as_object()) {
+        const auto&amp; _k = _kv.first;
+        const auto&amp; _fv = _kv.second;
+        if (_k == &quot;message&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::string&gt;(_fv); !_r) return _r; continue; }
+        if (_k == &quot;count&quot;) { if (auto _r = cfire::json::check_strict_value&lt;std::int32_t&gt;(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format(&quot;unknown JSON field '{}' for type 'GreetRes'&quot;, _k));
+    }
+    return {};
 }
 
 template &lt;&gt;
@@ -2498,7 +2565,7 @@ auto main(int argc, char** argv) -&gt; int {
         <span class="telemetry-stat"><code>$ cfire run main.cf</code></span>
         <span class="telemetry-stat">Output: <strong style="color:var(--text-bright);">rpc={"message":"Hello, Ada!","count":2} events=1</strong></span>
         <span class="telemetry-stat">Eject Preview: <span class="telemetry-val">ISO C++23 (-pedantic-errors)</span></span>
-        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">109/109 cfire/* rules</span></span>
+        <span class="telemetry-stat">Static Checks: <span class="telemetry-val">112/112 cfire/* rules</span></span>
       </div>
     </div>
   </div>

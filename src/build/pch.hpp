@@ -923,7 +923,7 @@ CFIRE_INFRA_INLINE void evict_pch_cache_to_budget(
     bool test_mode,
     bool with_pthread
 ) -> std::pair<std::string, std::vector<std::string>> {
-    std::vector<std::string> cflags = {"-std=c++2b", "-Wno-c++11-narrowing", "-DSIMDJSON_DEVELOPMENT_CHECKS=0", "-I" + runtime_dir.string()};
+    std::vector<std::string> cflags = {"-std=c++2b", "-ffp-contract=off", "-Wno-c++11-narrowing", "-DSIMDJSON_DEVELOPMENT_CHECKS=0", "-I" + runtime_dir.string()};
     append_host_cxx_compat_flags(cflags);
 #if defined(__linux__)
     cflags.push_back("-pthread");

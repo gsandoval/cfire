@@ -42,6 +42,8 @@ extern "C" fn cfire_audio_wave_chorus(samples: abi.F32MutPtr, sample_count: usiz
 extern "C" fn cfire_audio_wave_trim_silence_out(samples: abi.F32Ptr, sample_count: usize, channels: i32, threshold_db: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_delay_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, time_sec: f32, feedback: f32, damp_hz: f32, ping_pong: bool, wet: f32, tail_sec: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_reverb_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, room: f32, damp: f32, predelay_ms: f32, width: f32, wet: f32, tail_sec: f32, out_pcm: *mut abi.OwnedBytes)
+extern "C" fn cfire_audio_powf(base: f32, exp: f32) -> f32
+extern "C" fn cfire_audio_wave_mix_inplace(dst: abi.F32MutPtr, dst_count: usize, dst_sr: i32, dst_ch: i32, src: abi.F32Ptr, src_count: usize, src_sr: i32, src_ch: i32, offset_sec: f32, gain: f32, pan: f32)
 extern "C" fn cfire_audio_wave_mix_out(dst: abi.F32Ptr, dst_count: usize, dst_sr: i32, dst_ch: i32, src: abi.F32Ptr, src_count: usize, src_sr: i32, src_ch: i32, offset_sec: f32, gain: f32, pan: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_append_out(a: abi.F32Ptr, a_count: usize, a_sr: i32, a_ch: i32, b: abi.F32Ptr, b_count: usize, b_sr: i32, b_ch: i32, crossfade_sec: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_slice_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, end_sec: f32, out_pcm: *mut abi.OwnedBytes)
@@ -79,6 +81,7 @@ extern "C" fn cfire_audio_stream_play(st: abi.Handle)
 extern "C" fn cfire_audio_stream_pause(st: abi.Handle)
 extern "C" fn cfire_audio_stream_stop(st: abi.Handle)
 extern "C" fn cfire_audio_stream_close(st: abi.Handle)
+extern "C" fn cfire_audio_stream_is_playing(st: abi.Handle) -> bool
 
 /// OS audio session mixing category.
 /// ```cf
@@ -152,7 +155,7 @@ pub type FilterOpts struct {
 
 /// Parameters for the 4x4 Hadamard FDN stereo room reverb.
 /// ```cf
-/// w.apply_reverb(audio.ReverbOpts{room: 0.45, wet: 0.22, tail_sec: 0.35})
+/// w.reverb_ex(audio.ReverbOpts{room: 0.45, wet: 0.22, tail_sec: 0.35})
 /// ```
 pub type ReverbOpts struct {
     /// Room size from `0.0` (tight booth) to `1.0` (cathedral).
@@ -165,13 +168,13 @@ pub type ReverbOpts struct {
     width: f32 = 0.85
     /// Wet mix blend (`0.0..1.0`).
     wet: f32 = 0.20
-    /// Extra seconds appended so reverb tails do not cut off abruptly.
-    tail_sec: f32 = 0.0
+    /// Extra seconds appended for decaying reverb tails (`< 0.0` auto-extends, `0.0` keeps fixed length).
+    tail_sec: f32 = -1.0
 }
 
 /// Parameters for damped stereo / ping-pong feedback delay.
 /// ```cf
-/// w.delay(audio.DelayOpts{time_sec: 0.22, feedback: 0.38, wet: 0.25, tail_sec: 0.4})
+/// w.delay_ex(audio.DelayOpts{time_sec: 0.22, feedback: 0.38, wet: 0.25, tail_sec: 0.4})
 /// ```
 pub type DelayOpts struct {
     /// Delay time in seconds.
@@ -184,8 +187,21 @@ pub type DelayOpts struct {
     ping_pong: bool = true
     /// Wet mix blend (`0.0..1.0`).
     wet: f32 = 0.25
-    /// Extra seconds appended for decaying echo tails.
-    tail_sec: f32 = 0.0
+    /// Extra seconds appended for decaying echo tails (`< 0.0` auto-extends, `0.0` keeps fixed length).
+    tail_sec: f32 = -1.0
+}
+
+/// Parameters for stereo quadrature-LFO chorus modulation.
+/// ```cf
+/// w.chorus_ex(audio.ChorusOpts{depth_ms: 4.0, rate_hz: 0.9, wet: 0.35})
+/// ```
+pub type ChorusOpts struct {
+    /// LFO modulation depth in milliseconds (`1.0..12.0`).
+    depth_ms: f32 = 3.5
+    /// LFO rate in Hz (`0.1..5.0`).
+    rate_hz: f32 = 0.8
+    /// Wet stereo blend (`0.0..1.0`).
+    wet: f32 = 0.30
 }
 
 /// Placement parameters for layering one `Wave` into another via `Wave.mix`.
@@ -337,8 +353,8 @@ fn filter_kind_to_i32(k: FilterKind) -> i32 {
 /// hz := audio.midi_hz(69.0)
 /// ```
 pub fn midi_hz(midi: f32) -> f32 {
-    exp := (f64(midi) - 69.0) / 12.0
-    return f32(440.0 * f64(2.0).pow(exp))
+    exp := (midi - f32(69.0)) / f32(12.0)
+    return f32(440.0) * cfire_audio_powf(f32(2.0), exp)
 }
 
 /// Shifts a frequency by a signed number of semitones.
@@ -346,7 +362,7 @@ pub fn midi_hz(midi: f32) -> f32 {
 /// fifth := audio.semitones(440.0, 7.0)
 /// ```
 pub fn semitones(base_hz: f32, semis: f32) -> f32 {
-    return f32(f64(base_hz) * f64(2.0).pow(f64(semis) / 12.0))
+    return base_hz * cfire_audio_powf(f32(2.0), semis / f32(12.0))
 }
 
 /// Converts a gain value in decibels (`-6.0` ≈ `0.501`) to a linear multiplier.
@@ -354,7 +370,7 @@ pub fn semitones(base_hz: f32, semis: f32) -> f32 {
 /// gain := audio.db(-6.0)
 /// ```
 pub fn db(decibels: f32) -> f32 {
-    return f32(f64(10.0).pow(f64(decibels) / 20.0))
+    return cfire_audio_powf(f32(10.0), decibels / f32(20.0))
 }
 
 fn _note_pitch_class(b: u8) -> i32 {
@@ -780,7 +796,7 @@ fn (mut self: Wave) mix_tone_burst(
 
 /// Mixes an exponentially decaying deterministic noise transient into an existing `Wave` buffer.
 /// ```cf
-/// w.mix_noise_burst(0.0, 0.08, 0.35, 18.0)
+/// w.mix_noise_burst(0.0, 0.08, 0.35, 18.0, u32(7), audio.Waveform::PinkNoise)
 /// ```
 fn (mut self: Wave) mix_noise_burst(
     start_sec: f32,
@@ -788,14 +804,15 @@ fn (mut self: Wave) mix_noise_burst(
     amp: f32,
     decay_rate: f32 = f32(12.0),
     seed: u32 = u32(0x51A7F00D),
+    noise: Waveform = Waveform::Noise,
 ) {
     n := usize(self.samples.length())
-    cfire_audio_wave_mix_noise_burst(
+    cfire_audio_wave_mix_colored_noise_burst(
         abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
-        start_sec, duration_sec, amp, decay_rate, seed)
+        start_sec, duration_sec, amp, decay_rate, waveform_to_i32(noise), seed)
 }
 
-/// Mixes an exponentially decaying deterministic white, pink, or brown noise transient into the `Wave`.
+/// Compatibility wrapper over `mix_noise_burst` for white, pink, or brown noise transients.
 /// ```cf
 /// w.mix_colored_noise_burst(0.0, 0.06, 0.4, 18.0, audio.Waveform::PinkNoise, u32(7))
 /// ```
@@ -807,10 +824,7 @@ fn (mut self: Wave) mix_colored_noise_burst(
     noise: Waveform = Waveform::PinkNoise,
     seed: u32 = u32(0x51A7F00D),
 ) {
-    n := usize(self.samples.length())
-    cfire_audio_wave_mix_colored_noise_burst(
-        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
-        start_sec, duration_sec, amp, decay_rate, waveform_to_i32(noise), seed)
+    self.mix_noise_burst(start_sec, duration_sec, amp, decay_rate, seed, noise)
 }
 
 /// Returns the peak amplitude of the `Wave` in decibels (`-120.0` for silence).
@@ -833,6 +847,18 @@ fn (self: Wave) rms_db() -> f32 {
     mut rms := f32(-120.0)
     cfire_audio_wave_metrics(abi.f32_ptr(self.samples), usize(self.samples.length()), &mut pk, &mut rms)
     return rms
+}
+
+/// Returns a deep-copied `Wave` with the same samples, sample rate, and channels.
+/// ```cf
+/// copy := w.clone()
+/// ```
+fn (self: Wave) clone() -> Wave {
+    mut copy: []f32 = []
+    for s in self.samples {
+        copy.push(s)
+    }
+    return Wave{samples: copy, sample_rate: self.sample_rate, channels: self.channels}
 }
 
 /// Extracts a sub-range `[start_sec, end_sec)` as a new `Wave`.
@@ -876,13 +902,21 @@ fn (mut self: Wave) clamp_samples(limit: f32 = f32(0.98)) {
 
 /// Applies a static or exponentially swept biquad filter in place.
 /// ```cf
-/// w.filter(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 1600.0})
+/// w.filter_ex(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 1600.0})
 /// ```
-fn (mut self: Wave) filter(opts: FilterOpts) {
+fn (mut self: Wave) filter_ex(opts: FilterOpts) {
     n := usize(self.samples.length())
     cfire_audio_wave_biquad(
         abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
         filter_kind_to_i32(opts.kind), opts.cutoff_hz, opts.end_hz, opts.q, opts.gain_db)
+}
+
+/// Alias for `filter_ex`: applies a static or exponentially swept biquad filter in place.
+/// ```cf
+/// w.filter(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 1600.0})
+/// ```
+fn (mut self: Wave) filter(opts: FilterOpts) {
+    self.filter_ex(opts)
 }
 
 /// Applies an in-place lowpass filter with cutoff `cutoff_hz` and resonance `q`.
@@ -1000,26 +1034,48 @@ fn (mut self: Wave) stereo_widen(amount: f32 = f32(0.35)) {
     cfire_audio_wave_pan_widen(abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels, f32(0.0), amount)
 }
 
+/// Applies a stereo quadrature-LFO chorus modulation effect from `ChorusOpts`.
+/// ```cf
+/// w.chorus_ex(audio.ChorusOpts{depth_ms: 4.0, rate_hz: 0.9, wet: 0.35})
+/// ```
+fn (mut self: Wave) chorus_ex(opts: ChorusOpts) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_chorus(
+        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
+        opts.depth_ms, opts.rate_hz, opts.wet)
+}
+
 /// Applies a stereo quadrature-LFO chorus modulation effect.
 /// ```cf
 /// w.chorus(3.5, 0.8, 0.3)
 /// ```
 fn (mut self: Wave) chorus(depth_ms: f32 = f32(3.5), rate_hz: f32 = f32(0.8), wet: f32 = f32(0.3)) {
-    n := usize(self.samples.length())
-    cfire_audio_wave_chorus(abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels, depth_ms, rate_hz, wet)
+    self.chorus_ex(ChorusOpts{depth_ms: depth_ms, rate_hz: rate_hz, wet: wet})
 }
 
-/// Applies a configured stereo FDN room reverb (extending the buffer when `tail_sec > 0`).
+/// Applies a configured stereo FDN room reverb (auto-extends tail when `opts.tail_sec < 0.0`).
 /// ```cf
-/// w.apply_reverb(audio.ReverbOpts{room: 0.5, wet: 0.25, tail_sec: 0.4})
+/// w.reverb_ex(audio.ReverbOpts{room: 0.5, wet: 0.25, tail_sec: 0.4})
 /// ```
-fn (mut self: Wave) apply_reverb(opts: ReverbOpts) {
+fn (mut self: Wave) reverb_ex(opts: ReverbOpts) {
+    mut t := opts.tail_sec
+    if t < f32(0.0) {
+        t = if opts.wet > f32(0.005) { f32(0.25) + opts.room * f32(1.1) } else { f32(0.0) }
+    }
     mut pcm := abi.owned_bytes_empty()
     n := usize(self.samples.length())
     cfire_audio_wave_reverb_out(
         abi.f32_ptr(self.samples), n, self.sample_rate, self.channels,
-        opts.room, opts.damp, opts.predelay_ms, opts.width, opts.wet, opts.tail_sec, &mut pcm)
+        opts.room, opts.damp, opts.predelay_ms, opts.width, opts.wet, t, &mut pcm)
     self.samples = abi.take_f32_from_bytes(pcm)
+}
+
+/// Alias for `reverb_ex`: applies a configured stereo FDN room reverb.
+/// ```cf
+/// w.apply_reverb(audio.ReverbOpts{room: 0.5, wet: 0.25, tail_sec: 0.4})
+/// ```
+fn (mut self: Wave) apply_reverb(opts: ReverbOpts) {
+    self.reverb_ex(opts)
 }
 
 /// Convenience shortcut for adding stereo room reverb (auto-extends tail when `tail_sec < 0.0`).
@@ -1027,12 +1083,7 @@ fn (mut self: Wave) apply_reverb(opts: ReverbOpts) {
 /// w.reverb(0.35, 0.18)
 /// ```
 fn (mut self: Wave) reverb(room: f32 = f32(0.35), wet: f32 = f32(0.18), tail_sec: f32 = f32(-1.0)) {
-    mut t := tail_sec
-    if t < f32(0.0) && wet > f32(0.005) {
-        t = f32(0.25) + room * f32(1.1)
-    }
-    if t < f32(0.0) { t = f32(0.0) }
-    self.apply_reverb(ReverbOpts{room: room, wet: wet, tail_sec: t})
+    self.reverb_ex(ReverbOpts{room: room, wet: wet, tail_sec: tail_sec})
 }
 
 /// Convenience shortcut for damped stereo ping-pong echo (auto-extends tail when `tail_sec < 0.0`).
@@ -1040,25 +1091,32 @@ fn (mut self: Wave) reverb(room: f32 = f32(0.35), wet: f32 = f32(0.18), tail_sec
 /// w.echo(0.22, 0.35, 0.25)
 /// ```
 fn (mut self: Wave) echo(time_sec: f32 = f32(0.22), feedback: f32 = f32(0.35), wet: f32 = f32(0.25), tail_sec: f32 = f32(-1.0)) {
-    mut t := tail_sec
-    if t < f32(0.0) && wet > f32(0.005) {
-        t = time_sec * (f32(2.0) + feedback * f32(4.5))
-    }
-    if t < f32(0.0) { t = f32(0.0) }
-    self.delay(DelayOpts{time_sec: time_sec, feedback: feedback, wet: wet, tail_sec: t})
+    self.delay_ex(DelayOpts{time_sec: time_sec, feedback: feedback, wet: wet, tail_sec: tail_sec})
 }
 
-/// Applies damped stereo / ping-pong feedback delay.
+/// Applies damped stereo / ping-pong feedback delay (auto-extends tail when `opts.tail_sec < 0.0`).
 /// ```cf
-/// w.delay(audio.DelayOpts{time_sec: 0.2, feedback: 0.35, wet: 0.25, tail_sec: 0.35})
+/// w.delay_ex(audio.DelayOpts{time_sec: 0.2, feedback: 0.35, wet: 0.25, tail_sec: 0.35})
 /// ```
-fn (mut self: Wave) delay(opts: DelayOpts) {
+fn (mut self: Wave) delay_ex(opts: DelayOpts) {
+    mut t := opts.tail_sec
+    if t < f32(0.0) {
+        t = if opts.wet > f32(0.005) { opts.time_sec * (f32(2.0) + opts.feedback * f32(4.5)) } else { f32(0.0) }
+    }
     mut pcm := abi.owned_bytes_empty()
     n := usize(self.samples.length())
     cfire_audio_wave_delay_out(
         abi.f32_ptr(self.samples), n, self.sample_rate, self.channels,
-        opts.time_sec, opts.feedback, opts.damp_hz, opts.ping_pong, opts.wet, opts.tail_sec, &mut pcm)
+        opts.time_sec, opts.feedback, opts.damp_hz, opts.ping_pong, opts.wet, t, &mut pcm)
     self.samples = abi.take_f32_from_bytes(pcm)
+}
+
+/// Alias for `delay_ex`: applies damped stereo / ping-pong feedback delay.
+/// ```cf
+/// w.delay(audio.DelayOpts{time_sec: 0.2, feedback: 0.35, wet: 0.25, tail_sec: 0.35})
+/// ```
+fn (mut self: Wave) delay(opts: DelayOpts) {
+    self.delay_ex(opts)
 }
 
 /// Mixes `other` into `self` at `opts.offset_sec` with gain/pan and automatic length growth.
@@ -1066,14 +1124,32 @@ fn (mut self: Wave) delay(opts: DelayOpts) {
 /// base.mix(layer, audio.MixOpts{offset_sec: 0.02, gain: audio.db(-3.0), pan: 0.2})
 /// ```
 fn (mut self: Wave) mix(other: Wave, opts: MixOpts = MixOpts{}) {
-    mut pcm := abi.owned_bytes_empty()
-    dn := usize(self.samples.length())
-    sn := usize(other.samples.length())
-    cfire_audio_wave_mix_out(
-        abi.f32_ptr(self.samples), dn, self.sample_rate, self.channels,
-        abi.f32_ptr(other.samples), sn, other.sample_rate, other.channels,
-        opts.offset_sec, opts.gain * db(opts.gain_db), opts.pan, &mut pcm)
-    self.samples = abi.take_f32_from_bytes(pcm)
+    sn := other.samples.length()
+    if sn <= i64(0) {
+        return
+    }
+    d_sr := if self.sample_rate > i32(0) { self.sample_rate } else { i32(48000) }
+    d_ch := if self.channels == i32(1) { i32(1) } else { i32(2) }
+    s_sr := if other.sample_rate > i32(0) { other.sample_rate } else { d_sr }
+    s_ch := if other.channels == i32(1) { i32(1) } else { i32(2) }
+    s_frames := sn / i64(s_ch)
+    ratio := f64(s_sr) / f64(d_sr)
+    resamp_frames := i64((f64(s_frames) / ratio).ceil())
+    safe_off := if opts.offset_sec > f32(0.0) { opts.offset_sec } else { f32(0.0) }
+    off_frames := i64(safe_off * f32(d_sr))
+    need_samples := (off_frames + resamp_frames) * i64(d_ch)
+    cur_len := self.samples.length()
+    if need_samples > cur_len {
+        extra := need_samples - cur_len
+        for _ in 0..extra {
+            self.samples.push(f32(0.0))
+        }
+    }
+    final_len := if need_samples > cur_len { need_samples } else { cur_len }
+    cfire_audio_wave_mix_inplace(
+        abi.f32_mut_ptr(mut self.samples), usize(final_len), self.sample_rate, self.channels,
+        abi.f32_ptr(other.samples), usize(sn), other.sample_rate, other.channels,
+        opts.offset_sec, opts.gain * db(opts.gain_db), opts.pan)
 }
 
 /// Appends `other` after `self` with resampling, channel mapping, and optional equal-power crossfade.
@@ -1402,6 +1478,22 @@ fn (self: Stream) play() {
 /// ```
 fn (self: Stream) pause() {
     cfire_audio_stream_pause(self._inner._h)
+}
+
+/// Resumes paused stream playback.
+/// ```cf
+/// stream.resume()
+/// ```
+fn (self: Stream) resume() {
+    cfire_audio_stream_play(self._inner._h)
+}
+
+/// Returns `true` while the stream is playing and has not been closed.
+/// ```cf
+/// if stream.is_playing() { ... }
+/// ```
+fn (self: Stream) is_playing() -> bool {
+    return cfire_audio_stream_is_playing(self._inner._h)
 }
 
 /// Stops and flushes the audio stream.

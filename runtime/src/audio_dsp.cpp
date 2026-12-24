@@ -1,6 +1,8 @@
 // runtime/src/audio_dsp.cpp — Studio DSP Kernels, Acoustic Synth Voices & PolySynth (libcfire_audio.a)
 
 #include "../abi/cfire_audio_abi.h"
+#include "../detail/cfire_portable_math.hpp"
+#pragma STDC FP_CONTRACT OFF
 
 #include <algorithm>
 #include <array>
@@ -25,13 +27,13 @@ inline auto flush_denorm(float v) noexcept -> float {
 }
 
 inline auto db_to_lin(float db) noexcept -> float {
-    return std::pow(10.0f, std::clamp(safe_f(db, 0.0f), -120.0f, 36.0f) / 20.0f);
+    return cfire::pmath::pow(10.0f, std::clamp(safe_f(db, 0.0f), -120.0f, 36.0f) / 20.0f);
 }
 
 inline auto soft_clip_tanh(float x, float k) noexcept -> float {
-    float norm = std::tanh(k);
+    float norm = cfire::pmath::tanh(k);
     if (norm < 1e-5f) return x;
-    return std::tanh(x * k) / norm;
+    return cfire::pmath::tanh(x * k) / norm;
 }
 
 inline auto soft_limit_sample(float x, float ceiling) noexcept -> float {
@@ -43,7 +45,7 @@ inline auto soft_limit_sample(float x, float ceiling) noexcept -> float {
     float sign = x >= 0.0f ? 1.0f : -1.0f;
     float excess = ax - knee;
     float span = std::max(1e-4f, c - knee);
-    float shaped = knee + span * std::tanh(excess / span);
+    float shaped = knee + span * cfire::pmath::tanh(excess / span);
     return sign * std::min(shaped, c);
 }
 
@@ -108,10 +110,10 @@ struct NoiseGen {
     }
 
     auto sample_osc(std::int32_t kind, float phase, float dt) noexcept -> float {
-        float p = phase - std::floor(phase);
+        float p = phase - cfire::pmath::floor(phase);
         float cdt = std::clamp(dt, 0.0f, 0.49f);
         switch (kind) {
-            case 0: return std::sin(p * kTwoPi);
+            case 0: return cfire::pmath::sin(p * kTwoPi);
             case 1: {
                 float v = p < 0.5f ? 1.0f : -1.0f;
                 v += polyblep(p, cdt);
@@ -144,7 +146,7 @@ struct NoiseGen {
                 brown = flush_denorm((brown + 0.04f * w) * 0.992f);
                 return std::clamp(brown * 3.0f, -1.0f, 1.0f);
             }
-            default: return std::sin(p * kTwoPi);
+            default: return cfire::pmath::sin(p * kTwoPi);
         }
     }
 };
@@ -165,10 +167,10 @@ struct Biquad {
         float fc = std::clamp(safe_f(freq_hz, 1000.0f), 15.0f, fs * 0.45f);
         float Q = std::clamp(safe_f(q, 0.707f), 0.1f, 24.0f);
         float w0 = kTwoPi * fc / fs;
-        float cosw = std::cos(w0);
-        float sinw = std::sin(w0);
+        float cosw = cfire::pmath::cos(w0);
+        float sinw = cfire::pmath::sin(w0);
         float alpha = sinw / (2.0f * Q);
-        float A = std::pow(10.0f, std::clamp(safe_f(gain_db, 0.0f), -24.0f, 24.0f) / 40.0f);
+        float A = cfire::pmath::pow(10.0f, std::clamp(safe_f(gain_db, 0.0f), -24.0f, 24.0f) / 40.0f);
 
         float nb0 = 1.0f, nb1 = 0.0f, nb2 = 0.0f;
         float na0 = 1.0f, na1 = 0.0f, na2 = 0.0f;
@@ -269,7 +271,7 @@ struct SvFilter {
     auto process_lp(float v0, float sr, float cutoff_hz, float q) noexcept -> float {
         float fc = std::clamp(safe_f(cutoff_hz, 1200.0f), 20.0f, sr * 0.43f);
         float Q = std::clamp(safe_f(q, 0.707f), 0.3f, 16.0f);
-        float g = std::tan(kPi * fc / sr);
+        float g = cfire::pmath::tan(kPi * fc / sr);
         float k = 1.0f / Q;
         float a1 = 1.0f / (1.0f + g * (g + k));
         float a2 = g * a1;
@@ -410,8 +412,8 @@ struct FdnReverb {
         wr = wm - ws;
 
         // Equal-power dry/wet law so wet=1.0 is 100% wet (zero dry bleed)
-        float dry = std::cos(wet * (kPi * 0.5f));
-        float wet_g = std::sin(wet * (kPi * 0.5f));
+        float dry = cfire::pmath::cos(wet * (kPi * 0.5f));
+        float wet_g = cfire::pmath::sin(wet * (kPi * 0.5f));
         out_l = in_l * dry + wl * wet_g;
         out_r = in_r * dry + wr * wet_g;
     }
@@ -444,12 +446,12 @@ void apply_click_fade_stereo(std::vector<float>& stereo, std::int32_t sr, float 
     std::size_t in_f = std::min(frames / 2, static_cast<std::size_t>(std::max(1.0f, in_ms * 0.001f * static_cast<float>(sr))));
     std::size_t out_f = std::min(frames / 2, static_cast<std::size_t>(std::max(1.0f, out_ms * 0.001f * static_cast<float>(sr))));
     for (std::size_t f = 0; f < in_f; ++f) {
-        float g = 0.5f - 0.5f * std::cos(kPi * static_cast<float>(f) / static_cast<float>(in_f));
+        float g = 0.5f - 0.5f * cfire::pmath::cos(kPi * static_cast<float>(f) / static_cast<float>(in_f));
         stereo[f * 2] *= g;
         stereo[f * 2 + 1] *= g;
     }
     for (std::size_t f = 0; f < out_f; ++f) {
-        float g = 0.5f - 0.5f * std::cos(kPi * static_cast<float>(f) / static_cast<float>(out_f));
+        float g = 0.5f - 0.5f * cfire::pmath::cos(kPi * static_cast<float>(f) / static_cast<float>(out_f));
         std::size_t idx = frames - 1 - f;
         stereo[idx * 2] *= g;
         stereo[idx * 2 + 1] *= g;
@@ -496,7 +498,7 @@ struct KarplusString {
             cached_decay = dec;
             cached_freq = f;
             float rt60_cycles = std::max(4.0f, dec * f);
-            fb_gain = std::clamp(std::pow(0.001f, 1.0f / rt60_cycles), 0.85f, 0.9992f);
+            fb_gain = std::clamp(cfire::pmath::pow(0.001f, 1.0f / rt60_cycles), 0.85f, 0.9992f);
         }
     }
 
@@ -506,7 +508,7 @@ struct KarplusString {
         // Compensate fractional delay for one-pole LP group delay
         float lp_delay = damping * 0.6f;
         delay_len = std::max(4.0f, sr / freq - lp_delay);
-        float id_f = std::max(2.0f, std::floor(delay_len - 0.5f));
+        float id_f = std::max(2.0f, cfire::pmath::floor(delay_len - 0.5f));
         int_delay = static_cast<std::size_t>(id_f);
         float delta = std::clamp(delay_len - id_f, 0.5f, 1.5f);
         // 1st-order Thiran allpass coefficient (flat magnitude response, exact DC phase delay)
@@ -600,6 +602,7 @@ inline auto adsr_eval(float env_t, float attack, float decay, float sustain, flo
 // Per-voice snapshot of instrument parameters so switching patches never mutates ringing notes
 struct VoicePatch {
     std::int32_t mode = 0; // 0=Synth, 1=Key, 2=Voice, 3=Pluck, 4=Drum
+    float reverb_send = 0.15f;
 
     // Patch: Synth
     std::int32_t wave_kind = 2;
@@ -669,7 +672,9 @@ struct cfire_audio_polysynth_s {
     std::mutex mtx{};
     std::int32_t sr = 48000;
     std::int32_t max_voices = 16;
-    float reverb_wet = 0.15f;
+    float master_volume = 1.0f;
+    bool master_reverb_override = false;
+    float master_reverb_wet = 0.0f;
     float pitch_bend_semis = 0.0f;
     bool sustain_pedal = false;
     VoicePatch current_patch{};
@@ -719,7 +724,7 @@ struct cfire_audio_polysynth_s {
         : sr(std::clamp<std::int32_t>(sample_rate, 8000, 96000)),
           max_voices(std::clamp<std::int32_t>(mv, 1, 64)) {
         voices.resize(static_cast<std::size_t>(max_voices));
-        reverb.configure(sr, 0.35f, 0.55f, 10.0f, 0.85f, reverb_wet);
+        reverb.configure(sr, 0.38f, 0.55f, 10.0f, 0.85f, 1.0f);
     }
 };
 
@@ -754,7 +759,7 @@ void cfire_audio_wave_biquad(
     for (std::size_t f = 0; f < frames; ++f) {
         if (sweeping && (f & 31u) == 0u) {
             float u = static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, frames - 1));
-            float fc = f0 * std::pow(ratio, u);
+            float fc = f0 * cfire::pmath::pow(ratio, u);
             for (std::int32_t c = 0; c < ch; ++c) {
                 filters[static_cast<std::size_t>(c)].configure(kind, fs, fc, q, gain_db);
             }
@@ -825,13 +830,13 @@ void cfire_audio_wave_fade(
     in_f = std::min(in_f, frames);
     out_f = std::min(out_f, frames);
     for (std::size_t f = 0; f < in_f; ++f) {
-        float g = 0.5f - 0.5f * std::cos(kPi * static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, in_f)));
+        float g = 0.5f - 0.5f * cfire::pmath::cos(kPi * static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, in_f)));
         for (std::int32_t c = 0; c < ch; ++c) {
             samples[f * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)] *= g;
         }
     }
     for (std::size_t f = 0; f < out_f; ++f) {
-        float g = 0.5f - 0.5f * std::cos(kPi * static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, out_f)));
+        float g = 0.5f - 0.5f * cfire::pmath::cos(kPi * static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, out_f)));
         std::size_t idx = frames - 1 - f;
         for (std::int32_t c = 0; c < ch; ++c) {
             samples[idx * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)] *= g;
@@ -877,8 +882,8 @@ void cfire_audio_wave_pan_widen(
     if (std::abs(p) > 0.001f) {
         float angle = (p + 1.0f) * (kPi * 0.25f);
         // Scale by sqrt(2) so pan=0 preserves unity gain
-        float gl = std::cos(angle) * 1.41421356f;
-        float gr = std::sin(angle) * 1.41421356f;
+        float gl = cfire::pmath::cos(angle) * 1.41421356f;
+        float gr = cfire::pmath::sin(angle) * 1.41421356f;
         for (std::size_t f = 0; f < frames; ++f) {
             samples[f * 2] *= gl;
             samples[f * 2 + 1] *= gr;
@@ -907,21 +912,21 @@ void cfire_audio_wave_chorus(
     // Keep base delay strictly larger than depth modulation so read offset never goes negative
     float base_ms = std::max(14.0f, d_ms + 2.0f);
     float rate = std::clamp(safe_f(rate_hz, 0.8f), 0.05f, 8.0f);
-    std::size_t cap = static_cast<std::size_t>(std::ceil((base_ms + d_ms + 4.0f) * 0.001f * sr));
+    std::size_t cap = static_cast<std::size_t>(cfire::pmath::ceil((base_ms + d_ms + 4.0f) * 0.001f * sr));
     std::vector<float> buf_l(cap, 0.0f);
     std::vector<float> buf_r(cap, 0.0f);
     std::size_t wp = 0;
     float phase = 0.0f;
     float inc = rate / sr;
-    float dry = std::cos(w * (kPi * 0.5f));
-    float wet_g = std::sin(w * (kPi * 0.5f));
+    float dry = cfire::pmath::cos(w * (kPi * 0.5f));
+    float wet_g = cfire::pmath::sin(w * (kPi * 0.5f));
 
     auto read_frac = [&](const std::vector<float>& b, float delay_samps) noexcept -> float {
         float rf = static_cast<float>(wp) - std::max(0.0f, delay_samps);
         while (rf < 0.0f) rf += static_cast<float>(cap);
         std::size_t i0 = static_cast<std::size_t>(rf) % cap;
         std::size_t i1 = (i0 + 1) % cap;
-        float frac = rf - std::floor(rf);
+        float frac = rf - cfire::pmath::floor(rf);
         return b[i0] + (b[i1] - b[i0]) * frac;
     };
 
@@ -931,8 +936,8 @@ void cfire_audio_wave_chorus(
         buf_l[wp] = in_l;
         buf_r[wp] = in_r;
 
-        float dl = (base_ms + d_ms * std::sin(phase * kTwoPi)) * 0.001f * sr;
-        float dr = (base_ms + d_ms * std::cos(phase * kTwoPi)) * 0.001f * sr;
+        float dl = (base_ms + d_ms * cfire::pmath::sin(phase * kTwoPi)) * 0.001f * sr;
+        float dr = (base_ms + d_ms * cfire::pmath::cos(phase * kTwoPi)) * 0.001f * sr;
         float wl = read_frac(buf_l, dl);
         float wr = read_frac(buf_r, dr);
 
@@ -1012,7 +1017,7 @@ void cfire_audio_wave_delay_out(
     float fb = std::clamp(safe_f(feedback, 0.35f), 0.0f, 0.94f);
     float w = std::clamp(safe_f(wet, 0.25f), 0.0f, 1.0f);
     float cut = std::clamp(safe_f(damp_hz, 3500.0f), 200.0f, static_cast<float>(sr) * 0.45f);
-    float lp_a = std::clamp(1.0f - std::exp(-kTwoPi * cut / static_cast<float>(sr)), 0.02f, 1.0f);
+    float lp_a = std::clamp(1.0f - cfire::pmath::exp(-kTwoPi * cut / static_cast<float>(sr)), 0.02f, 1.0f);
 
     std::vector<float> buf_l(delay_f, 0.0f);
     std::vector<float> buf_r(delay_f, 0.0f);
@@ -1020,8 +1025,8 @@ void cfire_audio_wave_delay_out(
     std::size_t wp = 0;
     float lp_l = 0.0f;
     float lp_r = 0.0f;
-    float dry = std::cos(w * (kPi * 0.5f));
-    float wet_g = std::sin(w * (kPi * 0.5f));
+    float dry = cfire::pmath::cos(w * (kPi * 0.5f));
+    float wet_g = cfire::pmath::sin(w * (kPi * 0.5f));
 
     for (std::size_t f = 0; f < total_frames; ++f) {
         float in_l = 0.0f, in_r = 0.0f;
@@ -1091,6 +1096,91 @@ void cfire_audio_wave_reverb_out(
     *out_pcm = pack_f32_bytes(out);
 }
 
+float cfire_audio_powf(float base, float exp) {
+    return cfire::pmath::pow(base, exp);
+}
+
+void cfire_audio_wave_mix_inplace(
+    float* dst,
+    size_t dst_count,
+    int32_t dst_sr,
+    int32_t dst_ch,
+    const float* src,
+    size_t src_count,
+    int32_t src_sr,
+    int32_t src_ch,
+    float offset_sec,
+    float gain,
+    float pan
+) {
+    if (!dst || dst_count == 0 || !src || src_count == 0) return;
+    std::int32_t d_sr = std::clamp<int32_t>(dst_sr > 0 ? dst_sr : 48000, 8000, 96000);
+    std::int32_t d_ch = std::clamp<int32_t>(dst_ch > 0 ? dst_ch : 2, 1, 2);
+    std::size_t d_frames = dst_count / static_cast<std::size_t>(d_ch);
+
+    std::int32_t s_sr = std::clamp<int32_t>(src_sr > 0 ? src_sr : d_sr, 8000, 96000);
+    std::int32_t s_ch = std::clamp<int32_t>(src_ch > 0 ? src_ch : d_ch, 1, 2);
+    std::size_t s_frames = src_count / static_cast<std::size_t>(s_ch);
+
+    double ratio = static_cast<double>(s_sr) / static_cast<double>(d_sr);
+    std::size_t resamp_frames = s_frames > 0 ? static_cast<std::size_t>(cfire::pmath::ceil_d(static_cast<double>(s_frames) / ratio)) : 0;
+    std::size_t off_frames = static_cast<std::size_t>(std::max(0.0f, safe_f(offset_sec, 0.0f) * static_cast<float>(d_sr)));
+    if (off_frames >= d_frames) return;
+    std::size_t n_mix = std::min(resamp_frames, d_frames - off_frames);
+
+    float g = std::clamp(safe_f(gain, 1.0f), 0.0f, 16.0f);
+    float p = std::clamp(safe_f(pan, 0.0f), -1.0f, 1.0f);
+    float angle = (p + 1.0f) * (kPi * 0.25f);
+    float gl = cfire::pmath::cos(angle) * 1.41421356f * g;
+    float gr = cfire::pmath::sin(angle) * 1.41421356f * g;
+
+    if (s_sr == d_sr && s_ch == d_ch) {
+        if (d_ch == 2) {
+            for (std::size_t f = 0; f < n_mix; ++f) {
+                std::size_t si = f * 2;
+                std::size_t di = (off_frames + f) * 2;
+                dst[di] += safe_f(src[si], 0.0f) * gl;
+                dst[di + 1] += safe_f(src[si + 1], 0.0f) * gr;
+            }
+        } else {
+            for (std::size_t f = 0; f < n_mix; ++f) {
+                float sv = safe_f(src[f], 0.0f);
+                dst[off_frames + f] += 0.5f * (sv * gl + sv * gr);
+            }
+        }
+        return;
+    }
+
+    for (std::size_t f = 0; f < n_mix; ++f) {
+        double src_pos = static_cast<double>(f) * ratio;
+        std::size_t i0 = static_cast<std::size_t>(src_pos);
+        if (i0 >= s_frames) break;
+        std::size_t i1 = std::min(i0 + 1, s_frames - 1);
+        float frac = static_cast<float>(src_pos - static_cast<double>(i0));
+        float sl = 0.0f, sr_v = 0.0f;
+        if (s_ch == 1) {
+            float v0 = safe_f(src[i0], 0.0f);
+            float v1 = safe_f(src[i1], 0.0f);
+            sl = v0 + (v1 - v0) * frac;
+            sr_v = sl;
+        } else {
+            float l0 = safe_f(src[i0 * 2], 0.0f);
+            float r0 = safe_f(src[i0 * 2 + 1], 0.0f);
+            float l1 = safe_f(src[i1 * 2], 0.0f);
+            float r1 = safe_f(src[i1 * 2 + 1], 0.0f);
+            sl = l0 + (l1 - l0) * frac;
+            sr_v = r0 + (r1 - r0) * frac;
+        }
+        std::size_t di = off_frames + f;
+        if (d_ch == 2) {
+            dst[di * 2] += sl * gl;
+            dst[di * 2 + 1] += sr_v * gr;
+        } else {
+            dst[di] += 0.5f * (sl * gl + sr_v * gr);
+        }
+    }
+}
+
 void cfire_audio_wave_mix_out(
     const float* dst,
     size_t dst_count,
@@ -1116,7 +1206,7 @@ void cfire_audio_wave_mix_out(
     std::size_t s_frames = (src && src_count > 0) ? (src_count / static_cast<std::size_t>(s_ch)) : 0;
 
     double ratio = static_cast<double>(s_sr) / static_cast<double>(d_sr);
-    std::size_t resamp_frames = s_frames > 0 ? static_cast<std::size_t>(std::ceil(static_cast<double>(s_frames) / ratio)) : 0;
+    std::size_t resamp_frames = s_frames > 0 ? static_cast<std::size_t>(cfire::pmath::ceil_d(static_cast<double>(s_frames) / ratio)) : 0;
     std::size_t off_frames = static_cast<std::size_t>(std::max(0.0f, safe_f(offset_sec, 0.0f) * static_cast<float>(d_sr)));
     std::size_t total_frames = std::max(d_frames, off_frames + resamp_frames);
     if (total_frames == 0) return;
@@ -1129,8 +1219,8 @@ void cfire_audio_wave_mix_out(
     float g = std::clamp(safe_f(gain, 1.0f), 0.0f, 16.0f);
     float p = std::clamp(safe_f(pan, 0.0f), -1.0f, 1.0f);
     float angle = (p + 1.0f) * (kPi * 0.25f);
-    float gl = std::cos(angle) * 1.41421356f * g;
-    float gr = std::sin(angle) * 1.41421356f * g;
+    float gl = cfire::pmath::cos(angle) * 1.41421356f * g;
+    float gr = cfire::pmath::sin(angle) * 1.41421356f * g;
 
     if (src && s_frames > 0) {
         for (std::size_t f = 0; f < resamp_frames; ++f) {
@@ -1195,7 +1285,7 @@ void cfire_audio_wave_mix_colored_noise_burst(
     float atk_sec = std::min(0.0015f, duration_sec * 0.2f);
     for (std::int32_t f = start_f; f < end_f; ++f) {
         float local_t = static_cast<float>(f - start_f) / sr;
-        float env = std::exp(-dec * local_t);
+        float env = cfire::pmath::exp(-dec * local_t);
         if (atk_sec > 0.0f && local_t < atk_sec) env *= (local_t / atk_sec);
         float val = ng.sample_osc(kind, 0.0f, 0.0f) * a * env;
         for (std::int32_t c = 0; c < ch; ++c) {
@@ -1238,8 +1328,8 @@ void cfire_audio_wave_metrics(
         }
     }
     float rms = (sample_count > 0) ? static_cast<float>(std::sqrt(sum_sq / static_cast<double>(sample_count))) : 0.0f;
-    if (out_peak_db) *out_peak_db = (peak > 1e-6f) ? std::max(-120.0f, 20.0f * std::log10(peak)) : -120.0f;
-    if (out_rms_db) *out_rms_db = (rms > 1e-6f) ? std::max(-120.0f, 20.0f * std::log10(rms)) : -120.0f;
+    if (out_peak_db) *out_peak_db = (peak > 1e-6f) ? std::max(-120.0f, 20.0f * cfire::pmath::log10(peak)) : -120.0f;
+    if (out_rms_db) *out_rms_db = (rms > 1e-6f) ? std::max(-120.0f, 20.0f * cfire::pmath::log10(rms)) : -120.0f;
 }
 
 void cfire_audio_wave_slice_out(
@@ -1284,8 +1374,8 @@ void cfire_audio_wave_pitch_shift_out(
     if (in_frames == 0) return;
 
     float semi = std::clamp(safe_f(semitones, 0.0f), -36.0f, 36.0f);
-    double rate = std::pow(2.0, static_cast<double>(semi) / 12.0);
-    std::size_t out_frames = static_cast<std::size_t>(std::max(1.0, std::min(static_cast<double>(sr) * 120.0, std::round(static_cast<double>(in_frames) / rate))));
+    double rate = cfire::pmath::pow_d(2.0, static_cast<double>(semi) / 12.0);
+    std::size_t out_frames = static_cast<std::size_t>(std::max(1.0, std::min(static_cast<double>(sr) * 120.0, cfire::pmath::round_d(static_cast<double>(in_frames) / rate))));
     std::vector<float> out(out_frames * static_cast<std::size_t>(ch), 0.0f);
 
     auto get_s = [&](std::int64_t f, std::int32_t c) noexcept -> float {
@@ -1340,7 +1430,7 @@ void cfire_audio_wave_append_out(
     std::size_t bf = src_f;
     if (b && src_f > 0 && (src_sr != s_rate || src_ch != n_ch)) {
         double ratio = static_cast<double>(src_sr) / static_cast<double>(s_rate);
-        bf = static_cast<std::size_t>(std::max(1.0, std::ceil(static_cast<double>(src_f) / ratio)));
+        bf = static_cast<std::size_t>(std::max(1.0, cfire::pmath::ceil_d(static_cast<double>(src_f) / ratio)));
         b_conv.assign(bf * static_cast<std::size_t>(n_ch), 0.0f);
         for (std::size_t f = 0; f < bf; ++f) {
             double src_pos = static_cast<double>(f) * ratio;
@@ -1383,8 +1473,8 @@ void cfire_audio_wave_append_out(
     std::size_t b_start = af - xf;
     for (std::size_t f = 0; f < xf; ++f) {
         float t = static_cast<float>(f) / static_cast<float>(std::max<std::size_t>(1, xf));
-        float ga = std::cos(t * (kPi * 0.5f));
-        float gb = std::sin(t * (kPi * 0.5f));
+        float ga = cfire::pmath::cos(t * (kPi * 0.5f));
+        float gb = cfire::pmath::sin(t * (kPi * 0.5f));
         for (std::int32_t c = 0; c < n_ch; ++c) {
             std::size_t oi = (b_start + f) * static_cast<std::size_t>(n_ch) + static_cast<std::size_t>(c);
             std::size_t bi = f * static_cast<std::size_t>(n_ch) + static_cast<std::size_t>(c);
@@ -1413,7 +1503,7 @@ void cfire_audio_wave_wrap_loop_out(
     *out_pcm = cfire_owned_bytes{nullptr, 0, 0};
     std::int32_t sr = std::clamp<int32_t>(sample_rate > 0 ? sample_rate : 48000, 8000, 96000);
     std::int32_t ch = std::clamp<int32_t>(channels > 0 ? channels : 2, 1, 2);
-    double target_d = std::round(static_cast<double>(std::max(0.0f, safe_f(loop_sec, 0.0f))) * static_cast<double>(sr));
+    double target_d = cfire::pmath::round_d(static_cast<double>(std::max(0.0f, safe_f(loop_sec, 0.0f))) * static_cast<double>(sr));
     std::size_t loop_frames = static_cast<std::size_t>(std::max(1.0, std::min(target_d, static_cast<double>(sr) * 120.0)));
     std::size_t in_frames = (samples && sample_count > 0) ? (sample_count / static_cast<std::size_t>(ch)) : 0;
 
@@ -1492,22 +1582,22 @@ void cfire_audio_synth_drum_out(
 
     for (std::size_t f = 0; f < frames; ++f) {
         float t = static_cast<float>(f) / fs;
-        float body_env = std::exp(-t * (5.2f / dec));
-        float cur_hz = base_hz * (1.0f + (drop - 1.0f) * std::exp(-t / tau_pitch));
+        float body_env = cfire::pmath::exp(-t * (5.2f / dec));
+        float cur_hz = base_hz * (1.0f + (drop - 1.0f) * cfire::pmath::exp(-t / tau_pitch));
 
         // Body oscillator + subtle modal overtone for toms/woodblock/rimshot/impact
-        float body = std::sin(phase * kTwoPi);
+        float body = cfire::pmath::sin(phase * kTwoPi);
         if (kind == 4 || kind == 7 || kind == 6 || kind == 9) { // Tom, Woodblock, Rimshot, Impact
             float over_ratio = (kind == 7) ? 2.756f : (kind == 6 ? 1.59f : 1.52f);
-            float over_env = std::exp(-t * (9.5f / dec));
-            body = body * 0.78f + std::sin(phase2 * kTwoPi) * 0.28f * over_env;
+            float over_env = cfire::pmath::exp(-t * (9.5f / dec));
+            body = body * 0.78f + cfire::pmath::sin(phase2 * kTwoPi) * 0.28f * over_env;
             phase2 += (cur_hz * over_ratio) / fs;
         }
         body = body_lp.process(body * body_env);
         phase += cur_hz / fs;
 
         // Sharp transient click/beater
-        float click_env = std::exp(-t / 0.0045f);
+        float click_env = cfire::pmath::exp(-t / 0.0045f);
         float click_sig = click_hp.process(ng.white()) * click_env * clk * 0.65f;
 
         // Snare wires or multi-tap clap burst
@@ -1518,14 +1608,14 @@ void cfire_audio_synth_drum_out(
                 float dt = t - static_cast<float>(tap) * 0.011f;
                 if (dt >= 0.0f) {
                     float tap_dec = (tap == 3) ? (dec * 0.65f) : 0.014f;
-                    c_env += std::exp(-dt / std::max(0.004f, tap_dec)) * (tap == 3 ? 0.9f : 0.55f);
+                    c_env += cfire::pmath::exp(-dt / std::max(0.004f, tap_dec)) * (tap == 3 ? 0.9f : 0.55f);
                 }
             }
             noise_sig = wire_bp.process(ng.white()) * c_env * (0.45f + wire * 0.65f);
         } else if (wire > 0.001f || kind == 1 || kind == 8) { // Snare / Shaker
             float w_env = (kind == 8)
-                ? std::sin(std::clamp(t / std::max(0.01f, dec * 0.3f), 0.0f, 1.0f) * kPi * 0.5f) * std::exp(-t * (6.0f / dec))
-                : std::exp(-t * (6.5f / dec));
+                ? cfire::pmath::sin(std::clamp(t / std::max(0.01f, dec * 0.3f), 0.0f, 1.0f) * kPi * 0.5f) * cfire::pmath::exp(-t * (6.0f / dec))
+                : cfire::pmath::exp(-t * (6.5f / dec));
             float wn = (kind == 8) ? ng.pink() : ng.white();
             noise_sig = wire_bp.process(wn) * w_env * std::max(wire, kind == 8 ? 0.7f : 0.0f);
         }
@@ -1542,7 +1632,7 @@ void cfire_audio_synth_drum_out(
                 metal_phases[ui] = mp + (m_base * kMetalRatios[ui]) / fs;
                 if (metal_phases[ui] >= 1.0f) metal_phases[ui] -= 1.0f;
             }
-            float m_env = std::exp(-t * (6.2f / dec));
+            float m_env = cfire::pmath::exp(-t * (6.2f / dec));
             metal_sig = metal_hp.process(m_sum * 0.16f + ng.white() * 0.35f) * m_env * mtl;
         }
 
@@ -1593,7 +1683,7 @@ void cfire_audio_synth_key_out(
     float fm = std::clamp(safe_f(tine_fm, 0.0f), 0.0f, 1.0f);
     float dec = std::clamp(safe_f(decay_sec, 1.2f), 0.08f, 8.0f);
     float wm = std::clamp(safe_f(warmth, 0.45f), 0.0f, 1.0f);
-    float det_ratio = std::pow(2.0f, std::clamp(safe_f(detune_cents, 4.0f), 0.0f, 35.0f) / 1200.0f);
+    float det_ratio = cfire::pmath::pow(2.0f, std::clamp(safe_f(detune_cents, 4.0f), 0.0f, 35.0f) / 1200.0f);
     float width = std::clamp(safe_f(stereo_width, 0.4f), 0.0f, 1.0f);
     float rev = std::clamp(safe_f(reverb, 0.22f), 0.0f, 1.0f);
 
@@ -1638,7 +1728,7 @@ void cfire_audio_synth_key_out(
             constexpr std::array<float, 8> b_rat = {1.0f, 2.0f, 2.756f, 4.07f, 5.404f, 6.18f, 8.21f, 9.7f};
             if (i >= 8) break;
             ratio = b_rat[ui] * (1.0f + inh * 0.02f * n);
-            amp = std::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
+            amp = cfire::pmath::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
             rate = (1.6f + n * (material == 4 ? 0.55f : 0.85f)) / dec;
         } else if (material == 6) { // Hammond-style Organ drawbars (sustained)
             if (i >= 9) break;
@@ -1650,11 +1740,11 @@ void cfire_audio_synth_key_out(
         } else if (material == 1) { // ElectricTine (Rhodes-like warm fundamental + bell overtones)
             if (i >= 6) break;
             ratio = n * std::sqrt(1.0f + B * 0.5f * n * n);
-            amp = std::pow(0.45f, n - 1.0f) * (i == 0 ? 1.0f : vel_br * 0.7f);
+            amp = cfire::pmath::pow(0.45f, n - 1.0f) * (i == 0 ? 1.0f : vel_br * 0.7f);
             rate = (1.8f + n * 1.15f) / dec;
         } else { // AcousticPiano (stretched harmonics)
             ratio = n * std::sqrt(1.0f + B * n * n);
-            amp = std::pow(0.56f + vel_br * 0.24f, n - 1.0f) * (1.0f / std::pow(n, 0.45f));
+            amp = cfire::pmath::pow(0.56f + vel_br * 0.24f, n - 1.0f) * (1.0f / cfire::pmath::pow(n, 0.45f));
             rate = (1.7f + n * (0.9f + (1.0f - vel_br) * 0.8f)) / dec;
         }
         float pf = f0 * ratio;
@@ -1693,7 +1783,7 @@ void cfire_audio_synth_key_out(
         float rel_env = 1.0f;
         if (f > note_frames) {
             float rt = static_cast<float>(f - note_frames) / fs;
-            rel_env = std::exp(-rt * (5.5f / rel));
+            rel_env = cfire::pmath::exp(-rt * (5.5f / rel));
         }
         float atk = (t < 0.0025f) ? (t / 0.0025f) : 1.0f;
 
@@ -1701,9 +1791,9 @@ void cfire_audio_synth_key_out(
         float sum_r = 0.0f;
         for (int i = 0; i < used_partials; ++i) {
             auto ui = static_cast<std::size_t>(i);
-            float e = std::exp(-t * dec_rates[ui]);
-            sum_l += std::sin(ph_l[ui] * kTwoPi) * amps[ui] * e;
-            sum_r += std::sin(ph_r[ui] * kTwoPi) * amps[ui] * e;
+            float e = cfire::pmath::exp(-t * dec_rates[ui]);
+            sum_l += cfire::pmath::sin(ph_l[ui] * kTwoPi) * amps[ui] * e;
+            sum_r += cfire::pmath::sin(ph_r[ui] * kTwoPi) * amps[ui] * e;
             ph_l[ui] += freqs_l[ui] / fs;
             ph_r[ui] += freqs_r[ui] / fs;
             if (ph_l[ui] >= 1.0f) ph_l[ui] -= 1.0f;
@@ -1712,9 +1802,9 @@ void cfire_audio_synth_key_out(
 
         // FM tine shimmer (Rhodes/bell)
         if (fm > 0.001f) {
-            float fm_env = std::exp(-t * (6.5f / dec));
-            float mod = std::sin(fm_ph * kTwoPi) * (fm * 3.2f * vel_br * fm_env);
-            float tine = std::sin(car_ph * kTwoPi + mod) * fm * 0.45f * fm_env;
+            float fm_env = cfire::pmath::exp(-t * (6.5f / dec));
+            float mod = cfire::pmath::sin(fm_ph * kTwoPi) * (fm * 3.2f * vel_br * fm_env);
+            float tine = cfire::pmath::sin(car_ph * kTwoPi + mod) * fm * 0.45f * fm_env;
             sum_l += tine;
             sum_r += tine;
             fm_ph += (f0 * fm_ratio) / fs;
@@ -1726,14 +1816,14 @@ void cfire_audio_synth_key_out(
         // Hammer / mallet strike transient
         float h_sig = 0.0f;
         if (ham > 0.001f && t < 0.035f) {
-            float h_env = std::exp(-t / 0.0045f);
+            float h_env = cfire::pmath::exp(-t / 0.0045f);
             h_sig = ham_bp.process(ng.pink()) * ham * h_env * 1.1f;
         }
 
         float mid = 0.5f * (sum_l + sum_r) + h_sig;
         float side = 0.5f * (sum_l - sum_r) * (0.4f + width * 1.4f);
         if (material == 1) { // Gentle classic Rhodes stereo tremolo
-            float lfo = std::sin(trem_ph * kTwoPi) * 0.14f;
+            float lfo = cfire::pmath::sin(trem_ph * kTwoPi) * 0.14f;
             side += mid * lfo;
             trem_ph += 4.2f / fs;
         }
@@ -1859,10 +1949,10 @@ void cfire_audio_synth_voice_out(
     std::array<float, 5> pan_r{};
     for (int v = 0; v < uni; ++v) {
         float off = (uni == 1) ? 0.0f : (static_cast<float>(v) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
-        detune_mul[static_cast<std::size_t>(v)] = std::pow(2.0f, (off * 11.0f) / 1200.0f);
+        detune_mul[static_cast<std::size_t>(v)] = cfire::pmath::pow(2.0f, (off * 11.0f) / 1200.0f);
         float angle = (off * 0.65f + 1.0f) * (kPi * 0.25f);
-        pan_l[static_cast<std::size_t>(v)] = std::cos(angle) * 1.41421356f;
-        pan_r[static_cast<std::size_t>(v)] = std::sin(angle) * 1.41421356f;
+        pan_l[static_cast<std::size_t>(v)] = cfire::pmath::cos(angle) * 1.41421356f;
+        pan_r[static_cast<std::size_t>(v)] = cfire::pmath::sin(angle) * 1.41421356f;
         phases[static_cast<std::size_t>(v)] = static_cast<float>(v) * 0.21f;
     }
 
@@ -1885,7 +1975,7 @@ void cfire_audio_synth_voice_out(
         }
 
         float vib_ramp = std::clamp(t / 0.14f, 0.0f, 1.0f);
-        float vib_mul = std::pow(2.0f, (std::sin(vib_ph * kTwoPi) * vib_c * vib_ramp) / 1200.0f);
+        float vib_mul = cfire::pmath::pow(2.0f, (cfire::pmath::sin(vib_ph * kTwoPi) * vib_c * vib_ramp) / 1200.0f);
         vib_ph += vib_hz / fs;
 
         float src_l = 0.0f;
@@ -1894,7 +1984,7 @@ void cfire_audio_synth_voice_out(
             auto uv = static_cast<std::size_t>(v);
             float dt = (f0 * detune_mul[uv] * vib_mul) / fs;
             // Warm glottal pulse (band-limited saw + gentle fundamental reinforcement)
-            float glot = ng.sample_osc(2, phases[uv], dt) * 0.65f + std::sin(phases[uv] * kTwoPi) * 0.35f;
+            float glot = ng.sample_osc(2, phases[uv], dt) * 0.65f + cfire::pmath::sin(phases[uv] * kTwoPi) * 0.35f;
             src_l += glot * pan_l[uv];
             src_r += glot * pan_r[uv];
             phases[uv] += dt;
@@ -1916,10 +2006,10 @@ void cfire_audio_synth_voice_out(
         }
 
         float env = 1.0f;
-        if (t < atk) env = 0.5f - 0.5f * std::cos(kPi * (t / atk));
+        if (t < atk) env = 0.5f - 0.5f * cfire::pmath::cos(kPi * (t / atk));
         if (f > note_frames) {
             float rt = static_cast<float>(f - note_frames) / fs;
-            env *= std::exp(-rt * (5.5f / rel));
+            env *= cfire::pmath::exp(-rt * (5.5f / rel));
         }
         stereo[f * 2] = soft_limit_sample(fl * 1.15f * vel * env, 0.96f);
         stereo[f * 2 + 1] = soft_limit_sample(fr * 1.15f * vel * env, 0.96f);
@@ -1988,10 +2078,10 @@ void cfire_audio_synth_analog_fm_out(
     std::array<float, 7> pan_r{};
     for (int v = 0; v < uni; ++v) {
         float off = (uni == 1) ? 0.0f : (static_cast<float>(v) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
-        det_mul[static_cast<std::size_t>(v)] = std::pow(2.0f, (off * det) / 1200.0f);
+        det_mul[static_cast<std::size_t>(v)] = cfire::pmath::pow(2.0f, (off * det) / 1200.0f);
         float angle = (off * 0.72f + 1.0f) * (kPi * 0.25f);
-        pan_l[static_cast<std::size_t>(v)] = std::cos(angle) * 1.41421356f;
-        pan_r[static_cast<std::size_t>(v)] = std::sin(angle) * 1.41421356f;
+        pan_l[static_cast<std::size_t>(v)] = cfire::pmath::cos(angle) * 1.41421356f;
+        pan_r[static_cast<std::size_t>(v)] = cfire::pmath::sin(angle) * 1.41421356f;
         phases[static_cast<std::size_t>(v)] = static_cast<float>(v) * 0.137f;
     }
 
@@ -2015,8 +2105,8 @@ void cfire_audio_synth_analog_fm_out(
 
         float mod = 0.0f;
         if (fmi > 0.001f) {
-            float fm_e = std::exp(-t * (4.0f / std::max(0.05f, dec)));
-            mod = std::sin(mod_ph * kTwoPi) * fmi * fm_e;
+            float fm_e = cfire::pmath::exp(-t * (4.0f / std::max(0.05f, dec)));
+            mod = cfire::pmath::sin(mod_ph * kTwoPi) * fmi * fm_e;
             mod_ph += (f0 * fmr) / fs;
             if (mod_ph >= 1.0f) mod_ph -= 1.0f;
         }
@@ -2036,7 +2126,7 @@ void cfire_audio_synth_analog_fm_out(
         sr_v *= inv_uni * 0.6f;
 
         if (sub > 0.001f) {
-            float sub_s = std::sin(sub_ph * kTwoPi) * sub * 0.55f;
+            float sub_s = cfire::pmath::sin(sub_ph * kTwoPi) * sub * 0.55f;
             sl += sub_s;
             sr_v += sub_s;
             sub_ph += (f0 * 0.5f) / fs;
@@ -2109,8 +2199,7 @@ void cfire_audio_polysynth_set_synth(
     p.sustain = std::clamp(safe_f(sustain, 0.45f), 0.0f, 1.0f);
     p.release_sec = std::clamp(safe_f(release_sec, 0.2f), 0.008f, 4.0f);
     p.drive = std::clamp(safe_f(drive, 0.15f), 0.0f, 1.0f);
-    ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.15f), 0.0f, 1.0f);
-    ps->reverb.configure(ps->sr, 0.35f, 0.55f, 10.0f, 0.85f, ps->reverb_wet);
+    p.reverb_send = std::clamp(safe_f(reverb_wet, 0.15f), 0.0f, 1.0f);
 }
 
 void cfire_audio_polysynth_set_key(
@@ -2141,8 +2230,7 @@ void cfire_audio_polysynth_set_key(
     p.key_warmth = std::clamp(safe_f(warmth, 0.45f), 0.0f, 1.0f);
     p.key_detune = std::clamp(safe_f(detune_cents, 4.0f), 0.0f, 35.0f);
     p.key_width = std::clamp(safe_f(stereo_width, 0.4f), 0.0f, 1.0f);
-    ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.22f), 0.0f, 1.0f);
-    ps->reverb.configure(ps->sr, 0.4f, 0.52f, 12.0f, 0.85f, ps->reverb_wet);
+    p.reverb_send = std::clamp(safe_f(reverb_wet, 0.22f), 0.0f, 1.0f);
 }
 
 void cfire_audio_polysynth_set_voice(
@@ -2169,8 +2257,7 @@ void cfire_audio_polysynth_set_voice(
     p.voice_unison = std::clamp<int32_t>(unison, 1, 5);
     p.voice_attack = std::clamp(safe_f(attack_sec, 0.08f), 0.004f, 2.0f);
     p.voice_release = std::clamp(safe_f(release_sec, 0.25f), 0.01f, 3.0f);
-    ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.3f), 0.0f, 1.0f);
-    ps->reverb.configure(ps->sr, 0.45f, 0.5f, 14.0f, 0.9f, ps->reverb_wet);
+    p.reverb_send = std::clamp(safe_f(reverb_wet, 0.3f), 0.0f, 1.0f);
 }
 
 void cfire_audio_polysynth_set_pluck(
@@ -2195,8 +2282,7 @@ void cfire_audio_polysynth_set_pluck(
     p.pluck_body_hz = std::clamp(safe_f(body_hz, 190.0f), 60.0f, 1200.0f);
     p.pluck_decay = std::clamp(safe_f(decay_sec, 1.3f), 0.05f, 10.0f);
     p.pluck_width = std::clamp(safe_f(stereo_width, 0.3f), 0.0f, 1.0f);
-    ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.18f), 0.0f, 1.0f);
-    ps->reverb.configure(ps->sr, 0.35f, 0.55f, 10.0f, 0.85f, ps->reverb_wet);
+    p.reverb_send = std::clamp(safe_f(reverb_wet, 0.18f), 0.0f, 1.0f);
 }
 
 void cfire_audio_polysynth_set_drum(
@@ -2230,8 +2316,7 @@ void cfire_audio_polysynth_set_drum(
     p.drum_metal = std::clamp(safe_f(metal, 0.0f), 0.0f, 1.0f);
     p.drum_drive = std::clamp(safe_f(drive, 0.2f), 0.0f, 1.0f);
     p.drum_room = std::clamp(safe_f(room, 0.08f), 0.0f, 1.0f);
-    ps->reverb_wet = std::clamp(p.drum_room * 0.35f, 0.0f, 1.0f);
-    ps->reverb.configure(ps->sr, 0.32f, 0.6f, 6.0f, 0.8f, ps->reverb_wet);
+    p.reverb_send = std::clamp(p.drum_room * 0.35f, 0.0f, 1.0f);
 }
 
 void cfire_audio_polysynth_set_pitch_bend(cfire_audio_polysynth_t ps, float semitones) {
@@ -2254,6 +2339,27 @@ void cfire_audio_polysynth_set_sustain_pedal(cfire_audio_polysynth_t ps, bool do
             }
         }
     }
+}
+
+void cfire_audio_polysynth_set_volume(cfire_audio_polysynth_t ps, float volume) {
+    if (!ps) return;
+    std::lock_guard<std::mutex> lock(ps->mtx);
+    ps->master_volume = std::clamp(safe_f(volume, 1.0f), 0.0f, 2.0f);
+}
+
+void cfire_audio_polysynth_set_reverb(
+    cfire_audio_polysynth_t ps,
+    float room,
+    float damp,
+    float predelay_ms,
+    float width,
+    float wet
+) {
+    if (!ps) return;
+    std::lock_guard<std::mutex> lock(ps->mtx);
+    ps->master_reverb_override = true;
+    ps->master_reverb_wet = std::clamp(safe_f(wet, 0.2f), 0.0f, 1.0f);
+    ps->reverb.configure(ps->sr, room, damp, predelay_ms, width, ps->master_reverb_wet);
 }
 
 void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id, float hz, float velocity) {
@@ -2415,13 +2521,15 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
     std::int32_t n_frames = std::clamp<int32_t>(frames, 1, 16384);
     float fs = static_cast<float>(ps->sr);
     float dt_sec = 1.0f / fs;
-    float bend_mul = std::pow(2.0f, ps->pitch_bend_semis / 12.0f);
+    float bend_mul = cfire::pmath::pow(2.0f, ps->pitch_bend_semis / 12.0f);
     std::vector<float> out(static_cast<std::size_t>(n_frames * 2), 0.0f);
     constexpr std::array<float, 6> kMetalRatios = {1.0f, 1.342f, 1.231f, 1.653f, 1.952f, 2.152f};
 
     for (std::int32_t f = 0; f < n_frames; ++f) {
-        float mix_l = 0.0f;
-        float mix_r = 0.0f;
+        float dry_l = 0.0f;
+        float dry_r = 0.0f;
+        float send_l = 0.0f;
+        float send_r = 0.0f;
 
         for (auto& v : ps->voices) {
             if (!v.active) continue;
@@ -2439,8 +2547,8 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 }
                 float mod = 0.0f;
                 if (p.fm_index > 0.001f) {
-                    float fm_e = std::exp(-v.env_t * (4.0f / std::max(0.05f, p.decay_sec)));
-                    mod = std::sin(v.mod_phase * kTwoPi) * p.fm_index * fm_e * (1.0f / kTwoPi);
+                    float fm_e = cfire::pmath::exp(-v.env_t * (4.0f / std::max(0.05f, p.decay_sec)));
+                    mod = cfire::pmath::sin(v.mod_phase * kTwoPi) * p.fm_index * fm_e * (1.0f / kTwoPi);
                     v.mod_phase += (eff_hz * p.fm_ratio) / fs;
                     if (v.mod_phase >= 1.0f) v.mod_phase -= 1.0f;
                 }
@@ -2449,18 +2557,18 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 for (int u = 0; u < uni; ++u) {
                     auto uu = static_cast<std::size_t>(u);
                     float off = (uni == 1) ? 0.0f : (static_cast<float>(u) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
-                    float dt = (eff_hz * std::pow(2.0f, (off * p.detune_cents) / 1200.0f)) / fs;
+                    float dt = (eff_hz * cfire::pmath::pow(2.0f, (off * p.detune_cents) / 1200.0f)) / fs;
                     float osc = v.ng.sample_osc(p.wave_kind, v.phases[uu] + mod, dt);
                     float ang = (off * 0.65f + 1.0f) * (kPi * 0.25f);
-                    vl += osc * std::cos(ang);
-                    vr += osc * std::sin(ang);
+                    vl += osc * cfire::pmath::cos(ang);
+                    vr += osc * cfire::pmath::sin(ang);
                     v.phases[uu] += dt;
                     if (v.phases[uu] >= 1.0f) v.phases[uu] -= 1.0f;
                 }
                 vl *= inv_u * 0.45f;
                 vr *= inv_u * 0.45f;
                 if (p.sub_level > 0.001f) {
-                    float sub = std::sin(v.sub_phase * kTwoPi) * p.sub_level * 0.3f;
+                    float sub = cfire::pmath::sin(v.sub_phase * kTwoPi) * p.sub_level * 0.3f;
                     vl += sub;
                     vr += sub;
                     v.sub_phase += (eff_hz * 0.5f) / fs;
@@ -2480,12 +2588,12 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                         v.active = false;
                         continue;
                     }
-                    rel_env = std::exp(-v.rel_t * (5.5f / std::max(0.01f, p.key_release)));
+                    rel_env = cfire::pmath::exp(-v.rel_t * (5.5f / std::max(0.01f, p.key_release)));
                 }
                 float atk = (v.env_t < 0.0025f) ? (v.env_t / 0.0025f) : 1.0f;
                 float B = p.key_inharm * p.key_inharm * 0.0028f;
                 float vel_br = std::clamp(p.key_brightness * (0.55f + 0.65f * v.vel), 0.08f, 1.0f);
-                float det_mul = std::pow(2.0f, p.key_detune / 1200.0f);
+                float det_mul = cfire::pmath::pow(2.0f, p.key_detune / 1200.0f);
                 float dec = std::max(0.08f, p.key_decay);
                 float sum_l = 0.0f, sum_r = 0.0f;
                 int mat = p.key_material;
@@ -2507,7 +2615,7 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                     } else if (mat == 4 || mat == 5) {
                         constexpr std::array<float, 8> b_rat = {1.0f, 2.0f, 2.756f, 4.07f, 5.404f, 6.18f, 8.21f, 9.7f};
                         ratio = b_rat[ui] * (1.0f + p.key_inharm * 0.02f * n);
-                        amp = std::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
+                        amp = cfire::pmath::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
                         rate = (1.6f + n * (mat == 4 ? 0.55f : 0.85f)) / dec;
                     } else if (mat == 6) {
                         constexpr std::array<float, 9> o_rat = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
@@ -2515,18 +2623,18 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                         ratio = o_rat[ui]; amp = o_amp[ui] * (i <= 1 ? 1.0f : vel_br); rate = 0.04f;
                     } else if (mat == 1) {
                         ratio = n * std::sqrt(1.0f + B * 0.5f * n * n);
-                        amp = std::pow(0.45f, n - 1.0f) * (i == 0 ? 1.0f : vel_br * 0.7f);
+                        amp = cfire::pmath::pow(0.45f, n - 1.0f) * (i == 0 ? 1.0f : vel_br * 0.7f);
                         rate = (1.8f + n * 1.15f) / dec;
                     } else {
                         ratio = n * std::sqrt(1.0f + B * n * n);
-                        amp = std::pow(0.56f + vel_br * 0.24f, n - 1.0f) * (1.0f / std::pow(n, 0.45f));
+                        amp = cfire::pmath::pow(0.56f + vel_br * 0.24f, n - 1.0f) * (1.0f / cfire::pmath::pow(n, 0.45f));
                         rate = (1.7f + n * (0.9f + (1.0f - vel_br) * 0.8f)) / dec;
                     }
                     float pf = eff_hz * ratio;
                     if (pf >= fs * 0.44f) continue;
-                    float pe = std::exp(-v.env_t * rate);
-                    sum_l += std::sin(v.modal_phases[ui] * kTwoPi) * amp * pe;
-                    sum_r += std::sin(v.modal_phases[ui + 10] * kTwoPi) * amp * pe;
+                    float pe = cfire::pmath::exp(-v.env_t * rate);
+                    sum_l += cfire::pmath::sin(v.modal_phases[ui] * kTwoPi) * amp * pe;
+                    sum_r += cfire::pmath::sin(v.modal_phases[ui + 10] * kTwoPi) * amp * pe;
                     v.modal_phases[ui] += (pf / std::sqrt(det_mul)) / fs;
                     v.modal_phases[ui + 10] += (pf * std::sqrt(det_mul)) / fs;
                     if (v.modal_phases[ui] >= 1.0f) v.modal_phases[ui] -= 1.0f;
@@ -2534,8 +2642,8 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 }
                 if (p.key_tine_fm > 0.001f) {
                     float fm_ratio = (mat == 1) ? 7.0f : (mat == 4 ? 3.5f : 2.0f);
-                    float fe = std::exp(-v.env_t * (6.5f / dec));
-                    float tine = std::sin(v.sub_phase * kTwoPi + std::sin(v.mod_phase * kTwoPi) * p.key_tine_fm * 3.2f * vel_br * fe) * p.key_tine_fm * 0.4f * fe;
+                    float fe = cfire::pmath::exp(-v.env_t * (6.5f / dec));
+                    float tine = cfire::pmath::sin(v.sub_phase * kTwoPi + cfire::pmath::sin(v.mod_phase * kTwoPi) * p.key_tine_fm * 3.2f * vel_br * fe) * p.key_tine_fm * 0.4f * fe;
                     sum_l += tine;
                     sum_r += tine;
                     v.sub_phase += eff_hz / fs;
@@ -2545,13 +2653,13 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 }
                 float h_sig = 0.0f;
                 if (p.key_hammer > 0.001f && v.env_t < 0.035f) {
-                    float h_env = std::exp(-v.env_t / 0.0045f);
+                    float h_env = cfire::pmath::exp(-v.env_t / 0.0045f);
                     h_sig = v.key_ham_bp.process(v.ng.pink()) * p.key_hammer * h_env * 1.1f;
                 }
                 float mid = 0.5f * (sum_l + sum_r) + h_sig;
                 float side = 0.5f * (sum_l - sum_r) * (0.4f + p.key_width * 1.4f);
                 if (mat == 1) {
-                    side += mid * std::sin(v.vib_phase * kTwoPi) * 0.14f;
+                    side += mid * cfire::pmath::sin(v.vib_phase * kTwoPi) * 0.14f;
                     v.vib_phase += 4.2f / fs;
                     if (v.vib_phase >= 1.0f) v.vib_phase -= 1.0f;
                 }
@@ -2564,7 +2672,7 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                     vr = soft_clip_tanh(vr, sat_k);
                 }
                 float fund_rate = (mat == 6) ? 0.04f : (1.7f / dec);
-                env = atk * rel_env * std::exp(-v.env_t * fund_rate);
+                env = atk * rel_env * cfire::pmath::exp(-v.env_t * fund_rate);
                 if (mat != 6 && v.env_t > 0.08f && env < 0.0004f) {
                     v.active = false;
                     continue;
@@ -2575,7 +2683,7 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                     v.active = false;
                     continue;
                 }
-                float vib = std::pow(2.0f, (std::sin(v.vib_phase * kTwoPi) * p.voice_vib_cents * std::clamp(v.env_t / 0.14f, 0.0f, 1.0f)) / 1200.0f);
+                float vib = cfire::pmath::pow(2.0f, (cfire::pmath::sin(v.vib_phase * kTwoPi) * p.voice_vib_cents * std::clamp(v.env_t / 0.14f, 0.0f, 1.0f)) / 1200.0f);
                 v.vib_phase += p.voice_vib_hz / fs;
                 if (v.vib_phase >= 1.0f) v.vib_phase -= 1.0f;
                 std::int32_t uni = p.voice_unison;
@@ -2584,12 +2692,12 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 for (int u = 0; u < uni; ++u) {
                     auto uu = static_cast<std::size_t>(u);
                     float off = (uni == 1) ? 0.0f : (static_cast<float>(u) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
-                    float det = std::pow(2.0f, (off * 11.0f) / 1200.0f);
+                    float det = cfire::pmath::pow(2.0f, (off * 11.0f) / 1200.0f);
                     float dt = (eff_hz * det * vib) / fs;
-                    float glot = v.ng.sample_osc(2, v.phases[uu], dt) * 0.65f + std::sin(v.phases[uu] * kTwoPi) * 0.35f;
+                    float glot = v.ng.sample_osc(2, v.phases[uu], dt) * 0.65f + cfire::pmath::sin(v.phases[uu] * kTwoPi) * 0.35f;
                     float ang = (off * 0.65f + 1.0f) * (kPi * 0.25f);
-                    src_l += glot * std::cos(ang) * 1.41421356f;
-                    src_r += glot * std::sin(ang) * 1.41421356f;
+                    src_l += glot * cfire::pmath::cos(ang) * 1.41421356f;
+                    src_r += glot * cfire::pmath::sin(ang) * 1.41421356f;
                     v.phases[uu] += dt;
                     if (v.phases[uu] >= 1.0f) v.phases[uu] -= 1.0f;
                 }
@@ -2618,7 +2726,7 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                     }
                     rel_env = 1.0f - v.rel_t / 0.08f;
                 }
-                env = rel_env * std::exp(-v.env_t * (5.5f / std::max(0.05f, p.pluck_decay)));
+                env = rel_env * cfire::pmath::exp(-v.env_t * (5.5f / std::max(0.05f, p.pluck_decay)));
                 if (v.env_t > p.pluck_decay) {
                     v.active = false;
                     continue;
@@ -2635,19 +2743,19 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 }
                 float t = v.env_t;
                 float tau_pitch = std::max(0.002f, p.drum_sweep_ms * 0.001f);
-                float body_env = std::exp(-t * (5.2f / dec));
-                float cur_hz = p.drum_pitch_hz * (1.0f + (p.drum_pitch_drop - 1.0f) * std::exp(-t / tau_pitch));
-                float body = std::sin(v.phases[0] * kTwoPi);
+                float body_env = cfire::pmath::exp(-t * (5.2f / dec));
+                float cur_hz = p.drum_pitch_hz * (1.0f + (p.drum_pitch_drop - 1.0f) * cfire::pmath::exp(-t / tau_pitch));
+                float body = cfire::pmath::sin(v.phases[0] * kTwoPi);
                 if (p.drum_kind == 4 || p.drum_kind == 7 || p.drum_kind == 6 || p.drum_kind == 9) {
                     float over_ratio = (p.drum_kind == 7) ? 2.756f : (p.drum_kind == 6 ? 1.59f : 1.52f);
-                    body = body * 0.78f + std::sin(v.over_phase * kTwoPi) * 0.28f * std::exp(-t * (9.5f / dec));
+                    body = body * 0.78f + cfire::pmath::sin(v.over_phase * kTwoPi) * 0.28f * cfire::pmath::exp(-t * (9.5f / dec));
                     v.over_phase += (cur_hz * over_ratio) / fs;
                 }
                 body = v.drum_lp.process(body * body_env);
                 v.phases[0] += cur_hz / fs;
                 if (v.phases[0] >= 1.0f) v.phases[0] -= 1.0f;
 
-                float click_sig = v.drum_click_hp.process(v.ng.white()) * std::exp(-t / 0.0045f) * p.drum_click * 0.65f;
+                float click_sig = v.drum_click_hp.process(v.ng.white()) * cfire::pmath::exp(-t / 0.0045f) * p.drum_click * 0.65f;
                 float noise_sig = 0.0f;
                 if (p.drum_kind == 3) {
                     float c_env = 0.0f;
@@ -2655,14 +2763,14 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                         float dt = t - static_cast<float>(tap) * 0.011f;
                         if (dt >= 0.0f) {
                             float tap_dec = (tap == 3) ? (dec * 0.65f) : 0.014f;
-                            c_env += std::exp(-dt / std::max(0.004f, tap_dec)) * (tap == 3 ? 0.9f : 0.55f);
+                            c_env += cfire::pmath::exp(-dt / std::max(0.004f, tap_dec)) * (tap == 3 ? 0.9f : 0.55f);
                         }
                     }
                     noise_sig = v.drum_wire_bp.process(v.ng.white()) * c_env * (0.45f + p.drum_snare_wire * 0.65f);
                 } else if (p.drum_snare_wire > 0.001f || p.drum_kind == 1 || p.drum_kind == 8) {
                     float w_env = (p.drum_kind == 8)
-                        ? std::sin(std::clamp(t / std::max(0.01f, dec * 0.3f), 0.0f, 1.0f) * kPi * 0.5f) * std::exp(-t * (6.0f / dec))
-                        : std::exp(-t * (6.5f / dec));
+                        ? cfire::pmath::sin(std::clamp(t / std::max(0.01f, dec * 0.3f), 0.0f, 1.0f) * kPi * 0.5f) * cfire::pmath::exp(-t * (6.0f / dec))
+                        : cfire::pmath::exp(-t * (6.5f / dec));
                     float wn = (p.drum_kind == 8) ? v.ng.pink() : v.ng.white();
                     noise_sig = v.drum_wire_bp.process(wn) * w_env * std::max(p.drum_snare_wire, p.drum_kind == 8 ? 0.7f : 0.0f);
                 }
@@ -2677,7 +2785,7 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                         v.metal_phases[ui] = mp + (m_base * kMetalRatios[ui]) / fs;
                         if (v.metal_phases[ui] >= 1.0f) v.metal_phases[ui] -= 1.0f;
                     }
-                    metal_sig = v.drum_metal_hp.process(m_sum * 0.16f + v.ng.white() * 0.35f) * std::exp(-t * (6.2f / dec)) * p.drum_metal;
+                    metal_sig = v.drum_metal_hp.process(m_sum * 0.16f + v.ng.white() * 0.35f) * cfire::pmath::exp(-t * (6.2f / dec)) * p.drum_metal;
                 }
                 float mix = (body * (1.0f - p.drum_metal * 0.75f) + click_sig + noise_sig + metal_sig) * v.vel;
                 if (p.drum_drive > 0.001f) mix = soft_clip_tanh(mix, 1.0f + p.drum_drive * 3.8f);
@@ -2689,13 +2797,32 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
             v.last_env = env;
             v.env_t += dt_sec;
             if (v.releasing) v.rel_t += dt_sec;
-            mix_l += vl;
-            mix_r += vr;
+            if (!ps->master_reverb_override) {
+                float s = std::clamp(p.reverb_send, 0.0f, 1.0f);
+                float dg = cfire::pmath::cos(s * (kPi * 0.5f));
+                float wg = cfire::pmath::sin(s * (kPi * 0.5f));
+                dry_l += vl * dg;
+                dry_r += vr * dg;
+                send_l += vl * wg;
+                send_r += vr * wg;
+            } else {
+                dry_l += vl;
+                dry_r += vr;
+            }
         }
 
-        float ol = mix_l, or_ = mix_r;
-        if (ps->reverb_wet > 0.001f) {
-            ps->reverb.process_frame(mix_l, mix_r, ol, or_);
+        float ol = dry_l, or_ = dry_r;
+        if (!ps->master_reverb_override) {
+            float rev_l = 0.0f, rev_r = 0.0f;
+            ps->reverb.process_frame(send_l, send_r, rev_l, rev_r);
+            ol = (dry_l + rev_l) * ps->master_volume;
+            or_ = (dry_r + rev_r) * ps->master_volume;
+        } else {
+            if (ps->master_reverb_wet > 0.001f) {
+                ps->reverb.process_frame(dry_l, dry_r, ol, or_);
+            }
+            ol *= ps->master_volume;
+            or_ *= ps->master_volume;
         }
         out[static_cast<std::size_t>(f * 2)] = soft_limit_sample(ol, 0.96f);
         out[static_cast<std::size_t>(f * 2 + 1)] = soft_limit_sample(or_, 0.96f);

@@ -311,6 +311,30 @@ cfire_status_t cfire_sqlite_exec_raw(void* db, cfire_str_view sql, cfire_error* 
 #endif
 }
 
+cfire_status_t cfire_sqlite_exec_script(void* db, cfire_str_view sql, cfire_error* out_err) {
+#ifdef CFIRE_SQLITE_NATIVE_IMPL
+    auto* raw_db = static_cast<sqlite3*>(db);
+    if (!raw_db) {
+        cfire::abi::set_err(out_err, "sqlite connection is closed");
+        return 1;
+    }
+    std::string sql_z(cfire::abi::to_sv(sql));
+    char* errmsg = nullptr;
+    int rc = sqlite3_exec(raw_db, sql_z.c_str(), nullptr, nullptr, &errmsg);
+    if (rc != SQLITE_OK) {
+        std::string msg = errmsg ? std::string(errmsg) : std::string(sqlite3_errmsg(raw_db));
+        if (errmsg) sqlite3_free(errmsg);
+        cfire::abi::set_err(out_err, std::format("sqlite script error: {}", msg));
+        return 1;
+    }
+    return CFIRE_OK;
+#else
+    (void)db; (void)sql;
+    cfire::abi::set_err(out_err, "sqlite not enabled");
+    return 1;
+#endif
+}
+
 cfire_status_t cfire_sqlite_prepare(void* db, cfire_str_view sql, void** out_stmt, cfire_error* out_err) {
     if (!out_stmt) return 1;
     *out_stmt = nullptr;
@@ -594,6 +618,10 @@ cfire_status_t cfire_ll_sqlite_open_encrypted(
 
 cfire_status_t cfire_ll_sqlite_exec_raw(void* db, const char* sql_ptr, size_t sql_len, cfire_error* out_err) {
     return cfire_sqlite_exec_raw(db, cfire_str_view{sql_ptr, sql_len}, out_err);
+}
+
+cfire_status_t cfire_ll_sqlite_exec_script(void* db, const char* sql_ptr, size_t sql_len, cfire_error* out_err) {
+    return cfire_sqlite_exec_script(db, cfire_str_view{sql_ptr, sql_len}, out_err);
 }
 
 cfire_status_t cfire_ll_sqlite_prepare(void* db, const char* sql_ptr, size_t sql_len, void** out_stmt, cfire_error* out_err) {

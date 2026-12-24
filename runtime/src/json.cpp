@@ -1140,4 +1140,52 @@ int32_t cfire_ll_json_decode_str(void* v, const char* kp, size_t kn, cfire_owned
     return cfire_json_decode_str(cfire_json_value{ static_cast<cfire_json_value_s*>(v) }, cfire_str_view{ kp ? kp : "", kn }, out, out_err);
 }
 
+cfire_status_t cfire_json_check_known_keys(
+    cfire_json_value v,
+    const cfire_str_view* keys,
+    size_t key_count,
+    cfire_str_view type_name,
+    cfire_error* out_err
+) {
+    if (!v.ptr || v.ptr->kind != JsonKind::Object) return CFIRE_OK;
+    for (const auto& kv : v.ptr->obj) {
+        bool found = false;
+        for (size_t i = 0; i < key_count; ++i) {
+            if (kv.first == sv_of(keys[i])) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            std::string msg = "unknown JSON field '";
+            msg += kv.first;
+            msg += "' for type '";
+            msg += sv_of(type_name);
+            msg += "'";
+            set_err_sv(out_err, msg);
+            return 1;
+        }
+    }
+    return CFIRE_OK;
+}
+
+int32_t cfire_ll_json_check_known_keys(
+    void* v,
+    const char* const* kptrs,
+    const size_t* klens,
+    size_t key_count,
+    const char* tnp,
+    size_t tnl,
+    cfire_error* out_err
+) {
+    std::vector<cfire_str_view> svs;
+    svs.reserve(key_count);
+    for (size_t i = 0; i < key_count; ++i) {
+        svs.push_back(cfire_str_view{ kptrs && kptrs[i] ? kptrs[i] : "", klens ? klens[i] : 0u });
+    }
+    return cfire_json_check_known_keys(
+        cfire_json_value{ static_cast<cfire_json_value_s*>(v) },
+        svs.data(), svs.size(), cfire_str_view{ tnp ? tnp : "", tnl }, out_err);
+}
+
 } // extern "C"

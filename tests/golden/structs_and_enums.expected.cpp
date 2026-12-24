@@ -74,6 +74,19 @@ inline auto cfire::json::parse_struct<Config>(simdjson::ondemand::object obj) ->
 }
 
 template <>
+inline auto cfire::json::check_strict_struct<Config>(const cfire::json::Value& v) -> std::expected<void, cfire::Error> {
+    if (!v.is_object()) return {};
+    for (const auto& _kv : v.as_object()) {
+        const auto& _k = _kv.first;
+        const auto& _fv = _kv.second;
+        if (_k == "host") { if (auto _r = cfire::json::check_strict_value<std::string>(_fv); !_r) return _r; continue; }
+        if (_k == "port") { if (auto _r = cfire::json::check_strict_value<std::uint16_t>(_fv); !_r) return _r; continue; }
+        return cfire::make_error(std::format("unknown JSON field '{}' for type 'Config'", _k));
+    }
+    return {};
+}
+
+template <>
 inline auto cfire::json::stringify_struct<Config>(const Config& val) -> std::string {
     (void)val;
     cfire::rt_fmt::Buf _jbuf;

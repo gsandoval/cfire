@@ -309,7 +309,7 @@ inline auto is_abi_intrinsic_name(std::string_view sn) -> bool {
         "cfire::abi::register_signal",
         "cfire::abi::ctx_on_cancel", "cfire::abi::surface_run",
         "cfire::abi::surface_set_custom_cpu_fallback",
-        "cfire::str_from_utf8", "cfire::str_from_utf8_lossy"
+        "cfire::str_from_utf8", "cfire::str_from_utf8_lossy", "cfire::str_from_bytes_unchecked"
     };
     return kIntrinsics.contains(sn);
 }

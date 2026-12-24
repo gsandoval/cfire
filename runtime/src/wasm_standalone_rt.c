@@ -573,6 +573,14 @@ void cfire_ll_fmt_buf_append_f64(
     fmt_append_padded(b, buf, pos, fill, align, width);
 }
 
+void cfire_ll_fmt_buf_append_f32(
+    cfire_c11_fmt_buf* b, float v,
+    uint8_t fill, uint8_t align, uint8_t sign, uint8_t type,
+    uint8_t alt, uint8_t zero, int32_t width, int32_t prec
+) {
+    cfire_ll_fmt_buf_append_f64(b, (double)v, fill, align, sign, type, alt, zero, width, prec);
+}
+
 void cfire_ll_fmt_buf_append_bool(
     cfire_c11_fmt_buf* b, int8_t v,
     uint8_t fill, uint8_t align, uint8_t sign, uint8_t type,
@@ -1041,6 +1049,11 @@ void cfire_ll_take_owned_str_array(cfire_owned_str* arr, size_t count, cfire_own
     if (!arr || count == 0u) return;
     cfire_ll_vec_init_cap(out, sizeof(cfire_owned_str), _Alignof(cfire_owned_str), count, count);
     memcpy(out->ptr, arr, count * sizeof(cfire_owned_str));
+}
+
+void cfire_ll_str_from_bytes_unchecked(const cfire_owned_vec* bytes, cfire_owned_str* out) {
+    if (!bytes || !bytes->ptr) { str_set_copy(out, "", 0u); return; }
+    str_set_copy(out, (const char*)bytes->ptr, bytes->len);
 }
 
 void cfire_ll_str_from_utf8_lossy(const cfire_owned_vec* bytes, cfire_owned_str* out) {

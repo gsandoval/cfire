@@ -1063,6 +1063,14 @@ static inline bool cfire_c11_str_from_utf8(cfire_owned_vec v, cfire_owned_str* o
     return true;
 }
 
+static inline cfire_owned_str cfire_c11_str_from_bytes_unchecked(cfire_owned_vec v) {
+    if (v.len == 0 || !v.ptr) {
+        cfire_owned_str empty = { (char*)"", 0u, 0u };
+        return empty;
+    }
+    return cfire_owned_str_copy((const char*)v.ptr, v.len);
+}
+
 static inline cfire_owned_str cfire_c11_str_from_utf8_lossy(cfire_owned_vec v) {
     if (v.len == 0 || !v.ptr) {
         cfire_owned_str empty = { (char*)"", 0u, 0u };

@@ -249,6 +249,16 @@ void cfire_ll_fmt_buf_append_u64(
     cfire_c11_fmt_buf_append_owned(b, cfire_fmt_u64(val, spec));
 }
 
+void cfire_ll_fmt_buf_append_f32(
+    cfire_c11_fmt_buf* b, float val,
+    uint8_t fill, uint8_t align, uint8_t sign, uint8_t type,
+    uint8_t alt, uint8_t zero, int32_t width, int32_t prec
+) {
+    if (!b) return;
+    cfire_fmt_spec spec = cfire_ll_make_spec(fill, align, sign, type, alt, zero, width, prec);
+    cfire_c11_fmt_buf_append_owned(b, cfire_fmt_f32(val, spec));
+}
+
 void cfire_ll_fmt_buf_append_f64(
     cfire_c11_fmt_buf* b, double val,
     uint8_t fill, uint8_t align, uint8_t sign, uint8_t type,
@@ -619,6 +629,12 @@ void cfire_ll_unpack_str_list(cfire_owned_bytes* ob, cfire_owned_vec* out) {
 void cfire_ll_take_owned_str_array(cfire_owned_str* arr, size_t count, cfire_owned_vec* out) {
     if (!out) return;
     *out = cfire_c11_take_owned_str_array(arr, count);
+}
+
+void cfire_ll_str_from_bytes_unchecked(const cfire_owned_vec* bytes, cfire_owned_str* out) {
+    if (!out) return;
+    cfire_owned_vec empty = { NULL, 0u, 0u };
+    *out = cfire_c11_str_from_bytes_unchecked(bytes ? *bytes : empty);
 }
 
 void cfire_ll_str_from_utf8_lossy(const cfire_owned_vec* bytes, cfire_owned_str* out) {

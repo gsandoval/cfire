@@ -609,19 +609,19 @@ namespace detail {
     const std::string effective_ios_min = resolve_effective_ios_min(plan.target_triple, plan.ios_min);
     if (is_wasm) {
         if (spec.is_cpp) {
-            out_cflags = {"-std=c++2b", "-O2", "-DNDEBUG", "-DSIMDJSON_DEVELOPMENT_CHECKS=0", "-sWASM=1", "-msimd128"};
+            out_cflags = {"-std=c++2b", "-O2", "-ffp-contract=off", "-DNDEBUG", "-DSIMDJSON_DEVELOPMENT_CHECKS=0", "-sWASM=1", "-msimd128"};
         } else {
-            out_cflags = {"-std=c17", "-O2", "-DNDEBUG", "-sWASM=1",
+            out_cflags = {"-std=c17", "-O2", "-ffp-contract=off", "-DNDEBUG", "-sWASM=1",
                           "-DSQLITE_OMIT_LOAD_EXTENSION=1", "-DSQLITE_THREADSAFE=0"};
         }
     } else {
         if (spec.is_cpp) {
-            out_cflags = {"-std=c++2b", "-O2", "-DNDEBUG", "-DSIMDJSON_DEVELOPMENT_CHECKS=0"};
+            out_cflags = {"-std=c++2b", "-O2", "-ffp-contract=off", "-DNDEBUG", "-DSIMDJSON_DEVELOPMENT_CHECKS=0"};
             append_host_cxx_compat_flags(out_cflags, plan.target_triple, is_wasm);
             if (!is_win) out_cflags.push_back("-fPIC");
             if (!is_win && !is_apple) out_cflags.push_back("-pthread");
         } else {
-            out_cflags = {"-std=c17", "-O2", "-DNDEBUG",
+            out_cflags = {"-std=c17", "-O2", "-ffp-contract=off", "-DNDEBUG",
                           "-DSQLITE_DQS=0", "-DSQLITE_ENABLE_FTS5=1",
                           "-DSQLITE_ENABLE_JSON1=1", "-DSQLITE_ENABLE_RTREE=1",
                           "-DSQLITE_ENABLE_MATH_FUNCTIONS=1"};
@@ -1213,6 +1213,7 @@ namespace detail {
         }
         if (!is_win) base_cflags.push_back("-fPIC");
         if (!is_win && !is_apple) base_cflags.push_back("-pthread");
+        base_cflags.push_back("-ffp-contract=off");
         if (!plan.target_triple.empty() && !compiler_is_gcc_driver(cxx_compiler)) {
             base_cflags.push_back("--target=" + plan.target_triple);
         }

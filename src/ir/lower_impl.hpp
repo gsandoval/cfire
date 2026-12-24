@@ -1645,6 +1645,72 @@ private:
                 if (id->name == "make" && call.type_args.size() == 1) {
                     return lower_make(call, out_type);
                 }
+                if ((id->name == "embed_str" || id->name == "embed_bytes") && call.args.size() == 1 && call.args[0].value) {
+                    if (const auto* lit = std::get_if<frontend::LiteralExpr>(&call.args[0].value->node);
+                        lit && (lit->kind == frontend::TokenKind::String || lit->kind == frontend::TokenKind::RawString)) {
+                        std::string decoded;
+                        if (lit->kind == frontend::TokenKind::RawString) {
+                            decoded = lit->value;
+                        } else {
+                            for (std::size_t pi = 0; pi < lit->value.size(); ++pi) {
+                                if (lit->value[pi] == '\\' && pi + 1 < lit->value.size()) {
+                                    char nc = lit->value[++pi];
+                                    if (nc == '\\') decoded.push_back('\\');
+                                    else if (nc == '"') decoded.push_back('"');
+                                    else if (nc == '/') decoded.push_back('/');
+                                    else { decoded.push_back('\\'); decoded.push_back(nc); }
+                                } else {
+                                    decoded.push_back(lit->value[pi]);
+                                }
+                            }
+                        }
+                        std::filesystem::path ep(decoded);
+                        if (ep.is_relative() && !cur_source_.empty()) {
+                            ep = std::filesystem::path(cur_source_).parent_path() / ep;
+                        }
+                        std::string raw_bytes;
+                        if (std::ifstream ifs(ep, std::ios::binary | std::ios::ate); ifs) {
+                            const auto sz = ifs.tellg();
+                            if (sz > 0) {
+                                raw_bytes.resize(static_cast<std::size_t>(sz));
+                                ifs.seekg(0, std::ios::beg);
+                                ifs.read(raw_bytes.data(), sz);
+                            }
+                        }
+                        static constexpr char kHex[] = "0123456789abcdef";
+                        std::string esc;
+                        esc.reserve(raw_bytes.size() * 2 + 8);
+                        for (unsigned char uc : raw_bytes) {
+                            if (uc == '\\') esc += "\\\\";
+                            else if (uc == '"') esc += "\\\"";
+                            else if (uc >= 0x20u && uc <= 0x7Eu) esc.push_back(static_cast<char>(uc));
+                            else {
+                                esc += "\\x";
+                                esc.push_back(kHex[(uc >> 4) & 0xFu]);
+                                esc.push_back(kHex[uc & 0xFu]);
+                            }
+                        }
+                        IrLiteral str_lit;
+                        str_lit.kind = frontend::TokenKind::String;
+                        str_lit.value = std::move(esc);
+                        if (id->name == "embed_str") {
+                            ensure_type(frontend::TypeId::Str());
+                            return str_lit;
+                        }
+                        const frontend::TypeId byte_slice_t = cf_.type_table.make_slice(frontend::TypeId::Byte());
+                        ensure_type(byte_slice_t);
+                        auto lit_expr = std::make_unique<IrExpr>();
+                        lit_expr->node = std::move(str_lit);
+                        lit_expr->type = frontend::TypeId::Str();
+                        lit_expr->span = make_span(cur_source_, call.callee ? call.callee->line : 1, 1);
+                        IrBuiltinCall bc;
+                        bc.op = IrBuiltinOp::ByteSliceCast;
+                        bc.op_name = "[]byte";
+                        bc.args.push_back(std::move(lit_expr));
+                        bc.arg_intents.push_back("");
+                        return bc;
+                    }
+                }
             }
             // Enum variant constructor `Enum::Var(args)`
             if (auto pos = id->name.find("::"); pos != std::string::npos) {
@@ -1981,10 +2047,10 @@ private:
             }
             if (const auto* oid = mem->object ? std::get_if<frontend::IdentExpr>(&mem->object->node) : nullptr;
                 oid && !is_local(oid->name)) {
-                if ((oid->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
+                if ((oid->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy" || mem->field == "from_bytes_unchecked")) ||
                     (oid->name == "char" && mem->field == "from_u32")) {
                     if (oid->name == "str" && mem->field == "from_utf8") ensure_type(cf_.type_table.make_fallible(frontend::TypeId::Str()));
-                    else if (oid->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "join")) ensure_type(frontend::TypeId::Str());
+                    else if (oid->name == "str" && (mem->field == "from_utf8_lossy" || mem->field == "from_bytes_unchecked" || mem->field == "join")) ensure_type(frontend::TypeId::Str());
                     else ensure_type(cf_.type_table.make_optional(frontend::TypeId::Char()));
                     IrFnCall fc;
                     fc.callee_name = oid->name + "." + mem->field;

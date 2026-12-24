@@ -427,9 +427,9 @@ App := build.Executable("service-app", {
 | `Targets` & `WebProfile` | `[]str`, `str` | `["native"]`, `"auto"` | Target triples (`"native"`, `"wasm"`, `"ios-sim"`, `"ios"`) and WASM shell profile (`"canvas"` or `"cli"`). |
 | `Sources`, `Includes`, `Defines`, `Flags` | `[]str` / `map` | `[]` | Native C/C++ translation units compiled with the target, `-I` header directories forwarded to `import cpp`, `-D` macros, and extra compiler flags. |
 | `PkgConfig`, `Libraries`, `Frameworks` | `str` / `[]str` | `[]` | `pkg-config` packages, `-l` linker libraries, and Apple-only `-framework` flags (`Frameworks` is ignored on Linux and Windows targets). |
-| `Portable`, `Static`, `Universal`, `MacosMin` | `bool` / `str` | `false`, `""` | Prefer static `.a` libs + rpath (`Portable`), strict static link (`Static`), macOS `arm64+x86_64` fat binary (`Universal`), and minimum macOS deployment target (`>= "13.3"`). |
+| `Portable`, `Static`, `Universal`, `MacosMin`, `Backend` | `bool` / `str` | `false`, `""`, `"auto"` | Prefer static `.a` libs + rpath (`Portable`), strict static link (`Static`), macOS `arm64+x86_64` fat binary (`Universal`), minimum macOS deployment target (`>= "13.3"`), and backend pin (`"c"`, `"llvm"`, `"cpp"`, or `"auto"`) for `build`/`test`. |
 | `UrlSchemes` & `SignIdentity` | `[]str`, `str` | `[]`, `"-"` | Custom `CFBundleURLSchemes` entries and Apple `codesign` signing identity. |
-| `build.Test(name, cfg)` | Target | `Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `Timeout`, `MemLimit`, `Release` | Configures a parameterized test/benchmark target (`cfire test <name>` / `cfire bench <name>`); `Inputs` tracks data files/globs for result caching. |
+| `build.Test(name, cfg)` | Target | `Entry`, `Backend`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `Timeout`, `MemLimit`, `Release` | Configures a parameterized test/benchmark target (`cfire test <name>` / `cfire bench <name>`); `Backend` pins the backend, and `Inputs` tracks data files/directories/globs for result caching (`embed_bytes`/`embed_str` files are also tracked automatically). |
 | `build.CC(dir, cfg)` | Builder | `Sources`, `Includes`, `Defines` | Compiles C/C++ sources into a SHA-256-cached static archive (`lib<name>.a`) and feeds `Includes` to the Clang AST bridge. |
 | `build.CMake(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Configures and builds a CMake subproject in `.cfire/cache/deps/` and links the target archive. |
 | `build.Make(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Runs `make -C <dir>` and links `lib<Target>.a`. |
@@ -1299,7 +1299,8 @@ In `cfire`, `str` is an owned UTF-8 buffer (`std::string`). Indexing and slicing
 | builtin | `s.starts_with(p)` / `ends_with(p)` / `contains(p)` | `fn(p: str) -> bool` / `contains(str \| char)` | Prefix, suffix, and substring/character containment checks. |
 | builtin | `s.index_of(sub)` / `last_index_of(sub)` | `fn(sub: str \| char) -> i64?` | The 0-based code-point offset of `sub` or `ch`, or `none` when absent (no `-1` sentinels). |
 | builtin | `s.to_upper()` / `to_lower()` / `repeat(n)` | `fn() -> str` / `fn(n: i64) -> str` | ASCII case conversion and `n`-fold repetition. |
-| builtin | `s.chars()` / `s.bytes()` / `str.from_utf8(bs)` | `-> []char` / `-> []byte` / `-> str!` | Unicode scalar slice, $O(1)$ zero-copy raw byte view, and validated byte-slice conversion (`from_utf8_lossy` for lossy). |
+| builtin | `s.chars()` / `s.bytes()` / `str.from_utf8(bs)` / `str.from_bytes_unchecked(bs)` | `-> []char` / `-> []byte` / `-> str!` / `-> str` | Unicode scalar slice, $O(1)$ zero-copy raw byte view, validated byte-slice conversion (`from_utf8_lossy` for lossy), and unchecked raw-byte conversion for binary payloads (e.g. WAV via `http.Response.bytes`). |
+| builtin | `embed_str(path)` / `embed_bytes(path)` | `-> str` / `-> []byte` | Compile-time asset embedding from a string-literal path relative to the source file (invalidates `cfire test` cache on file change). |
 | builtin | `char.from_u32(n)` / `ch.len_utf8()` / `ch.is_digit()` | `fn(n: u32) -> char?` / `-> i64` / `-> bool` | Checked code-point construction, UTF-8 width, and ASCII/whitespace character predicates. |
 | builtin | `i32.parse(s)` / `f64.parse(s)` / `bool.parse(s)` | `fn(s: str) -> T!` | Parses a whole literal of the target type; returns an `Error` on empty, invalid, or out-of-range input. |
 | `core:unicode` | `unicode.is_valid_utf8` / `rune_count` | `fn(s: str) -> bool` / `fn(s: str) -> usize` | Validates RFC 3629 UTF-8 byte sequences (`s.length()` is preferred for everyday scalar counts). |
@@ -2079,6 +2080,9 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 | `cfire/DIVIDE-BY-ZERO` | Detailed rule | Compile-Time Division or Modulo by Constant Zero |
 | `cfire/DUPLICATE-DECLARATION` | Declarations | Two declarations of the same type, function, method, parameter, or local variable in the same scope. |
 | `cfire/DYNAMIC-INTERFACE-UNSUPPORTED` | Types | A slice or array of interface values; interfaces lower to C++ concepts. |
+| `cfire/EMBED-FILE-NOT-FOUND` | Compile-time embedding | A file path passed to `embed_bytes(...)` or `embed_str(...)` does not exist relative to the source file. |
+| `cfire/EMBED-FILE-TOO-LARGE` | Compile-time embedding | A file passed to `embed_bytes(...)` or `embed_str(...)` exceeds the 64 MiB compile-time embed limit. |
+| `cfire/EMBED-NON-CONSTANT-PATH` | Compile-time embedding | `embed_bytes(...)` or `embed_str(...)` requires a string literal file path known at compile time. |
 | `cfire/ERROR` | Tooling | An internal error with no more specific code. |
 | `cfire/ESCAPING-CAPTURE-MUT` | Concurrency | An escaping closure mutates a captured outer variable. |
 | `cfire/FIELD-NAME-CASE` | Detailed rule | Struct Field Is Not snake_case |
@@ -2375,6 +2379,7 @@ Using the `cfire::reflect<T>` tables generated for every struct (Chapter 6), `co
 | Function | Signature | Description |
 | :--- | :--- | :--- |
 | `json.parse[T]` | `fn[T](raw: str) -> T!` | Parses a UTF-8 JSON string into struct, slice, map, or primitive `T`. Honors `json` and `validate` field tags. |
+| `json.parse_strict[T]` | `fn[T](raw: str) -> T!` | Same as `json.parse[T]`, but returns an error on any unknown JSON field in `T` or nested structs/slices. |
 | `json.stringify[T]` | `fn[T](val: T, pretty: bool = false) -> str` | Serializes `val` to compact (`pretty = false`) or 2-space indented (`pretty = true`) JSON. |
 | `json.schema[T]` | `fn[T]() -> str` | Generates a Draft 2020-12 JSON Schema object describing `T`'s fields and `required` constraints. |
 | `json.parse_dynamic` | `fn(raw: str) -> json.Value!` | Parses untyped JSON into a navigable `json.Value` DOM tree (`.get(k)`, `.at(i)`, `.as_str()`, `.as_f64()`). |
@@ -2423,6 +2428,7 @@ Dynamic lookup: name=cpu.load, tag[0]=prod
 | :--- | :--- | :--- |
 | `sqlite.open(path)` | `fn(path: str) -> DB!` | Opens a SQLite 3 database at `path` (or `":memory:"`), enables `WAL`, and registers `vec_cosine_similarity` & `vec_l2_distance`. |
 | `db.exec(sql, ...args)` | `fn(sql: str, ...args) -> i64!` | Binds variadic arguments (`i32`, `i64`, `f64`, `bool`, `str`, `[]byte`, `[]f32`) to `?1`, `?2`, ... and returns affected rows. |
+| `db.exec_script(sql)` | `fn(sql: str) -> void!` | Runs trusted multi-statement SQL scripts (such as schema migrations) without the compile-time constant check required by `exec`/`query`. |
 | `db.query[T](sql, ...args)` | `fn[T](sql: str, ...args) -> []T!` | Executes a `SELECT` query and maps each row into struct `T` via `` `sql:"..."` `` / `` `json:"..."` `` tags. |
 | `db.query_one[T](sql, ...args)` | `fn[T](sql: str, ...args) -> T?!` | Returns the first matching row as `T?` (`none` if the result set is empty). |
 | `db.tx(fn_body)` | `fn(body: fn() -> void!) -> void!` | Wraps `body()` in `BEGIN IMMEDIATE` ... `COMMIT`, automatically issuing `ROLLBACK` on error. |
@@ -2616,7 +2622,7 @@ fn main() {
 ## Chapter 16: Audio Synthesis & Real-Time DSP
 
 ### Lock-Free 64-Voice Mixer & Procedural Waveforms (`ext:audio`)
-`ext:audio` gives you a 64-voice lock-free stereo `f32` audio mixer, procedural waveform and SFX generators, ADSR envelope shaping, real-time SPSC ring-buffer streams (`Stream`), master RMS/peak metering, and a pure-C++23 RIFF/WAV file codec:
+`ext:audio` gives you a 64-voice lock-free stereo `f32` audio mixer, procedural waveform and SFX generators, ADSR envelope shaping, real-time SPSC ring-buffer streams (`Stream`), master RMS/peak metering, deterministic portable math (`-ffp-contract=off` + libm-free transcendental kernels for identical sample bytes across platforms and backends), and a pure-C++23 RIFF/WAV file codec:
 
 | Target Platform | Hardware Backend | Mixer Architecture | Headless / CI Fallback |
 | :--- | :--- | :--- | :--- |
@@ -2630,11 +2636,11 @@ fn main() {
 | **Lifecycle & Metering** | `audio.rms_level` / `audio.peak_level` | `fn() -> f32` / `fn() -> f32` | Returns live master RMS (`rms_level`) or Peak (`peak_level`) amplitude in `[0.0, 1.0]`. |
 | **Music Theory Helpers** | `audio.note` / `midi_hz` / `semitones` / `db` / `chord_notes` / `transpose_notes` / `scale_notes` | `fn(...)` | Converts note names (`"F#4"`), MIDI numbers, semitone ratios, decibels, chord symbols (`chord_notes("Cmaj7", 3)`, `"Am3"`), transpositions, and scales (`Scale::PentatonicMinor`, etc.). |
 | **Procedural Synthesis** | `audio.gen_tone` / `gen_chirp` / `gen_sfx` | `fn(...) -> Wave` | Synthesizes PolyBLEP waveforms (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`), frequency sweeps, or game SFX (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`). |
-| **Studio `Wave` DSP Chain** | `.lowpass` / `.highpass` / `.bandpass` / `.filter` / `.filter_sweep` / `.saturate` / `.soft_limit` / `.normalize` / `.gain_db` / `.fade_in` / `.fade_out` / `.trim_silence` / `.set_pan` / `.stereo_widen` / `.chorus` / `.reverb` / `.apply_reverb` / `.echo` / `.delay` / `.mix` / `.append` / `.slice` / `.reverse` / `.pitch_shift` / `.peak_db` / `.rms_db` / `.wrap_loop` | `mut self: Wave` | In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong echo/delay, Schroeder-diffused 4×4 Hadamard FDN reverb (equal-power dry/wet, auto-tail), resampling mix/append, slicing, reversing, pitch shifting, loudness metrics, and seamless loop tail wrapping. |
+| **Studio `Wave` DSP Chain** | `.lowpass` / `.highpass` / `.bandpass` / `.filter_ex` / `.filter_sweep` / `.saturate` / `.soft_limit` / `.normalize` / `.gain_db` / `.fade_in` / `.fade_out` / `.trim_silence` / `.set_pan` / `.stereo_widen` / `.chorus` / `.chorus_ex` / `.reverb` / `.reverb_ex` / `.echo` / `.delay_ex` / `.mix` / `.append` / `.slice` / `.clone` / `.reverse` / `.pitch_shift` / `.peak_db` / `.rms_db` / `.wrap_loop` | `mut self: Wave` | In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong echo/delay, Schroeder-diffused 4×4 Hadamard FDN reverb (equal-power dry/wet, auto-tail by default), resampling mix/append, slicing, deep cloning, reversing, pitch shifting, loudness metrics, and seamless loop tail wrapping. |
 | **Anti-Repetition Playback** | `audio.sound_bank(waves, cooldown_ms)` / `sound.play_ex(PlayOpts{...})` / `bank.play(PlayOpts{...})` | `SoundBank` / `Sound` | No-immediate-repeat variation pool with per-trigger pitch/gain jitter, `.len()`, `.set_volume()`, and cooldown throttling. |
 | **RIFF/WAV Codec** | `audio.encode_wav` / `decode_wav` / `save_wav` / `load_wav` | `fn(...)` | Encodes/decodes 8/16/24-bit PCM and 32-bit float RIFF/WAV in memory or on disk. |
 | **Polyphonic `Sound`** | `audio.load_sound_from_wave` / `sound.play` | `fn(wave: Wave) -> Sound` | Uploads PCM frames into the mixer and triggers polyphonic playback with `.set_volume`, `.set_pitch`, `.set_pan`, `.set_looping`. |
-| **Real-Time `Stream`** | `audio.open_stream` / `needs_data` / `push_samples` | `Stream` methods | Lock-free SPSC ring buffer for real-time custom DSP synthesis. |
+| **Real-Time `Stream`** | `audio.open_stream` / `needs_data` / `push_samples` / `play` / `pause` / `resume` / `is_playing` / `stop` / `close` | `Stream` methods | Lock-free SPSC ring buffer for real-time custom DSP synthesis. |
 
 ### Streaming Real-Time DSP & Encoding RIFF/WAV Files
 ```cfire
@@ -2694,9 +2700,9 @@ Choose the composition workflow that fits your game or app:
 
 | Workflow | Entry Point | Core Methods |
 | :--- | :--- | :--- |
-| **3-Layer SFX Designer** | `synth.design(duration_sec, sr)` | `.add_transient(ms, hz, q, gain_db, noise)`, `.add_drum(drum, offset, gain_db)`, `.add_note(inst, note, offset, dur, gain_db)`, `.add_wave(w, offset, gain_db)`, `.render(seed)`, `.render_variants(count, jitter, seed)` (pair with `audio.sound_bank`). |
-| **Beat Sequencer & Seamless Loops** | `synth.sequence(bpm, beats, sr)` | `seq.swing`, `seq.swing_div`, `seq.dry_voices`, `.set_track(name)`, `.drum_grid(drum, pattern, ...)` (`X`=accent, `x`=hit, `o`=ghost, `.`=rest; `\|`, spaces ignored), `.note(...)`, `.chord(...)`, `.arpeggio(...)`, `.progression(...)`, `.render(loop_seamless)`, `.render_track(name, loop_seamless)`. |
-| **Real-Time Polyphonic Synth** | `synth.poly_synth(sr, max_voices)` | Per-voice patch snapshots (incl. real-time drums, stereo choir & dual-string pluck): `.set_instrument(inst)`, `.note_on_with(id, inst, note, vel)`, `.note_on(id, note, vel)`, `.note_off(id)`, `.set_pitch_bend(semis)`, `.set_sustain_pedal(down)`, `.all_notes_off()`, `.render_block(frames)`, `.pump(stream, target_frames, chunk)`. |
+| **3-Layer SFX Designer** | `synth.design(duration_sec, sample_rate)` | `trim_tail_db`, `.add_transient(ms, hz, q, gain_db, noise, offset_sec, pan)`, `.add_drum(drum, offset, gain_db, pan, velocity)`, `.add_note(inst, note, offset, dur, gain_db, pan, velocity)`, `.add_chord(inst, notes, offset, dur, strum_sec, gain_db, pan, velocity)`, `.add_wave(w, offset, gain_db, pan)`, `.render(seed)`, `.render_variants(count, jitter, seed)` (pair with `audio.sound_bank`). |
+| **Beat Sequencer & Seamless Loops** | `synth.sequence(bpm, beats, sample_rate)` | `seq.swing`, `seq.swing_div`, `seq.dry_voices`, `.loop_sec()`, `.set_track(name)`, `.drum_grid(drum, pattern, step_beats, gain_db, pan)` (`X`=accent, `x`=hit, `o`=ghost, `.`=rest; `\|`, spaces ignored), `.note(..., gain_db, pan)`, `.chord(..., gain_db, pan)`, `.arpeggio(..., gain_db, pan)`, `.progression(..., gain_db, pan)`, `.render(loop_seamless, seed)`, `.render_unwrapped(seed)`, `.render_track(name, loop_seamless, seed)`, `.render_track_unwrapped(name, seed)`. |
+| **Real-Time Polyphonic Synth** | `synth.poly_synth(sample_rate, max_voices)` | Per-voice patch snapshots & isolated aux reverb sends (incl. real-time drums, stereo choir & dual-string pluck): `.set_instrument(inst)`, `.set_volume(vol)`, `.set_reverb(ReverbOpts)`, `.note_on_with(id, inst, note, vel)`, `.note_on_hz_with(id, inst, hz, vel)`, `.trigger_drum(id, drum, vel)`, `.note_on(id, note, vel)`, `.note_off(id)`, `.set_pitch_bend(semis)`, `.set_sustain_pedal(down)`, `.all_notes_off()`, `.render_block(frames)`, `.pump(stream, target_frames, chunk)`. |
 
 ```cfire
 package main

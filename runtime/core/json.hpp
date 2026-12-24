@@ -485,6 +485,35 @@ auto parse_struct(simdjson::ondemand::object) -> std::expected<T, cfire::Error> 
 }
 
 template <typename T>
+[[nodiscard]] inline auto check_strict_struct(const Value&) -> std::expected<void, cfire::Error> {
+    return {};
+}
+
+template <typename T>
+[[nodiscard]] inline auto check_strict_value(const Value& v) -> std::expected<void, cfire::Error> {
+    using D = std::decay_t<T>;
+    if constexpr (std::is_same_v<D, Value> || cfire::reflect_enum<D>::is_enum ||
+                  std::is_same_v<D, bool> || std::is_arithmetic_v<D> ||
+                  std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view> ||
+                  std::is_same_v<D, const char*>) {
+        return {};
+    } else if constexpr (detail::is_std_optional<D>::value) {
+        if (v.is_null()) return {};
+        return check_strict_value<typename D::value_type>(v);
+    } else if constexpr (detail::is_std_vector<D>::value) {
+        if (!v.is_array()) return {};
+        using Elem = std::remove_const_t<typename D::value_type>;
+        for (const auto& el : v.as_array()) {
+            if (auto r = check_strict_value<Elem>(el); !r) return r;
+        }
+        return {};
+    } else {
+        if (!v.is_object()) return {};
+        return check_strict_struct<D>(v);
+    }
+}
+
+template <typename T>
 auto stringify_struct(const T&) -> std::string {
     static_assert(detail::always_false_v<T>,
         "cfire::json::stringify_struct<T>: missing generated JSON reflection specialization for type");
@@ -808,6 +837,21 @@ template <typename T>
         return parse_struct<D>(obj.value());
     }
 #endif
+}
+
+template <typename T>
+[[nodiscard]] inline auto parse_strict(std::string_view payload) -> std::expected<T, cfire::Error> {
+    auto dv = parse_dynamic(payload);
+    if (!dv) return std::unexpected(dv.error());
+    if (auto ok = check_strict_value<T>(*dv); !ok) return std::unexpected(ok.error());
+    return parse<T>(payload);
+}
+
+template <typename T, typename V>
+    requires std::same_as<std::decay_t<V>, Value>
+[[nodiscard]] inline auto parse_strict(const V& val) -> std::expected<T, cfire::Error> {
+    if (auto ok = check_strict_value<T>(val); !ok) return std::unexpected(ok.error());
+    return parse<T>(stringify_dynamic(val));
 }
 
 template <typename T>

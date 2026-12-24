@@ -1617,9 +1617,14 @@ private:
 
                     cur_bb_ = fail_bb;
                     if (ex.fallback_val) {
-                        MirOperand fb = lower_expr_to_op(ex.fallback_val);
-                        push_stmt(MirStmtAssign{MirPlace{dest_local, {}}, MirRvUse{std::move(fb)}, sp});
-                        terminate_goto(join_bb);
+                        if (ex.fallback_val->type.is_void() || ex.fallback_val->type.is_never()) {
+                            (void)lower_expr_to_op(ex.fallback_val);
+                            set_term(MirTermUnreachable{});
+                        } else {
+                            MirOperand fb = lower_expr_to_op(ex.fallback_val);
+                            push_stmt(MirStmtAssign{MirPlace{dest_local, {}}, MirRvUse{std::move(fb)}, sp});
+                            terminate_goto(join_bb);
+                        }
                     } else if (!ex.handler_body.empty()) {
                         push_scope();
                         if (!ex.err_var.empty() && ex.err_var != "_") {

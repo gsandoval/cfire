@@ -146,6 +146,7 @@
         out << "declare void @cfire_ll_fmt_buf_append_view(ptr, ptr, i8, i8, i8, i8, i8, i8, i32, i32)\n";
         out << "declare void @cfire_ll_fmt_buf_append_i64(ptr, i64, i8, i8, i8, i8, i8, i8, i32, i32)\n";
         out << "declare void @cfire_ll_fmt_buf_append_u64(ptr, i64, i8, i8, i8, i8, i8, i8, i32, i32)\n";
+        out << "declare void @cfire_ll_fmt_buf_append_f32(ptr, float, i8, i8, i8, i8, i8, i8, i32, i32)\n";
         out << "declare void @cfire_ll_fmt_buf_append_f64(ptr, double, i8, i8, i8, i8, i8, i8, i32, i32)\n";
         out << "declare void @cfire_ll_fmt_buf_append_bool(ptr, i8, i8, i8, i8, i8, i8, i8, i32, i32)\n";
         out << "declare void @cfire_ll_fmt_buf_append_char(ptr, i32, i8, i8, i8, i8, i8, i8, i32, i32)\n";
@@ -196,6 +197,7 @@
         out << "declare void @cfire_ll_take_f32_from_bytes(ptr, ptr)\n";
         out << "declare void @cfire_ll_unpack_str_list(ptr, ptr)\n";
         out << std::format("declare void @cfire_ll_take_owned_str_array(ptr, {}, ptr)\n", st);
+        out << "declare void @cfire_ll_str_from_bytes_unchecked(ptr, ptr)\n";
         out << "declare void @cfire_ll_str_from_utf8_lossy(ptr, ptr)\n";
         out << "declare i8 @cfire_ll_str_from_utf8(ptr, ptr, ptr)\n";
         out << "declare void @cfire_ll_os_exit(i32) noreturn\n";
@@ -2703,6 +2705,22 @@
                 fn_body_ << std::format("  call void @cfire_ll_vec_slice_copy(ptr {}, {} {}, {} {}, i64 {}, i64 {}, i8 {}, i8 {}, ptr {}, i32 {}, ptr {}){}\n",
                                         vp, size_ty_, esz, size_ty_, ea, st_v, en_v, r.start ? 1 : 0, r.end ? 1 : 0,
                                         intern_str(span.source_path), span.line, outp, dbg);
+                const bool dst_is_borrow = (tt_.get(dst_t).kind == frontend::TypeKind::Borrow ||
+                                            tt_.get(dst_t).kind == frontend::TypeKind::MutBorrow);
+                if (!dst_is_borrow && type_needs_drop(el_t)) {
+                    std::string srcp_c = fresh_reg("vscsrc");
+                    std::string dstp_c = fresh_reg("vscdst");
+                    std::string ch = ensure_clone_helper(dst_t);
+                    fn_body_ << std::format("  {} = load %cfire.vec, ptr {}\n", srcp_c, outp);
+                    std::string tmp_s = fresh_reg("vsctmp");
+                    fn_body_ << std::format("  {} = alloca %cfire.vec\n  store %cfire.vec {}, ptr {}\n", tmp_s, srcp_c, tmp_s);
+                    fn_body_ << std::format("  {} = alloca %cfire.vec\n  store %cfire.vec zeroinitializer, ptr {}\n", dstp_c, dstp_c);
+                    fn_body_ << std::format("  call void {}(ptr {}, ptr {}){}\n", ch, tmp_s, dstp_c, dbg);
+                    fn_body_ << std::format("  call void @cfire_ll_vec_free(ptr {}, {} {}, {} {})\n", tmp_s, size_ty_, esz, size_ty_, ea);
+                    std::string res = fresh_reg("vsr");
+                    fn_body_ << std::format("  {} = load %cfire.vec, ptr {}\n", res, dstp_c);
+                    return res;
+                }
                 std::string res = fresh_reg("vsr");
                 fn_body_ << std::format("  {} = load %cfire.vec, ptr {}\n", res, outp);
                 return res;
@@ -4006,6 +4024,16 @@
             store_res(st, "i32");
             return;
         }
+        if (sn == "cfire::str_from_bytes_unchecked" && !args.empty()) {
+            std::string vv = emit_operand(args[0], operand_type(args[0]), span);
+            std::string vp = fresh_reg("u8v");
+            std::string op = fresh_reg("u8o");
+            std::string ov = fresh_reg("u8r");
+            fn_body_ << std::format("  {} = alloca %cfire.vec\n  store %cfire.vec {}, ptr {}\n  {} = alloca %cfire.str\n  call void @cfire_ll_str_from_bytes_unchecked(ptr {}, ptr {})\n  {} = load %cfire.str, ptr {}\n",
+                                    vp, vv, vp, op, vp, op, ov, op);
+            store_res(ov, "%cfire.str");
+            return;
+        }
         if (sn == "cfire::str_from_utf8_lossy" && !args.empty()) {
             std::string vv = emit_operand(args[0], operand_type(args[0]), span);
             std::string vp = fresh_reg("u8v");
@@ -4572,6 +4600,19 @@
                     fn_body_ << std::format("  {} = alloca %cfire.str\n  call void @cfire_ll_fmt_buf_finish(ptr {}, ptr {})\n", out, buf, out);
                     std::string v = fresh_reg("sv");
                     fn_body_ << std::format("  {} = load %cfire.str, ptr {}\n  store %cfire.str {}, ptr {}\n", v, out, v, emit_place_ptr(*dest, span));
+                }
+                return;
+            }
+            case ir::IrBuiltinOp::ByteSliceCast:
+            case ir::IrBuiltinOp::U8SliceCast: {
+                if (dest && !args.empty()) {
+                    auto [sp, sl] = str_data_and_len(args[0], span);
+                    std::string out = fresh_reg("bso");
+                    std::string vv = fresh_reg("bsv");
+                    fn_body_ << std::format("  {} = alloca %cfire.vec\n  call void @cfire_ll_str_bytes(ptr {}, {} {}, ptr {}){}\n",
+                                            out, sp, size_ty_, sl, out, dbg);
+                    fn_body_ << std::format("  {} = load %cfire.vec, ptr {}\n  store %cfire.vec {}, ptr {}\n",
+                                            vv, out, vv, emit_place_ptr(*dest, span));
                 }
                 return;
             }

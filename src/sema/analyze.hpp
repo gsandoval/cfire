@@ -523,6 +523,9 @@ namespace cfire::frontend {
                     if (!mp.empty() && mp != cf.normalize_pkg(decl_pkg)) {
                         cf.mark_qualifier_used(decl_path, mp);
                     }
+                    if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(bound); !leaf.empty()) {
+                        cf.mark_qualifier_used(decl_path, leaf);
+                    }
                     if (!scope_type_params.contains(bound)) {
                         if (const DeclVisInfo* dv = cf.lookup_type_vis(bound, decl_pkg)) {
                             cf.mark_type_used(dv->package_name, dv->name);
@@ -591,6 +594,9 @@ namespace cfire::frontend {
             std::string mp = CheckedFile::extract_mangled_pkg(tr.name);
             if (!mp.empty() && mp != cf.normalize_pkg(active_decl_pkg)) {
                 cf.mark_qualifier_used(src_path, mp);
+            }
+            if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(tr.name); !leaf.empty()) {
+                cf.mark_qualifier_used(src_path, leaf);
             }
             if (auto dot = tr.name.find('.'); dot != std::string::npos) {
                 cf.mark_qualifier_used(src_path, tr.name.substr(0, dot));

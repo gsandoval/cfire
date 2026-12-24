@@ -368,10 +368,32 @@
         if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
             id && (id->name == "assert_eq" || id->name == "assert_ne") &&
             !is_ident_in_scope_sema(id->name) && call.args.size() >= 2) {
+            auto is_none_lit = [](const ExprPtr& ex) -> bool {
+                if (!ex) return false;
+                const auto* lit = std::get_if<LiteralExpr>(&ex->node);
+                return lit && lit->kind == TokenKind::KwNone;
+            };
+            const bool a0_none = is_none_lit(call.args[0].value);
+            const bool a1_none = is_none_lit(call.args[1].value);
+            if (a0_none && a1_none) {
+                TypeId def_opt = cf_.type_table.make_optional(TypeId::Int64());
+                call.args[0].value->resolved_type_id = def_opt.index;
+                call.args[1].value->resolved_type_id = def_opt.index;
+            } else if (a0_none || a1_none) {
+                const std::size_t none_i = a0_none ? 0 : 1;
+                const std::size_t peer_i = a0_none ? 1 : 0;
+                TypeId peer_t = infer_expr_type_id_sema(call.args[peer_i].value);
+                if (cf_.type_table.is_optional(peer_t)) {
+                    call.args[none_i].value->resolved_type_id = peer_t.index;
+                } else if (is_concrete_checkable_type(peer_t) && !cf_.type_table.contains_type_param(peer_t)) {
+                    if (auto r = emit_error(diag_at(call.args[none_i].line, call.args[none_i].col, "cfire/TYPE-MISMATCH",
+                        std::format("'{}' cannot compare non-optional type '{}' with 'none'", id->name, cf_.type_table.to_string(peer_t)))); !r) return r;
+                }
+            }
             for (std::size_t i = 0; i < 2; ++i) {
                 const auto& a = call.args[i];
                 if (!a.value) continue;
-                if (const auto* lit = std::get_if<LiteralExpr>(&a.value->node); lit && lit->kind == TokenKind::KwNone) {
+                if (is_none_lit(a.value)) {
                     continue;
                 }
                 TypeId at = infer_expr_type_id_sema(a.value);
@@ -399,6 +421,60 @@
             }
             if ((id->name == "readln" || id->name == "input") && !is_ident_in_scope_sema(id->name)) {
                 if (auto r = emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("builtin '{}' has been removed; use 'cli.prompt(...)' for interactive prompts or 'os.stdin().read_line()' for stdin streams", id->name))); !r) return r;
+            }
+            if ((id->name == "embed_bytes" || id->name == "embed_str") && !is_ident_in_scope_sema(id->name)) {
+                if (call.args.size() != 1) {
+                    if (auto r = emit_error(diag_at(line, col, "cfire/WRONG-ARG-COUNT",
+                        std::format("'{}' requires exactly 1 constant string path argument; got {}", id->name, call.args.size()))); !r) return r;
+                } else {
+                    const auto* lit = call.args[0].value
+                        ? std::get_if<LiteralExpr>(&call.args[0].value->node)
+                        : nullptr;
+                    if (!lit || (lit->kind != TokenKind::String && lit->kind != TokenKind::RawString)) {
+                        if (auto r = emit_error(diag_at(line, col, "cfire/EMBED-NON-CONSTANT-PATH",
+                            std::format("'{}' requires a string literal file path known at compile time", id->name))); !r) return r;
+                    } else {
+                        std::string raw_path = lit->value;
+                        std::string decoded;
+                        if (lit->kind == TokenKind::RawString) {
+                            decoded = raw_path;
+                        } else {
+                            for (std::size_t pi = 0; pi < raw_path.size(); ++pi) {
+                                if (raw_path[pi] == '\\' && pi + 1 < raw_path.size()) {
+                                    char nc = raw_path[++pi];
+                                    if (nc == '\\') decoded.push_back('\\');
+                                    else if (nc == '"') decoded.push_back('"');
+                                    else if (nc == '/') decoded.push_back('/');
+                                    else { decoded.push_back('\\'); decoded.push_back(nc); }
+                                } else {
+                                    decoded.push_back(raw_path[pi]);
+                                }
+                            }
+                        }
+                        std::filesystem::path ep(decoded);
+                        if (ep.is_relative() && !path_.empty()) {
+                            ep = std::filesystem::path(path_).parent_path() / ep;
+                        }
+                        std::error_code ec;
+                        if (decoded.empty() || !std::filesystem::is_regular_file(ep, ec) || ec) {
+                            if (auto r = emit_error(diag_at(line, col, "cfire/EMBED-FILE-NOT-FOUND",
+                                std::format("'{}': file not found: '{}'", id->name, decoded))); !r) return r;
+                        } else {
+                            auto sz = std::filesystem::file_size(ep, ec);
+                            constexpr std::uintmax_t kMaxEmbedBytes = 64ULL * 1024ULL * 1024ULL;
+                            if (ec || sz > kMaxEmbedBytes) {
+                                if (auto r = emit_error(diag_at(line, col, "cfire/EMBED-FILE-TOO-LARGE",
+                                    std::format("'{}': file '{}' exceeds 64 MiB limit ({} bytes)", id->name, decoded, sz))); !r) return r;
+                            } else {
+                                auto canon = std::filesystem::weakly_canonical(ep, ec);
+                                std::string cs = (!ec && !canon.empty()) ? canon.generic_string() : ep.lexically_normal().generic_string();
+                                if (std::find(cf_.embedded_files.begin(), cf_.embedded_files.end(), cs) == cf_.embedded_files.end()) {
+                                    cf_.embedded_files.push_back(std::move(cs));
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if ((id->name == "shared" || id->name == "own") && !is_ident_in_scope_sema(id->name)) {
                 if (auto r = emit_error(diag_at(line, col, "cfire/INVALID-SMART-PTR-CTOR", std::format("cannot call '{}' directly as a constructor; use 'make({}[T], ...)' instead", id->name, id->name))); !r) return r;
@@ -472,7 +548,7 @@
                 return {};
             }
             if (obj_id && !is_ident_in_scope_sema(obj_id->name) &&
-                ((obj_id->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy")) ||
+                ((obj_id->name == "str" && (mem->field == "join" || mem->field == "from_utf8" || mem->field == "from_utf8_lossy" || mem->field == "from_bytes_unchecked")) ||
                  obj_id->name == "char")) {
                 if (obj_id->name == "str" && mem->field == "join") {
                     if (call.args.empty() || call.args.size() > 2) {
@@ -676,7 +752,7 @@
             if (!retired_call_reported && obj_id && !is_ident_in_scope_sema(obj_id->name)) {
                 if (obj_id->name == "str") {
                     if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-FIELD",
-                            std::format("type 'str' has no associated function '{}'; available: from_utf8, from_utf8_lossy, join", mem->field),
+                            std::format("type 'str' has no associated function '{}'; available: from_utf8, from_utf8_lossy, from_bytes_unchecked, join", mem->field),
                             {{"field", mem->field}})); !r) return r;
                     return {};
                 }
@@ -930,7 +1006,7 @@
                     if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/SHELL-INJECTION-RISK", std::format("shell command passed to 'os.{}' is not a constant string, so runtime data can inject shell syntax; use 'os.command(binary, args)' with separate arguments", mem->field))); !r) return r;
                 } else if ((!recv_id || recv_id->name != "os") && (mem->field == "exec" || mem->field == "query") &&
                            is_sql_receiver(mem->object)) {
-                    if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/SQL-INJECTION-RISK", std::format("SQL passed to '{}' is not a constant string, so runtime data can inject SQL; keep the statement constant and bind values with '?1', '?2' parameters", mem->field))); !r) return r;
+                    if (auto r = emit_error(diag_at(call.args[0].line, call.args[0].col, "cfire/SQL-INJECTION-RISK", std::format("SQL passed to '{}' is not a constant string, so runtime data can inject SQL; keep the statement constant and bind values with '?1', '?2' parameters (or use 'exec_script' for trusted multi-statement DDL/migrations)", mem->field))); !r) return r;
                 }
             }
         }
@@ -1220,7 +1296,7 @@
                 cid && !is_ident_in_scope_sema(cid->name)) {
                 auto is_callable_builtin = [](std::string_view n) -> bool {
                     return n == "println" || n == "print" || n == "eprintln" || n == "eprint" ||
-                           n == "format" || n == "readln" || n == "input" || n == "black_box" ||
+                           n == "format" || n == "embed_bytes" || n == "embed_str" || n == "readln" || n == "input" || n == "black_box" ||
                            n == "panic" || n == "assert" || n == "assert_eq" || n == "assert_ne" ||
                            n == "assert_true" || n == "assert_false" || n == "assert_ok" || n == "assert_err" ||
                            n == "error" || n == "Err" || n == "make" || n == "len" || n == "cap" ||
@@ -1363,7 +1439,7 @@
                 }
             }
             if (std_sig->ns_alias == "json" &&
-                (std_sig->name == "stringify" || std_sig->name == "parse" || std_sig->name == "schema")) {
+                (std_sig->name == "stringify" || std_sig->name == "parse" || std_sig->name == "parse_strict" || std_sig->name == "schema")) {
                 TypeId check_tid = TypeId::Unknown();
                 int diag_line = line;
                 int diag_col = col;
@@ -1373,7 +1449,7 @@
                     if (call.args[0].line > 0) diag_line = call.args[0].line;
                     if (call.args[0].col > 0) diag_col = call.args[0].col;
                     allow_top_borrow = true;
-                } else if ((std_sig->name == "parse" || std_sig->name == "schema") && !call.type_args.empty()) {
+                } else if ((std_sig->name == "parse" || std_sig->name == "parse_strict" || std_sig->name == "schema") && !call.type_args.empty()) {
                     check_tid = resolve_typeref(call.type_args[0]);
                 }
                 if (check_tid.is_valid()) {
@@ -2329,6 +2405,9 @@
                         std::string mp = CheckedFile::extract_mangled_pkg(pat.enum_prefix);
                         if (!mp.empty() && mp != cf_.normalize_pkg(pkg_name_)) {
                             cf_.mark_qualifier_used(path_, mp);
+                        }
+                        if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(pat.enum_prefix); !leaf.empty()) {
+                            cf_.mark_qualifier_used(path_, leaf);
                         }
                         if (const auto* en = resolve_enum_by_prefix_sema(pat.enum_prefix)) {
                             cf_.mark_type_used(en->package_name, en->name);

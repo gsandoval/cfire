@@ -140,6 +140,16 @@ struct Response {
         return r;
     }
 
+    [[nodiscard]] static auto bytes(int code, std::span<const std::uint8_t> payload, std::string_view content_type = "application/octet-stream") -> Response {
+        Response r;
+        r.status_code = code;
+        r.status = code;
+        r.status_text = status_text_for_code(code);
+        r.headers["content-type"] = content_type.empty() ? std::string("application/octet-stream") : detail::strip_crlf(content_type);
+        r.body.assign(reinterpret_cast<const char*>(payload.data()), payload.size());
+        return r;
+    }
+
     [[nodiscard]] static auto redirect(std::string_view location, int code = 302) -> Response {
         Response r;
         r.status_code = code;

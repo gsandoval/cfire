@@ -67,6 +67,16 @@ fn (mut self: Conn) rekey(new_key: str) -> void! {
     _ = new_key
 }
 
+/// Executes a trusted multi-statement SQL script (e.g. schema migrations separated by `;`). Never interpolate untrusted user input into `sql`; use `exec`/`query` with `?1`, `?2` bindings for data.
+/// - cpp: self.exec_script(sql)
+/// ```cf
+/// try db.exec_script(migration_sql)
+/// ```
+fn (mut self: Conn) exec_script(sql: str) -> void! {
+    _ = self
+    _ = sql
+}
+
 /// Executes a parameterized SQL statement (`?1`, `?2`, ...), including `[]f32` vector and `[]byte` BLOB parameters.
 /// - cpp: self.exec(sql, args...)
 /// ```cf

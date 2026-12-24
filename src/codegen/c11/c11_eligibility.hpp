@@ -516,10 +516,10 @@ private:
                     std::string_view sn = mir_.sym_name(c.sym);
                     if (is_supported_abi_intrinsic(sn) || is_scalar_ctor_name(sn) ||
                         sn == "cfire::sqlite::open" || sn == "cfire::sqlite::open_encrypted" ||
-                        sn == "cfire::json::parse" || sn == "cfire::json::stringify" ||
+                        sn == "cfire::json::parse" || sn == "cfire::json::parse_strict" || sn == "cfire::json::stringify" ||
                         sn == "cfire::json::schema" || sn == "cfire::json::parse_dynamic" ||
                         sn == "cfire::json::stringify_dynamic" || sn == "cfire::json::escape_string" ||
-                        sn == "cfire::char_from_u32" || sn == "cfire::str_from_utf8" || sn == "cfire::str_from_utf8_lossy" ||
+                        sn == "cfire::char_from_u32" || sn == "cfire::str_from_utf8" || sn == "cfire::str_from_utf8_lossy" || sn == "cfire::str_from_bytes_unchecked" ||
                         (sn == "cfire::bm::join" && !mc.args.empty()) ||
                         is_http_ws_direct_fn(mir_.cf_types, sn) ||
                         is_webui_direct_fn(mir_.cf_types, sn) ||
@@ -570,7 +570,7 @@ private:
                     }
                     if (is_sqlite_conn_type(tt, ot)) {
                         static const std::unordered_set<std::string_view> kSqliteMethods = {
-                            "close", "exec", "query", "query_scalar_i64", "query_scalar_f64", "query_scalar_str",
+                            "close", "exec", "exec_script", "query", "query_scalar_i64", "query_scalar_f64", "query_scalar_str",
                             "user_version", "set_user_version", "load_extension", "has_cipher_support",
                             "apply_key", "rekey"
                         };

@@ -1667,6 +1667,11 @@ template <typename T, std::size_t E>
     return std::string(sv);
 }
 
+[[nodiscard]] inline auto str_from_bytes_unchecked(std::span<const std::uint8_t> sp) -> std::string {
+    if (sp.empty()) return {};
+    return std::string(reinterpret_cast<const char*>(sp.data()), sp.size());
+}
+
 [[nodiscard]] inline auto str_from_utf8_lossy(std::span<const std::uint8_t> sp) -> std::string {
     std::string_view sv(reinterpret_cast<const char*>(sp.data()), sp.size());
     if (utf8::is_ascii(sv)) return std::string(sv);

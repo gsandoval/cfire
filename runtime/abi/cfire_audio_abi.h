@@ -165,6 +165,20 @@ void cfire_audio_wave_reverb_out(
     float tail_sec,
     cfire_owned_bytes* out_pcm
 );
+float cfire_audio_powf(float base, float exp);
+void cfire_audio_wave_mix_inplace(
+    float* dst,
+    size_t dst_count,
+    int32_t dst_sr,
+    int32_t dst_ch,
+    const float* src,
+    size_t src_count,
+    int32_t src_sr,
+    int32_t src_ch,
+    float offset_sec,
+    float gain,
+    float pan
+);
 void cfire_audio_wave_mix_out(
     const float* dst,
     size_t dst_count,
@@ -404,6 +418,7 @@ void cfire_audio_stream_play(cfire_audio_stream_t st);
 void cfire_audio_stream_pause(cfire_audio_stream_t st);
 void cfire_audio_stream_stop(cfire_audio_stream_t st);
 void cfire_audio_stream_close(cfire_audio_stream_t st);
+bool cfire_audio_stream_is_playing(cfire_audio_stream_t st);
 
 // Real-time polyphonic synth engine
 cfire_audio_polysynth_t cfire_audio_polysynth_create(int32_t sample_rate, int32_t max_voices);
@@ -480,6 +495,15 @@ void cfire_audio_polysynth_set_drum(
 );
 void cfire_audio_polysynth_set_pitch_bend(cfire_audio_polysynth_t ps, float semitones);
 void cfire_audio_polysynth_set_sustain_pedal(cfire_audio_polysynth_t ps, bool down);
+void cfire_audio_polysynth_set_volume(cfire_audio_polysynth_t ps, float volume);
+void cfire_audio_polysynth_set_reverb(
+    cfire_audio_polysynth_t ps,
+    float room,
+    float damp,
+    float predelay_ms,
+    float width,
+    float wet
+);
 void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id, float hz, float velocity);
 void cfire_audio_polysynth_note_off(cfire_audio_polysynth_t ps, int32_t voice_id);
 void cfire_audio_polysynth_all_notes_off(cfire_audio_polysynth_t ps);

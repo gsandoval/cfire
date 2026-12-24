@@ -154,6 +154,9 @@
                 if (!mp.empty() && mp != cf_.normalize_pkg(pkg_name_)) {
                     cf_.mark_qualifier_used(path_, mp);
                 }
+                if (std::string leaf = CheckedFile::extract_mangled_stdlib_leaf(cur.name); !leaf.empty()) {
+                    cf_.mark_qualifier_used(path_, leaf);
+                }
                 if (auto dot = cur.name.find('.'); dot != std::string::npos) {
                     cf_.mark_qualifier_used(path_, cur.name.substr(0, dot));
                 }

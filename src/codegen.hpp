@@ -169,6 +169,7 @@ public:
     int indent_ = 0;
     std::string cur_fn_{};
     std::string cur_fn_display_name_{};
+    std::string cur_init_var_name_{};
     std::string cur_pkg_{};
     std::unordered_set<std::string> colliding_fn_names_{};
     std::unordered_set<std::string> colliding_gv_names_{};

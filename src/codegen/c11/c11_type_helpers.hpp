@@ -1382,7 +1382,7 @@
             "cfire_rt_count_open_fds",
             "cfire_rt_set_release_build", "cfire_rt_is_release_build",
             "cfire_rt_set_app_icon_path", "cfire_rt_app_icon_path",
-            "cfire_fmt_i64", "cfire_fmt_u64", "cfire_fmt_f64", "cfire_fmt_bool", "cfire_fmt_str", "cfire_fmt_ptr",
+            "cfire_fmt_i64", "cfire_fmt_u64", "cfire_fmt_f32", "cfire_fmt_f64", "cfire_fmt_bool", "cfire_fmt_str", "cfire_fmt_ptr",
             "cfire_simd_dot_f32", "cfire_simd_cosine_f32", "cfire_simd_l2_f32",
             "cfire_simd_dot_f32_f64", "cfire_simd_cosine_f32_f64", "cfire_simd_l2_f32_f64",
             "cfire_ct_memeq", "cfire_ct_bytes_eq", "cfire_demangle",

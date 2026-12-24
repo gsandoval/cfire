@@ -1,6 +1,8 @@
 // runtime/src/audio.cpp — ext:audio C-ABI Implementation (libcfire_audio.a)
 
 #include "../abi/cfire_audio_abi.h"
+#include "../detail/cfire_portable_math.hpp"
+#pragma STDC FP_CONTRACT OFF
 #include "../abi/cfire_abi_cpp.hpp"
 #include "../cfire_web_host.h"
 
@@ -191,10 +193,10 @@ inline auto polyblep_residual(float t, float dt) noexcept -> float {
 }
 
 auto sample_oscillator_blep(int32_t kind, float phase, float phase_inc, OscNoiseState& st) noexcept -> float {
-    float p = phase - std::floor(phase);
+    float p = phase - cfire::pmath::floor(phase);
     float dt = std::clamp(phase_inc, 0.0f, 0.49f);
     switch (kind) {
-        case 0: return std::sin(p * kTwoPi);
+        case 0: return cfire::pmath::sin(p * kTwoPi);
         case 1: { // PolyBLEP anti-aliased Square
             float val = p < 0.5f ? 1.0f : -1.0f;
             val += polyblep_residual(p, dt);
@@ -377,15 +379,15 @@ struct Engine {
                 bool loop = sd.looping.load(std::memory_order_relaxed);
 
                 float pan_angle = (span + 1.0f) * (kPi * 0.25f);
-                float gain_l = std::cos(pan_angle) * svol;
-                float gain_r = std::sin(pan_angle) * svol;
+                float gain_l = cfire::pmath::cos(pan_angle) * svol;
+                float gain_r = cfire::pmath::sin(pan_angle) * svol;
                 double step = (static_cast<double>(sd.sample_rate) / static_cast<double>(std::max<std::int32_t>(1, sample_rate))) * static_cast<double>(spitch);
 
                 for (std::int32_t f = 0; f < frames; ++f) {
                     std::int32_t idx0 = static_cast<std::int32_t>(v.cursor_frame);
                     if (idx0 >= total_frames) {
                         if (loop) {
-                            v.cursor_frame = std::fmod(v.cursor_frame, static_cast<double>(total_frames));
+                            v.cursor_frame = cfire::pmath::fmod_d(v.cursor_frame, static_cast<double>(total_frames));
                             idx0 = static_cast<std::int32_t>(v.cursor_frame);
                         } else {
                             v.active = false;
@@ -981,7 +983,7 @@ void cfire_audio_wave_mix_tone_burst(
         float norm_t = static_cast<float>(f - start_f) / static_cast<float>(std::max<std::int32_t>(1, len_f));
         float freq = start_hz + (end_hz - start_hz) * norm_t;
         float phase_inc = std::max(1.0f, freq) / sr;
-        float env = std::exp(-std::max(0.0f, decay_rate) * local_t);
+        float env = cfire::pmath::exp(-std::max(0.0f, decay_rate) * local_t);
         if (atk_sec > 0.0f && local_t < atk_sec) env *= (local_t / atk_sec);
         float osc = sample_oscillator_blep(kind, phase, phase_inc, st);
         float val = osc * amp * env;
@@ -1009,7 +1011,7 @@ void cfire_audio_wave_mix_noise_burst(
     float atk_sec = std::min(0.002f, duration_sec * 0.2f);
     for (std::int32_t f = start_f; f < end_f; ++f) {
         float local_t = static_cast<float>(f - start_f) / sr;
-        float env = std::exp(-std::max(0.0f, decay_rate) * local_t);
+        float env = cfire::pmath::exp(-std::max(0.0f, decay_rate) * local_t);
         if (atk_sec > 0.0f && local_t < atk_sec) env *= (local_t / atk_sec);
         rng = rng * 1664525u + 1013904223u;
         float n = static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x00800000u) - 1.0f;
@@ -1385,8 +1387,8 @@ void cfire_audio_sound_play_ex(
     float safe_vol = std::isfinite(volume) ? volume : 1.0f;
     float safe_pitch = std::isfinite(pitch) ? pitch : 1.0f;
     float safe_pan = std::isfinite(pan) ? pan : 0.0f;
-    float final_gain = std::clamp(safe_vol * std::pow(10.0f, db_delta / 20.0f), 0.0f, 4.0f);
-    float final_pitch = std::clamp(safe_pitch * std::pow(2.0f, semi_delta / 12.0f), 0.125f, 4.0f);
+    float final_gain = std::clamp(safe_vol * cfire::pmath::pow(10.0f, db_delta / 20.0f), 0.0f, 4.0f);
+    float final_pitch = std::clamp(safe_pitch * cfire::pmath::pow(2.0f, semi_delta / 12.0f), 0.125f, 4.0f);
     float final_pan = std::clamp(safe_pan, -1.0f, 1.0f);
 
     {
@@ -1559,6 +1561,11 @@ void cfire_audio_stream_close(cfire_audio_stream_t st) {
         st->closed.store(true, std::memory_order_relaxed);
         st->clear();
     }
+}
+
+bool cfire_audio_stream_is_playing(cfire_audio_stream_t st) {
+    if (!st) return false;
+    return st->playing.load(std::memory_order_relaxed) && !st->closed.load(std::memory_order_relaxed);
 }
 
 } // extern "C"

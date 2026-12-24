@@ -65,6 +65,7 @@ struct ExecutableSpec {
     std::vector<std::string> targets{"native"};
     std::string out_dir{};
     std::string web_profile{"auto"};
+    std::string backend{};
     std::vector<std::string> frameworks{};
     std::vector<std::string> libraries{};
     std::vector<std::string> pkg_config{};
@@ -106,6 +107,7 @@ struct TestSpec {
     std::vector<std::pair<std::string, std::string>> env{};
     std::vector<std::string> inputs{};
     std::string filter{};
+    std::string backend{};
     std::uint64_t fuzz_runs{0};
     std::uint64_t seed{0};
     std::uint64_t bench_time_ms{0};
@@ -143,6 +145,7 @@ struct ParsedBuildCf {
     std::vector<std::string> ldflags{};
     std::vector<std::string> sources{};
     std::string swift_bridging_header{};
+    std::string backend{};
 };
 
 struct BuildPlan {
@@ -152,6 +155,7 @@ struct BuildPlan {
     std::vector<std::string> local_cf_packages{};
     std::vector<std::string> resolved_cf_files{};
     std::vector<std::string> resolved_build_cfs{};
+    std::vector<std::string> embedded_files{};
     std::vector<std::string> auto_linked{};
     std::vector<std::string> pkg_config_deps{};
     std::vector<std::string> queried_pkg_configs{};
@@ -744,6 +748,13 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 exe_spec.out_dir = eval_str(*fld.value);
             } else if (fld.name == "WebProfile" || fld.name == "web_profile") {
                 exe_spec.web_profile = eval_str(*fld.value);
+            } else if (fld.name == "Backend" || fld.name == "backend") {
+                std::string bm = eval_str(*fld.value);
+                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
+                    eval_err = invalid_val(fld.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm)).error();
+                    return;
+                }
+                exe_spec.backend = std::move(bm);
             } else if (fld.name == "UrlSchemes" || fld.name == "url_schemes") {
                 collect_str_or_arr(*fld.value, exe_spec.url_schemes);
             } else if (fld.name == "SignIdentity" || fld.name == "sign_identity") {
@@ -874,6 +885,13 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 collect_str_or_arr(*fld.value, ts.inputs);
             } else if (fld.name == "Filter" || fld.name == "filter") {
                 ts.filter = eval_str(*fld.value);
+            } else if (fld.name == "Backend" || fld.name == "backend") {
+                std::string bm = eval_str(*fld.value);
+                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
+                    eval_err = invalid_val(fld.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm)).error();
+                    return;
+                }
+                ts.backend = std::move(bm);
             } else if (fld.name == "FuzzRuns" || fld.name == "fuzz_runs") {
                 ts.fuzz_runs = eval_u64(*fld.value, fld.name);
             } else if (fld.name == "Seed" || fld.name == "seed") {
@@ -1024,6 +1042,18 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 } else {
                     return invalid_val(arg.value->line, "build.Package expects a configuration struct literal");
                 }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            continue;
+        }
+        if (builder_field == "Backend") {
+            for (const auto& arg : call->args) {
+                if (!arg.value) continue;
+                std::string bm = eval_str(*arg.value);
+                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
+                    return invalid_val(arg.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm));
+                }
+                parsed.backend = std::move(bm);
             }
             if (!eval_err.empty()) return std::unexpected(eval_err);
             continue;

@@ -858,7 +858,10 @@
             if (ft == frontend::TypeId::Bool()) {
                 return std::format("    cfire_c11_fmt_buf_append_owned(_b, cfire_fmt_bool(({}) ? 1 : 0, {}));\n", val_e, def_spec);
             }
-            if (ftd.kind == frontend::TypeKind::Float32 || ftd.kind == frontend::TypeKind::Float64) {
+            if (ftd.kind == frontend::TypeKind::Float32) {
+                return std::format("    cfire_c11_fmt_buf_append_owned(_b, cfire_fmt_f32((float)({}), {}));\n", val_e, def_spec);
+            }
+            if (ftd.kind == frontend::TypeKind::Float64) {
                 return std::format("    cfire_c11_fmt_buf_append_owned(_b, cfire_fmt_f64((double)({}), {}));\n", val_e, def_spec);
             }
             if (ftd.kind == frontend::TypeKind::Uint8 || ftd.kind == frontend::TypeKind::Uint16 ||
@@ -1105,7 +1108,9 @@
             out << std::format("        cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_bool(({}) ? 1 : 0, {}));\n", buf_var, val_s, spec_init);
         } else if (vt == frontend::TypeId::Char()) {
             out << std::format("        cfire_c11_fmt_buf_append_owned(&{}, cfire_c11_fmt_char_val((uint32_t)({}), {}));\n", buf_var, val_s, spec_init);
-        } else if (vd.kind == frontend::TypeKind::Float32 || vd.kind == frontend::TypeKind::Float64) {
+        } else if (vd.kind == frontend::TypeKind::Float32) {
+            out << std::format("        cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_f32((float)({}), {}));\n", buf_var, val_s, spec_init);
+        } else if (vd.kind == frontend::TypeKind::Float64) {
             out << std::format("        cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_f64((double)({}), {}));\n", buf_var, val_s, spec_init);
         } else if (vd.kind == frontend::TypeKind::Uint8 || vd.kind == frontend::TypeKind::Uint16 ||
                    vd.kind == frontend::TypeKind::Uint32 || vd.kind == frontend::TypeKind::Uint64 ||
@@ -1609,7 +1614,8 @@
                     out << std::format("        cfire_c11_fmt_buf {} = cfire_c11_fmt_buf_init();\n", fb);
                     out << std::format("        {}(&{}, {}, false);\n", fnh, fb, val);
                     expr = std::format("cfire_c11_fmt_buf_finish(&{})", fb);
-                } else if (std_.kind == frontend::TypeKind::Float32 || std_.kind == frontend::TypeKind::Float64) expr = std::format("cfire_fmt_f64((double)({}), {})", val, def_spec);
+                } else if (std_.kind == frontend::TypeKind::Float32) expr = std::format("cfire_fmt_f32((float)({}), {})", val, def_spec);
+                else if (std_.kind == frontend::TypeKind::Float64) expr = std::format("cfire_fmt_f64((double)({}), {})", val, def_spec);
                 else if (std_.kind == frontend::TypeKind::Uint8 || std_.kind == frontend::TypeKind::Uint16 ||
                          std_.kind == frontend::TypeKind::Uint32 || std_.kind == frontend::TypeKind::Uint64 ||
                          std_.kind == frontend::TypeKind::Usize || std_.kind == frontend::TypeKind::Byte) {
@@ -2128,18 +2134,46 @@
                         out << std::format("        {} {} = {};\n", c_type_name(ot), lv, os);
                         out << std::format("        cfire_owned_vec {} = {{ {}.data, {}u, 0u }};\n", av, lv, otd.array_len);
                     }
-                    std::string expr = dst_is_borrow
-                        ? std::format("cfire_c11_vec_slice_view({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), {}, {})",
-                              av, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, fesc, asg.span.line)
-                        : std::format("cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {})",
-                              av, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                    std::string expr;
+                    if (!dst_is_borrow && type_needs_drop(el) && !is_move_only_or_own_type(el)) {
+                        std::string sv = fresh_tmp("_slv");
+                        (void)ensure_type_helpers(el);
+                        std::string cl_fn = (el == frontend::TypeId::Str())
+                            ? std::string("cfire_c11_str_clone_owned")
+                            : ("cfire_clone_" + type_helper_tag(el));
+                        out << std::format("        cfire_owned_vec {} = cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {});\n",
+                            sv, av, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                        out << std::format("        {{ {}* _se = ({}*){}.ptr; for (size_t _si = 0u; _si < {}.len; ++_si) {{ _se[_si] = {}(_se[_si]); }} }}\n",
+                            ec, ec, sv, sv, cl_fn);
+                        expr = sv;
+                    } else {
+                        expr = dst_is_borrow
+                            ? std::format("cfire_c11_vec_slice_view({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), {}, {})",
+                                  av, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, fesc, asg.span.line)
+                            : std::format("cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {})",
+                                  av, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                    }
                     out << emit_assign_to_place(fi, fn, asg.place, dst_t, expr, out, asg.span);
                 } else {
-                    std::string expr = dst_is_borrow
-                        ? std::format("cfire_c11_vec_slice_view({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), {}, {})",
-                              os, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, fesc, asg.span.line)
-                        : std::format("cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {})",
-                              os, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                    std::string expr;
+                    if (!dst_is_borrow && type_needs_drop(el) && !is_move_only_or_own_type(el)) {
+                        std::string sv = fresh_tmp("_slv");
+                        (void)ensure_type_helpers(el);
+                        std::string cl_fn = (el == frontend::TypeId::Str())
+                            ? std::string("cfire_c11_str_clone_owned")
+                            : ("cfire_clone_" + type_helper_tag(el));
+                        out << std::format("        cfire_owned_vec {} = cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {});\n",
+                            sv, os, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                        out << std::format("        {{ {}* _se = ({}*){}.ptr; for (size_t _si = 0u; _si < {}.len; ++_si) {{ _se[_si] = {}(_se[_si]); }} }}\n",
+                            ec, ec, sv, sv, cl_fn);
+                        expr = sv;
+                    } else {
+                        expr = dst_is_borrow
+                            ? std::format("cfire_c11_vec_slice_view({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), {}, {})",
+                                  os, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, fesc, asg.span.line)
+                            : std::format("cfire_c11_vec_slice({}, {}, (int64_t)({}), {}, (int64_t)({}), sizeof({}), _Alignof({}), {}, {})",
+                                  os, sr->start ? "true" : "false", st_s, sr->end ? "true" : "false", en_s, ec, ec, fesc, asg.span.line);
+                    }
                     out << emit_assign_to_place(fi, fn, asg.place, dst_t, expr, out, asg.span);
                 }
             }
@@ -3711,10 +3745,11 @@
         store_res("0");
     }
 
-    [[nodiscard]] auto ensure_json_parse_helper(frontend::TypeId tid) -> std::string {
+    [[nodiscard]] auto ensure_json_parse_helper(frontend::TypeId tid, bool strict = false) -> std::string {
         if (!tid.is_valid() || tid.is_unknown()) tid = frontend::TypeId::Int64();
-        std::string fname = "cfire_json_parse_h" + fnv1a64_hex12(tt_.to_string(tid));
-        if (!json_parse_emitted_.insert(tid.index).second) return fname;
+        std::string fname = std::string(strict ? "cfire_json_parse_strict_h" : "cfire_json_parse_h") + fnv1a64_hex12(tt_.to_string(tid));
+        const std::uint64_t cache_key = (static_cast<std::uint64_t>(tid.index) << 1) | (strict ? 1u : 0u);
+        if (!json_parse_emitted_.insert(cache_key).second) return fname;
 
         std::string ct = c_type_name(tid);
         std::string drop_fn = type_needs_drop(tid) ? ensure_type_helpers(tid) : std::string{};
@@ -3734,7 +3769,7 @@
             pb << "    return CFIRE_OK;\n";
         } else if (td.kind == frontend::TypeKind::Optional) {
             frontend::TypeId inner = (td.elem_type.is_valid() && !td.elem_type.is_void()) ? td.elem_type : frontend::TypeId::Int64();
-            std::string ipfn = ensure_json_parse_helper(inner);
+            std::string ipfn = ensure_json_parse_helper(inner, strict);
             pb << "    if (cfire_json_is_null(_jv)) {\n";
             if (!drop_fn.empty()) pb << std::format("        {}(_out);\n", drop_fn);
             pb << "        memset(_out, 0, sizeof(*_out));\n";
@@ -3775,7 +3810,7 @@
         } else if (td.kind == frontend::TypeKind::Slice) {
             frontend::TypeId el = td.elem_type.is_valid() ? td.elem_type : frontend::TypeId::Int64();
             std::string ec = c_type_name(el);
-            std::string epfn = ensure_json_parse_helper(el);
+            std::string epfn = ensure_json_parse_helper(el, strict);
             std::string edrop = type_needs_drop(el) ? ensure_type_helpers(el) : std::string{};
             pb << "    if (!cfire_json_is_array(_jv)) {\n";
             pb << "        cfire_c11_fmt_buf _eb = cfire_c11_fmt_buf_init();\n";
@@ -3858,6 +3893,26 @@
             pb << "        return 1;\n";
             pb << "    }\n";
             pb << std::format("    {} _s = {{0}};\n", ct);
+            if (sm && strict) {
+                std::vector<std::string> jkeys;
+                for (const auto& f : sm->fields) {
+                    std::string jkey = (f.json_key == "-") ? std::string{} : (!f.json_key.empty() ? f.json_key : f.name);
+                    if (!jkey.empty()) jkeys.push_back(std::move(jkey));
+                }
+                if (jkeys.empty()) {
+                    pb << std::format("    if (cfire_json_check_known_keys(_jv, NULL, 0u, (cfire_str_view){{ {}, {}u }}, _err) != CFIRE_OK) return 1;\n",
+                        c_escape_string(qn), qn.size());
+                } else {
+                    pb << "    {\n        static const cfire_str_view _jkeys[] = {";
+                    for (std::size_t ki = 0; ki < jkeys.size(); ++ki) {
+                        if (ki > 0) pb << ", ";
+                        pb << std::format("{{ {}, {}u }}", c_escape_string(jkeys[ki]), jkeys[ki].size());
+                    }
+                    pb << " };\n";
+                    pb << std::format("        if (cfire_json_check_known_keys(_jv, _jkeys, {}u, (cfire_str_view){{ {}, {}u }}, _err) != CFIRE_OK) return 1;\n    }}\n",
+                        jkeys.size(), c_escape_string(qn), qn.size());
+                }
+            }
             if (sm) {
                 for (const auto& f : sm->fields) {
                     std::string jkey = (f.json_key == "-") ? std::string{} : (!f.json_key.empty() ? f.json_key : f.name);
@@ -3891,7 +3946,7 @@
                         }
                     }
                     if (jkey.empty()) continue;
-                    std::string fpfn = ensure_json_parse_helper(f.type);
+                    std::string fpfn = ensure_json_parse_helper(f.type, strict);
                     pb << "    {\n";
                     pb << "        cfire_json_value _fv = { NULL };\n";
                     pb << std::format("        bool _found = cfire_json_obj_lookup_borrowed(_jv, (cfire_str_view){{ {}, {}u }}, &_fv);\n",
@@ -4006,7 +4061,9 @@
         } else if (tid == frontend::TypeId::Bool()) {
             sb << "    if (_v) cfire_c11_fmt_buf_append_bytes(_b, \"true\", 4u);\n";
             sb << "    else cfire_c11_fmt_buf_append_bytes(_b, \"false\", 5u);\n";
-        } else if (td.kind == frontend::TypeKind::Float32 || td.kind == frontend::TypeKind::Float64) {
+        } else if (td.kind == frontend::TypeKind::Float32) {
+            sb << std::format("    cfire_c11_fmt_buf_append_owned(_b, cfire_fmt_f32((float)_v, {}));\n", def_spec);
+        } else if (td.kind == frontend::TypeKind::Float64) {
             sb << std::format("    cfire_c11_fmt_buf_append_owned(_b, cfire_fmt_f64((double)_v, {}));\n", def_spec);
         } else if (td.kind == frontend::TypeKind::Uint8 || td.kind == frontend::TypeKind::Byte ||
                    td.kind == frontend::TypeKind::Uint16 || td.kind == frontend::TypeKind::Uint32 ||
@@ -4161,7 +4218,10 @@
         } else if (el_t == frontend::TypeId::Bool()) {
             out << std::format("            cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_bool(({}) ? 1 : 0, {}));\n",
                 jb, elem_expr, def_spec);
-        } else if (eld.kind == frontend::TypeKind::Float32 || eld.kind == frontend::TypeKind::Float64) {
+        } else if (eld.kind == frontend::TypeKind::Float32) {
+            out << std::format("            cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_f32((float)({}), {}));\n",
+                jb, elem_expr, def_spec);
+        } else if (eld.kind == frontend::TypeKind::Float64) {
             out << std::format("            cfire_c11_fmt_buf_append_owned(&{}, cfire_fmt_f64((double)({}), {}));\n",
                 jb, elem_expr, def_spec);
         } else if (eld.kind == frontend::TypeKind::Uint8 || eld.kind == frontend::TypeKind::Byte ||
@@ -4489,6 +4549,18 @@
                     ? "(cfire_str_view){ \"text/html; charset=utf-8\", 24u }"
                     : "(cfire_str_view){ \"text/plain; charset=utf-8\", 25u }");
             store_res(std::format("cfire_http_make_response((int32_t)({}), {}, {})", code_s, ctype_lit, body_sv));
+            return;
+        }
+        if (ns == "http" && (lf == "Response::bytes" || lf == "Response.bytes")) {
+            auto slots = resolve_labeled_args(mc.args, mc.arg_labels, {"code", "payload", "content_type"});
+            std::string code_s = slots[0] ? emit_operand(fi, fn, *slots[0], out, mc.span, false) : "200";
+            std::string bv = slots[1] ? emit_operand(fi, fn, *slots[1], out, mc.span, false) : "((cfire_owned_vec){ NULL, 0u, 0u })";
+            std::string btmp = fresh_tmp("_hbp");
+            out << std::format("        cfire_owned_vec {} = {};\n", btmp, bv);
+            std::string ctype_sv = slots[2] ? emit_sv(slots[2], "application/octet-stream")
+                : "(cfire_str_view){ \"application/octet-stream\", 24u }";
+            store_res(std::format("cfire_http_make_response((int32_t)({}), {}, (cfire_str_view){{ (const char*){}.ptr, {}.len }})",
+                code_s, ctype_sv, btmp, btmp));
             return;
         }
         if (ns == "http" && (lf == "Response::redirect" || lf == "Response.redirect")) {
@@ -6834,6 +6906,14 @@
         std::string rv = fresh_tmp("_sq");
         out << std::format("        {} {} = {{0}};\n", rc, rv);
 
+        if (m == "exec_script" && !mc.args.empty()) {
+            frontend::TypeId sqlt = operand_mir_type(fn, lmap, mc.args[0]);
+            std::string sqlv = to_str_view_expr(emit_operand(fi, fn, mc.args[0], out, mc.span, false), sqlt);
+            out << std::format("        {}.is_ok = (cfire_sqlite_exec_script({}, {}, &{}.data.err) == CFIRE_OK) ? 1 : 0;\n",
+                rv, dbp, sqlv, rv);
+            store_res(rv);
+            return;
+        }
         if (m == "exec" && !mc.args.empty()) {
             frontend::TypeId sqlt = operand_mir_type(fn, lmap, mc.args[0]);
             std::string sqlv = to_str_view_expr(emit_operand(fi, fn, mc.args[0], out, mc.span, false), sqlt);
@@ -8420,6 +8500,10 @@
                     store_call_res(sv);
                     return;
                 }
+                if (sn == "cfire::str_from_bytes_unchecked") {
+                    store_call_res(std::format("cfire_c11_str_from_bytes_unchecked({})", arg_s(0)));
+                    return;
+                }
                 if (sn == "cfire::str_from_utf8_lossy") {
                     store_call_res(std::format("cfire_c11_str_from_utf8_lossy({})", arg_s(0)));
                     return;
@@ -8488,7 +8572,8 @@
                 store_call_res(std::format("cfire_json_stringify_dynamic({}, {})", v0, ind));
                 return;
             }
-            if (sn == "cfire::json::parse" && !mc.args.empty()) {
+            if ((sn == "cfire::json::parse" || sn == "cfire::json::parse_strict") && !mc.args.empty()) {
+                const bool is_strict_json = (sn == "cfire::json::parse_strict");
                 frontend::TypeId t_type = (!cd->type_args.empty() && cd->type_args[0].is_valid())
                     ? cd->type_args[0]
                     : ((dst_t.is_valid() && tt_.get(dst_t).kind == frontend::TypeKind::Fallible) ? tt_.unwrap_fallible(dst_t) : frontend::TypeId::Unknown());
@@ -8525,7 +8610,7 @@
                     out << std::format("            {}.data.ok = cfire_owned_str_copy({}.ptr, {}.len); {}.is_ok = 1;\n", rv, svv, svv, rv);
                     out << "        }\n";
                 } else {
-                    std::string pfn = ensure_json_parse_helper(t_type);
+                    std::string pfn = ensure_json_parse_helper(t_type, is_strict_json);
                     out << "        {\n            cfire_json_value _jroot = { NULL };\n";
                     out << std::format("            if (cfire_json_parse_dynamic({}, &_jroot, &{}.data.err) == CFIRE_OK) {{\n", psv, rv);
                     out << std::format("                if ({}(_jroot, (cfire_str_view){{ NULL, 0u }}, &{}.data.ok, &{}.data.err) == CFIRE_OK) {{ {}.is_ok = 1; }}\n",
@@ -8592,6 +8677,11 @@
                 out << std::format("        {}.is_ok = cfire_c11_str_from_utf8({}, &{}.data.ok, &{}.data.err) ? 1 : 0;\n",
                     rv, a0, rv, rv);
                 store_call_res(rv);
+                return;
+            }
+            if (sn == "cfire::str_from_bytes_unchecked" && !mc.args.empty()) {
+                std::string a0 = emit_operand(fi, fn, mc.args[0], out, mc.span, false);
+                store_call_res(std::format("cfire_c11_str_from_bytes_unchecked({})", a0));
                 return;
             }
             if (sn == "cfire::str_from_utf8_lossy" && !mc.args.empty()) {
@@ -9374,6 +9464,10 @@
             out << std::format("        {}.is_ok = cfire_c11_str_from_utf8({}, &{}.data.ok, &{}.data.err) ? 1 : 0;\n", v, a0, v, v);
             store_res(v);
             return;
+        }
+        if (mname == "from_bytes_unchecked" && !args.empty()) {
+            std::string a0 = emit_operand(fi, fn, args[0], out, mc.span, false);
+            store_res(std::format("cfire_c11_str_from_bytes_unchecked({})", a0)); return;
         }
         if (mname == "from_utf8_lossy" && !args.empty()) {
             std::string a0 = emit_operand(fi, fn, args[0], out, mc.span, false);
@@ -10209,7 +10303,8 @@
                 out << "            default: break;\n        }\n";
                 return eb;
             }
-            if (d.kind == frontend::TypeKind::Float32 || d.kind == frontend::TypeKind::Float64) return std::format("cfire_fmt_f64((double)({}), {})", v, def_spec);
+            if (d.kind == frontend::TypeKind::Float32) return std::format("cfire_fmt_f32((float)({}), {})", v, def_spec);
+            if (d.kind == frontend::TypeKind::Float64) return std::format("cfire_fmt_f64((double)({}), {})", v, def_spec);
             if (d.kind == frontend::TypeKind::Uint8 || d.kind == frontend::TypeKind::Uint16 ||
                 d.kind == frontend::TypeKind::Uint32 || d.kind == frontend::TypeKind::Uint64 ||
                 d.kind == frontend::TypeKind::Usize || d.kind == frontend::TypeKind::Byte) {

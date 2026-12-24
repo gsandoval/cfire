@@ -105,23 +105,37 @@ fn main() {
     for s in fx.samples {
         assert(s >= -2.0 && s <= 2.0)
     }
-    // Verify reverb shortcut auto-extends tail
+    // Verify reverb shortcut & ReverbOpts default auto-extend tail
     mut rev_tail := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.05, 0.5)
     before_frames := rev_tail.frame_count()
     rev_tail.reverb(0.4, 0.2)
     assert(rev_tail.frame_count() > before_frames)
+    mut rev_opts_tail := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.05, 0.5)
+    rev_opts_tail.reverb_ex(audio.ReverbOpts{room: 0.4, wet: 0.2})
+    assert(rev_opts_tail.frame_count() > before_frames)
     // Verify wet=1.0 produces zero dry bleed on frame 0 (before predelay)
     mut dry_imp := audio.create_wave(0.05, 48000, 2)
     dry_imp.samples[0] = 1.0
     dry_imp.samples[1] = 1.0
-    dry_imp.apply_reverb(audio.ReverbOpts{room: 0.4, predelay_ms: 10.0, wet: 1.0, tail_sec: 0.05})
+    dry_imp.reverb_ex(audio.ReverbOpts{room: 0.4, predelay_ms: 10.0, wet: 1.0, tail_sec: 0.05})
     assert(dry_imp.samples[0].abs() < 0.0001)
+    fx.filter_ex(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 2400.0})
+    fx.chorus_ex(audio.ChorusOpts{depth_ms: 3.5, rate_hz: 0.8, wet: 0.25})
     fx.reverb(0.3, 0.15)
     fx.echo(0.04, 0.25, 0.2)
+    fx.reverb_ex(audio.ReverbOpts{room: 0.3, wet: 0.15, tail_sec: 0.05})
+    fx.delay_ex(audio.DelayOpts{time_sec: 0.04, feedback: 0.25, wet: 0.2, tail_sec: 0.05})
     fx.apply_reverb(audio.ReverbOpts{room: 0.3, wet: 0.15, tail_sec: 0.05})
     fx.delay(audio.DelayOpts{time_sec: 0.04, feedback: 0.25, wet: 0.2, tail_sec: 0.05})
+    fx.mix_noise_burst(0.0, 0.02, 0.2, 12.0, u32(5), audio.Waveform::PinkNoise)
     fx.mix(tone, audio.MixOpts{offset_sec: 0.01, gain: 0.5, gain_db: -3.0, pan: -0.2})
     fx.append(tone, 0.005)
+    // Verify Wave.clone deep copy
+    mut fx_copy := fx.clone()
+    assert_eq(fx_copy.frame_count(), fx.frame_count())
+    orig_s0 := fx.samples[0]
+    fx_copy.samples[0] = orig_s0 + f32(0.5)
+    assert((fx.samples[0] - orig_s0).abs() < 0.0001)
     // Verify append resamples mismatched sample rate & channel count
     mut base_48 := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.05, 0.5, 48000)
     mono_22 := audio.create_wave(0.05, 22050, 1)
@@ -151,6 +165,16 @@ fn main() {
     bank.play(audio.PlayOpts{pitch_jitter: 0.15})
     bank.set_cooldown_ms(10)
     bank.stop_all()
+    // Verify Stream transport parity (play, is_playing, pause, resume, close)
+    st := try audio.open_stream(48000, 2)
+    st.play()
+    assert(st.is_playing())
+    st.pause()
+    assert(!st.is_playing())
+    st.resume()
+    assert(st.is_playing())
+    st.close()
+    assert(!st.is_playing())
     audio.step_mixer(64)
 
     println("ext:audio ok")

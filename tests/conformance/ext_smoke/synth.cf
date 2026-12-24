@@ -2,6 +2,7 @@
 // | ext:audio/synth ok
 package main
 
+import "core:crypto/sha256"
 import "core:json"
 import "core:os"
 import "ext:audio"
@@ -218,7 +219,7 @@ fn main() {
     assert(check_bounded(voice_morph, 1.0))
     assert(check_bounded(voice_bark, 1.0))
     assert(check_bounded(synth.solo_vocal().render_hz(220.0, 0.2, 0.8), 1.0))
-    assert(check_bounded(synth.choir_pad().render_chord(["C4", "E4", "G4"], 0.25), 1.0))
+    assert(check_bounded(synth.choir_pad().render_chord(["C4", "E4", "G4"], 0.25, 0.02, 0.85, 48000, u32(7)), 1.0))
     assert(check_bounded(synth.whisper_voice().render("D4", 0.2), 1.0))
     assert(check_bounded(synth.robot_vocoder().render("G3", 0.2), 1.0))
     assert(check_bounded(synth.char_bark_gruff().render_bark("Halt!", "A2", 1.0), 1.0))
@@ -240,14 +241,24 @@ fn main() {
     assert(check_bounded(synth.sci_fi_ui().render("G5", 0.15), 1.0))
     assert(check_bounded(synth.bowed_strings().render_chord(audio.chord_notes("Am7", 3), 0.35), 1.0))
     assert(check_bounded(synth.brass_stab().render_chord(audio.chord_notes("Fmaj7", 3), 0.25), 1.0))
-    assert(check_bounded(synth.render_instrument(synth.ui_crystal().instrument(), "C5", 0.2), 1.0))
+    inst_c := synth.ui_crystal().instrument()
+    assert(check_bounded(inst_c.render("C5", 0.2), 1.0))
+    assert(check_bounded(inst_c.render_hz(523.25, 0.15), 1.0))
+    assert(check_bounded(inst_c.render_chord(["C5", "E5", "G5"], 0.25), 1.0))
+    assert_eq(inst_c.render_variants("C5", 3, 0.12).length(), i64(3))
+    assert_eq(synth.piano_felt().render_variants("C4", 2, 0.12).length(), i64(2))
+    assert_eq(synth.harp().render_variants("G4", 2, 0.12).length(), i64(2))
+    assert_eq(synth.solo_vocal().render_variants("A4", 2, 0.12).length(), i64(2))
+    assert_eq(synth.synth_pluck().render_variants("C5", 2, 0.12).length(), i64(2))
+    assert(check_bounded(synth.render_instrument(inst_c, "C5", 0.2), 1.0))
 
-    // 5. Guided 3-layer SoundDesign + distinct variants regression (PinkNoise transient + tonal Key)
+    // 5. Guided 3-layer SoundDesign + distinct variants regression (PinkNoise transient + tonal Key + chord)
     mut sd := synth.design(0.18, 48000)
     sd.add_wave(synth.ui_click_mech().render(), 0.0, -8.0, 0.0)
-    sd.add_transient(6.0, 3200.0, 2.0, -9.0)
-    sd.add_drum(synth.ui_click_mech(), 0.0, -4.0)
-    sd.add_note(synth.ui_crystal().instrument(), "G5", 0.01, 0.14, -6.0, 0.1)
+    sd.add_transient(6.0, 3200.0, 2.0, -9.0, audio.Waveform::PinkNoise, 0.002, -0.1)
+    sd.add_drum(synth.ui_click_mech(), 0.0, -4.0, 0.0, 0.85)
+    sd.add_note(synth.ui_crystal().instrument(), "G5", 0.01, 0.14, -6.0, 0.1, 0.78)
+    sd.add_chord(synth.ui_crystal().instrument(), ["C5", "G5"], 0.02, 0.14, 0.015, -9.0, 0.0, 0.7)
     sd_vars := sd.render_variants(4)
     assert_eq(sd_vars.length(), i64(4))
     assert(check_bounded(sd.render(u32(7)), 0.99))
@@ -275,12 +286,12 @@ fn main() {
     seq.swing_div = 0.5
     seq.set_track("drums")
     seq.drum_grid(synth.kick_808(), "X... x... | X... ..o.", 0.25)
-    seq.drum_grid(synth.hihat_closed(), "x.o. x.o. | x.o. x.o.", 0.25, 0.2, -4.0)
+    seq.drum_grid(synth.hihat_closed(), "x.o. x.o. | x.o. x.o.", 0.25, -4.0, 0.2)
     seq.set_track("keys")
-    seq.note(synth.harp().instrument(), 0.5, "E5", 0.5, 0.7, 0.1, -2.0)
+    seq.note(synth.harp().instrument(), 0.5, "E5", 0.5, 0.7, -2.0, 0.1)
     seq.chord(synth.rhodes().instrument(), 0.0, ["C4", "E4", "G4"], 1.5, 0.02, 0.75, -1.0, 0.0)
-    seq.arpeggio(synth.synth_pluck().instrument(), 1.0, ["C5", "E5", "G5"], 0.25, 1)
-    seq.progression(synth.piano_felt().instrument(), 0.0, ["Cmaj7", "Am7"], 2.0, 3)
+    seq.arpeggio(synth.synth_pluck().instrument(), 1.0, ["C5", "E5", "G5"], 0.25, 1, 0.8, -2.0, 0.15)
+    seq.progression(synth.piano_felt().instrument(), 0.0, ["Cmaj7", "Am7"], 2.0, 3, 0.02, 0.75, -1.5, -0.1)
     loop_w := seq.render(true)
     drums_stem := seq.render_track("drums", true)
     keys_stem := seq.render_track("keys", true)
@@ -288,12 +299,18 @@ fn main() {
     assert_eq(loop_w.frame_count(), i32(96000))
     assert_eq(drums_stem.frame_count(), keys_stem.frame_count())
 
-    // 7. JSON preset round-trip
+    // 7. JSON preset round-trip (including unified DrumProfile.reverb)
     orig := synth.rhodes()
     encoded := json.stringify(orig)
+    assert(encoded.contains("\"brightness\":0.54,"))
     decoded := try json.parse[synth.KeyProfile](encoded)
     assert(decoded.tine_fm > 0.40 && decoded.tine_fm < 0.44)
     assert(decoded.warmth > 0.60 && decoded.warmth < 0.64)
+    mut d_orig := synth.kick_808()
+    d_orig.reverb = f32(0.22)
+    d_json := json.stringify(d_orig)
+    d_dec := try json.parse[synth.DrumProfile](d_json)
+    assert(d_dec.reverb > 0.21 && d_dec.reverb < 0.23)
 
     // 8. Real-time PolySynth: snapshots, drums, stereo choir, sustain pedal, pitch bend, multitimbral
     mut ps := synth.poly_synth(48000, 12)
@@ -327,7 +344,7 @@ fn main() {
     }
     assert(last_peak < peak_on * 0.25)
 
-    // Verify stereo choir voice & multitimbral note_on_with (drum + key + pluck)
+    // Verify stereo choir voice, multitimbral per-voice reverb isolation, trigger_drum, set_volume & set_reverb
     mut ps2 := synth.poly_synth(48000, 8)
     ps2.set_instrument(synth.choir_pad().instrument())
     ps2.note_on(3, "E4", 0.85)
@@ -342,16 +359,86 @@ fn main() {
         ci = ci + i64(2)
     }
     assert(stereo_diff)
-    ps2.note_on_with(10, synth.kick_808().instrument(), "C2", 0.95)
+    ps2.trigger_drum(10, synth.kick_808(), 0.95)
     ps2.note_on_with(11, synth.organ_hammond().instrument(), "C4", 0.7)
-    ps2.note_on_with(12, synth.harp().instrument(), "G4", 0.8)
+    ps2.note_on_hz_with(12, synth.harp().instrument(), 392.0, 0.8)
     assert(ps2.active_voices() >= i32(3))
     assert_eq(ps2.render_block(256).length(), i64(512))
     ps2.all_notes_off()
 
+    // Reverb isolation regression: dry drum trigger must NOT silence a wet pad's reverb send
+    mut ps_rev := synth.poly_synth(48000, 8)
+    mut pad := synth.warm_pad()
+    pad.release_sec = f32(0.02)
+    pad.reverb = f32(0.65)
+    ps_rev.note_on_with(1, pad.instrument(), "C4", 0.9)
+    _ = ps_rev.render_block(1024)
+    mut dry_kick := synth.kick_808()
+    dry_kick.reverb = f32(0.0)
+    dry_kick.decay_sec = f32(0.03)
+    ps_rev.trigger_drum(2, dry_kick, 0.8)
+    ps_rev.note_off(1)
+    _ = ps_rev.render_block(4096) // wait past pad 20ms release and kick 30ms decay
+    tail_blk := ps_rev.render_block(512)
+    mut tail_peak := f32(0.0)
+    for v in tail_blk {
+        if v.abs() > tail_peak { tail_peak = v.abs() }
+    }
+    assert(tail_peak > 0.001)
+    ps_rev.set_volume(0.5)
+    ps_rev.set_reverb(audio.ReverbOpts{room: 0.4, wet: 0.25})
+    assert_eq(ps_rev.render_block(128).length(), i64(256))
+
     stream := try audio.open_stream(48000, 2)
     ps2.pump(stream, 1024, 256)
     stream.close()
+
+    // 9. Deterministic cross-backend WAV SHA-256 hashes, unwrap/loop_sec, trim_tail_db, and O(N) Wave.mix
+    k_sha := sha256.hash_hex(audio.encode_wav(synth.kick_808().render(0.9, 48000, u32(42))))
+    p_sha := sha256.hash_hex(audio.encode_wav(synth.piano_felt().render("C4", 0.35, 0.85, 48000, u32(42))))
+    c_sha := sha256.hash_hex(audio.encode_wav(synth.choir_pad().render("A4", 0.35, 0.8, 48000, u32(42))))
+    mut fx_det := synth.rhodes().render("E4", 0.25, 0.8, 48000, u32(42))
+    fx_det.lowpass(1800.0)
+    fx_det.saturate(0.35)
+    fx_det.apply_reverb(audio.ReverbOpts{room: 0.4, wet: 0.25, tail_sec: 0.15})
+    fx_sha := sha256.hash_hex(audio.encode_wav(fx_det))
+    assert_eq(k_sha, "ca0fe9724c5fe8643391bd548dca23f88064123c94e0437558ef5820116dd7e5")
+    assert_eq(p_sha, "6408e04a0542680f68c853e5229b1138f3a6dd27bb85706ef167a46e3be37fff")
+    assert_eq(c_sha, "cbb3ef1f2dba7ee5e0242ad64023663ed50476658833e7ec57c837dc910c6e84")
+    assert_eq(fx_sha, "417b90c75a791d5db73688283c93bd19f6afcd4865794a0460f369058e287ad1")
+
+    // Sequence unwrap + post-FX + wrap_loop
+    lsec := seq.loop_sec()
+    assert(lsec > 1.99 && lsec < 2.01)
+    mut unwrap_w := seq.render_unwrapped(u32(7))
+    assert(unwrap_w.frame_count() >= i32(96000))
+    unwrap_w.lowpass(4000.0)
+    unwrap_w.apply_reverb(audio.ReverbOpts{room: 0.25, wet: 0.15, tail_sec: 0.1})
+    unwrap_w.wrap_loop(lsec)
+    assert_eq(unwrap_w.frame_count(), i32(96000))
+    mut stem_unw := seq.render_track_unwrapped("drums", u32(7))
+    assert(stem_unw.frame_count() >= i32(96000))
+    stem_unw.wrap_loop(lsec)
+    assert_eq(stem_unw.frame_count(), i32(96000))
+
+    // SoundDesign.trim_tail_db
+    mut sd_full := synth.design(0.28, 48000)
+    sd_full.add_drum(synth.ui_click_mech(), 0.0, 0.0, 0.0, 1.0)
+    w_full := sd_full.render(u32(9))
+    mut sd_trim := synth.design(0.28, 48000)
+    sd_trim.trim_tail_db = f32(-60.0)
+    sd_trim.add_drum(synth.ui_click_mech(), 0.0, 0.0, 0.0, 1.0)
+    w_trim := sd_trim.render(u32(9))
+    assert(w_trim.frame_count() > i32(0))
+    assert(w_trim.frame_count() < w_full.frame_count())
+
+    // Dense 150-event in-place Wave.mix check
+    mut dense := audio.create_wave(1.5, 48000, 2)
+    click := synth.ui_click_mech().render(0.9, 48000, u32(3))
+    for ei in 0..150 {
+        dense.mix(click, audio.MixOpts{offset_sec: f32(ei) * 0.009, gain: 0.2, pan: 0.0})
+    }
+    assert(check_bounded(dense, 1.5))
 
     println("ext:audio/synth ok")
 }

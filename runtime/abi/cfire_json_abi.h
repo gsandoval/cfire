@@ -62,6 +62,13 @@ cfire_status_t cfire_json_decode_i64_range(cfire_json_value v, cfire_str_view ke
 cfire_status_t cfire_json_decode_u64_range(cfire_json_value v, cfire_str_view key, uint64_t max_v, cfire_str_view label, uint64_t* out, cfire_error* out_err);
 cfire_status_t cfire_json_decode_f64(cfire_json_value v, cfire_str_view key, double* out, cfire_error* out_err);
 cfire_status_t cfire_json_decode_str(cfire_json_value v, cfire_str_view key, cfire_owned_str* out, cfire_error* out_err);
+cfire_status_t cfire_json_check_known_keys(
+    cfire_json_value v,
+    const cfire_str_view* keys,
+    size_t key_count,
+    cfire_str_view type_name,
+    cfire_error* out_err
+);
 
 #ifdef __cplusplus
 } // extern "C"

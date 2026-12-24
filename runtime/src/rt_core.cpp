@@ -546,6 +546,12 @@ cfire_owned_str cfire_fmt_u64(uint64_t val, cfire_fmt_spec spec) {
     return make_owned_str_from_sv(b.view());
 }
 
+cfire_owned_str cfire_fmt_f32(float val, cfire_fmt_spec spec) {
+    cfire::rt_fmt::Buf b;
+    b.fmt(val, cfire::rt_fmt::Spec(spec));
+    return make_owned_str_from_sv(b.view());
+}
+
 cfire_owned_str cfire_fmt_f64(double val, cfire_fmt_spec spec) {
     cfire::rt_fmt::Buf b;
     b.fmt(val, cfire::rt_fmt::Spec(spec));

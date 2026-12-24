@@ -61,9 +61,9 @@ public:
                !pending_fmt_types_.empty() ||
                !pending_json_parse_types_.empty() || !pending_json_str_types_.empty()) {
             while (!pending_json_parse_types_.empty()) {
-                auto [ty, helper_name] = std::move(pending_json_parse_types_.back());
+                auto [ty, helper_name, is_strict] = std::move(pending_json_parse_types_.back());
                 pending_json_parse_types_.pop_back();
-                emit_json_parse_helper(ty, helper_name);
+                emit_json_parse_helper(ty, helper_name, is_strict);
             }
             while (!pending_json_str_types_.empty()) {
                 auto [ty, helper_name] = std::move(pending_json_str_types_.back());
@@ -287,8 +287,8 @@ private:
     std::vector<std::pair<frontend::TypeId, std::string>> pending_drop_types_;
     std::unordered_map<std::uint32_t, std::string> clone_helper_cache_;
     std::vector<std::pair<frontend::TypeId, std::string>> pending_clone_types_;
-    std::unordered_map<std::uint32_t, std::string> json_parse_helper_cache_;
-    std::vector<std::pair<frontend::TypeId, std::string>> pending_json_parse_types_;
+    std::unordered_map<std::uint64_t, std::string> json_parse_helper_cache_;
+    std::vector<std::tuple<frontend::TypeId, std::string, bool>> pending_json_parse_types_;
     std::unordered_map<std::uint32_t, std::string> json_str_helper_cache_;
     std::vector<std::pair<frontend::TypeId, std::string>> pending_json_str_types_;
     std::unordered_set<std::string> col_helper_emitted_;

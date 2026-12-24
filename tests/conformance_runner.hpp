@@ -47,6 +47,7 @@ struct Spec {
     std::string xfail{};
     std::vector<std::string> flags{};
     std::vector<std::string> requires_libs{};
+    std::vector<std::string> fixtures{};
     std::vector<VirtualFile> files{};
     std::set<std::tuple<std::string, std::string, int, int>> file_errors{};  // (relpath, code, line, col)
     std::set<std::tuple<std::string, std::string, int>> file_warnings{};     // (relpath, code, line)
@@ -169,6 +170,12 @@ struct DirectiveError {
             }
         } else if (body.starts_with("flags:")) {
             spec.flags = split_ws(std::string_view(body).substr(6));
+        } else if (body.starts_with("fixture:")) {
+            auto rel = trim(std::string_view(body).substr(8));
+            if (!validate_virtual_relpath(rel)) {
+                return bad(std::format("invalid fixture path '{}'", rel));
+            }
+            spec.fixtures.push_back(std::move(rel));
         } else if (body.starts_with("requires-lib:")) {
             auto libs = split_ws(std::string_view(body).substr(13));
             if (libs.empty()) return bad(std::format("requires-lib must name at least one library: '{}'", body));
@@ -444,6 +451,12 @@ inline auto run_program(const Options& opt, const std::filesystem::path& work, c
     } else {
         name = is_test ? "main_test.cf" : "main.cf";
         std::filesystem::copy_file(path, work.path / name, std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    for (const auto& f : spec.fixtures) {
+        auto src = path.parent_path() / std::filesystem::path(f);
+        auto dst = work.path / std::filesystem::path(f);
+        if (dst.has_parent_path()) std::filesystem::create_directories(dst.parent_path(), ec);
+        std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
     }
 
     const bool needs_run = static_cast<bool>(spec.stdout_lines || spec.panic || spec.exit || spec.exit_signal);
