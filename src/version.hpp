@@ -38,7 +38,7 @@ inline void println() { std::putchar('\n'); }
 
 namespace cfire::version {
 
-inline constexpr std::string_view kVersion = "0.15.8";
+inline constexpr std::string_view kVersion = "0.15.9";
 
 // Expanded automatically by `git archive` (e.g. GitHub release/branch tarballs) via .gitattributes export-subst.
 inline constexpr std::string_view kArchiveGitSha = "$Format:%h$";
