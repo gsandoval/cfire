@@ -1169,11 +1169,11 @@ syncCfireThemeBtn();
         </div>
         <h3>Explicit <code>core:*</code> &amp; <code>ext:*</code> Tiers</h3>
         <p>
-          <strong><code>core:*</code> (Foundational Core)</strong> provides 28 zero-setup primitives (<code>core:fs</code>, <code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>). <strong><code>ext:*</code> (Domain Extensions)</strong> provides 12 opt-in native C library, graphics, audio, haptics, cloud, WebUI, and AI packages (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>). Any other C or C++ library comes in through <code>import c</code> (Flat-C11 / LLVM) or <code>import cpp</code> (C++23).
+          <strong><code>core:*</code> (Foundational Core)</strong> provides 28 zero-setup primitives (<code>core:fs</code>, <code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>). <strong><code>ext:*</code> (Domain Extensions)</strong> provides 13 opt-in native C library, graphics, audio, haptics, cloud, WebUI, and AI packages (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>). Any other C or C++ library comes in through <code>import c</code> (Flat-C11 / LLVM) or <code>import cpp</code> (C++23).
         </p>
       </div>
       <div class="bento-footer">
-        <code>28 core:* (zero setup) &bull; 12 ext:* (opt-in native)</code>
+        <code>28 core:* (zero setup) &bull; 13 ext:* (opt-in native)</code>
       </div>
     </div>
 
@@ -1203,11 +1203,11 @@ syncCfireThemeBtn();
         </div>
         <h3>Native WebUI, Graphics, Audio &amp; AI On Demand</h3>
         <p>
-          Import only what you ship: native WebView apps (<code>ext:webui</code>), adaptive 2D GPU surfaces &amp; CPU rasterizers (<code>ext:gfx/surface</code>, <code>ext:gfx/raster</code>), audio DSP (<code>ext:audio</code>), haptics (<code>ext:haptics</code>), SIMD-vector SQLite (<code>ext:db/sqlite</code>), and unified LLM/MCP clients (<code>ext:ai</code>).
+          Import only what you ship: native WebView apps (<code>ext:webui</code>), adaptive 2D GPU surfaces &amp; CPU rasterizers (<code>ext:gfx/surface</code>, <code>ext:gfx/raster</code>), audio DSP &amp; procedural instruments (<code>ext:audio</code>, <code>ext:audio/synth</code>), haptics (<code>ext:haptics</code>), SIMD-vector SQLite (<code>ext:db/sqlite</code>), and unified LLM/MCP clients (<code>ext:ai</code>).
         </p>
       </div>
       <div class="bento-footer">
-        <code>ext:webui &bull; ext:gfx/* &bull; ext:audio &bull; ext:db/sqlite &bull; ext:ai</code>
+        <code>ext:webui &bull; ext:gfx/* &bull; ext:audio/* &bull; ext:db/sqlite &bull; ext:ai</code>
       </div>
     </div>
   </div>
@@ -2574,7 +2574,7 @@ $ cd standalone_pkg && cmake -B build && cmake --build build
           <td>Broad stdlib + Nimble (Nim); SerenityOS runtime (Jakt).</td>
           <td>Minimal <code>std</code>; relies on Cargo ecosystem.</td>
           <td>Batteries-included <code>core:</code> / <code>vendor:</code> (Odin) and <code>net/http</code> (Go).</td>
-          <td><strong>Explicit <code>core:*</code> &amp; <code>ext:*</code></strong>: 28 zero-setup core modules (<code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>) + 12 opt-in native extensions (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>).</td>
+          <td><strong>Explicit <code>core:*</code> &amp; <code>ext:*</code></strong>: 28 zero-setup core modules (<code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>) + 13 opt-in native extensions (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>).</td>
         </tr>
         <tr>
           <td><strong>Exit Strategy / Lock-In</strong></td>
@@ -2708,7 +2708,7 @@ fn main() {
     <a class="roadmap-card" href="guide.html#chapter-16">
       <div class="roadmap-num">Chapter 16</div>
       <h4>Audio Synthesis &amp; Real-Time DSP</h4>
-      <p>Procedural SFX, ADSR tone envelopes, RIFF/WAV codec, 64-voice polyphonic mixer, and real-time audio streams (<code>ext:audio</code>).</p>
+      <p>Studio <code>Wave</code> DSP chain, 37 procedural instruments, 3-layer <code>SoundDesign</code>, beat <code>Sequence</code>, <code>PolySynth</code>, and 64-voice mixer (<code>ext:audio</code>, <code>ext:audio/synth</code>).</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-17">
       <div class="roadmap-num">Chapter 17</div>
@@ -2723,7 +2723,7 @@ fn main() {
     <a class="roadmap-card" href="guide.html#chapter-19">
       <div class="roadmap-num">Chapter 19</div>
       <h4>Production Patterns &amp; Examples</h4>
-      <p>End-to-end architectures, cloud services (<code>ext:tako</code>), canonical projects index (01-hello-core through 17-webui-studio), and best practices.</p>
+      <p>End-to-end architectures, cloud services (<code>ext:tako</code>), canonical projects index (01-hello-core through 17-audio-studio &amp; 17-webui-studio), and best practices.</p>
     </a>
   </div>
 

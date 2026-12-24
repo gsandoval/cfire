@@ -119,9 +119,9 @@ docker run --rm cfire:latest run examples/01-hello-core/main.cf
    ```
 
 ### Understanding the Two Stdlib Namespaces (`core:*`, `ext:*`)
-One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. `cfire` keeps dependency boundaries honest by organizing its 40 built-in modules into two explicit namespaces based on external link requirements:
+One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. `cfire` keeps dependency boundaries honest by organizing its 41 built-in modules into two explicit namespaces based on external link requirements:
 - **`core:*` (Foundational & Platform Core — 28 Modules)**: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`) with zero external C library setup required. (String and sort helpers live directly as built-in methods on `str`, `[]T`, and `[N]T`, while hash/sorted sets and maps live in `core:collections`.)
-- **`ext:*` (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI & AI Extensions — 12 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:haptics`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
+- **`ext:*` (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI & AI Extensions — 13 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:audio/synth`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:audio/synth`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:platform`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
 - **Any other C or C++ library** (raylib, SDL, your own code) is used through `import cpp "<header.h>"` and, when it needs building, `build.CC` / `build.CMake` in `build.cf` (see Chapter 11). `cfire` no longer bundles raylib.
 
 #### Vendored-First Modules (`runtime/vendor/`)
@@ -136,8 +136,11 @@ One of the biggest pain points in systems programming is pulling in a seemingly 
 | Core / Extension Module | Native Library / Platform Backend | Fallback When Absent |
 | :--- | :--- | :--- |
 | `core:net/tls` & `core:net/http` | `libssl` / `libcrypto` (`pkg-config` `openssl` via dynamic `dlopen`) | Apple `Foundation` `NSURLSession` on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM |
-| `ext:audio` | `AVFAudio` / `AVAudioEngine` (iOS), `AudioToolbox.framework` (macOS), `libasound2` (`dlopen("libasound.so.2")`, Linux), Windows WASAPI/WaveOut | `WebAudio` on WASM; deterministic software mixer in headless environments |
+| `ext:audio` & `ext:audio/synth` | `AVFAudio` / `AVAudioEngine` (iOS), `AudioToolbox.framework` (macOS), `libasound2` (`dlopen("libasound.so.2")`, Linux), Windows WASAPI/WaveOut | `WebAudio` on WASM; deterministic software mixer & DSP kernels in headless environments |
+| `ext:gfx/raster` | Vendored `stb_image` / `stb_image_write` / `stb_truetype` (zero external DLLs) | Same portable CPU RGBA8 rasterizer, SDF shapes, typography, and PNG/JPEG codecs on every target |
+| `ext:gfx/surface` | `Metal` (macOS/iOS), Win32 WGL OpenGL 3.3 (Windows), X11 GLX OpenGL 3.3 (Linux), WebGL2 (WASM) | Deterministic CPU parity fallback via `ext:gfx/raster` in headless environments |
 | `ext:haptics` | `CoreHaptics` + UIKit (iOS), `NSHapticFeedbackManager` (macOS) | Honest `is_supported() == false` safe no-op on Linux, Windows, and WASM |
+| `ext:platform` | `UIActivityViewController` (iOS), `NSSharingServicePicker` / Finder (macOS), Explorer (Windows), `xdg-open` (Linux), Web Share/Download (WASM) | Returns clean typed errors on headless or unsupported targets |
 | `core:keychain` | macOS/iOS `Security.framework`; Windows Credential Manager; Linux `secret-tool` CLI (package `libsecret-tools`, no `pkg-config`) | **None.** Any unsupported platform or missing `secret-tool` returns `Err`; the in-memory store exists only under `CFIRE_TEST_MODE` (`runtime/src/keychain.cpp`). |
 | `ext:compress/zstd` | `libzstd` (`pkg-config` `libzstd`) | Native `libcompression` (`COMPRESSION_LZFSE` / `ZLIB`) on Apple/iOS; RFC 1951 codec on WASM |
 | `ext:crypto/sodium` | `libsodium` (`pkg-config` `libsodium`, **required**) | **None.** Without `libsodium` the build fails (`runtime/src/sodium.cpp`). |
@@ -2323,6 +2326,45 @@ WS reply: echo:cfire-frame
 HTTPS status=200, body=TLS-1.3-OK
 ```
 
+### SSH Client, PTY, SFTP & Port Forwarding (`ext:net/ssh`)
+`ext:net/ssh` wraps system `libssh` (required at link time when imported; fails closed when absent) with RAII-managed `Session` and `Channel` handles for SSHv2 command execution, interactive PTY terminals, SFTP file transfers, and TCP port forwarding:
+
+| Function / Method | Signature | Description |
+| :--- | :--- | :--- |
+| `ssh.connect` | `fn(host: str, port: u16 = u16(22), user: str = "", timeout_ms: i64 = i64(10000)) -> Session!` | Opens an SSHv2 session with configurable timeout and host-key inspection (`.host_key_fingerprint()`, `.is_known_host()`, `.write_known_host()`). |
+| `auth_*` | `auth_agent()` / `auth_publickey_file(path, pass)` / `auth_publickey_mem(pem, pass)` / `auth_password(pw)` | Authenticates the session via SSH agent, key file, in-memory PEM key, or password. |
+| `sess.exec` | `fn(command: str) -> ExecResult!` | Executes a remote command and captures stdout, stderr, and exit code. |
+| `sess.open_pty` | `fn(term: str = "xterm-256color", cols: i32 = i32(80), rows: i32 = i32(24)) -> Channel!` | Opens an interactive PTY channel supporting `.read_text()`, `.write_text()`, `.read_bytes()`, `.write_bytes()`, `.resize_pty(cols, rows)`, and `.is_eof()`. |
+| `sess.sftp_*` | `sftp_write_text` / `sftp_read_text` / `sftp_write_bytes` / `sftp_read_bytes` / `sftp_list_dir` / `sftp_mkdir` / `sftp_remove` | Performs SFTP file/directory operations and returns `SftpEntry` listings. |
+| `sess.open_forward` | `fn(remote_host: str, remote_port: u16, source_host: str = "127.0.0.1", source_port: u16 = u16(0)) -> Channel!` | Opens a direct TCP port-forwarding tunnel over the SSH session. |
+| `ssh.enable_mock_server` | `fn(enabled: bool = true)` | Deterministic loopback mock server hook for `cfire test` (`CFIRE_TEST_MODE` only). |
+
+```cfire
+package main
+
+import "ext:net/ssh"
+
+fn deploy_and_check(host: str, user: str) -> void! {
+    mut sess := try ssh.connect(host, u16(22), user, i64(10000))
+    defer sess.close()
+    try sess.auth_agent()
+
+    res := try sess.exec("uname -s")
+    println("Remote OS: {}", res.stdout)
+
+    try sess.sftp_write_text("/tmp/release.txt", "ready\n", u32(0o644))
+    mut pty := try sess.open_pty("xterm-256color", i32(80), i32(24))
+    defer pty.close()
+    try pty.resize_pty(i32(120), i32(36))
+    _ = try pty.write_text("exit\n")
+}
+
+fn main() {
+    _ = deploy_and_check
+    println("ext:net/ssh example type-checked")
+}
+```
+
 ---
 
 ## Chapter 14: JSON, SQLite, Zstd & Cryptography
@@ -2440,7 +2482,10 @@ When you need to compress telemetry frames, verify webhook signatures in constan
 | `core:crypto/blake3` | `blake3.hash` / `blake3.hash_hex` | `fn(data: str) -> [32]byte` / `str` | Cryptographic BLAKE3 hash (plus `keyed_hash_hex` for 32-byte keyed MACs). |
 | `core:crypto/hmac` | `hmac.sha256_hex` / `hmac.verify` | `fn(key: str, msg: str) -> str` / `bool` | RFC 2104 `HMAC-SHA256` with constant-time `O(N)` tag comparison. |
 | `core:crypto/aes` | `aes.encrypt_gcm` / `aes.decrypt_gcm` | `fn(key: []byte, nonce: []byte, plaintext: []byte, aad: []byte = {}) -> []byte!` | NIST SP 800-38D `AES-256-GCM` authenticated encryption (32-byte key, 12-byte IV, 16-byte tag). |
-| `core:encoding/*` | `base64` / `hex` / `csv` | `encode`, `decode`, `csv.parse` | RFC 4648 Base64, lowercase hex, and RFC 4180 CSV parsing/serialization. |
+| `ext:crypto/sodium` | `pwhash` / `blake2b` / `aead_xchacha20poly1305_*` | `libsodium`-backed (`-lsodium`) | Memory-hard Argon2id KDF, BLAKE2b hashing, subkey derivation, and XChaCha20-Poly1305 AEAD (requires system `libsodium`). |
+| `core:encoding/base64` | `base64.encode` / `decode` / `encode_url` / `decode_url` | `fn(...)` | RFC 4648 standard and URL-safe Base64 encoding and decoding. |
+| `core:encoding/hex` | `hex.encode` / `hex.decode` | `fn(...)` | Lowercase hexadecimal encoding and decoding. |
+| `core:encoding/csv` | `csv.parse` / `csv.stringify` | `fn(...)` | RFC 4180 CSV record parsing and formatting. |
 
 ```cfire
 package main
@@ -2480,15 +2525,91 @@ AES-GCM + Zstd verified: true, HMAC valid: true
 ## Chapter 15: Graphics & Native UI Options
 
 ### Choosing a UI Stack
-`cfire` ships one built-in UI stack, `ext:webui` (Chapter 18): HTML, CSS and JavaScript in the platform's own WebView, with typed RPC and events to `.cf` code. It runs natively on macOS (`WKWebView`), iOS (`WKWebView` + `UIKit`), Linux (`WebKitGTK`) and Windows (`WebView2`), and has a headless mode for tests, so the same UI code is built and tested on every desktop OS.
+`cfire` ships three built-in visual tiers—plus direct C/C++ header interop when you want an external 3D or game engine:
 
 | Need | Use | Platforms |
 | :--- | :--- | :--- |
 | Forms, dashboards, editors, settings, mobile apps | `ext:webui` (Chapter 18) | macOS, iOS, Linux, Windows |
-| Immediate-mode 2D/3D drawing or games | A C library through `import cpp` (for example `import cpp "raylib.h" as rl` with `PkgConfig: ["raylib"]` in `build.cf`), built with `build.CC` / `build.CMake` when it is not installed | Wherever that library builds |
+| Custom immediate-mode 2D GPU canvas, dashboards, games, animations | `ext:gfx/surface` (Metal / OpenGL 3.3 / WebGL2 + CPU parity fallback) | macOS, iOS, Linux, Windows, WebAssembly |
+| Offscreen RGBA8 image generation, SDF drawing, typography, PNG/JPEG codecs | `ext:gfx/raster` (vendored `stb_image` / `stb_truetype`, zero external DLLs) | All targets (incl. headless CI) |
+| External 3D / game C or C++ libraries | `import c` / `import cpp` (e.g. `import cpp "raylib.h" as rl` with `PkgConfig: ["raylib"]` in `build.cf`), built with `build.CC` / `build.CMake` when not installed | Wherever that library builds |
 | Console or networking programs in the browser | `cfire run --web` (`cli` profile); `--web-profile=canvas` gives an HTML5 canvas shell for your own C graphics code | WebAssembly |
 
 `cfire` no longer bundles raylib or raygui: `import "vendor:raylib"` and `import "vendor:raygui"` report `cfire/RETIRED-API`. raylib is still an ordinary C library, so a program can call it through the C header bridge (Chapter 11); `cfire` just doesn't download, build or test it.
+
+### Offscreen 2D Rasterization & GPU Surfaces (`ext:gfx/raster` & `ext:gfx/surface`)
+`ext:gfx/raster` renders crisp anti-aliased SDF shapes, 25 vector icons, and UTF-8 `stb_truetype` typography (`FontRole::Sans`, `Mono`, `Bold`, `MonoBold`) into portable RGBA8 images with PNG/JPEG codecs. `ext:gfx/surface` layers an immediate-mode native GPU display loop (adaptive 0/30/120 Hz pacing, `Spring` and `MomentumScroll` physics, custom Metal/GLSL shaders, and texture uploads) directly on top, sharing identical geometry and a deterministic CPU parity path (`render_offscreen(false)`):
+
+| Module | Key Functions / Methods | Description |
+| :--- | :--- | :--- |
+| `ext:gfx/raster` | `raster.create(w, h, fill)`, `draw_rect`, `draw_rounded_rect`, `draw_circle`, `draw_line`, `draw_arc`, `draw_tri`, `draw_icon`, `draw_text` | CPU RGBA8 SDF drawing with `Color` helpers (`rgba`, `rgb`, `from_hex`) and embedded fallback font. |
+| `ext:gfx/raster` | `encode_png`, `encode_jpeg`, `decode_image`, `save_png`, `save_jpeg`, `load_image`, `measure_text`, `wrap_text` | Cached PNG/JPEG codecs, font metrics, word wrapping, and QA helpers (`luma_spread`, `mean_abs_diff`). |
+| `ext:gfx/surface` | `surface.run(title, w, h, on_frame, on_lifecycle)`, `set_frame_mode`, `request_active_frames`, `request_ambient_fps` | Adaptive 0/30/120 Hz native GPU window loop with low-power awareness and touch/key input queue (`pop_input`). |
+| `ext:gfx/surface` | `begin_frame`, `push_rect`, `push_rounded_rect`, `push_glow_rect`, `push_circle`, `push_grid`, `push_icon`, `push_text`, `push_clip`, `push_texture` | Immediate-mode 2-PSO Fast/Rich SDF command list with custom shader effects (`register_custom_effect`). |
+| `ext:gfx/surface` | `make_spring`, `make_scroll`, `init_headless`, `render_offscreen(prefer_gpu)`, `shutdown_headless` | Built-in UI physics and headless GPU/CPU parity rendering for automated `cfire test` verification. |
+
+```cfire
+package main
+
+import "ext:gfx/raster"
+import "ext:gfx/surface"
+
+fn main() -> void! {
+    // 1. CPU 2D SDF drawing + PNG encoding via ext:gfx/raster
+    mut img := raster.create(128, 64, raster.from_hex(0x0B162B))
+    img.draw_rounded_rect(8.0, 8.0, 112.0, 48.0, 8.0, 1.5, raster.from_hex(0x162440), raster.from_hex(0xF97316))
+    img.draw_icon(32.0, 32.0, 18.0, raster.Icon::Star, 2.0, raster.rgb(1.0, 0.8, 0.2))
+    img.draw_text(52.0, 26.0, 14.0, raster.Align::Left, raster.font_id(raster.FontRole::Bold), raster.rgb(1.0, 1.0, 1.0), "cfire")
+    png_bytes := try raster.encode_png(img)
+
+    // 2. Headless GPU-parity canvas via ext:gfx/surface (CPU fallback)
+    surface.init_headless(128.0, 64.0, 2.0)
+    defer surface.shutdown_headless()
+    surface.begin_frame(surface.from_hex(0x0B162B))
+    surface.push_rect(surface.rect(8.0, 8.0, 112.0, 48.0), 8.0, 1.5, surface.from_hex(0x142038), surface.from_hex(0x3B82F6))
+    surface.push_circle(64.0, 32.0, 12.0, 2.0, surface.from_hex(0xF97316), surface.rgb(1.0, 1.0, 1.0))
+    rendered := try surface.render_offscreen(false)
+
+    println("raster={}x{} png_ok={} surface={}x{}", img.width, img.height, png_bytes.length() > 0, rendered.width, rendered.height)
+}
+```
+```text
+# Output:
+raster=128x64 png_ok=true surface=256x128
+```
+
+### Native Tactile Haptics & OS Share Sheets (`ext:haptics` & `ext:platform`)
+For polished desktop and mobile apps, `ext:haptics` provides tactile detents/impulses (`CoreHaptics` + UIKit on iOS, `NSHapticFeedbackManager` on macOS, honest no-op elsewhere), and `ext:platform` bridges native share sheets and file-manager reveal (`Finder`, `Explorer`, `xdg-open`):
+
+| Module | Functions | Platform Behavior |
+| :--- | :--- | :--- |
+| `ext:haptics` | `is_supported()`, `init()`, `on_lifecycle(active)`, `impact(style)`, `selection()`, `notify(kind)`, `transient(intensity, sharpness)`, `set_continuous(active, intensity, sharpness)` | Real actuators on iOS/macOS; `is_supported() == false` safe no-op on Linux, Windows, and WASM. |
+| `ext:platform` | `is_share_supported()`, `share_file(path, title)`, `share_text(text, title)`, `reveal_file(path)` | Opens `UIActivityViewController` / `NSSharingServicePicker` / Web Share / file explorer; returns clean typed errors on headless targets. |
+
+```cfire
+package main
+
+import "ext:haptics"
+import "ext:platform"
+
+fn notify_export(path: str) {
+    haptics.init()
+    if haptics.is_supported() {
+        haptics.notify(0)
+        haptics.transient(f32(0.8), f32(0.6))
+    }
+    if platform.is_share_supported() {
+        _ = platform.share_file(path, "Export") or {}
+    } else {
+        _ = platform.reveal_file(path) or {}
+    }
+}
+
+fn main() {
+    _ = notify_export
+    println("ext:haptics and ext:platform example type-checked")
+}
+```
 
 ---
 
@@ -2507,7 +2628,10 @@ AES-GCM + Zstd verified: true, HMAC valid: true
 | :--- | :--- | :--- | :--- |
 | **Lifecycle & Metering** | `audio.init` / `audio.close` | `fn(sample_rate: i32 = 48000, channels: i32 = 2) -> void!` / `fn()` | Starts and stops the hardware audio device and mixer thread. |
 | **Lifecycle & Metering** | `audio.rms_level` / `audio.peak_level` | `fn() -> f32` / `fn() -> f32` | Returns live master RMS (`rms_level`) or Peak (`peak_level`) amplitude in `[0.0, 1.0]`. |
-| **Procedural Synthesis** | `audio.gen_tone` / `gen_chirp` / `gen_sfx` | `fn(...) -> Wave` | Synthesizes waveforms (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`), frequency sweeps, or game SFX (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`). |
+| **Music Theory Helpers** | `audio.note` / `midi_hz` / `semitones` / `db` / `chord_notes` / `scale_notes` | `fn(...)` | Converts note names (`"F#4"`), MIDI numbers, semitone ratios, decibels, chord symbols (`"Cmaj7"`, `"Am9"`), and scales (`Scale::PentatonicMinor`, etc.). |
+| **Procedural Synthesis** | `audio.gen_tone` / `gen_chirp` / `gen_sfx` | `fn(...) -> Wave` | Synthesizes PolyBLEP waveforms (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`), frequency sweeps, or game SFX (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`). |
+| **Studio `Wave` DSP Chain** | `.lowpass` / `.highpass` / `.bandpass` / `.filter` / `.filter_sweep` / `.saturate` / `.soft_limit` / `.normalize` / `.gain_db` / `.fade_in` / `.fade_out` / `.trim_silence` / `.set_pan` / `.stereo_widen` / `.chorus` / `.reverb` / `.apply_reverb` / `.delay` / `.mix` / `.append` / `.wrap_loop` | `mut self: Wave` | In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong delay, 4×4 Hadamard FDN reverb, crossfade append, and seamless loop tail wrapping. |
+| **Anti-Repetition Playback** | `audio.sound_bank(waves, cooldown_ms)` / `sound.play_ex(PlayOpts{...})` / `bank.play(PlayOpts{...})` | `SoundBank` / `Sound` | Round-robin multi-variant playback with per-trigger pitch/gain jitter and cooldown throttling. |
 | **RIFF/WAV Codec** | `audio.encode_wav` / `decode_wav` / `save_wav` / `load_wav` | `fn(...)` | Encodes/decodes 8/16/24-bit PCM and 32-bit float RIFF/WAV in memory or on disk. |
 | **Polyphonic `Sound`** | `audio.load_sound_from_wave` / `sound.play` | `fn(wave: Wave) -> Sound` | Uploads PCM frames into the mixer and triggers polyphonic playback with `.set_volume`, `.set_pitch`, `.set_pan`, `.set_looping`. |
 | **Real-Time `Stream`** | `audio.open_stream` / `needs_data` / `push_samples` | `Stream` methods | Lock-free SPSC ring buffer for real-time custom DSP synthesis. |
@@ -2553,6 +2677,65 @@ fn main() -> void! {
 ```text
 # Output:
 WAV bytes: 9644, frames: 2400, channels: 2, rms>=0: true
+```
+
+### Procedural Instruments, Layered SFX & Beat Sequencer (`ext:audio/synth`)
+Built directly on `ext:audio`, `ext:audio/synth` ships 37 deterministic, zero-dependency acoustic instrument presets modeled as plain, editable, JSON-serializable profile structs (`DrumProfile`, `KeyProfile`, `PluckProfile`, `VoiceProfile`, `SynthProfile`). Tweak any parameter (`warmth`, `reverb`, `brightness`, `drive`, `formant_shift`, etc.), save/load profiles with `core:json`, and render notes, chords, vowel morphs, or expressive character barks:
+
+| Profile Family | Struct | Starter Presets (37 Total) |
+| :--- | :--- | :--- |
+| **Drums (12)** | `DrumProfile` | `kick_808`, `kick_acoustic`, `kick_sub`, `snare_crisp`, `snare_lofi`, `hihat_closed`, `hihat_open`, `clap_909`, `tom_floor`, `woodblock`, `rimshot`, `ui_click_mech` |
+| **Keys & Mallets (8)** | `KeyProfile` | `piano_felt`, `piano_grand`, `rhodes`, `marimba`, `kalimba`, `vibraphone`, `glass_chime`, `ui_crystal` |
+| **Plucked Strings (6)** | `PluckProfile` | `guitar_nylon`, `guitar_steel`, `harp`, `pizzicato`, `upright_bass`, `koto` |
+| **Formant Voices & Barks (6)** | `VoiceProfile` | `choir_pad`, `solo_vocal`, `whisper_voice`, `robot_vocoder`, `char_bark_friendly`, `char_bark_gruff` |
+| **Analog / FM Synths (5)** | `SynthProfile` | `warm_pad`, `analog_bass`, `synth_pluck`, `fm_bell`, `sci_fi_ui` |
+
+Choose the composition workflow that fits your game or app:
+
+| Workflow | Entry Point | Core Methods |
+| :--- | :--- | :--- |
+| **3-Layer SFX Designer** | `synth.design(duration_sec, sr)` | `.add_transient(ms, hz, q, gain_db)`, `.add_drum(drum, offset, gain_db)`, `.add_note(inst, note, offset, dur, gain_db)`, `.add_wave(w, offset, gain_db)`, `.render(seed)`, `.render_variants(count)` (pair with `audio.sound_bank`). |
+| **Beat Sequencer & Seamless Loops** | `synth.sequence(bpm, beats, sr)` | `seq.swing`, `.drum_grid(drum, pattern, ...)` (`X`=accent, `x`=hit, `o`=ghost, `.`=rest, `\|`=bar visual), `.note(...)`, `.chord(...)`, `.render(loop_seamless)` (wraps reverb/release tails seamlessly into bar 1). |
+| **Real-Time Polyphonic Synth** | `synth.poly_synth(sr, max_voices)` | `.set_instrument(inst)`, `.note_on(id, note, vel)`, `.note_off(id)`, `.all_notes_off()`, `.render_block(frames)`, `.pump(stream, target_frames, chunk)`. |
+
+```cfire
+package main
+
+import "core:json"
+import "ext:audio"
+import "ext:audio/synth"
+
+fn main() -> void! {
+    // 1. Beat-synced seamless loop with studio Wave DSP post-processing
+    mut seq := synth.sequence(96.0, 4.0)
+    seq.swing = 0.14
+    seq.drum_grid(synth.kick_808(), "X.......x..x....")
+    mut felt := synth.piano_felt()
+    felt.warmth = 0.78
+    seq.chord(synth.Instrument::Key(felt), 0.0, audio.chord_notes("Cmaj7"), 3.5, 0.03)
+    mut loop_wave := seq.render(true)
+    loop_wave.lowpass(12000.0)
+    loop_wave.normalize(-1.5)
+
+    // 2. Layered 3-stage UI click bank (Transient + Body + Tail)
+    mut click_design := synth.design(0.08)
+    click_design.add_transient(5.0, 3400.0, 2.0, -9.0)
+    click_design.add_drum(synth.ui_click_mech(), 0.0, -3.0)
+    click_design.add_note(synth.Instrument::Key(synth.ui_crystal()), "G6", 0.004, 0.045, -14.0)
+    variants := click_design.render_variants(4)
+
+    // 3. Expressive formant character bark + JSON profile round-trip
+    bark := synth.char_bark_friendly().render_bark("Ready?", "E4", 1.1)
+    encoded := json.stringify(felt)
+    decoded := try json.parse[synth.KeyProfile](encoded)
+
+    println("loop_frames={} variants={} bark_ok={} json_ok={}",
+        loop_wave.frame_count(), variants.length(), bark.frame_count() > 0, decoded.warmth > 0.77)
+}
+```
+```text
+# Output:
+loop_frames=120000 variants=4 bark_ok=true json_ok=true
 ```
 
 ---
@@ -3075,6 +3258,7 @@ Every project in [`examples/`](../examples) is continuously verified by `make ch
 | [`examples/14-ai-rag-sqlite`](../examples/14-ai-rag-sqlite) | AI Vector RAG | Local normalized embeddings (`ext:ai`), SQLite `vec_cosine_similarity` (`ext:db/sqlite`), compile-time `json.schema[T]()` | `cfire run examples/14-ai-rag-sqlite/main.cf` |
 | [`examples/15-mcp-server`](../examples/15-mcp-server) | MCP Agent Server | Model Context Protocol server (`make(ai.McpServer, ...)`), schema-typed `register_tool[T]`, JSON-RPC 2.0 dispatch | `cfire run examples/15-mcp-server/main.cf` |
 | [`examples/16-audio-synth`](../examples/16-audio-synth) | Audio Synthesis | Procedural SFX (`audio.gen_sfx`), ADSR tone synthesis (`audio.gen_tone`), polyphonic mixer, RIFF/WAV file codec (`ext:audio`) | `cfire run examples/16-audio-synth/main.cf` |
+| [`examples/17-audio-studio`](../examples/17-audio-studio) | Audio Studio & Instruments | 37 editable acoustic presets, `SoundDesign` 3-layer SFX + `SoundBank`, beat `Sequence` with seamless loop wrapping, JSON presets, and real-time `PolySynth` (`ext:audio`, `ext:audio/synth`) | `cfire run examples/17-audio-studio/main.cf` |
 | [`examples/17-webui-studio`](../examples/17-webui-studio) | Hybrid WebUI Studio | Wails/Tauri-style native WebView (`ext:webui`), typed `app.bind[T]` JSON-RPC 2.0, `window.backend` ES6 Proxy, `app://localhost/` VFS, offscreen `WKWebView` test (`--ios` & desktop) | `cfire run examples/17-webui-studio/main.cf` |
 
 ### Further Reference & Module Index

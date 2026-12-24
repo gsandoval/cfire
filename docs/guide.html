@@ -2394,10 +2394,10 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libzs
   </section>
   <section class="guide-topic" id="topic-ch1-understanding-the-two-stdlib-namespaces-core-ext" data-topic-id="ch1-understanding-the-two-stdlib-namespaces-core-ext" data-topic-title="Understanding the Two Stdlib Namespaces (core:*, ext:*)" data-short-title="1.5 Understanding the Two ..">
 <h3 class="guide-heading" id="ch1-understanding-the-two-stdlib-namespaces-core-ext"><span class="heading-hash">#</span><span class="heading-text">Understanding the Two Stdlib Namespaces (<code>core:*</code>, <code>ext:*</code>)</span></h3>
-<p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 40 built-in modules into two explicit namespaces based on external link requirements:</p>
+<p>One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. <code>cfire</code> keeps dependency boundaries honest by organizing its 41 built-in modules into two explicit namespaces based on external link requirements:</p>
 <ul>
   <li><strong><code>core:*</code> (Foundational &amp; Platform Core — 28 Modules)</strong>: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (<code>core:unicode</code>, <code>core:regex</code>, <code>core:collections</code>, <code>core:math</code>, <code>core:rand</code>, <code>core:json</code>, <code>core:encoding/*</code>, <code>core:fs</code>, <code>core:os</code>, <code>core:time</code>, <code>core:sync</code>, <code>core:sync/context</code>, <code>core:cli</code>, <code>core:log</code>, <code>core:keychain</code>, <code>core:build</code>, <code>core:net</code>, <code>core:net/url</code>, <code>core:net/tls</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:net/websocket</code>, <code>core:crypto/*</code>) with zero external C library setup required. (String and sort helpers live directly as built-in methods on <code>str</code>, <code>[]T</code>, and <code>[N]T</code>, while hash/sorted sets and maps live in <code>core:collections</code>.)</li>
-  <li><strong><code>ext:*</code> (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 12 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:haptics</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
+  <li><strong><code>ext:*</code> (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI &amp; AI Extensions — 13 Opt-In Modules)</strong>: Specialized domain engines (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. <code>ext:db/sqlite</code> builds from its vendored amalgamation by default, <code>ext:crypto/sodium</code> and <code>ext:net/ssh</code> require system <code>libsodium</code> / <code>libssh</code> (failing closed at build time when absent), and <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:platform</code>, <code>ext:compress/zstd</code>, <code>ext:ai</code>, <code>ext:tako</code>, and <code>ext:webui</code> use native platform frameworks or built-in codecs/runtimes as shown below.</li>
   <li><strong>Any other C or C++ library</strong> (raylib, SDL, your own code) is used through <code>import cpp &quot;&lt;header.h&gt;&quot;</code> and, when it needs building, <code>build.CC</code> / <code>build.CMake</code> in <code>build.cf</code> (see Chapter 11). <code>cfire</code> no longer bundles raylib.</li>
 </ul>
 <h4 id="ch1-vendored-first-modules-runtimevendor">Vendored-First Modules (<code>runtime/vendor/</code>)</h4>
@@ -2422,8 +2422,11 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y clang-18 pkg-config libzs
     </thead>
     <tbody>
       <tr><td><code>core:net/tls</code> &amp; <code>core:net/http</code></td><td><code>libssl</code> / <code>libcrypto</code> (<code>pkg-config</code> <code>openssl</code> via dynamic <code>dlopen</code>)</td><td>Apple <code>Foundation</code> <code>NSURLSession</code> on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM</td></tr>
-      <tr><td><code>ext:audio</code></td><td><code>AVFAudio</code> / <code>AVAudioEngine</code> (iOS), <code>AudioToolbox.framework</code> (macOS), <code>libasound2</code> (<code>dlopen(&quot;libasound.so.2&quot;)</code>, Linux), Windows WASAPI/WaveOut</td><td><code>WebAudio</code> on WASM; deterministic software mixer in headless environments</td></tr>
+      <tr><td><code>ext:audio</code> &amp; <code>ext:audio/synth</code></td><td><code>AVFAudio</code> / <code>AVAudioEngine</code> (iOS), <code>AudioToolbox.framework</code> (macOS), <code>libasound2</code> (<code>dlopen(&quot;libasound.so.2&quot;)</code>, Linux), Windows WASAPI/WaveOut</td><td><code>WebAudio</code> on WASM; deterministic software mixer &amp; DSP kernels in headless environments</td></tr>
+      <tr><td><code>ext:gfx/raster</code></td><td>Vendored <code>stb_image</code> / <code>stb_image_write</code> / <code>stb_truetype</code> (zero external DLLs)</td><td>Same portable CPU RGBA8 rasterizer, SDF shapes, typography, and PNG/JPEG codecs on every target</td></tr>
+      <tr><td><code>ext:gfx/surface</code></td><td><code>Metal</code> (macOS/iOS), Win32 WGL OpenGL 3.3 (Windows), X11 GLX OpenGL 3.3 (Linux), WebGL2 (WASM)</td><td>Deterministic CPU parity fallback via <code>ext:gfx/raster</code> in headless environments</td></tr>
       <tr><td><code>ext:haptics</code></td><td><code>CoreHaptics</code> + UIKit (iOS), <code>NSHapticFeedbackManager</code> (macOS)</td><td>Honest <code>is_supported() == false</code> safe no-op on Linux, Windows, and WASM</td></tr>
+      <tr><td><code>ext:platform</code></td><td><code>UIActivityViewController</code> (iOS), <code>NSSharingServicePicker</code> / Finder (macOS), Explorer (Windows), <code>xdg-open</code> (Linux), Web Share/Download (WASM)</td><td>Returns clean typed errors on headless or unsupported targets</td></tr>
       <tr><td><code>core:keychain</code></td><td>macOS/iOS <code>Security.framework</code>; Windows Credential Manager; Linux <code>secret-tool</code> CLI (package <code>libsecret-tools</code>, no <code>pkg-config</code>)</td><td><strong>None.</strong> Any unsupported platform or missing <code>secret-tool</code> returns <code>Err</code>; the in-memory store exists only under <code>CFIRE_TEST_MODE</code> (<code>runtime/src/keychain.cpp</code>).</td></tr>
       <tr><td><code>ext:compress/zstd</code></td><td><code>libzstd</code> (<code>pkg-config</code> <code>libzstd</code>)</td><td>Native <code>libcompression</code> (<code>COMPRESSION_LZFSE</code> / <code>ZLIB</code>) on Apple/iOS; RFC 1951 codec on WASM</td></tr>
       <tr><td><code>ext:crypto/sodium</code></td><td><code>libsodium</code> (<code>pkg-config</code> <code>libsodium</code>, <strong>required</strong>)</td><td><strong>None.</strong> Without <code>libsodium</code> the build fails (<code>runtime/src/sodium.cpp</code>).</td></tr>
@@ -5285,10 +5288,11 @@ cfire fix src/main.cf
 <h2 id="chapter-13"><a id="ch13"></a>13. HTTP, SSE, WebSockets &amp; TLS</h2>
   </div>
   <div class="topic-pill-bar">
-    <span class="topic-pill-label">Ch 13 (3)</span>
+    <span class="topic-pill-label">Ch 13 (4)</span>
     <a href="#ch13-one-networking-stack-across-desktop-ios-webassembly" class="topic-pill active" data-topic-pill="ch13-one-networking-stack-across-desktop-ios-webassembly" title="One Networking Stack Across Desktop, iOS &amp; WebAssembly" onclick="navigateToSubhead('13', 'ch13-one-networking-stack-across-desktop-ios-webassembly'); return false;">13.1 Cross-Platform Net</a>
     <a href="#ch13-building-an-http-router-streaming-sse-corenethttp" class="topic-pill" data-topic-pill="ch13-building-an-http-router-streaming-sse-corenethttp" title="Building an HTTP Router &amp; Streaming SSE (core:net/http)" onclick="navigateToSubhead('13', 'ch13-building-an-http-router-streaming-sse-corenethttp'); return false;">13.2 HTTP &amp; SSE</a>
     <a href="#ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls" class="topic-pill" data-topic-pill="ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls" title="Upgrading to WebSockets &amp; Self-Signed TLS 1.3 (core:net/websocket, core:net/tls)" onclick="navigateToSubhead('13', 'ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls'); return false;">13.3 WebSockets &amp; TLS</a>
+    <a href="#ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" class="topic-pill" data-topic-pill="ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" title="SSH Client, PTY, SFTP &amp; Port Forwarding (ext:net/ssh)" onclick="navigateToSubhead('13', 'ch13-ssh-client-pty-sftp-port-forwarding-extnetssh'); return false;">13.4 SSH Client, PTY, SFTP ..</a>
   </div>
   <section class="guide-topic active-topic" id="topic-ch13-one-networking-stack-across-desktop-ios-webassembly" data-topic-id="ch13-one-networking-stack-across-desktop-ios-webassembly" data-topic-title="One Networking Stack Across Desktop, iOS &amp; WebAssembly" data-short-title="13.1 Cross-Platform Net">
 <h3 class="guide-heading" id="ch13-one-networking-stack-across-desktop-ios-webassembly"><span class="heading-hash">#</span><span class="heading-text">One Networking Stack Across Desktop, iOS &amp; WebAssembly</span><span class="heading-badge">wasm32-emscripten</span></h3>
@@ -5483,6 +5487,62 @@ HTTPS status=200, body=TLS-1.3-OK
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 13.2)</span>
         <strong class="pager-title">Building an HTTP Router &amp; Streaming SSE (core:net/http)</strong>
       </a>
+      <a href="#ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" class="pager-card pager-next" onclick="navigateToSubhead('13', 'ch13-ssh-client-pty-sftp-port-forwarding-extnetssh'); return false;">
+        <span class="pager-label">NEXT TOPIC (CH 13.4) &rarr;</span>
+        <strong class="pager-title">SSH Client, PTY, SFTP &amp; Port Forwarding (ext:net/ssh)</strong>
+      </a>
+    </div>
+  </section>
+  <section class="guide-topic" id="topic-ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" data-topic-id="ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" data-topic-title="SSH Client, PTY, SFTP &amp; Port Forwarding (ext:net/ssh)" data-short-title="13.4 SSH Client, PTY, SFTP ..">
+<h3 class="guide-heading" id="ch13-ssh-client-pty-sftp-port-forwarding-extnetssh"><span class="heading-hash">#</span><span class="heading-text">SSH Client, PTY, SFTP &amp; Port Forwarding (<code>ext:net/ssh</code>)</span></h3>
+<p><code>ext:net/ssh</code> wraps system <code>libssh</code> (required at link time when imported; fails closed when absent) with RAII-managed <code>Session</code> and <code>Channel</code> handles for SSHv2 command execution, interactive PTY terminals, SFTP file transfers, and TCP port forwarding:</p>
+<div class="table-wrap">
+  <div class="table-scroll-cue">Scroll table &rarr;</div>
+  <table>
+    <thead>
+      <tr><th>Function / Method</th><th>Signature</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ssh.connect</code></td><td><code>fn(host: str, port: u16 = u16(22), user: str = &quot;&quot;, timeout_ms: i64 = i64(10000)) -&gt; Session!</code></td><td>Opens an SSHv2 session with configurable timeout and host-key inspection (<code>.host_key_fingerprint()</code>, <code>.is_known_host()</code>, <code>.write_known_host()</code>).</td></tr>
+      <tr><td><code>auth_*</code></td><td><code>auth_agent()</code> / <code>auth_publickey_file(path, pass)</code> / <code>auth_publickey_mem(pem, pass)</code> / <code>auth_password(pw)</code></td><td>Authenticates the session via SSH agent, key file, in-memory PEM key, or password.</td></tr>
+      <tr><td><code>sess.exec</code></td><td><code>fn(command: str) -&gt; ExecResult!</code></td><td>Executes a remote command and captures stdout, stderr, and exit code.</td></tr>
+      <tr><td><code>sess.open_pty</code></td><td><code>fn(term: str = &quot;xterm-256color&quot;, cols: i32 = i32(80), rows: i32 = i32(24)) -&gt; Channel!</code></td><td>Opens an interactive PTY channel supporting <code>.read_text()</code>, <code>.write_text()</code>, <code>.read_bytes()</code>, <code>.write_bytes()</code>, <code>.resize_pty(cols, rows)</code>, and <code>.is_eof()</code>.</td></tr>
+      <tr><td><code>sess.sftp_*</code></td><td><code>sftp_write_text</code> / <code>sftp_read_text</code> / <code>sftp_write_bytes</code> / <code>sftp_read_bytes</code> / <code>sftp_list_dir</code> / <code>sftp_mkdir</code> / <code>sftp_remove</code></td><td>Performs SFTP file/directory operations and returns <code>SftpEntry</code> listings.</td></tr>
+      <tr><td><code>sess.open_forward</code></td><td><code>fn(remote_host: str, remote_port: u16, source_host: str = &quot;127.0.0.1&quot;, source_port: u16 = u16(0)) -&gt; Channel!</code></td><td>Opens a direct TCP port-forwarding tunnel over the SSH session.</td></tr>
+      <tr><td><code>ssh.enable_mock_server</code></td><td><code>fn(enabled: bool = true)</code></td><td>Deterministic loopback mock server hook for <code>cfire test</code> (<code>CFIRE_TEST_MODE</code> only).</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre><code>package main
+
+import &quot;ext:net/ssh&quot;
+
+fn deploy_and_check(host: str, user: str) -&gt; void! {
+    mut sess := try ssh.connect(host, u16(22), user, i64(10000))
+    defer sess.close()
+    try sess.auth_agent()
+
+    res := try sess.exec(&quot;uname -s&quot;)
+    println(&quot;Remote OS: {}&quot;, res.stdout)
+
+    try sess.sftp_write_text(&quot;/tmp/release.txt&quot;, &quot;ready\n&quot;, u32(0o644))
+    mut pty := try sess.open_pty(&quot;xterm-256color&quot;, i32(80), i32(24))
+    defer pty.close()
+    try pty.resize_pty(i32(120), i32(36))
+    _ = try pty.write_text(&quot;exit\n&quot;)
+}
+
+fn main() {
+    _ = deploy_and_check
+    println(&quot;ext:net/ssh example type-checked&quot;)
+}
+</code></pre>
+    <div class="chapter-pager topic-pager">
+      <a href="#ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls" class="pager-card pager-prev" onclick="navigateToSubhead('13', 'ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 13.3)</span>
+        <strong class="pager-title">Upgrading to WebSockets &amp; Self-Signed TLS 1.3 (core:net/websocket, core:net/tls)</strong>
+      </a>
       <a href="#ch14-compile-time-json-serialization-schema-synthesis-corejson" class="pager-card pager-next" onclick="navigateToSubhead('14', 'ch14-compile-time-json-serialization-schema-synthesis-corejson'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 14.1) &rarr;</span>
         <strong class="pager-title">Compile-Time JSON Serialization &amp; Schema Synthesis (core:json)</strong>
@@ -5563,9 +5623,9 @@ Dynamic lookup: name=cpu.load, tag[0]=prod
 </code></pre>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls" class="pager-card pager-prev" onclick="navigateToSubhead('13', 'ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls'); return false;">
-        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 13.3)</span>
-        <strong class="pager-title">Upgrading to WebSockets &amp; Self-Signed TLS 1.3 (core:net/websocket, core:net/tls)</strong>
+      <a href="#ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" class="pager-card pager-prev" onclick="navigateToSubhead('13', 'ch13-ssh-client-pty-sftp-port-forwarding-extnetssh'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 13.4)</span>
+        <strong class="pager-title">SSH Client, PTY, SFTP &amp; Port Forwarding (ext:net/ssh)</strong>
       </a>
       <a href="#ch14-embedded-sqlite-wal-vector-search-sql-injection-safety-extdbsqlite" class="pager-card pager-next" onclick="navigateToSubhead('14', 'ch14-embedded-sqlite-wal-vector-search-sql-injection-safety-extdbsqlite'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 14.2) &rarr;</span>
@@ -5666,7 +5726,10 @@ fn main() -&gt; void! {
       <tr><td><code>core:crypto/blake3</code></td><td><code>blake3.hash</code> / <code>blake3.hash_hex</code></td><td><code>fn(data: str) -&gt; [32]byte</code> / <code>str</code></td><td>Cryptographic BLAKE3 hash (plus <code>keyed_hash_hex</code> for 32-byte keyed MACs).</td></tr>
       <tr><td><code>core:crypto/hmac</code></td><td><code>hmac.sha256_hex</code> / <code>hmac.verify</code></td><td><code>fn(key: str, msg: str) -&gt; str</code> / <code>bool</code></td><td>RFC 2104 <code>HMAC-SHA256</code> with constant-time <code>O(N)</code> tag comparison.</td></tr>
       <tr><td><code>core:crypto/aes</code></td><td><code>aes.encrypt_gcm</code> / <code>aes.decrypt_gcm</code></td><td><code>fn(key: []byte, nonce: []byte, plaintext: []byte, aad: []byte = {}) -&gt; []byte!</code></td><td>NIST SP 800-38D <code>AES-256-GCM</code> authenticated encryption (32-byte key, 12-byte IV, 16-byte tag).</td></tr>
-      <tr><td><code>core:encoding/*</code></td><td><code>base64</code> / <code>hex</code> / <code>csv</code></td><td><code>encode</code>, <code>decode</code>, <code>csv.parse</code></td><td>RFC 4648 Base64, lowercase hex, and RFC 4180 CSV parsing/serialization.</td></tr>
+      <tr><td><code>ext:crypto/sodium</code></td><td><code>pwhash</code> / <code>blake2b</code> / <code>aead_xchacha20poly1305_*</code></td><td><code>libsodium</code>-backed (<code>-lsodium</code>)</td><td>Memory-hard Argon2id KDF, BLAKE2b hashing, subkey derivation, and XChaCha20-Poly1305 AEAD (requires system <code>libsodium</code>).</td></tr>
+      <tr><td><code>core:encoding/base64</code></td><td><code>base64.encode</code> / <code>decode</code> / <code>encode_url</code> / <code>decode_url</code></td><td><code>fn(...)</code></td><td>RFC 4648 standard and URL-safe Base64 encoding and decoding.</td></tr>
+      <tr><td><code>core:encoding/hex</code></td><td><code>hex.encode</code> / <code>hex.decode</code></td><td><code>fn(...)</code></td><td>Lowercase hexadecimal encoding and decoding.</td></tr>
+      <tr><td><code>core:encoding/csv</code></td><td><code>csv.parse</code> / <code>csv.stringify</code></td><td><code>fn(...)</code></td><td>RFC 4180 CSV record parsing and formatting.</td></tr>
     </tbody>
   </table>
 </div>
@@ -5731,12 +5794,14 @@ AES-GCM + Zstd verified: true, HMAC valid: true
 <h2 id="chapter-15"><a id="ch15"></a>15. Graphics &amp; Native UI Options</h2>
   </div>
   <div class="topic-pill-bar">
-    <span class="topic-pill-label">Ch 15 (1)</span>
+    <span class="topic-pill-label">Ch 15 (3)</span>
     <a href="#ch15-choosing-a-ui-stack" class="topic-pill active" data-topic-pill="ch15-choosing-a-ui-stack" title="Choosing a UI Stack" onclick="navigateToSubhead('15', 'ch15-choosing-a-ui-stack'); return false;">15.1 UI Options</a>
+    <a href="#ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" class="topic-pill" data-topic-pill="ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" title="Offscreen 2D Rasterization &amp; GPU Surfaces (ext:gfx/raster &amp; ext:gfx/surface)" onclick="navigateToSubhead('15', 'ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface'); return false;">15.2 Offscreen 2D Rasteriza..</a>
+    <a href="#ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" class="topic-pill" data-topic-pill="ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" title="Native Tactile Haptics &amp; OS Share Sheets (ext:haptics &amp; ext:platform)" onclick="navigateToSubhead('15', 'ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform'); return false;">15.3 Native Tactile Haptics..</a>
   </div>
   <section class="guide-topic active-topic" id="topic-ch15-choosing-a-ui-stack" data-topic-id="ch15-choosing-a-ui-stack" data-topic-title="Choosing a UI Stack" data-short-title="15.1 UI Options">
 <h3 class="guide-heading" id="ch15-choosing-a-ui-stack"><span class="heading-hash">#</span><span class="heading-text">Choosing a UI Stack</span></h3>
-<p><code>cfire</code> ships one built-in UI stack, <code>ext:webui</code> (Chapter 18): HTML, CSS and JavaScript in the platform's own WebView, with typed RPC and events to <code>.cf</code> code. It runs natively on macOS (<code>WKWebView</code>), iOS (<code>WKWebView</code> + <code>UIKit</code>), Linux (<code>WebKitGTK</code>) and Windows (<code>WebView2</code>), and has a headless mode for tests, so the same UI code is built and tested on every desktop OS.</p>
+<p><code>cfire</code> ships three built-in visual tiers—plus direct C/C++ header interop when you want an external 3D or game engine:</p>
 <div class="table-wrap">
   <div class="table-scroll-cue">Scroll table &rarr;</div>
   <table>
@@ -5745,7 +5810,9 @@ AES-GCM + Zstd verified: true, HMAC valid: true
     </thead>
     <tbody>
       <tr><td>Forms, dashboards, editors, settings, mobile apps</td><td><code>ext:webui</code> (Chapter 18)</td><td>macOS, iOS, Linux, Windows</td></tr>
-      <tr><td>Immediate-mode 2D/3D drawing or games</td><td>A C library through <code>import cpp</code> (for example <code>import cpp &quot;raylib.h&quot; as rl</code> with <code>PkgConfig: [&quot;raylib&quot;]</code> in <code>build.cf</code>), built with <code>build.CC</code> / <code>build.CMake</code> when it is not installed</td><td>Wherever that library builds</td></tr>
+      <tr><td>Custom immediate-mode 2D GPU canvas, dashboards, games, animations</td><td><code>ext:gfx/surface</code> (Metal / OpenGL 3.3 / WebGL2 + CPU parity fallback)</td><td>macOS, iOS, Linux, Windows, WebAssembly</td></tr>
+      <tr><td>Offscreen RGBA8 image generation, SDF drawing, typography, PNG/JPEG codecs</td><td><code>ext:gfx/raster</code> (vendored <code>stb_image</code> / <code>stb_truetype</code>, zero external DLLs)</td><td>All targets (incl. headless CI)</td></tr>
+      <tr><td>External 3D / game C or C++ libraries</td><td><code>import c</code> / <code>import cpp</code> (e.g. <code>import cpp &quot;raylib.h&quot; as rl</code> with <code>PkgConfig: [&quot;raylib&quot;]</code> in <code>build.cf</code>), built with <code>build.CC</code> / <code>build.CMake</code> when not installed</td><td>Wherever that library builds</td></tr>
       <tr><td>Console or networking programs in the browser</td><td><code>cfire run --web</code> (<code>cli</code> profile); <code>--web-profile=canvas</code> gives an HTML5 canvas shell for your own C graphics code</td><td>WebAssembly</td></tr>
     </tbody>
   </table>
@@ -5755,6 +5822,115 @@ AES-GCM + Zstd verified: true, HMAC valid: true
       <a href="#ch14-zstandard-compression-aes-256-gcm-cryptographic-hashing" class="pager-card pager-prev" onclick="navigateToSubhead('14', 'ch14-zstandard-compression-aes-256-gcm-cryptographic-hashing'); return false;">
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 14.3)</span>
         <strong class="pager-title">Zstandard Compression, AES-256-GCM &amp; Cryptographic Hashing</strong>
+      </a>
+      <a href="#ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" class="pager-card pager-next" onclick="navigateToSubhead('15', 'ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface'); return false;">
+        <span class="pager-label">NEXT TOPIC (CH 15.2) &rarr;</span>
+        <strong class="pager-title">Offscreen 2D Rasterization &amp; GPU Surfaces (ext:gfx/raster &amp; ext:gfx/surface)</strong>
+      </a>
+    </div>
+  </section>
+  <section class="guide-topic" id="topic-ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" data-topic-id="ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" data-topic-title="Offscreen 2D Rasterization &amp; GPU Surfaces (ext:gfx/raster &amp; ext:gfx/surface)" data-short-title="15.2 Offscreen 2D Rasteriza..">
+<h3 class="guide-heading" id="ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface"><span class="heading-hash">#</span><span class="heading-text">Offscreen 2D Rasterization &amp; GPU Surfaces (<code>ext:gfx/raster</code> &amp; <code>ext:gfx/surface</code>)</span></h3>
+<p><code>ext:gfx/raster</code> renders crisp anti-aliased SDF shapes, 25 vector icons, and UTF-8 <code>stb_truetype</code> typography (<code>FontRole::Sans</code>, <code>Mono</code>, <code>Bold</code>, <code>MonoBold</code>) into portable RGBA8 images with PNG/JPEG codecs. <code>ext:gfx/surface</code> layers an immediate-mode native GPU display loop (adaptive 0/30/120 Hz pacing, <code>Spring</code> and <code>MomentumScroll</code> physics, custom Metal/GLSL shaders, and texture uploads) directly on top, sharing identical geometry and a deterministic CPU parity path (<code>render_offscreen(false)</code>):</p>
+<div class="table-wrap">
+  <div class="table-scroll-cue">Scroll table &rarr;</div>
+  <table>
+    <thead>
+      <tr><th>Module</th><th>Key Functions / Methods</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ext:gfx/raster</code></td><td><code>raster.create(w, h, fill)</code>, <code>draw_rect</code>, <code>draw_rounded_rect</code>, <code>draw_circle</code>, <code>draw_line</code>, <code>draw_arc</code>, <code>draw_tri</code>, <code>draw_icon</code>, <code>draw_text</code></td><td>CPU RGBA8 SDF drawing with <code>Color</code> helpers (<code>rgba</code>, <code>rgb</code>, <code>from_hex</code>) and embedded fallback font.</td></tr>
+      <tr><td><code>ext:gfx/raster</code></td><td><code>encode_png</code>, <code>encode_jpeg</code>, <code>decode_image</code>, <code>save_png</code>, <code>save_jpeg</code>, <code>load_image</code>, <code>measure_text</code>, <code>wrap_text</code></td><td>Cached PNG/JPEG codecs, font metrics, word wrapping, and QA helpers (<code>luma_spread</code>, <code>mean_abs_diff</code>).</td></tr>
+      <tr><td><code>ext:gfx/surface</code></td><td><code>surface.run(title, w, h, on_frame, on_lifecycle)</code>, <code>set_frame_mode</code>, <code>request_active_frames</code>, <code>request_ambient_fps</code></td><td>Adaptive 0/30/120 Hz native GPU window loop with low-power awareness and touch/key input queue (<code>pop_input</code>).</td></tr>
+      <tr><td><code>ext:gfx/surface</code></td><td><code>begin_frame</code>, <code>push_rect</code>, <code>push_rounded_rect</code>, <code>push_glow_rect</code>, <code>push_circle</code>, <code>push_grid</code>, <code>push_icon</code>, <code>push_text</code>, <code>push_clip</code>, <code>push_texture</code></td><td>Immediate-mode 2-PSO Fast/Rich SDF command list with custom shader effects (<code>register_custom_effect</code>).</td></tr>
+      <tr><td><code>ext:gfx/surface</code></td><td><code>make_spring</code>, <code>make_scroll</code>, <code>init_headless</code>, <code>render_offscreen(prefer_gpu)</code>, <code>shutdown_headless</code></td><td>Built-in UI physics and headless GPU/CPU parity rendering for automated <code>cfire test</code> verification.</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre><code>package main
+
+import &quot;ext:gfx/raster&quot;
+import &quot;ext:gfx/surface&quot;
+
+fn main() -&gt; void! {
+    // 1. CPU 2D SDF drawing + PNG encoding via ext:gfx/raster
+    mut img := raster.create(128, 64, raster.from_hex(0x0B162B))
+    img.draw_rounded_rect(8.0, 8.0, 112.0, 48.0, 8.0, 1.5, raster.from_hex(0x162440), raster.from_hex(0xF97316))
+    img.draw_icon(32.0, 32.0, 18.0, raster.Icon::Star, 2.0, raster.rgb(1.0, 0.8, 0.2))
+    img.draw_text(52.0, 26.0, 14.0, raster.Align::Left, raster.font_id(raster.FontRole::Bold), raster.rgb(1.0, 1.0, 1.0), &quot;cfire&quot;)
+    png_bytes := try raster.encode_png(img)
+
+    // 2. Headless GPU-parity canvas via ext:gfx/surface (CPU fallback)
+    surface.init_headless(128.0, 64.0, 2.0)
+    defer surface.shutdown_headless()
+    surface.begin_frame(surface.from_hex(0x0B162B))
+    surface.push_rect(surface.rect(8.0, 8.0, 112.0, 48.0), 8.0, 1.5, surface.from_hex(0x142038), surface.from_hex(0x3B82F6))
+    surface.push_circle(64.0, 32.0, 12.0, 2.0, surface.from_hex(0xF97316), surface.rgb(1.0, 1.0, 1.0))
+    rendered := try surface.render_offscreen(false)
+
+    println(&quot;raster={}x{} png_ok={} surface={}x{}&quot;, img.width, img.height, png_bytes.length() &gt; 0, rendered.width, rendered.height)
+}
+</code></pre>
+<div class="terminal-tray">
+  <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
+  <pre><code>raster=128x64 png_ok=true surface=256x128
+</code></pre>
+</div>
+    <div class="chapter-pager topic-pager">
+      <a href="#ch15-choosing-a-ui-stack" class="pager-card pager-prev" onclick="navigateToSubhead('15', 'ch15-choosing-a-ui-stack'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 15.1)</span>
+        <strong class="pager-title">Choosing a UI Stack</strong>
+      </a>
+      <a href="#ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" class="pager-card pager-next" onclick="navigateToSubhead('15', 'ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform'); return false;">
+        <span class="pager-label">NEXT TOPIC (CH 15.3) &rarr;</span>
+        <strong class="pager-title">Native Tactile Haptics &amp; OS Share Sheets (ext:haptics &amp; ext:platform)</strong>
+      </a>
+    </div>
+  </section>
+  <section class="guide-topic" id="topic-ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" data-topic-id="ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" data-topic-title="Native Tactile Haptics &amp; OS Share Sheets (ext:haptics &amp; ext:platform)" data-short-title="15.3 Native Tactile Haptics..">
+<h3 class="guide-heading" id="ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform"><span class="heading-hash">#</span><span class="heading-text">Native Tactile Haptics &amp; OS Share Sheets (<code>ext:haptics</code> &amp; <code>ext:platform</code>)</span></h3>
+<p>For polished desktop and mobile apps, <code>ext:haptics</code> provides tactile detents/impulses (<code>CoreHaptics</code> + UIKit on iOS, <code>NSHapticFeedbackManager</code> on macOS, honest no-op elsewhere), and <code>ext:platform</code> bridges native share sheets and file-manager reveal (<code>Finder</code>, <code>Explorer</code>, <code>xdg-open</code>):</p>
+<div class="table-wrap">
+  <div class="table-scroll-cue">Scroll table &rarr;</div>
+  <table>
+    <thead>
+      <tr><th>Module</th><th>Functions</th><th>Platform Behavior</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ext:haptics</code></td><td><code>is_supported()</code>, <code>init()</code>, <code>on_lifecycle(active)</code>, <code>impact(style)</code>, <code>selection()</code>, <code>notify(kind)</code>, <code>transient(intensity, sharpness)</code>, <code>set_continuous(active, intensity, sharpness)</code></td><td>Real actuators on iOS/macOS; <code>is_supported() == false</code> safe no-op on Linux, Windows, and WASM.</td></tr>
+      <tr><td><code>ext:platform</code></td><td><code>is_share_supported()</code>, <code>share_file(path, title)</code>, <code>share_text(text, title)</code>, <code>reveal_file(path)</code></td><td>Opens <code>UIActivityViewController</code> / <code>NSSharingServicePicker</code> / Web Share / file explorer; returns clean typed errors on headless targets.</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre><code>package main
+
+import &quot;ext:haptics&quot;
+import &quot;ext:platform&quot;
+
+fn notify_export(path: str) {
+    haptics.init()
+    if haptics.is_supported() {
+        haptics.notify(0)
+        haptics.transient(f32(0.8), f32(0.6))
+    }
+    if platform.is_share_supported() {
+        _ = platform.share_file(path, &quot;Export&quot;) or {}
+    } else {
+        _ = platform.reveal_file(path) or {}
+    }
+}
+
+fn main() {
+    _ = notify_export
+    println(&quot;ext:haptics and ext:platform example type-checked&quot;)
+}
+</code></pre>
+    <div class="chapter-pager topic-pager">
+      <a href="#ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" class="pager-card pager-prev" onclick="navigateToSubhead('15', 'ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 15.2)</span>
+        <strong class="pager-title">Offscreen 2D Rasterization &amp; GPU Surfaces (ext:gfx/raster &amp; ext:gfx/surface)</strong>
       </a>
       <a href="#ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" class="pager-card pager-next" onclick="navigateToSubhead('16', 'ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 16.1) &rarr;</span>
@@ -5779,9 +5955,10 @@ AES-GCM + Zstd verified: true, HMAC valid: true
 <h2 id="chapter-16"><a id="ch16"></a>16. Audio Synthesis &amp; Real-Time DSP</h2>
   </div>
   <div class="topic-pill-bar">
-    <span class="topic-pill-label">Ch 16 (2)</span>
+    <span class="topic-pill-label">Ch 16 (3)</span>
     <a href="#ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" class="topic-pill active" data-topic-pill="ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" title="Lock-Free 64-Voice Mixer &amp; Procedural Waveforms (ext:audio)" onclick="navigateToSubhead('16', 'ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio'); return false;">16.1 64-Voice Mixer</a>
     <a href="#ch16-streaming-real-time-dsp-encoding-riffwav-files" class="topic-pill" data-topic-pill="ch16-streaming-real-time-dsp-encoding-riffwav-files" title="Streaming Real-Time DSP &amp; Encoding RIFF/WAV Files" onclick="navigateToSubhead('16', 'ch16-streaming-real-time-dsp-encoding-riffwav-files'); return false;">16.2 Real-Time DSP</a>
+    <a href="#ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" class="topic-pill" data-topic-pill="ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" title="Procedural Instruments, Layered SFX &amp; Beat Sequencer (ext:audio/synth)" onclick="navigateToSubhead('16', 'ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth'); return false;">16.3 Procedural Instruments..</a>
   </div>
   <section class="guide-topic active-topic" id="topic-ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" data-topic-id="ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" data-topic-title="Lock-Free 64-Voice Mixer &amp; Procedural Waveforms (ext:audio)" data-short-title="16.1 64-Voice Mixer">
 <h3 class="guide-heading" id="ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio"><span class="heading-hash">#</span><span class="heading-text">Lock-Free 64-Voice Mixer &amp; Procedural Waveforms (<code>ext:audio</code>)</span></h3>
@@ -5808,7 +5985,10 @@ AES-GCM + Zstd verified: true, HMAC valid: true
     <tbody>
       <tr><td><strong>Lifecycle &amp; Metering</strong></td><td><code>audio.init</code> / <code>audio.close</code></td><td><code>fn(sample_rate: i32 = 48000, channels: i32 = 2) -&gt; void!</code> / <code>fn()</code></td><td>Starts and stops the hardware audio device and mixer thread.</td></tr>
       <tr><td><strong>Lifecycle &amp; Metering</strong></td><td><code>audio.rms_level</code> / <code>audio.peak_level</code></td><td><code>fn() -&gt; f32</code> / <code>fn() -&gt; f32</code></td><td>Returns live master RMS (<code>rms_level</code>) or Peak (<code>peak_level</code>) amplitude in <code>[0.0, 1.0]</code>.</td></tr>
-      <tr><td><strong>Procedural Synthesis</strong></td><td><code>audio.gen_tone</code> / <code>gen_chirp</code> / <code>gen_sfx</code></td><td><code>fn(...) -&gt; Wave</code></td><td>Synthesizes waveforms (<code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code>), frequency sweeps, or game SFX (<code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code>).</td></tr>
+      <tr><td><strong>Music Theory Helpers</strong></td><td><code>audio.note</code> / <code>midi_hz</code> / <code>semitones</code> / <code>db</code> / <code>chord_notes</code> / <code>scale_notes</code></td><td><code>fn(...)</code></td><td>Converts note names (<code>&quot;F#4&quot;</code>), MIDI numbers, semitone ratios, decibels, chord symbols (<code>&quot;Cmaj7&quot;</code>, <code>&quot;Am9&quot;</code>), and scales (<code>Scale::PentatonicMinor</code>, etc.).</td></tr>
+      <tr><td><strong>Procedural Synthesis</strong></td><td><code>audio.gen_tone</code> / <code>gen_chirp</code> / <code>gen_sfx</code></td><td><code>fn(...) -&gt; Wave</code></td><td>Synthesizes PolyBLEP waveforms (<code>Sine</code>, <code>Square</code>, <code>Saw</code>, <code>Triangle</code>, <code>Noise</code>), frequency sweeps, or game SFX (<code>Tap</code>, <code>Coin</code>, <code>Laser</code>, <code>Explosion</code>, <code>PowerUp</code>, <code>Jump</code>, <code>Alert</code>).</td></tr>
+      <tr><td><strong>Studio <code>Wave</code> DSP Chain</strong></td><td><code>.lowpass</code> / <code>.highpass</code> / <code>.bandpass</code> / <code>.filter</code> / <code>.filter_sweep</code> / <code>.saturate</code> / <code>.soft_limit</code> / <code>.normalize</code> / <code>.gain_db</code> / <code>.fade_in</code> / <code>.fade_out</code> / <code>.trim_silence</code> / <code>.set_pan</code> / <code>.stereo_widen</code> / <code>.chorus</code> / <code>.reverb</code> / <code>.apply_reverb</code> / <code>.delay</code> / <code>.mix</code> / <code>.append</code> / <code>.wrap_loop</code></td><td><code>mut self: Wave</code></td><td>In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong delay, 4×4 Hadamard FDN reverb, crossfade append, and seamless loop tail wrapping.</td></tr>
+      <tr><td><strong>Anti-Repetition Playback</strong></td><td><code>audio.sound_bank(waves, cooldown_ms)</code> / <code>sound.play_ex(PlayOpts{...})</code> / <code>bank.play(PlayOpts{...})</code></td><td><code>SoundBank</code> / <code>Sound</code></td><td>Round-robin multi-variant playback with per-trigger pitch/gain jitter and cooldown throttling.</td></tr>
       <tr><td><strong>RIFF/WAV Codec</strong></td><td><code>audio.encode_wav</code> / <code>decode_wav</code> / <code>save_wav</code> / <code>load_wav</code></td><td><code>fn(...)</code></td><td>Encodes/decodes 8/16/24-bit PCM and 32-bit float RIFF/WAV in memory or on disk.</td></tr>
       <tr><td><strong>Polyphonic <code>Sound</code></strong></td><td><code>audio.load_sound_from_wave</code> / <code>sound.play</code></td><td><code>fn(wave: Wave) -&gt; Sound</code></td><td>Uploads PCM frames into the mixer and triggers polyphonic playback with <code>.set_volume</code>, <code>.set_pitch</code>, <code>.set_pan</code>, <code>.set_looping</code>.</td></tr>
       <tr><td><strong>Real-Time <code>Stream</code></strong></td><td><code>audio.open_stream</code> / <code>needs_data</code> / <code>push_samples</code></td><td><code>Stream</code> methods</td><td>Lock-free SPSC ring buffer for real-time custom DSP synthesis.</td></tr>
@@ -5816,9 +5996,9 @@ AES-GCM + Zstd verified: true, HMAC valid: true
   </table>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch15-choosing-a-ui-stack" class="pager-card pager-prev" onclick="navigateToSubhead('15', 'ch15-choosing-a-ui-stack'); return false;">
-        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 15.1)</span>
-        <strong class="pager-title">Choosing a UI Stack</strong>
+      <a href="#ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" class="pager-card pager-prev" onclick="navigateToSubhead('15', 'ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 15.3)</span>
+        <strong class="pager-title">Native Tactile Haptics &amp; OS Share Sheets (ext:haptics &amp; ext:platform)</strong>
       </a>
       <a href="#ch16-streaming-real-time-dsp-encoding-riffwav-files" class="pager-card pager-next" onclick="navigateToSubhead('16', 'ch16-streaming-real-time-dsp-encoding-riffwav-files'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 16.2) &rarr;</span>
@@ -5875,6 +6055,89 @@ fn main() -&gt; void! {
         <span class="pager-label">&larr; PREVIOUS TOPIC (CH 16.1)</span>
         <strong class="pager-title">Lock-Free 64-Voice Mixer &amp; Procedural Waveforms (ext:audio)</strong>
       </a>
+      <a href="#ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" class="pager-card pager-next" onclick="navigateToSubhead('16', 'ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth'); return false;">
+        <span class="pager-label">NEXT TOPIC (CH 16.3) &rarr;</span>
+        <strong class="pager-title">Procedural Instruments, Layered SFX &amp; Beat Sequencer (ext:audio/synth)</strong>
+      </a>
+    </div>
+  </section>
+  <section class="guide-topic" id="topic-ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" data-topic-id="ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" data-topic-title="Procedural Instruments, Layered SFX &amp; Beat Sequencer (ext:audio/synth)" data-short-title="16.3 Procedural Instruments..">
+<h3 class="guide-heading" id="ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth"><span class="heading-hash">#</span><span class="heading-text">Procedural Instruments, Layered SFX &amp; Beat Sequencer (<code>ext:audio/synth</code>)</span></h3>
+<p>Built directly on <code>ext:audio</code>, <code>ext:audio/synth</code> ships 37 deterministic, zero-dependency acoustic instrument presets modeled as plain, editable, JSON-serializable profile structs (<code>DrumProfile</code>, <code>KeyProfile</code>, <code>PluckProfile</code>, <code>VoiceProfile</code>, <code>SynthProfile</code>). Tweak any parameter (<code>warmth</code>, <code>reverb</code>, <code>brightness</code>, <code>drive</code>, <code>formant_shift</code>, etc.), save/load profiles with <code>core:json</code>, and render notes, chords, vowel morphs, or expressive character barks:</p>
+<div class="table-wrap">
+  <div class="table-scroll-cue">Scroll table &rarr;</div>
+  <table>
+    <thead>
+      <tr><th>Profile Family</th><th>Struct</th><th>Starter Presets (37 Total)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Drums (12)</strong></td><td><code>DrumProfile</code></td><td><code>kick_808</code>, <code>kick_acoustic</code>, <code>kick_sub</code>, <code>snare_crisp</code>, <code>snare_lofi</code>, <code>hihat_closed</code>, <code>hihat_open</code>, <code>clap_909</code>, <code>tom_floor</code>, <code>woodblock</code>, <code>rimshot</code>, <code>ui_click_mech</code></td></tr>
+      <tr><td><strong>Keys &amp; Mallets (8)</strong></td><td><code>KeyProfile</code></td><td><code>piano_felt</code>, <code>piano_grand</code>, <code>rhodes</code>, <code>marimba</code>, <code>kalimba</code>, <code>vibraphone</code>, <code>glass_chime</code>, <code>ui_crystal</code></td></tr>
+      <tr><td><strong>Plucked Strings (6)</strong></td><td><code>PluckProfile</code></td><td><code>guitar_nylon</code>, <code>guitar_steel</code>, <code>harp</code>, <code>pizzicato</code>, <code>upright_bass</code>, <code>koto</code></td></tr>
+      <tr><td><strong>Formant Voices &amp; Barks (6)</strong></td><td><code>VoiceProfile</code></td><td><code>choir_pad</code>, <code>solo_vocal</code>, <code>whisper_voice</code>, <code>robot_vocoder</code>, <code>char_bark_friendly</code>, <code>char_bark_gruff</code></td></tr>
+      <tr><td><strong>Analog / FM Synths (5)</strong></td><td><code>SynthProfile</code></td><td><code>warm_pad</code>, <code>analog_bass</code>, <code>synth_pluck</code>, <code>fm_bell</code>, <code>sci_fi_ui</code></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Choose the composition workflow that fits your game or app:</p>
+<div class="table-wrap">
+  <div class="table-scroll-cue">Scroll table &rarr;</div>
+  <table>
+    <thead>
+      <tr><th>Workflow</th><th>Entry Point</th><th>Core Methods</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>3-Layer SFX Designer</strong></td><td><code>synth.design(duration_sec, sr)</code></td><td><code>.add_transient(ms, hz, q, gain_db)</code>, <code>.add_drum(drum, offset, gain_db)</code>, <code>.add_note(inst, note, offset, dur, gain_db)</code>, <code>.add_wave(w, offset, gain_db)</code>, <code>.render(seed)</code>, <code>.render_variants(count)</code> (pair with <code>audio.sound_bank</code>).</td></tr>
+      <tr><td><strong>Beat Sequencer &amp; Seamless Loops</strong></td><td><code>synth.sequence(bpm, beats, sr)</code></td><td><code>seq.swing</code>, <code>.drum_grid(drum, pattern, ...)</code> (<code>X</code>=accent, <code>x</code>=hit, <code>o</code>=ghost, <code>.</code>=rest, <code>|</code>=bar visual), <code>.note(...)</code>, <code>.chord(...)</code>, <code>.render(loop_seamless)</code> (wraps reverb/release tails seamlessly into bar 1).</td></tr>
+      <tr><td><strong>Real-Time Polyphonic Synth</strong></td><td><code>synth.poly_synth(sr, max_voices)</code></td><td><code>.set_instrument(inst)</code>, <code>.note_on(id, note, vel)</code>, <code>.note_off(id)</code>, <code>.all_notes_off()</code>, <code>.render_block(frames)</code>, <code>.pump(stream, target_frames, chunk)</code>.</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre><code>package main
+
+import &quot;core:json&quot;
+import &quot;ext:audio&quot;
+import &quot;ext:audio/synth&quot;
+
+fn main() -&gt; void! {
+    // 1. Beat-synced seamless loop with studio Wave DSP post-processing
+    mut seq := synth.sequence(96.0, 4.0)
+    seq.swing = 0.14
+    seq.drum_grid(synth.kick_808(), &quot;X.......x..x....&quot;)
+    mut felt := synth.piano_felt()
+    felt.warmth = 0.78
+    seq.chord(synth.Instrument::Key(felt), 0.0, audio.chord_notes(&quot;Cmaj7&quot;), 3.5, 0.03)
+    mut loop_wave := seq.render(true)
+    loop_wave.lowpass(12000.0)
+    loop_wave.normalize(-1.5)
+
+    // 2. Layered 3-stage UI click bank (Transient + Body + Tail)
+    mut click_design := synth.design(0.08)
+    click_design.add_transient(5.0, 3400.0, 2.0, -9.0)
+    click_design.add_drum(synth.ui_click_mech(), 0.0, -3.0)
+    click_design.add_note(synth.Instrument::Key(synth.ui_crystal()), &quot;G6&quot;, 0.004, 0.045, -14.0)
+    variants := click_design.render_variants(4)
+
+    // 3. Expressive formant character bark + JSON profile round-trip
+    bark := synth.char_bark_friendly().render_bark(&quot;Ready?&quot;, &quot;E4&quot;, 1.1)
+    encoded := json.stringify(felt)
+    decoded := try json.parse[synth.KeyProfile](encoded)
+
+    println(&quot;loop_frames={} variants={} bark_ok={} json_ok={}&quot;,
+        loop_wave.frame_count(), variants.length(), bark.frame_count() &gt; 0, decoded.warmth &gt; 0.77)
+}
+</code></pre>
+<div class="terminal-tray">
+  <div class="terminal-tray-header" style="display:inline-flex;align-items:center;gap:0.35rem;"><span class="material-symbols-outlined" style="font-size:0.95rem;" aria-hidden="true">check_circle</span> Expected Terminal Output</div>
+  <pre><code>loop_frames=120000 variants=4 bark_ok=true json_ok=true
+</code></pre>
+</div>
+    <div class="chapter-pager topic-pager">
+      <a href="#ch16-streaming-real-time-dsp-encoding-riffwav-files" class="pager-card pager-prev" onclick="navigateToSubhead('16', 'ch16-streaming-real-time-dsp-encoding-riffwav-files'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 16.2)</span>
+        <strong class="pager-title">Streaming Real-Time DSP &amp; Encoding RIFF/WAV Files</strong>
+      </a>
       <a href="#ch17-unified-cloud-on-device-inference-extai" class="pager-card pager-next" onclick="navigateToSubhead('17', 'ch17-unified-cloud-on-device-inference-extai'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 17.1) &rarr;</span>
         <strong class="pager-title">Unified Cloud &amp; On-Device Inference (ext:ai)</strong>
@@ -5925,9 +6188,9 @@ fn main() -&gt; void! {
   </table>
 </div>
     <div class="chapter-pager topic-pager">
-      <a href="#ch16-streaming-real-time-dsp-encoding-riffwav-files" class="pager-card pager-prev" onclick="navigateToSubhead('16', 'ch16-streaming-real-time-dsp-encoding-riffwav-files'); return false;">
-        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 16.2)</span>
-        <strong class="pager-title">Streaming Real-Time DSP &amp; Encoding RIFF/WAV Files</strong>
+      <a href="#ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" class="pager-card pager-prev" onclick="navigateToSubhead('16', 'ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth'); return false;">
+        <span class="pager-label">&larr; PREVIOUS TOPIC (CH 16.3)</span>
+        <strong class="pager-title">Procedural Instruments, Layered SFX &amp; Beat Sequencer (ext:audio/synth)</strong>
       </a>
       <a href="#ch17-schema-typed-tool-calling-validate-generate-structt" class="pager-card pager-next" onclick="navigateToSubhead('17', 'ch17-schema-typed-tool-calling-validate-generate-structt'); return false;">
         <span class="pager-label">NEXT TOPIC (CH 17.2) &rarr;</span>
@@ -6643,6 +6906,7 @@ fn main() -&gt; void! {
       <tr><td><a href="../examples/14-ai-rag-sqlite"><code>examples/14-ai-rag-sqlite</code></a></td><td>AI Vector RAG</td><td>Local normalized embeddings (<code>ext:ai</code>), SQLite <code>vec_cosine_similarity</code> (<code>ext:db/sqlite</code>), compile-time <code>json.schema[T]()</code></td><td><code>cfire run examples/14-ai-rag-sqlite/main.cf</code></td></tr>
       <tr><td><a href="../examples/15-mcp-server"><code>examples/15-mcp-server</code></a></td><td>MCP Agent Server</td><td>Model Context Protocol server (<code>make(ai.McpServer, ...)</code>), schema-typed <code>register_tool[T]</code>, JSON-RPC 2.0 dispatch</td><td><code>cfire run examples/15-mcp-server/main.cf</code></td></tr>
       <tr><td><a href="../examples/16-audio-synth"><code>examples/16-audio-synth</code></a></td><td>Audio Synthesis</td><td>Procedural SFX (<code>audio.gen_sfx</code>), ADSR tone synthesis (<code>audio.gen_tone</code>), polyphonic mixer, RIFF/WAV file codec (<code>ext:audio</code>)</td><td><code>cfire run examples/16-audio-synth/main.cf</code></td></tr>
+      <tr><td><a href="../examples/17-audio-studio"><code>examples/17-audio-studio</code></a></td><td>Audio Studio &amp; Instruments</td><td>37 editable acoustic presets, <code>SoundDesign</code> 3-layer SFX + <code>SoundBank</code>, beat <code>Sequence</code> with seamless loop wrapping, JSON presets, and real-time <code>PolySynth</code> (<code>ext:audio</code>, <code>ext:audio/synth</code>)</td><td><code>cfire run examples/17-audio-studio/main.cf</code></td></tr>
       <tr><td><a href="../examples/17-webui-studio"><code>examples/17-webui-studio</code></a></td><td>Hybrid WebUI Studio</td><td>Wails/Tauri-style native WebView (<code>ext:webui</code>), typed <code>app.bind[T]</code> JSON-RPC 2.0, <code>window.backend</code> ES6 Proxy, <code>app://localhost/</code> VFS, offscreen <code>WKWebView</code> test (<code>--ios</code> &amp; desktop)</td><td><code>cfire run examples/17-webui-studio/main.cf</code></td></tr>
     </tbody>
   </table>
@@ -6797,6 +7061,7 @@ fn main() -&gt; void! {
         <li><a href="#ch13-one-networking-stack-across-desktop-ios-webassembly" title="One Networking Stack Across Desktop, iOS &amp; WebAssembly" onclick="navigateToSubhead('13', 'ch13-one-networking-stack-across-desktop-ios-webassembly'); return false;">13.1 Cross-Platform Net</a></li>
         <li><a href="#ch13-building-an-http-router-streaming-sse-corenethttp" title="Building an HTTP Router &amp; Streaming SSE (core:net/http)" onclick="navigateToSubhead('13', 'ch13-building-an-http-router-streaming-sse-corenethttp'); return false;">13.2 HTTP &amp; SSE</a></li>
         <li><a href="#ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls" title="Upgrading to WebSockets &amp; Self-Signed TLS 1.3 (core:net/websocket, core:net/tls)" onclick="navigateToSubhead('13', 'ch13-upgrading-to-websockets-self-signed-tls-13-corenetwebsocket-corenettls'); return false;">13.3 WebSockets &amp; TLS</a></li>
+        <li><a href="#ch13-ssh-client-pty-sftp-port-forwarding-extnetssh" title="SSH Client, PTY, SFTP &amp; Port Forwarding (ext:net/ssh)" onclick="navigateToSubhead('13', 'ch13-ssh-client-pty-sftp-port-forwarding-extnetssh'); return false;">13.4 SSH Client, PTY, SFTP ..</a></li>
       </ul>
     </div>
     <div class="toc-chapter-group" id="toc-group-14" style="display: none;">
@@ -6809,12 +7074,15 @@ fn main() -&gt; void! {
     <div class="toc-chapter-group" id="toc-group-15" style="display: none;">
       <ul class="toc-list">
         <li><a href="#ch15-choosing-a-ui-stack" title="Choosing a UI Stack" onclick="navigateToSubhead('15', 'ch15-choosing-a-ui-stack'); return false;">15.1 UI Options</a></li>
+        <li><a href="#ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface" title="Offscreen 2D Rasterization &amp; GPU Surfaces (ext:gfx/raster &amp; ext:gfx/surface)" onclick="navigateToSubhead('15', 'ch15-offscreen-2d-rasterization-gpu-surfaces-extgfxraster-extgfxsurface'); return false;">15.2 Offscreen 2D Rasteriza..</a></li>
+        <li><a href="#ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform" title="Native Tactile Haptics &amp; OS Share Sheets (ext:haptics &amp; ext:platform)" onclick="navigateToSubhead('15', 'ch15-native-tactile-haptics-os-share-sheets-exthaptics-extplatform'); return false;">15.3 Native Tactile Haptics..</a></li>
       </ul>
     </div>
     <div class="toc-chapter-group" id="toc-group-16" style="display: none;">
       <ul class="toc-list">
         <li><a href="#ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio" title="Lock-Free 64-Voice Mixer &amp; Procedural Waveforms (ext:audio)" onclick="navigateToSubhead('16', 'ch16-lock-free-64-voice-mixer-procedural-waveforms-extaudio'); return false;">16.1 64-Voice Mixer</a></li>
         <li><a href="#ch16-streaming-real-time-dsp-encoding-riffwav-files" title="Streaming Real-Time DSP &amp; Encoding RIFF/WAV Files" onclick="navigateToSubhead('16', 'ch16-streaming-real-time-dsp-encoding-riffwav-files'); return false;">16.2 Real-Time DSP</a></li>
+        <li><a href="#ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth" title="Procedural Instruments, Layered SFX &amp; Beat Sequencer (ext:audio/synth)" onclick="navigateToSubhead('16', 'ch16-procedural-instruments-layered-sfx-beat-sequencer-extaudiosynth'); return false;">16.3 Procedural Instruments..</a></li>
       </ul>
     </div>
     <div class="toc-chapter-group" id="toc-group-17" style="display: none;">
