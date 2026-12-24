@@ -32,6 +32,104 @@ inline void retain_callback(std::shared_ptr<void> cb) {
     retained.push_back(std::move(cb));
 }
 
+struct PendingWorkerReg {
+    std::string var_name;
+    std::string queue_name;
+    tako_async_cb cb;
+    void* user_data;
+    bool is_topic{false};
+};
+
+inline auto pending_workers_mutex() -> std::mutex& {
+    static std::mutex mtx;
+    return mtx;
+}
+
+inline auto pending_workers() -> std::vector<PendingWorkerReg>& {
+    static std::vector<PendingWorkerReg> regs;
+    return regs;
+}
+
+inline void queue_deferred_worker(std::string var_name, std::string queue_name, tako_async_cb cb, void* user_data, bool is_topic = false) {
+    std::lock_guard<std::mutex> lock(pending_workers_mutex());
+    pending_workers().push_back(PendingWorkerReg{
+        .var_name = std::move(var_name),
+        .queue_name = std::move(queue_name),
+        .cb = cb,
+        .user_data = user_data,
+        .is_topic = is_topic,
+    });
+}
+
+inline auto pending_topic_mutex() -> std::mutex& {
+    static std::mutex mtx;
+    return mtx;
+}
+
+inline auto pending_topic_messages() -> std::vector<std::pair<std::string, std::string>>& {
+    static std::vector<std::pair<std::string, std::string>> msgs;
+    return msgs;
+}
+
+inline void enqueue_test_topic_message(std::string topic_name, std::string payload) {
+    std::lock_guard<std::mutex> lock(pending_topic_mutex());
+    pending_topic_messages().emplace_back(std::move(topic_name), std::move(payload));
+}
+
+inline void clear_test_topic_messages() {
+    std::lock_guard<std::mutex> lock(pending_topic_mutex());
+    pending_topic_messages().clear();
+}
+
+inline auto take_tako_buf_err(tako_buf_t& res, const char* fallback) -> cfire::Error;
+
+inline std::expected<bool, cfire::Error> drain_test_topic_messages() {
+    std::vector<std::pair<std::string, std::string>> batch;
+    {
+        std::lock_guard<std::mutex> lock(pending_topic_mutex());
+        if (pending_topic_messages().empty()) return false;
+        batch.swap(pending_topic_messages());
+    }
+    std::vector<PendingWorkerReg> regs;
+    {
+        std::lock_guard<std::mutex> lock(pending_workers_mutex());
+        regs = pending_workers();
+    }
+    for (const auto& [tname, payload] : batch) {
+        for (const auto& reg : regs) {
+            if (reg.is_topic && reg.queue_name == tname) {
+                tako_buf_t r = reg.cb(0, payload.data(), static_cast<int32_t>(payload.size()), reg.user_data);
+                if (r.status != 0) {
+                    return std::unexpected(take_tako_buf_err(r, "topic subscriber failed"));
+                }
+                tako_c_free(r);
+            }
+        }
+    }
+    return true;
+}
+
+inline void flush_pending_workers() {
+    std::vector<PendingWorkerReg> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(pending_workers_mutex());
+        snapshot = pending_workers();
+    }
+    for (const auto& reg : snapshot) {
+        tako_c_register_worker(reg.var_name.c_str(), reg.queue_name.c_str(), reg.cb, reg.user_data);
+    }
+}
+
+inline auto test_secrets_mutex() -> std::mutex& {
+    static std::mutex mtx;
+    return mtx;
+}
+
+inline auto test_secrets() -> std::unordered_map<std::string, std::string>& {
+    static std::unordered_map<std::string, std::string> m;
+    return m;
+}
+
 [[nodiscard]] inline auto take_tako_buf_err(tako_buf_t& res, const char* fallback) -> cfire::Error {
     std::string err = (res.err && *res.err) ? std::string(res.err) : std::string(fallback);
     tako_c_free(res);
@@ -421,6 +519,7 @@ struct ServeOpts {
 
 inline void boot() {
     tako_c_boot();
+    detail::flush_pending_workers();
 }
 
 inline void register_entity(std::string_view name, std::string_view id_field, std::string_view indexes, std::string_view composites) {
@@ -554,6 +653,26 @@ inline void register_worker(std::string_view var_name, std::string_view queue_na
         return tako_buf_t{.data = nullptr, .len = 0, .status = 0, .err = nullptr};
     };
     tako_c_register_worker(std::string(var_name).c_str(), std::string(queue_name).c_str(), cb, shared_fn.get());
+}
+
+template <typename Fn>
+inline void defer_register_worker(std::string_view var_name, std::string_view queue_name, Fn&& fn, bool is_topic = false) {
+    auto shared_fn = std::make_shared<std::function<std::expected<void, cfire::Error>(Ctx, std::string)>>(
+        [f = std::forward<Fn>(fn)](Ctx c, std::string pay) -> std::expected<void, cfire::Error> {
+            return f(c, std::move(pay));
+        });
+    detail::retain_callback(shared_fn);
+    auto cb = +[](uint64_t ctx_id, const char* payload, int32_t payload_len, void* user_data) -> tako_buf_t {
+        auto* fp = static_cast<std::function<std::expected<void, cfire::Error>(Ctx, std::string)>*>(user_data);
+        Ctx ctx{.id = ctx_id};
+        std::string pay(payload ? payload : "", payload_len > 0 ? static_cast<std::size_t>(payload_len) : 0);
+        auto res = (*fp)(ctx, std::move(pay));
+        if (!res.has_value()) {
+            return detail::make_cb_err_buf(res.error());
+        }
+        return tako_buf_t{.data = nullptr, .len = 0, .status = 0, .err = nullptr};
+    };
+    detail::queue_deferred_worker(std::string(var_name), std::string(queue_name), cb, shared_fn.get(), is_topic);
 }
 
 template <typename Fn>
@@ -891,6 +1010,9 @@ public:
             return std::unexpected(detail::take_tako_buf_err(res, "error"));
         }
         tako_c_free(res);
+        if (ctx.id == 0) {
+            detail::enqueue_test_topic_message(name_, std::move(json_str));
+        }
         return {};
     }
 };
@@ -999,6 +1121,13 @@ public:
     explicit Secret(std::string name) : name_(std::move(name)) {}
 
     std::expected<std::string, cfire::Error> get(Ctx ctx = {}) const {
+        {
+            std::lock_guard<std::mutex> lock(detail::test_secrets_mutex());
+            auto it = detail::test_secrets().find(name_);
+            if (it != detail::test_secrets().end()) {
+                return it->second;
+            }
+        }
         tako_buf_t res = tako_c_secret_get(ctx.id, name_.c_str());
         if (res.status != 0) {
             return std::unexpected(detail::take_tako_buf_err(res, "secret not set"));
@@ -1049,7 +1178,13 @@ public:
     uint64_t app_id{0};
 
     TestApp() {
+        {
+            std::lock_guard<std::mutex> lock(detail::test_secrets_mutex());
+            detail::test_secrets().clear();
+        }
+        detail::clear_test_topic_messages();
         app_id = tako_c_testapp_new();
+        detail::flush_pending_workers();
     }
 
     ~TestApp() {
@@ -1082,21 +1217,34 @@ public:
     }
 
     void set_secret(std::string_view name, std::string_view val) const {
+        {
+            std::lock_guard<std::mutex> lock(detail::test_secrets_mutex());
+            detail::test_secrets()[std::string(name)] = std::string(val);
+        }
 #ifndef CFIRE_HAS_LIBTAKO
         tako_c_local_set_secret(std::string(name).c_str(), std::string(val).c_str());
-#else
-        (void)name;
-        (void)val;
 #endif
     }
 
     std::expected<void, cfire::Error> drain() const {
-        if (app_id != 0) {
-            tako_buf_t res = tako_c_testapp_drain(app_id);
-            if (res.status != 0) {
-                return std::unexpected(detail::take_tako_buf_err(res, "drain failed"));
+        for (int iter = 0; iter < 16; ++iter) {
+            auto topic_ran = detail::drain_test_topic_messages();
+            if (!topic_ran.has_value()) {
+                return std::unexpected(topic_ran.error());
             }
-            tako_c_free(res);
+            if (app_id != 0) {
+                tako_buf_t res = tako_c_testapp_drain(app_id);
+                if (res.status != 0) {
+                    return std::unexpected(detail::take_tako_buf_err(res, "drain failed"));
+                }
+                tako_c_free(res);
+            }
+            bool more_topics = false;
+            {
+                std::lock_guard<std::mutex> lock(detail::pending_topic_mutex());
+                more_topics = !detail::pending_topic_messages().empty();
+            }
+            if (!more_topics) break;
         }
         return {};
     }
@@ -1237,7 +1385,7 @@ template <typename Q, typename Fn>
 inline auto worker(const Q& q, Fn&& fn) {
     if constexpr (requires { q.name_; }) {
         using MsgT = decltype([]<typename T>(const Queue<T>&) -> T { return T{}; }(q));
-        register_worker(q.name_, q.name_, [f = fn](Ctx c, std::string pay) -> std::expected<void, cfire::Error> {
+        defer_register_worker(q.name_, q.name_, [f = fn](Ctx c, std::string pay) -> std::expected<void, cfire::Error> {
             auto parsed = cfire::json::parse<MsgT>(pay);
             if (!parsed.has_value()) return std::unexpected(parsed.error());
             auto r = f(c, *parsed);
@@ -1252,13 +1400,13 @@ template <typename T, typename Fn>
 inline auto subscribe(const T& t, Fn&& fn) {
     if constexpr (requires { t.name_; }) {
         using MsgT = decltype([]<typename U>(const Topic<U>&) -> U { return U{}; }(t));
-        register_worker(t.name_, t.name_, [f = fn](Ctx c, std::string pay) -> std::expected<void, cfire::Error> {
+        defer_register_worker(t.name_, t.name_, [f = fn](Ctx c, std::string pay) -> std::expected<void, cfire::Error> {
             auto parsed = cfire::json::parse<MsgT>(pay);
             if (!parsed.has_value()) return std::unexpected(parsed.error());
             auto r = f(c, *parsed);
             if (!r.has_value()) return std::unexpected(r.error());
             return {};
-        });
+        }, true);
     }
     return std::forward<Fn>(fn);
 }
