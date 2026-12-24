@@ -28,7 +28,10 @@ extern "C" fn cfire_audio_monotonic_ms() -> i64
 extern "C" fn cfire_audio_wave_apply_adsr(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, attack_sec: f32, decay_sec: f32, sustain_level: f32, release_sec: f32)
 extern "C" fn cfire_audio_wave_mix_tone_burst(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32, kind: i32)
 extern "C" fn cfire_audio_wave_mix_noise_burst(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32, seed: u32)
+extern "C" fn cfire_audio_wave_mix_colored_noise_burst(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32, noise_kind: i32, seed: u32)
 extern "C" fn cfire_audio_wave_clamp_samples(samples: abi.F32MutPtr, sample_count: usize, limit: f32)
+extern "C" fn cfire_audio_wave_reverse(samples: abi.F32MutPtr, sample_count: usize, channels: i32)
+extern "C" fn cfire_audio_wave_metrics(samples: abi.F32Ptr, sample_count: usize, out_peak_db: *mut f32, out_rms_db: *mut f32)
 extern "C" fn cfire_audio_wave_biquad(samples: abi.F32MutPtr, sample_count: usize, sample_rate: i32, channels: i32, kind: i32, cutoff_hz: f32, end_hz: f32, q: f32, gain_db: f32)
 extern "C" fn cfire_audio_wave_saturate(samples: abi.F32MutPtr, sample_count: usize, drive: f32)
 extern "C" fn cfire_audio_wave_normalize(samples: abi.F32MutPtr, sample_count: usize, target_db: f32, ceiling: f32)
@@ -40,7 +43,9 @@ extern "C" fn cfire_audio_wave_trim_silence_out(samples: abi.F32Ptr, sample_coun
 extern "C" fn cfire_audio_wave_delay_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, time_sec: f32, feedback: f32, damp_hz: f32, ping_pong: bool, wet: f32, tail_sec: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_reverb_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, room: f32, damp: f32, predelay_ms: f32, width: f32, wet: f32, tail_sec: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_mix_out(dst: abi.F32Ptr, dst_count: usize, dst_sr: i32, dst_ch: i32, src: abi.F32Ptr, src_count: usize, src_sr: i32, src_ch: i32, offset_sec: f32, gain: f32, pan: f32, out_pcm: *mut abi.OwnedBytes)
-extern "C" fn cfire_audio_wave_append_out(a: abi.F32Ptr, a_count: usize, sr: i32, ch: i32, b: abi.F32Ptr, b_count: usize, crossfade_sec: f32, out_pcm: *mut abi.OwnedBytes)
+extern "C" fn cfire_audio_wave_append_out(a: abi.F32Ptr, a_count: usize, a_sr: i32, a_ch: i32, b: abi.F32Ptr, b_count: usize, b_sr: i32, b_ch: i32, crossfade_sec: f32, out_pcm: *mut abi.OwnedBytes)
+extern "C" fn cfire_audio_wave_slice_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, start_sec: f32, end_sec: f32, out_pcm: *mut abi.OwnedBytes)
+extern "C" fn cfire_audio_wave_pitch_shift_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, semitones: f32, out_pcm: *mut abi.OwnedBytes)
 extern "C" fn cfire_audio_wave_wrap_loop_out(samples: abi.F32Ptr, sample_count: usize, sample_rate: i32, channels: i32, loop_sec: f32, out_pcm: *mut abi.OwnedBytes)
 
 extern "C" fn cfire_audio_create_wave_out(duration_sec: f32, sample_rate: i32, channels: i32, out_pcm: *mut abi.OwnedBytes, out_sr: *mut i32, out_ch: *mut i32)
@@ -190,8 +195,10 @@ pub type DelayOpts struct {
 pub type MixOpts struct {
     /// Start offset in seconds inside the destination `Wave`.
     offset_sec: f32 = 0.0
-    /// Linear gain multiplier (use `audio.db(-6.0)` for decibels).
+    /// Linear gain multiplier (multiplies with `gain_db`).
     gain: f32 = 1.0
+    /// Gain adjustment in decibels (applied alongside `gain`).
+    gain_db: f32 = 0.0
     /// Constant-power stereo pan (`-1.0` left, `0.0` center, `+1.0` right).
     pan: f32 = 0.0
 }
@@ -215,13 +222,15 @@ pub type PlayOpts struct {
     seed: u32 = 0
 }
 
-/// Round-robin anti-fatigue pool of sound variations with minimum retrigger cooldown.
+/// Anti-fatigue pool of sound variations using no-immediate-repeat shuffle selection and a retrigger cooldown.
 /// ```cf
 /// mut bank := audio.sound_bank([w1, w2, w3], 25)
 /// ```
 pub type SoundBank struct {
     _sounds: []Sound = []
     _cursor: i32 = 0
+    _last_idx: i32 = -1
+    _rng: u32 = 135792468
     _cooldown_ms: i32 = 25
     _last_play_ms: i64 = -1000000
 }
@@ -454,18 +463,60 @@ pub fn scale_notes(root: str, scale: Scale, count: i32) -> []str {
     return out
 }
 
-/// Expands a chord symbol (`"C"`, `"Am9"`, `"Cmaj7"`, `"F#m7"`, `"G5"`) into note names.
+fn _chord_intervals(qual: str) -> []i32 {
+    if qual == "m" || qual == "min" { return [i32(0), i32(3), i32(7)] }
+    if qual == "5" { return [i32(0), i32(7), i32(12)] }
+    if qual == "sus2" { return [i32(0), i32(2), i32(7)] }
+    if qual == "sus4" { return [i32(0), i32(5), i32(7)] }
+    if qual == "dim" { return [i32(0), i32(3), i32(6)] }
+    if qual == "dim7" { return [i32(0), i32(3), i32(6), i32(9)] }
+    if qual == "aug" { return [i32(0), i32(4), i32(8)] }
+    if qual == "7" { return [i32(0), i32(4), i32(7), i32(10)] }
+    if qual == "maj7" || qual == "M7" { return [i32(0), i32(4), i32(7), i32(11)] }
+    if qual == "m7" || qual == "min7" { return [i32(0), i32(3), i32(7), i32(10)] }
+    if qual == "m9" || qual == "min9" { return [i32(0), i32(3), i32(7), i32(10), i32(14)] }
+    if qual == "maj9" || qual == "M9" { return [i32(0), i32(4), i32(7), i32(11), i32(14)] }
+    if qual == "add9" { return [i32(0), i32(4), i32(7), i32(14)] }
+    if qual == "9" { return [i32(0), i32(4), i32(7), i32(10), i32(14)] }
+    if qual == "13" { return [i32(0), i32(4), i32(7), i32(10), i32(14), i32(21)] }
+    if qual == "6" { return [i32(0), i32(4), i32(7), i32(9)] }
+    if qual == "m6" { return [i32(0), i32(3), i32(7), i32(9)] }
+    return [i32(0), i32(4), i32(7)]
+}
+
+fn _is_known_chord_qual(qual: str) -> bool {
+    return qual == "" || qual == "m" || qual == "min" || qual == "5" ||
+        qual == "sus2" || qual == "sus4" || qual == "dim" || qual == "dim7" ||
+        qual == "aug" || qual == "7" || qual == "maj7" || qual == "M7" ||
+        qual == "m7" || qual == "min7" || qual == "m9" || qual == "min9" ||
+        qual == "maj9" || qual == "M9" || qual == "add9" || qual == "9" ||
+        qual == "13" || qual == "6" || qual == "m6"
+}
+
+/// Transposes a slice of note names by a signed number of semitones.
 /// ```cf
-/// chord := audio.chord_notes("Cmaj7")
+/// low := audio.transpose_notes(audio.chord_notes("Cmaj7"), -12)
 /// ```
-pub fn chord_notes(symbol: str) -> []str {
+pub fn transpose_notes(notes: []str, semitones: i32) -> []str {
+    mut out: []str = []
+    for n in notes {
+        out.push(_midi_to_note_name(_parse_note_to_midi(n, i32(4)) + semitones))
+    }
+    return out
+}
+
+/// Expands a chord symbol (`"C"`, `"Am9"`, `"Cmaj7"`, `"F#m7"`, `"Am3"`, `"G5"`) into note names at `octave`.
+/// ```cf
+/// chord := audio.chord_notes("Cmaj7", 3)
+/// ```
+pub fn chord_notes(symbol: str, octave: i32 = i32(4)) -> []str {
     raw := symbol.bytes()
     if raw.length() == i64(0) {
-        return ["C4", "E4", "G4"]
+        return transpose_notes(["C4", "E4", "G4"], (octave - i32(4)) * i32(12))
     }
     mut pc := _note_pitch_class(raw[usize(0)])
     if pc < i32(0) {
-        return ["C4", "E4", "G4"]
+        return transpose_notes(["C4", "E4", "G4"], (octave - i32(4)) * i32(12))
     }
     mut idx := i64(1)
     if idx < raw.length() {
@@ -478,54 +529,38 @@ pub fn chord_notes(symbol: str) -> []str {
             idx = idx + i64(1)
         }
     }
-    // Extract quality suffix and optional trailing octave digit
-    mut oct := i32(4)
+    mut oct := octave
     mut end_idx := raw.length()
-    if end_idx > idx {
+    // Explicit octave separator like "Cmaj7:3" or "Am/3"
+    mut k := idx
+    for k < raw.length() {
+        ch := raw[usize(k)]
+        if ch == u8(58) || ch == u8(47) { // ':' or '/'
+            if k + i64(1) < raw.length() {
+                d := raw[usize(k + i64(1))]
+                if d >= u8(48) && d <= u8(56) {
+                    oct = i32(d - u8(48))
+                }
+            }
+            end_idx = k
+            break
+        }
+        k = k + i64(1)
+    }
+    mut qual := str(symbol[usize(idx)..usize(end_idx)])
+    // If suffix is not a known quality, check for a trailing octave digit (e.g. "C3", "Am3", "Cm3")
+    if !_is_known_chord_qual(qual) && end_idx > idx {
         last := raw[usize(end_idx - i64(1))]
-        if last >= u8(48) && last <= u8(57) {
-            // Keep chord quality digits like "7", "9", "5", "sus4", "sus2" intact
-            // Only treat as octave if preceded by non-quality char when multi-char
-            if end_idx - idx == i64(1) && last != u8(53) && last != u8(55) && last != u8(57) && last != u8(54) {
+        if last >= u8(48) && last <= u8(56) {
+            cand := str(symbol[usize(idx)..usize(end_idx - i64(1))])
+            if _is_known_chord_qual(cand) {
                 oct = i32(last - u8(48))
-                end_idx = end_idx - i64(1)
+                qual = cand
             }
         }
     }
-    qual := str(symbol[usize(idx)..usize(end_idx)])
     root_midi := (oct + i32(1)) * i32(12) + pc
-    mut ivs: []i32 = [i32(0), i32(4), i32(7)]
-    if qual == "m" || qual == "min" {
-        ivs = [i32(0), i32(3), i32(7)]
-    } else if qual == "5" {
-        ivs = [i32(0), i32(7), i32(12)]
-    } else if qual == "sus2" {
-        ivs = [i32(0), i32(2), i32(7)]
-    } else if qual == "sus4" {
-        ivs = [i32(0), i32(5), i32(7)]
-    } else if qual == "dim" {
-        ivs = [i32(0), i32(3), i32(6)]
-    } else if qual == "aug" {
-        ivs = [i32(0), i32(4), i32(8)]
-    } else if qual == "7" {
-        ivs = [i32(0), i32(4), i32(7), i32(10)]
-    } else if qual == "maj7" || qual == "M7" {
-        ivs = [i32(0), i32(4), i32(7), i32(11)]
-    } else if qual == "m7" || qual == "min7" {
-        ivs = [i32(0), i32(3), i32(7), i32(10)]
-    } else if qual == "m9" || qual == "min9" {
-        ivs = [i32(0), i32(3), i32(7), i32(10), i32(14)]
-    } else if qual == "maj9" || qual == "M9" {
-        ivs = [i32(0), i32(4), i32(7), i32(11), i32(14)]
-    } else if qual == "add9" {
-        ivs = [i32(0), i32(4), i32(7), i32(14)]
-    } else if qual == "9" {
-        ivs = [i32(0), i32(4), i32(7), i32(10), i32(14)]
-    } else if qual == "6" {
-        ivs = [i32(0), i32(4), i32(7), i32(9)]
-    } else if qual == "m6" {
-        ivs = [i32(0), i32(3), i32(7), i32(9)]
-    }
+    ivs := _chord_intervals(qual)
     mut out: []str = []
     for iv in ivs {
         out.push(_midi_to_note_name(root_midi + iv))
@@ -760,6 +795,76 @@ fn (mut self: Wave) mix_noise_burst(
         start_sec, duration_sec, amp, decay_rate, seed)
 }
 
+/// Mixes an exponentially decaying deterministic white, pink, or brown noise transient into the `Wave`.
+/// ```cf
+/// w.mix_colored_noise_burst(0.0, 0.06, 0.4, 18.0, audio.Waveform::PinkNoise, u32(7))
+/// ```
+fn (mut self: Wave) mix_colored_noise_burst(
+    start_sec: f32,
+    duration_sec: f32,
+    amp: f32,
+    decay_rate: f32 = f32(12.0),
+    noise: Waveform = Waveform::PinkNoise,
+    seed: u32 = u32(0x51A7F00D),
+) {
+    n := usize(self.samples.length())
+    cfire_audio_wave_mix_colored_noise_burst(
+        abi.f32_mut_ptr(mut self.samples), n, self.sample_rate, self.channels,
+        start_sec, duration_sec, amp, decay_rate, waveform_to_i32(noise), seed)
+}
+
+/// Returns the peak amplitude of the `Wave` in decibels (`-120.0` for silence).
+/// ```cf
+/// pk := w.peak_db()
+/// ```
+fn (self: Wave) peak_db() -> f32 {
+    mut pk := f32(-120.0)
+    mut rms := f32(-120.0)
+    cfire_audio_wave_metrics(abi.f32_ptr(self.samples), usize(self.samples.length()), &mut pk, &mut rms)
+    return pk
+}
+
+/// Returns the RMS loudness of the `Wave` in decibels (`-120.0` for silence).
+/// ```cf
+/// rms := w.rms_db()
+/// ```
+fn (self: Wave) rms_db() -> f32 {
+    mut pk := f32(-120.0)
+    mut rms := f32(-120.0)
+    cfire_audio_wave_metrics(abi.f32_ptr(self.samples), usize(self.samples.length()), &mut pk, &mut rms)
+    return rms
+}
+
+/// Extracts a sub-range `[start_sec, end_sec)` as a new `Wave`.
+/// ```cf
+/// clip := w.slice(0.1, 0.5)
+/// ```
+fn (self: Wave) slice(start_sec: f32, end_sec: f32) -> Wave {
+    mut pcm := abi.owned_bytes_empty()
+    n := usize(self.samples.length())
+    cfire_audio_wave_slice_out(abi.f32_ptr(self.samples), n, self.sample_rate, self.channels, start_sec, end_sec, &mut pcm)
+    return Wave{samples: abi.take_f32_from_bytes(pcm), sample_rate: self.sample_rate, channels: self.channels}
+}
+
+/// Reverses audio frames in place (great for swells, cymbals, and risers).
+/// ```cf
+/// w.reverse()
+/// ```
+fn (mut self: Wave) reverse() {
+    cfire_audio_wave_reverse(abi.f32_mut_ptr(mut self.samples), usize(self.samples.length()), self.channels)
+}
+
+/// Pitch-shifts the `Wave` by `semis` semitones using cubic Hermite resampling.
+/// ```cf
+/// w.pitch_shift(2.0)
+/// ```
+fn (mut self: Wave) pitch_shift(semis: f32) {
+    mut pcm := abi.owned_bytes_empty()
+    n := usize(self.samples.length())
+    cfire_audio_wave_pitch_shift_out(abi.f32_ptr(self.samples), n, self.sample_rate, self.channels, semis, &mut pcm)
+    self.samples = abi.take_f32_from_bytes(pcm)
+}
+
 /// Clamps all samples in the `Wave` buffer to `[-limit, limit]`.
 /// ```cf
 /// w.clamp_samples(0.95)
@@ -917,12 +1022,30 @@ fn (mut self: Wave) apply_reverb(opts: ReverbOpts) {
     self.samples = abi.take_f32_from_bytes(pcm)
 }
 
-/// Convenience shortcut for adding tasteful stereo room reverb.
+/// Convenience shortcut for adding stereo room reverb (auto-extends tail when `tail_sec < 0.0`).
 /// ```cf
 /// w.reverb(0.35, 0.18)
 /// ```
-fn (mut self: Wave) reverb(room: f32 = f32(0.35), wet: f32 = f32(0.18)) {
-    self.apply_reverb(ReverbOpts{room: room, wet: wet})
+fn (mut self: Wave) reverb(room: f32 = f32(0.35), wet: f32 = f32(0.18), tail_sec: f32 = f32(-1.0)) {
+    mut t := tail_sec
+    if t < f32(0.0) && wet > f32(0.005) {
+        t = f32(0.25) + room * f32(1.1)
+    }
+    if t < f32(0.0) { t = f32(0.0) }
+    self.apply_reverb(ReverbOpts{room: room, wet: wet, tail_sec: t})
+}
+
+/// Convenience shortcut for damped stereo ping-pong echo (auto-extends tail when `tail_sec < 0.0`).
+/// ```cf
+/// w.echo(0.22, 0.35, 0.25)
+/// ```
+fn (mut self: Wave) echo(time_sec: f32 = f32(0.22), feedback: f32 = f32(0.35), wet: f32 = f32(0.25), tail_sec: f32 = f32(-1.0)) {
+    mut t := tail_sec
+    if t < f32(0.0) && wet > f32(0.005) {
+        t = time_sec * (f32(2.0) + feedback * f32(4.5))
+    }
+    if t < f32(0.0) { t = f32(0.0) }
+    self.delay(DelayOpts{time_sec: time_sec, feedback: feedback, wet: wet, tail_sec: t})
 }
 
 /// Applies damped stereo / ping-pong feedback delay.
@@ -949,11 +1072,11 @@ fn (mut self: Wave) mix(other: Wave, opts: MixOpts = MixOpts{}) {
     cfire_audio_wave_mix_out(
         abi.f32_ptr(self.samples), dn, self.sample_rate, self.channels,
         abi.f32_ptr(other.samples), sn, other.sample_rate, other.channels,
-        opts.offset_sec, opts.gain, opts.pan, &mut pcm)
+        opts.offset_sec, opts.gain * db(opts.gain_db), opts.pan, &mut pcm)
     self.samples = abi.take_f32_from_bytes(pcm)
 }
 
-/// Appends `other` after `self` with an optional equal-power crossfade.
+/// Appends `other` after `self` with resampling, channel mapping, and optional equal-power crossfade.
 /// ```cf
 /// a.append(b, 0.02)
 /// ```
@@ -963,7 +1086,8 @@ fn (mut self: Wave) append(other: Wave, crossfade_sec: f32 = f32(0.0)) {
     bn := usize(other.samples.length())
     cfire_audio_wave_append_out(
         abi.f32_ptr(self.samples), an, self.sample_rate, self.channels,
-        abi.f32_ptr(other.samples), bn, crossfade_sec, &mut pcm)
+        abi.f32_ptr(other.samples), bn, other.sample_rate, other.channels,
+        crossfade_sec, &mut pcm)
     self.samples = abi.take_f32_from_bytes(pcm)
 }
 
@@ -1058,7 +1182,7 @@ fn (self: Sound) play_ex(opts: PlayOpts) {
         opts.pitch_jitter, opts.gain_jitter, opts.seed)
 }
 
-/// Creates a round-robin `SoundBank` from synthesized or loaded `Wave` variations with a retrigger cooldown.
+/// Creates a no-immediate-repeat `SoundBank` from synthesized or loaded `Wave` variations with a retrigger cooldown.
 /// ```cf
 /// mut bank := audio.sound_bank([w1, w2], 25)
 /// ```
@@ -1067,15 +1191,19 @@ pub fn sound_bank(waves: []Wave, cooldown_ms: i32 = i32(25)) -> SoundBank {
     for w in waves {
         sounds.push(load_sound_from_wave(w))
     }
-    return SoundBank{_sounds: sounds, _cursor: i32(0), _cooldown_ms: cooldown_ms, _last_play_ms: i64(-1000000)}
+    return SoundBank{
+        _sounds: sounds, _cursor: i32(0), _last_idx: i32(-1),
+        _rng: u32(135792468), _cooldown_ms: cooldown_ms, _last_play_ms: i64(-1000000),
+    }
 }
 
-/// Triggers the next variation in the bank if the cooldown window has elapsed.
+/// Triggers a non-repeating variation in the bank if the cooldown window has elapsed.
 /// ```cf
 /// bank.play(audio.PlayOpts{pitch_jitter: 0.3, gain_jitter: 1.0})
 /// ```
 fn (mut self: SoundBank) play(opts: PlayOpts = PlayOpts{}) {
-    if self._sounds.length() == i64(0) {
+    n := i32(self._sounds.length())
+    if n <= i32(0) {
         return
     }
     now := cfire_audio_monotonic_ms()
@@ -1083,9 +1211,37 @@ fn (mut self: SoundBank) play(opts: PlayOpts = PlayOpts{}) {
         return
     }
     self._last_play_ms = now
-    idx := usize(self._cursor) % usize(self._sounds.length())
-    self._cursor = i32((i64(self._cursor) + i64(1)) % self._sounds.length())
-    self._sounds[idx].play_ex(opts)
+    mut idx := i32(0)
+    if n >= i32(2) {
+        lo := self._rng & u32(0xFFFF)
+        hi := self._rng >> u32(16)
+        self._rng = (lo * u32(40503) + u32(12345)) ^ (hi * u32(31337))
+        idx = i32(self._rng % u32(n))
+        if idx == self._last_idx {
+            idx = (idx + i32(1)) % n
+        }
+    }
+    self._last_idx = idx
+    self._cursor = (idx + i32(1)) % n
+    self._sounds[usize(idx)].play_ex(opts)
+}
+
+/// Returns the number of sound variations in the bank.
+/// ```cf
+/// n := bank.len()
+/// ```
+fn (self: SoundBank) len() -> i32 {
+    return i32(self._sounds.length())
+}
+
+/// Sets the base playback gain across every variation in the bank.
+/// ```cf
+/// bank.set_volume(0.8)
+/// ```
+fn (self: SoundBank) set_volume(vol: f32) {
+    for s in self._sounds {
+        s.set_volume(vol)
+    }
 }
 
 /// Updates the minimum retrigger cooldown in milliseconds (`0` disables throttling).

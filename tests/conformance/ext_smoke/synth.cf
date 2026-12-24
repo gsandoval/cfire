@@ -192,7 +192,13 @@ fn main() {
     assert(check_bounded(synth.vibraphone().render("F5", 0.25), 1.0))
     assert(check_bounded(synth.glass_chime().render("C6", 0.25), 1.0))
     assert(check_bounded(synth.ui_crystal().render("G5", 0.25), 1.0))
+    assert(check_bounded(synth.organ_hammond().render_chord(audio.chord_notes("G7", 3), 0.3), 1.0))
     assert(check_bounded(synth.piano_felt().render_hz(440.0, 0.2, 0.8), 1.0))
+    _ = synth.kick_808().instrument()
+    _ = synth.piano_felt().instrument()
+    _ = synth.harp().instrument()
+    _ = synth.choir_pad().instrument()
+    _ = synth.warm_pad().instrument()
 
     pluck_a4 := synth.guitar_steel().render("A4", 0.45, 0.9)
     assert(check_bounded(pluck_a4, 1.0))
@@ -232,29 +238,55 @@ fn main() {
     assert(check_bounded(synth.analog_bass().render("C2", 0.25), 1.0))
     assert(check_bounded(synth.fm_bell().render("A5", 0.25), 1.0))
     assert(check_bounded(synth.sci_fi_ui().render("G5", 0.15), 1.0))
-    assert(check_bounded(synth.render_instrument(synth.Instrument::Key(synth.ui_crystal()), "C5", 0.2), 1.0))
+    assert(check_bounded(synth.bowed_strings().render_chord(audio.chord_notes("Am7", 3), 0.35), 1.0))
+    assert(check_bounded(synth.brass_stab().render_chord(audio.chord_notes("Fmaj7", 3), 0.25), 1.0))
+    assert(check_bounded(synth.render_instrument(synth.ui_crystal().instrument(), "C5", 0.2), 1.0))
 
-    // 5. Guided 3-layer SoundDesign + variants
+    // 5. Guided 3-layer SoundDesign + distinct variants regression (PinkNoise transient + tonal Key)
     mut sd := synth.design(0.18, 48000)
     sd.add_wave(synth.ui_click_mech().render(), 0.0, -8.0, 0.0)
     sd.add_transient(6.0, 3200.0, 2.0, -9.0)
     sd.add_drum(synth.ui_click_mech(), 0.0, -4.0)
-    sd.add_note(synth.Instrument::Key(synth.ui_crystal()), "G5", 0.01, 0.14, -6.0, 0.1)
-    sd_vars := sd.render_variants(3)
-    assert_eq(sd_vars.length(), i64(3))
+    sd.add_note(synth.ui_crystal().instrument(), "G5", 0.01, 0.14, -6.0, 0.1)
+    sd_vars := sd.render_variants(4)
+    assert_eq(sd_vars.length(), i64(4))
     assert(check_bounded(sd.render(u32(7)), 0.99))
     assert(check_bounded(sd_vars[0], 0.99))
+    // Non-drum PinkNoise transient + tonal Key variants must differ across takes
+    mut tr_only := synth.design(0.06, 48000)
+    tr_only.add_transient(15.0, 2600.0, 1.5, -6.0, audio.Waveform::PinkNoise)
+    tr_a := tr_only.render(u32(101))
+    tr_b := tr_only.render(u32(202))
+    mut tr_diff := false
+    mut ti := i64(0)
+    for ti < tr_a.samples.length() && ti < tr_b.samples.length() {
+        if (tr_a.samples[usize(ti)] - tr_b.samples[usize(ti)]).abs() > 0.0001 {
+            tr_diff = true
+            break
+        }
+        ti = ti + i64(1)
+    }
+    assert(tr_diff)
+    assert(sd_vars[0].samples.length() != sd_vars[3].samples.length())
 
-    // 6. Seamless loop Sequence
-    mut seq := synth.sequence(120.0, 2.0, 48000)
-    seq.swing = 0.1
-    seq.drum_grid(synth.kick_808(), "X...x...", 0.25)
-    seq.drum_grid(synth.hihat_closed(), "x.o.x.o.", 0.25, 0.2, -4.0)
-    seq.note(synth.Instrument::Pluck(synth.harp()), 0.5, "E5", 0.5, 0.7)
-    seq.chord(synth.Instrument::Key(synth.rhodes()), 0.0, ["C4", "E4", "G4"], 1.5, 0.02)
+    // 6. Seamless loop Sequence: 8th-note swing, space-tolerant grid, arp, progression, stems
+    mut seq := synth.sequence(120.0, 4.0, 48000)
+    seq.swing = 0.12
+    seq.swing_div = 0.5
+    seq.set_track("drums")
+    seq.drum_grid(synth.kick_808(), "X... x... | X... ..o.", 0.25)
+    seq.drum_grid(synth.hihat_closed(), "x.o. x.o. | x.o. x.o.", 0.25, 0.2, -4.0)
+    seq.set_track("keys")
+    seq.note(synth.harp().instrument(), 0.5, "E5", 0.5, 0.7, 0.1, -2.0)
+    seq.chord(synth.rhodes().instrument(), 0.0, ["C4", "E4", "G4"], 1.5, 0.02, 0.75, -1.0, 0.0)
+    seq.arpeggio(synth.synth_pluck().instrument(), 1.0, ["C5", "E5", "G5"], 0.25, 1)
+    seq.progression(synth.piano_felt().instrument(), 0.0, ["Cmaj7", "Am7"], 2.0, 3)
     loop_w := seq.render(true)
+    drums_stem := seq.render_track("drums", true)
+    keys_stem := seq.render_track("keys", true)
     assert(check_bounded(loop_w, 0.99))
-    assert_eq(loop_w.frame_count(), i32(48000))
+    assert_eq(loop_w.frame_count(), i32(96000))
+    assert_eq(drums_stem.frame_count(), keys_stem.frame_count())
 
     // 7. JSON preset round-trip
     orig := synth.rhodes()
@@ -263,12 +295,13 @@ fn main() {
     assert(decoded.tine_fm > 0.40 && decoded.tine_fm < 0.44)
     assert(decoded.warmth > 0.60 && decoded.warmth < 0.64)
 
-    // 8. Real-time PolySynth
-    mut ps := synth.poly_synth(48000, 8)
-    ps.set_instrument(synth.Instrument::Synth(synth.synth_pluck()))
+    // 8. Real-time PolySynth: snapshots, drums, stereo choir, sustain pedal, pitch bend, multitimbral
+    mut ps := synth.poly_synth(48000, 12)
+    ps.set_instrument(synth.synth_pluck().instrument())
     ps.note_on(1, "A4", 0.9)
     ps.note_on_hz(9, 220.0, 0.5)
     ps.note_off(9)
+    ps.set_pitch_bend(2.0)
     assert(ps.active_voices() >= i32(1))
     b1 := ps.render_block(512)
     assert_eq(b1.length(), i64(1024))
@@ -278,7 +311,12 @@ fn main() {
     }
     assert(peak_on > 0.01)
 
+    // Sustain pedal holds note_off until lifted
+    ps.set_sustain_pedal(true)
     ps.note_off(1)
+    assert(ps.active_voices() >= i32(1))
+    ps.set_sustain_pedal(false)
+    ps.set_pitch_bend(0.0)
     mut last_peak := f32(0.0)
     for _ in 0..40 {
         blk := ps.render_block(512)
@@ -289,20 +327,30 @@ fn main() {
     }
     assert(last_peak < peak_on * 0.25)
 
-    // Verify all other PolySynth instrument modes render cleanly
-    ps.set_instrument(synth.Instrument::Key(synth.piano_felt()))
-    ps.note_on(2, "C4", 0.8)
-    assert_eq(ps.render_block(256).length(), i64(512))
-    ps.set_instrument(synth.Instrument::Voice(synth.choir_pad()))
-    ps.note_on(3, "E4", 0.8)
-    assert_eq(ps.render_block(256).length(), i64(512))
-    ps.set_instrument(synth.Instrument::Pluck(synth.harp()))
-    ps.note_on(4, "G4", 0.8)
-    assert_eq(ps.render_block(256).length(), i64(512))
-    ps.all_notes_off()
+    // Verify stereo choir voice & multitimbral note_on_with (drum + key + pluck)
+    mut ps2 := synth.poly_synth(48000, 8)
+    ps2.set_instrument(synth.choir_pad().instrument())
+    ps2.note_on(3, "E4", 0.85)
+    choir_blk := ps2.render_block(512)
+    mut stereo_diff := false
+    mut ci := i64(0)
+    for ci + i64(1) < choir_blk.length() {
+        if (choir_blk[usize(ci)] - choir_blk[usize(ci + i64(1))]).abs() > 0.0005 {
+            stereo_diff = true
+            break
+        }
+        ci = ci + i64(2)
+    }
+    assert(stereo_diff)
+    ps2.note_on_with(10, synth.kick_808().instrument(), "C2", 0.95)
+    ps2.note_on_with(11, synth.organ_hammond().instrument(), "C4", 0.7)
+    ps2.note_on_with(12, synth.harp().instrument(), "G4", 0.8)
+    assert(ps2.active_voices() >= i32(3))
+    assert_eq(ps2.render_block(256).length(), i64(512))
+    ps2.all_notes_off()
 
     stream := try audio.open_stream(48000, 2)
-    ps.pump(stream, 1024, 256)
+    ps2.pump(stream, 1024, 256)
     stream.close()
 
     println("ext:audio/synth ok")

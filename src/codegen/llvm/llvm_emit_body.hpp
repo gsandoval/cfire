@@ -2320,13 +2320,19 @@
                 if (is_slice_like_type(dst_t)) {
                     std::string vv = emit_operand(r.operand, dst_t, span);
                     frontend::TypeId el_t = elem_type_of_seq(dst_t);
-                    auto [esz, ea] = type_size_align(el_t);
                     std::string srcp = fresh_reg("vsp");
                     std::string dstp = fresh_reg("vdp");
                     fn_body_ << std::format("  {} = alloca %cfire.vec\n  store %cfire.vec {}, ptr {}\n", srcp, vv, srcp);
                     fn_body_ << std::format("  {} = alloca %cfire.vec\n", dstp);
-                    fn_body_ << std::format("  call void @cfire_ll_vec_clone_raw(ptr {}, {} {}, {} {}, ptr {}){}\n",
-                                            srcp, size_ty_, esz, size_ty_, ea, dstp, dbg);
+                    if (type_needs_drop(el_t)) {
+                        std::string ch = ensure_clone_helper(dst_t);
+                        fn_body_ << std::format("  store %cfire.vec zeroinitializer, ptr {}\n", dstp);
+                        fn_body_ << std::format("  call void {}(ptr {}, ptr {}){}\n", ch, srcp, dstp, dbg);
+                    } else {
+                        auto [esz, ea] = type_size_align(el_t);
+                        fn_body_ << std::format("  call void @cfire_ll_vec_clone_raw(ptr {}, {} {}, {} {}, ptr {}){}\n",
+                                                srcp, size_ty_, esz, size_ty_, ea, dstp, dbg);
+                    }
                     std::string res = fresh_reg("mv");
                     fn_body_ << std::format("  {} = load %cfire.vec, ptr {}\n", res, dstp);
                     return res;
@@ -5599,8 +5605,15 @@
                 std::string target_vp = vp;
                 if (is_copy) {
                     target_vp = fresh_reg("svcp");
-                    fn_body_ << std::format("  {} = alloca %cfire.vec\n  call void @cfire_ll_vec_clone_raw(ptr {}, {} {}, {} {}, ptr {})\n",
-                                            target_vp, vp, size_ty_, esz, size_ty_, ea, target_vp);
+                    fn_body_ << std::format("  {} = alloca %cfire.vec\n", target_vp);
+                    if (type_needs_drop(el_t)) {
+                        std::string ch = ensure_clone_helper(rt);
+                        fn_body_ << std::format("  store %cfire.vec zeroinitializer, ptr {}\n  call void {}(ptr {}, ptr {})\n",
+                                                target_vp, ch, vp, target_vp);
+                    } else {
+                        fn_body_ << std::format("  call void @cfire_ll_vec_clone_raw(ptr {}, {} {}, {} {}, ptr {})\n",
+                                                vp, size_ty_, esz, size_ty_, ea, target_vp);
+                    }
                 }
                 std::string tramp = ensure_less_trampoline(el_t, is_by);
                 std::string fn_p = "null", ctx_p = "null";

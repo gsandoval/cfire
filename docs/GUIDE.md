@@ -2628,10 +2628,10 @@ fn main() {
 | :--- | :--- | :--- | :--- |
 | **Lifecycle & Metering** | `audio.init` / `audio.close` | `fn(sample_rate: i32 = 48000, channels: i32 = 2) -> void!` / `fn()` | Starts and stops the hardware audio device and mixer thread. |
 | **Lifecycle & Metering** | `audio.rms_level` / `audio.peak_level` | `fn() -> f32` / `fn() -> f32` | Returns live master RMS (`rms_level`) or Peak (`peak_level`) amplitude in `[0.0, 1.0]`. |
-| **Music Theory Helpers** | `audio.note` / `midi_hz` / `semitones` / `db` / `chord_notes` / `scale_notes` | `fn(...)` | Converts note names (`"F#4"`), MIDI numbers, semitone ratios, decibels, chord symbols (`"Cmaj7"`, `"Am9"`), and scales (`Scale::PentatonicMinor`, etc.). |
+| **Music Theory Helpers** | `audio.note` / `midi_hz` / `semitones` / `db` / `chord_notes` / `transpose_notes` / `scale_notes` | `fn(...)` | Converts note names (`"F#4"`), MIDI numbers, semitone ratios, decibels, chord symbols (`chord_notes("Cmaj7", 3)`, `"Am3"`), transpositions, and scales (`Scale::PentatonicMinor`, etc.). |
 | **Procedural Synthesis** | `audio.gen_tone` / `gen_chirp` / `gen_sfx` | `fn(...) -> Wave` | Synthesizes PolyBLEP waveforms (`Sine`, `Square`, `Saw`, `Triangle`, `Noise`), frequency sweeps, or game SFX (`Tap`, `Coin`, `Laser`, `Explosion`, `PowerUp`, `Jump`, `Alert`). |
-| **Studio `Wave` DSP Chain** | `.lowpass` / `.highpass` / `.bandpass` / `.filter` / `.filter_sweep` / `.saturate` / `.soft_limit` / `.normalize` / `.gain_db` / `.fade_in` / `.fade_out` / `.trim_silence` / `.set_pan` / `.stereo_widen` / `.chorus` / `.reverb` / `.apply_reverb` / `.delay` / `.mix` / `.append` / `.wrap_loop` | `mut self: Wave` | In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong delay, 4×4 Hadamard FDN reverb, crossfade append, and seamless loop tail wrapping. |
-| **Anti-Repetition Playback** | `audio.sound_bank(waves, cooldown_ms)` / `sound.play_ex(PlayOpts{...})` / `bank.play(PlayOpts{...})` | `SoundBank` / `Sound` | Round-robin multi-variant playback with per-trigger pitch/gain jitter and cooldown throttling. |
+| **Studio `Wave` DSP Chain** | `.lowpass` / `.highpass` / `.bandpass` / `.filter` / `.filter_sweep` / `.saturate` / `.soft_limit` / `.normalize` / `.gain_db` / `.fade_in` / `.fade_out` / `.trim_silence` / `.set_pan` / `.stereo_widen` / `.chorus` / `.reverb` / `.apply_reverb` / `.echo` / `.delay` / `.mix` / `.append` / `.slice` / `.reverse` / `.pitch_shift` / `.peak_db` / `.rms_db` / `.wrap_loop` | `mut self: Wave` | In-place studio EQ, swept biquad filters, tanh saturation, dynamics, stereo widening, quadrature chorus, ping-pong echo/delay, Schroeder-diffused 4×4 Hadamard FDN reverb (equal-power dry/wet, auto-tail), resampling mix/append, slicing, reversing, pitch shifting, loudness metrics, and seamless loop tail wrapping. |
+| **Anti-Repetition Playback** | `audio.sound_bank(waves, cooldown_ms)` / `sound.play_ex(PlayOpts{...})` / `bank.play(PlayOpts{...})` | `SoundBank` / `Sound` | No-immediate-repeat variation pool with per-trigger pitch/gain jitter, `.len()`, `.set_volume()`, and cooldown throttling. |
 | **RIFF/WAV Codec** | `audio.encode_wav` / `decode_wav` / `save_wav` / `load_wav` | `fn(...)` | Encodes/decodes 8/16/24-bit PCM and 32-bit float RIFF/WAV in memory or on disk. |
 | **Polyphonic `Sound`** | `audio.load_sound_from_wave` / `sound.play` | `fn(wave: Wave) -> Sound` | Uploads PCM frames into the mixer and triggers polyphonic playback with `.set_volume`, `.set_pitch`, `.set_pan`, `.set_looping`. |
 | **Real-Time `Stream`** | `audio.open_stream` / `needs_data` / `push_samples` | `Stream` methods | Lock-free SPSC ring buffer for real-time custom DSP synthesis. |
@@ -2680,23 +2680,23 @@ WAV bytes: 9644, frames: 2400, channels: 2, rms>=0: true
 ```
 
 ### Procedural Instruments, Layered SFX & Beat Sequencer (`ext:audio/synth`)
-Built directly on `ext:audio`, `ext:audio/synth` ships 37 deterministic, zero-dependency acoustic instrument presets modeled as plain, editable, JSON-serializable profile structs (`DrumProfile`, `KeyProfile`, `PluckProfile`, `VoiceProfile`, `SynthProfile`). Tweak any parameter (`warmth`, `reverb`, `brightness`, `drive`, `formant_shift`, etc.), save/load profiles with `core:json`, and render notes, chords, vowel morphs, or expressive character barks:
+Built directly on `ext:audio`, `ext:audio/synth` ships 40 deterministic, zero-dependency acoustic instrument presets modeled as plain, editable, JSON-serializable profile structs (`DrumProfile`, `KeyProfile`, `PluckProfile`, `VoiceProfile`, `SynthProfile`). Tweak any parameter (`warmth`, `reverb`, `brightness`, `drive`, `formant_shift`, etc.), wrap with `.instrument()`, save/load profiles with `core:json`, and render notes, chords, vowel morphs, or expressive character barks:
 
-| Profile Family | Struct | Starter Presets (37 Total) |
+| Profile Family | Struct | Starter Presets (40 Total) |
 | :--- | :--- | :--- |
 | **Drums (12)** | `DrumProfile` | `kick_808`, `kick_acoustic`, `kick_sub`, `snare_crisp`, `snare_lofi`, `hihat_closed`, `hihat_open`, `clap_909`, `tom_floor`, `woodblock`, `rimshot`, `ui_click_mech` |
-| **Keys & Mallets (8)** | `KeyProfile` | `piano_felt`, `piano_grand`, `rhodes`, `marimba`, `kalimba`, `vibraphone`, `glass_chime`, `ui_crystal` |
+| **Keys, Organ & Mallets (9)** | `KeyProfile` | `piano_felt`, `piano_grand`, `rhodes`, `organ_hammond`, `marimba`, `kalimba`, `vibraphone`, `glass_chime`, `ui_crystal` |
 | **Plucked Strings (6)** | `PluckProfile` | `guitar_nylon`, `guitar_steel`, `harp`, `pizzicato`, `upright_bass`, `koto` |
 | **Formant Voices & Barks (6)** | `VoiceProfile` | `choir_pad`, `solo_vocal`, `whisper_voice`, `robot_vocoder`, `char_bark_friendly`, `char_bark_gruff` |
-| **Analog / FM Synths (5)** | `SynthProfile` | `warm_pad`, `analog_bass`, `synth_pluck`, `fm_bell`, `sci_fi_ui` |
+| **Analog / FM Synths (7)** | `SynthProfile` | `warm_pad`, `bowed_strings`, `brass_stab`, `analog_bass`, `synth_pluck`, `fm_bell`, `sci_fi_ui` |
 
 Choose the composition workflow that fits your game or app:
 
 | Workflow | Entry Point | Core Methods |
 | :--- | :--- | :--- |
-| **3-Layer SFX Designer** | `synth.design(duration_sec, sr)` | `.add_transient(ms, hz, q, gain_db)`, `.add_drum(drum, offset, gain_db)`, `.add_note(inst, note, offset, dur, gain_db)`, `.add_wave(w, offset, gain_db)`, `.render(seed)`, `.render_variants(count)` (pair with `audio.sound_bank`). |
-| **Beat Sequencer & Seamless Loops** | `synth.sequence(bpm, beats, sr)` | `seq.swing`, `.drum_grid(drum, pattern, ...)` (`X`=accent, `x`=hit, `o`=ghost, `.`=rest, `\|`=bar visual), `.note(...)`, `.chord(...)`, `.render(loop_seamless)` (wraps reverb/release tails seamlessly into bar 1). |
-| **Real-Time Polyphonic Synth** | `synth.poly_synth(sr, max_voices)` | `.set_instrument(inst)`, `.note_on(id, note, vel)`, `.note_off(id)`, `.all_notes_off()`, `.render_block(frames)`, `.pump(stream, target_frames, chunk)`. |
+| **3-Layer SFX Designer** | `synth.design(duration_sec, sr)` | `.add_transient(ms, hz, q, gain_db, noise)`, `.add_drum(drum, offset, gain_db)`, `.add_note(inst, note, offset, dur, gain_db)`, `.add_wave(w, offset, gain_db)`, `.render(seed)`, `.render_variants(count, jitter, seed)` (pair with `audio.sound_bank`). |
+| **Beat Sequencer & Seamless Loops** | `synth.sequence(bpm, beats, sr)` | `seq.swing`, `seq.swing_div`, `seq.dry_voices`, `.set_track(name)`, `.drum_grid(drum, pattern, ...)` (`X`=accent, `x`=hit, `o`=ghost, `.`=rest; `\|`, spaces ignored), `.note(...)`, `.chord(...)`, `.arpeggio(...)`, `.progression(...)`, `.render(loop_seamless)`, `.render_track(name, loop_seamless)`. |
+| **Real-Time Polyphonic Synth** | `synth.poly_synth(sr, max_voices)` | Per-voice patch snapshots (incl. real-time drums, stereo choir & dual-string pluck): `.set_instrument(inst)`, `.note_on_with(id, inst, note, vel)`, `.note_on(id, note, vel)`, `.note_off(id)`, `.set_pitch_bend(semis)`, `.set_sustain_pedal(down)`, `.all_notes_off()`, `.render_block(frames)`, `.pump(stream, target_frames, chunk)`. |
 
 ```cfire
 package main
@@ -3258,7 +3258,7 @@ Every project in [`examples/`](../examples) is continuously verified by `make ch
 | [`examples/14-ai-rag-sqlite`](../examples/14-ai-rag-sqlite) | AI Vector RAG | Local normalized embeddings (`ext:ai`), SQLite `vec_cosine_similarity` (`ext:db/sqlite`), compile-time `json.schema[T]()` | `cfire run examples/14-ai-rag-sqlite/main.cf` |
 | [`examples/15-mcp-server`](../examples/15-mcp-server) | MCP Agent Server | Model Context Protocol server (`make(ai.McpServer, ...)`), schema-typed `register_tool[T]`, JSON-RPC 2.0 dispatch | `cfire run examples/15-mcp-server/main.cf` |
 | [`examples/16-audio-synth`](../examples/16-audio-synth) | Audio Synthesis | Procedural SFX (`audio.gen_sfx`), ADSR tone synthesis (`audio.gen_tone`), polyphonic mixer, RIFF/WAV file codec (`ext:audio`) | `cfire run examples/16-audio-synth/main.cf` |
-| [`examples/17-audio-studio`](../examples/17-audio-studio) | Audio Studio & Instruments | 37 editable acoustic presets, `SoundDesign` 3-layer SFX + `SoundBank`, beat `Sequence` with seamless loop wrapping, JSON presets, and real-time `PolySynth` (`ext:audio`, `ext:audio/synth`) | `cfire run examples/17-audio-studio/main.cf` |
+| [`examples/17-audio-studio`](../examples/17-audio-studio) | Audio Studio & Instruments | 40 editable acoustic presets, `.instrument()`, `SoundDesign` 3-layer SFX + `SoundBank`, beat `Sequence` with progressions/arpeggios/stems & seamless loop wrapping, JSON presets, and multitimbral real-time `PolySynth` (`ext:audio`, `ext:audio/synth`) | `cfire run examples/17-audio-studio/main.cf` |
 | [`examples/17-webui-studio`](../examples/17-webui-studio) | Hybrid WebUI Studio | Wails/Tauri-style native WebView (`ext:webui`), typed `app.bind[T]` JSON-RPC 2.0, `window.backend` ES6 Proxy, `app://localhost/` VFS, offscreen `WKWebView` test (`--ios` & desktop) | `cfire run examples/17-webui-studio/main.cf` |
 
 ### Further Reference & Module Index

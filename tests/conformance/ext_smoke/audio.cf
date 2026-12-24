@@ -66,6 +66,7 @@ fn main() {
     mut custom_w := audio.create_wave(0.05, 48000, 2)
     custom_w.mix_tone_burst(0.0, 0.03, 660.0, 440.0, 0.5, 8.0, audio.Waveform::Sine)
     custom_w.mix_noise_burst(0.01, 0.02, 0.4, 10.0, u32(7))
+    custom_w.mix_colored_noise_burst(0.0, 0.02, 0.3, 14.0, audio.Waveform::PinkNoise, u32(9))
     custom_w.clamp_samples(0.95)
     assert(custom_w.frame_count() > 0)
 
@@ -79,6 +80,13 @@ fn main() {
     assert(audio.db(-6.0) > 0.49 && audio.db(-6.0) < 0.51)
     assert_eq(audio.scale_notes("C4", audio.Scale::PentatonicMajor, 5).length(), i64(5))
     assert_eq(audio.chord_notes("Cmaj7").length(), i64(4))
+    c3 := audio.chord_notes("Cmaj7", 3)
+    assert_eq(c3[0], "C3")
+    am3 := audio.chord_notes("Am3")
+    assert_eq(am3[0], "A3")
+    assert_eq(am3[1], "C4")
+    low_c := audio.transpose_notes(c3, -12)
+    assert_eq(low_c[0], "C2")
 
     mut fx := audio.gen_tone(audio.Waveform::PinkNoise, 440.0, 0.05, 0.5)
     fx.filter(audio.FilterOpts{kind: audio.FilterKind::Lowpass, cutoff_hz: 1600.0})
@@ -92,12 +100,43 @@ fn main() {
     fx.fade_out(0.005)
     fx.set_pan(0.1)
     fx.stereo_widen(0.25)
-    fx.chorus(2.5, 0.9, 0.2)
+    // Verify chorus depth > 14ms does not underflow ring buffer
+    fx.chorus(18.0, 1.0, 0.5)
+    for s in fx.samples {
+        assert(s >= -2.0 && s <= 2.0)
+    }
+    // Verify reverb shortcut auto-extends tail
+    mut rev_tail := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.05, 0.5)
+    before_frames := rev_tail.frame_count()
+    rev_tail.reverb(0.4, 0.2)
+    assert(rev_tail.frame_count() > before_frames)
+    // Verify wet=1.0 produces zero dry bleed on frame 0 (before predelay)
+    mut dry_imp := audio.create_wave(0.05, 48000, 2)
+    dry_imp.samples[0] = 1.0
+    dry_imp.samples[1] = 1.0
+    dry_imp.apply_reverb(audio.ReverbOpts{room: 0.4, predelay_ms: 10.0, wet: 1.0, tail_sec: 0.05})
+    assert(dry_imp.samples[0].abs() < 0.0001)
     fx.reverb(0.3, 0.15)
+    fx.echo(0.04, 0.25, 0.2)
     fx.apply_reverb(audio.ReverbOpts{room: 0.3, wet: 0.15, tail_sec: 0.05})
     fx.delay(audio.DelayOpts{time_sec: 0.04, feedback: 0.25, wet: 0.2, tail_sec: 0.05})
-    fx.mix(tone, audio.MixOpts{offset_sec: 0.01, gain: 0.5, pan: -0.2})
+    fx.mix(tone, audio.MixOpts{offset_sec: 0.01, gain: 0.5, gain_db: -3.0, pan: -0.2})
     fx.append(tone, 0.005)
+    // Verify append resamples mismatched sample rate & channel count
+    mut base_48 := audio.gen_tone(audio.Waveform::Sine, 440.0, 0.05, 0.5, 48000)
+    mono_22 := audio.create_wave(0.05, 22050, 1)
+    base_48.append(mono_22, 0.0)
+    assert(base_48.frame_count() > 4500 && base_48.frame_count() < 5100)
+    // Verify Wave utilities
+    assert(fx.peak_db() > -120.0)
+    assert(fx.rms_db() > -120.0)
+    sl := fx.slice(0.01, 0.03)
+    assert(sl.frame_count() > 500)
+    mut rev_w := sl
+    rev_w.reverse()
+    assert_eq(rev_w.frame_count(), sl.frame_count())
+    rev_w.pitch_shift(2.0)
+    assert(rev_w.frame_count() > 0 && rev_w.frame_count() < sl.frame_count())
     fx.wrap_loop(0.08)
     fx.normalize(-1.5)
     fx.soft_limit(0.95)
@@ -106,6 +145,9 @@ fn main() {
 
     snd.play_ex(audio.PlayOpts{volume: 0.8, pitch: 1.0, pan: -0.2, pitch_jitter: 0.2, gain_jitter: 0.5, seed: u32(9)})
     mut bank := audio.sound_bank([tone, fx], 0)
+    assert_eq(bank.len(), i32(2))
+    bank.set_volume(0.85)
+    bank.play(audio.PlayOpts{pitch_jitter: 0.15})
     bank.play(audio.PlayOpts{pitch_jitter: 0.15})
     bank.set_cooldown_ms(10)
     bank.stop_all()

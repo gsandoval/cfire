@@ -69,7 +69,26 @@ void cfire_audio_wave_mix_noise_burst(
     float decay_rate,
     uint32_t seed
 );
+void cfire_audio_wave_mix_colored_noise_burst(
+    float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float start_sec,
+    float duration_sec,
+    float amp,
+    float decay_rate,
+    int32_t noise_kind,
+    uint32_t seed
+);
 void cfire_audio_wave_clamp_samples(float* samples, size_t sample_count, float limit);
+void cfire_audio_wave_reverse(float* samples, size_t sample_count, int32_t channels);
+void cfire_audio_wave_metrics(
+    const float* samples,
+    size_t sample_count,
+    float* out_peak_db,
+    float* out_rms_db
+);
 
 // Studio DSP kernels (in-place fixed length)
 void cfire_audio_wave_biquad(
@@ -163,11 +182,30 @@ void cfire_audio_wave_mix_out(
 void cfire_audio_wave_append_out(
     const float* a,
     size_t a_count,
-    int32_t sr,
-    int32_t ch,
+    int32_t a_sr,
+    int32_t a_ch,
     const float* b,
     size_t b_count,
+    int32_t b_sr,
+    int32_t b_ch,
     float crossfade_sec,
+    cfire_owned_bytes* out_pcm
+);
+void cfire_audio_wave_slice_out(
+    const float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float start_sec,
+    float end_sec,
+    cfire_owned_bytes* out_pcm
+);
+void cfire_audio_wave_pitch_shift_out(
+    const float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float semitones,
     cfire_owned_bytes* out_pcm
 );
 void cfire_audio_wave_wrap_loop_out(
@@ -409,6 +447,7 @@ void cfire_audio_polysynth_set_voice(
     float breathiness,
     float vibrato_hz,
     float vibrato_cents,
+    int32_t unison,
     float attack_sec,
     float release_sec,
     float reverb_wet
@@ -421,8 +460,26 @@ void cfire_audio_polysynth_set_pluck(
     float body_resonance,
     float body_hz,
     float decay_sec,
+    float stereo_width,
     float reverb_wet
 );
+void cfire_audio_polysynth_set_drum(
+    cfire_audio_polysynth_t ps,
+    int32_t kind,
+    float pitch_hz,
+    float pitch_drop,
+    float sweep_ms,
+    float decay_sec,
+    float click,
+    float tone,
+    float snare_wire,
+    float wire_hz,
+    float metal,
+    float drive,
+    float room
+);
+void cfire_audio_polysynth_set_pitch_bend(cfire_audio_polysynth_t ps, float semitones);
+void cfire_audio_polysynth_set_sustain_pedal(cfire_audio_polysynth_t ps, bool down);
 void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id, float hz, float velocity);
 void cfire_audio_polysynth_note_off(cfire_audio_polysynth_t ps, int32_t voice_id);
 void cfire_audio_polysynth_all_notes_off(cfire_audio_polysynth_t ps);

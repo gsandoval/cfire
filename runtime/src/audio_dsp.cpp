@@ -283,9 +283,36 @@ struct SvFilter {
     }
 };
 
-// 4x4 Hadamard Feedback Delay Network stereo reverb with predelay and HF damping
+// Short Schroeder allpass diffuser for smooth reverb input density
+struct Allpass {
+    std::vector<float> buf{};
+    std::size_t idx = 0;
+    float g = 0.55f;
+
+    void configure(std::size_t len, float coeff = 0.55f) {
+        std::size_t want = std::max<std::size_t>(4, len);
+        if (buf.size() != want) {
+            buf.assign(want, 0.0f);
+            idx = 0;
+        }
+        g = std::clamp(coeff, -0.8f, 0.8f);
+    }
+
+    auto process(float x) noexcept -> float {
+        if (buf.empty()) return x;
+        float d_out = buf[idx];
+        float v = x + g * d_out;
+        buf[idx] = flush_denorm(v);
+        idx = (idx + 1) % buf.size();
+        return flush_denorm(d_out - g * v);
+    }
+};
+
+// 4x4 Hadamard Feedback Delay Network stereo reverb with Schroeder diffusion, predelay, and HF damping
 struct FdnReverb {
     static constexpr int kLines = 4;
+    static constexpr int kDiffusers = 4;
+    std::array<Allpass, kDiffusers> diff{};
     std::array<std::vector<float>, kLines> bufs{};
     std::array<std::size_t, kLines> idx{};
     std::array<float, kLines> lp{};
@@ -305,6 +332,13 @@ struct FdnReverb {
         float pd = std::clamp(safe_f(predelay_ms, 12.0f), 0.0f, 120.0f);
         width = std::clamp(safe_f(stereo_width, 0.85f), 0.0f, 1.0f);
         wet = std::clamp(safe_f(wet_mix, 0.2f), 0.0f, 1.0f);
+
+        // 4 cascaded mutually-prime Schroeder allpass diffusers (eliminates metallic flutter)
+        constexpr std::array<float, kDiffusers> kDiffMs = {4.3f, 6.1f, 8.3f, 10.7f};
+        for (int i = 0; i < kDiffusers; ++i) {
+            std::size_t dlen = static_cast<std::size_t>(std::max(4.0f, kDiffMs[static_cast<std::size_t>(i)] * 0.001f * static_cast<float>(sr)));
+            diff[static_cast<std::size_t>(i)].configure(dlen, 0.55f);
+        }
 
         // Mutually prime delay times (ms) scaled by room size
         constexpr std::array<float, kLines> kBaseMs = {29.7f, 37.1f, 41.3f, 47.9f};
@@ -337,6 +371,11 @@ struct FdnReverb {
         predelay[pd_idx] = flush_denorm(mono);
         pd_idx = (pd_idx + 1) % pd_len;
 
+        float diffused = pd_out;
+        for (int i = 0; i < kDiffusers; ++i) {
+            diffused = diff[static_cast<std::size_t>(i)].process(diffused);
+        }
+
         std::array<float, kLines> y{};
         for (int i = 0; i < kLines; ++i) {
             auto ui = static_cast<std::size_t>(i);
@@ -352,8 +391,9 @@ struct FdnReverb {
         float h3 = 0.5f * (y[0] - y[1] - y[2] + y[3]);
         std::array<float, kLines> mix = {h0, h1, h2, h3};
 
-        float inj_l = pd_out * 0.5f + (in_l - in_r) * 0.25f;
-        float inj_r = pd_out * 0.5f - (in_l - in_r) * 0.25f;
+        float side_inj = (in_l - in_r) * 0.2f;
+        float inj_l = diffused * 0.5f + side_inj;
+        float inj_r = diffused * 0.5f - side_inj;
         std::array<float, kLines> inj = {inj_l, inj_r, -inj_l * 0.7f, inj_r * 0.7f};
 
         for (int i = 0; i < kLines; ++i) {
@@ -369,9 +409,11 @@ struct FdnReverb {
         wl = wm + ws;
         wr = wm - ws;
 
-        float dry = 1.0f - wet * 0.45f;
-        out_l = in_l * dry + wl * wet;
-        out_r = in_r * dry + wr * wet;
+        // Equal-power dry/wet law so wet=1.0 is 100% wet (zero dry bleed)
+        float dry = std::cos(wet * (kPi * 0.5f));
+        float wet_g = std::sin(wet * (kPi * 0.5f));
+        out_l = in_l * dry + wl * wet_g;
+        out_r = in_r * dry + wr * wet_g;
     }
 };
 
@@ -436,23 +478,47 @@ struct KarplusString {
     std::vector<float> buf{};
     std::size_t write_pos = 0;
     float delay_len = 100.0f;
+    std::size_t int_delay = 100;
+    float ap_coeff = 0.0f;
+    float ap_x1 = 0.0f;
+    float ap_y1 = 0.0f;
     float lp_state = 0.0f;
     float damping = 0.45f;
     float fb_gain = 0.994f;
+    float cached_decay = -1.0f;
+    float cached_freq = -1.0f;
     Biquad body_eq{};
+
+    void update_fb(float decay_sec, float freq) noexcept {
+        float dec = std::clamp(safe_f(decay_sec, 1.2f), 0.05f, 12.0f);
+        float f = std::max(28.0f, freq);
+        if (dec != cached_decay || f != cached_freq) {
+            cached_decay = dec;
+            cached_freq = f;
+            float rt60_cycles = std::max(4.0f, dec * f);
+            fb_gain = std::clamp(std::pow(0.001f, 1.0f / rt60_cycles), 0.85f, 0.9992f);
+        }
+    }
 
     void trigger(float sr, float hz, float velocity, float pick_pos, float damp, float bright, float body_res, float body_hz, std::uint32_t seed) {
         float freq = std::clamp(safe_f(hz, 220.0f), 28.0f, sr * 0.22f);
         damping = std::clamp(safe_f(damp, 0.45f), 0.02f, 0.92f);
-        // Compensate fractional delay for one-pole LP group delay (~damping / (1 + damping))
+        // Compensate fractional delay for one-pole LP group delay
         float lp_delay = damping * 0.6f;
         delay_len = std::max(4.0f, sr / freq - lp_delay);
-        std::size_t cap = static_cast<std::size_t>(std::ceil(delay_len)) + 8;
+        float id_f = std::max(2.0f, std::floor(delay_len - 0.5f));
+        int_delay = static_cast<std::size_t>(id_f);
+        float delta = std::clamp(delay_len - id_f, 0.5f, 1.5f);
+        // 1st-order Thiran allpass coefficient (flat magnitude response, exact DC phase delay)
+        ap_coeff = (1.0f - delta) / (1.0f + delta);
+        ap_x1 = 0.0f;
+        ap_y1 = 0.0f;
+        std::size_t cap = int_delay + 8;
         buf.assign(cap, 0.0f);
         write_pos = 0;
         lp_state = 0.0f;
 
-        std::size_t exc_len = static_cast<std::size_t>(std::max(4.0f, delay_len));
+        std::size_t exc_len = std::min(cap - 1, static_cast<std::size_t>(std::max(4.0f, delay_len)));
         float ppos = std::clamp(safe_f(pick_pos, 0.22f), 0.05f, 0.5f);
         std::size_t comb_off = static_cast<std::size_t>(std::max(1.0f, static_cast<float>(exc_len) * ppos));
 
@@ -484,23 +550,23 @@ struct KarplusString {
 
         float body_gain_db = std::clamp(safe_f(body_res, 0.4f), 0.0f, 1.0f) * 8.0f;
         body_eq.configure(4, sr, std::clamp(safe_f(body_hz, 190.0f), 60.0f, 1200.0f), 1.6f, body_gain_db);
-        fb_gain = 0.996f;
+        cached_decay = -1.0f;
+        cached_freq = -1.0f;
+        update_fb(1.2f, freq);
     }
 
     auto step(float decay_sec, float sr, float freq) noexcept -> float {
         (void)sr;
         if (buf.empty()) return 0.0f;
-        float dec = std::clamp(safe_f(decay_sec, 1.2f), 0.05f, 12.0f);
-        float rt60_cycles = std::max(4.0f, dec * std::max(28.0f, freq));
-        fb_gain = std::clamp(std::pow(0.001f, 1.0f / rt60_cycles), 0.85f, 0.9992f);
+        update_fb(decay_sec, freq);
 
         std::size_t cap = buf.size();
-        float read_f = static_cast<float>(write_pos) - delay_len;
-        while (read_f < 0.0f) read_f += static_cast<float>(cap);
-        std::size_t i0 = static_cast<std::size_t>(read_f) % cap;
-        std::size_t i1 = (i0 + 1) % cap;
-        float frac = read_f - std::floor(read_f);
-        float delayed = buf[i0] + (buf[i1] - buf[i0]) * frac;
+        std::size_t read_idx = (write_pos + cap - (int_delay % cap)) % cap;
+        float x = buf[read_idx];
+        // 1st-order Thiran allpass fractional delay
+        float delayed = flush_denorm(ap_coeff * x + ap_x1 - ap_coeff * ap_y1);
+        ap_x1 = x;
+        ap_y1 = delayed;
 
         // One-pole lowpass damping inside feedback loop
         float damp_mix = std::clamp(damping * 0.72f, 0.02f, 0.78f);
@@ -531,13 +597,9 @@ inline auto adsr_eval(float env_t, float attack, float decay, float sustain, flo
 
 } // namespace
 
-// Real-time polyphonic synthesizer state
-struct cfire_audio_polysynth_s {
-    std::atomic<std::size_t> refs{1};
-    std::mutex mtx{};
-    std::int32_t sr = 48000;
-    std::int32_t max_voices = 16;
-    std::int32_t mode = 0; // 0=Synth, 1=Key, 2=Voice, 3=Pluck
+// Per-voice snapshot of instrument parameters so switching patches never mutates ringing notes
+struct VoicePatch {
+    std::int32_t mode = 0; // 0=Synth, 1=Key, 2=Voice, 3=Pluck, 4=Drum
 
     // Patch: Synth
     std::int32_t wave_kind = 2;
@@ -554,7 +616,6 @@ struct cfire_audio_polysynth_s {
     float sustain = 0.45f;
     float release_sec = 0.22f;
     float drive = 0.15f;
-    float reverb_wet = 0.15f;
 
     // Patch: Key
     std::int32_t key_material = 0;
@@ -574,6 +635,7 @@ struct cfire_audio_polysynth_s {
     float voice_breath = 0.18f;
     float voice_vib_hz = 5.2f;
     float voice_vib_cents = 16.0f;
+    std::int32_t voice_unison = 1;
     float voice_attack = 0.08f;
     float voice_release = 0.25f;
 
@@ -584,13 +646,41 @@ struct cfire_audio_polysynth_s {
     float pluck_body_res = 0.4f;
     float pluck_body_hz = 190.0f;
     float pluck_decay = 1.3f;
+    float pluck_width = 0.3f;
+
+    // Patch: Drum
+    std::int32_t drum_kind = 0;
+    float drum_pitch_hz = 52.0f;
+    float drum_pitch_drop = 3.2f;
+    float drum_sweep_ms = 38.0f;
+    float drum_decay_sec = 0.32f;
+    float drum_click = 0.25f;
+    float drum_tone = 0.50f;
+    float drum_snare_wire = 0.0f;
+    float drum_wire_hz = 2800.0f;
+    float drum_metal = 0.0f;
+    float drum_drive = 0.20f;
+    float drum_room = 0.08f;
+};
+
+// Real-time polyphonic synthesizer state
+struct cfire_audio_polysynth_s {
+    std::atomic<std::size_t> refs{1};
+    std::mutex mtx{};
+    std::int32_t sr = 48000;
+    std::int32_t max_voices = 16;
+    float reverb_wet = 0.15f;
+    float pitch_bend_semis = 0.0f;
+    bool sustain_pedal = false;
+    VoicePatch current_patch{};
 
     struct Voice {
         bool active = false;
         bool releasing = false;
+        bool sustained = false;
         std::int32_t id = 0;
         std::uint64_t age = 0;
-        std::int32_t voice_mode = 0;
+        VoicePatch patch{};
         float hz = 440.0f;
         float vel = 0.85f;
         float env_t = 0.0f;
@@ -598,14 +688,25 @@ struct cfire_audio_polysynth_s {
         float rel_level = 0.0f;
         float last_env = 0.0f;
         std::array<float, 7> phases{};
-        std::array<float, 12> modal_phases{};
+        std::array<float, 20> modal_phases{}; // up to 10 partials L/R
+        std::array<float, 6> metal_phases{};
         float sub_phase = 0.0f;
         float mod_phase = 0.0f;
         float vib_phase = 0.0f;
+        float over_phase = 0.0f;
         SvFilter svf_l{};
         SvFilter svf_r{};
-        std::array<Biquad, 4> formants{};
-        KarplusString ks{};
+        Biquad key_ham_bp{};
+        Biquad key_warm_l{};
+        Biquad key_warm_r{};
+        Biquad drum_lp{};
+        Biquad drum_wire_bp{};
+        Biquad drum_metal_hp{};
+        Biquad drum_click_hp{};
+        std::array<Biquad, 4> formants_l{};
+        std::array<Biquad, 4> formants_r{};
+        KarplusString ks_l{};
+        KarplusString ks_r{};
         NoiseGen ng{};
     };
 
@@ -802,8 +903,9 @@ void cfire_audio_wave_chorus(
     if (frames == 0) return;
 
     float sr = static_cast<float>(sample_rate);
-    float base_ms = 14.0f;
     float d_ms = std::clamp(safe_f(depth_ms, 3.5f), 0.2f, 18.0f);
+    // Keep base delay strictly larger than depth modulation so read offset never goes negative
+    float base_ms = std::max(14.0f, d_ms + 2.0f);
     float rate = std::clamp(safe_f(rate_hz, 0.8f), 0.05f, 8.0f);
     std::size_t cap = static_cast<std::size_t>(std::ceil((base_ms + d_ms + 4.0f) * 0.001f * sr));
     std::vector<float> buf_l(cap, 0.0f);
@@ -811,10 +913,11 @@ void cfire_audio_wave_chorus(
     std::size_t wp = 0;
     float phase = 0.0f;
     float inc = rate / sr;
-    float dry = 1.0f - w * 0.4f;
+    float dry = std::cos(w * (kPi * 0.5f));
+    float wet_g = std::sin(w * (kPi * 0.5f));
 
     auto read_frac = [&](const std::vector<float>& b, float delay_samps) noexcept -> float {
-        float rf = static_cast<float>(wp) - delay_samps;
+        float rf = static_cast<float>(wp) - std::max(0.0f, delay_samps);
         while (rf < 0.0f) rf += static_cast<float>(cap);
         std::size_t i0 = static_cast<std::size_t>(rf) % cap;
         std::size_t i1 = (i0 + 1) % cap;
@@ -833,8 +936,8 @@ void cfire_audio_wave_chorus(
         float wl = read_frac(buf_l, dl);
         float wr = read_frac(buf_r, dr);
 
-        samples[f * static_cast<std::size_t>(ch)] = in_l * dry + wl * w;
-        if (ch == 2) samples[f * 2 + 1] = in_r * dry + wr * w;
+        samples[f * static_cast<std::size_t>(ch)] = in_l * dry + wl * wet_g;
+        if (ch == 2) samples[f * 2 + 1] = in_r * dry + wr * wet_g;
 
         wp = (wp + 1) % cap;
         phase += inc;
@@ -917,7 +1020,8 @@ void cfire_audio_wave_delay_out(
     std::size_t wp = 0;
     float lp_l = 0.0f;
     float lp_r = 0.0f;
-    float dry = 1.0f - w * 0.25f;
+    float dry = std::cos(w * (kPi * 0.5f));
+    float wet_g = std::sin(w * (kPi * 0.5f));
 
     for (std::size_t f = 0; f < total_frames; ++f) {
         float in_l = 0.0f, in_r = 0.0f;
@@ -936,8 +1040,8 @@ void cfire_audio_wave_delay_out(
             buf_l[wp] = flush_denorm(in_l + lp_l * fb);
             buf_r[wp] = flush_denorm(in_r + lp_r * fb);
         }
-        out[f * static_cast<std::size_t>(ch)] = in_l * dry + lp_l * w;
-        if (ch == 2) out[f * 2 + 1] = in_r * dry + lp_r * w;
+        out[f * static_cast<std::size_t>(ch)] = in_l * dry + lp_l * wet_g;
+        if (ch == 2) out[f * 2 + 1] = in_r * dry + lp_r * wet_g;
         wp = (wp + 1) % delay_f;
     }
     *out_pcm = pack_f32_bytes(out);
@@ -1061,22 +1165,212 @@ void cfire_audio_wave_mix_out(
     *out_pcm = pack_f32_bytes(out);
 }
 
+void cfire_audio_wave_mix_colored_noise_burst(
+    float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float start_sec,
+    float duration_sec,
+    float amp,
+    float decay_rate,
+    int32_t noise_kind,
+    uint32_t seed
+) {
+    if (!samples || sample_count == 0 || sample_rate <= 0 || channels <= 0 || duration_sec <= 0.0f) return;
+    std::int32_t ch = std::clamp<int32_t>(channels, 1, 2);
+    std::int32_t total = static_cast<std::int32_t>(sample_count / static_cast<std::size_t>(ch));
+    if (total <= 0) return;
+    float sr = static_cast<float>(sample_rate);
+    std::int32_t start_f = std::max<std::int32_t>(0, static_cast<std::int32_t>(safe_f(start_sec, 0.0f) * sr));
+    std::int32_t len_f = std::max<std::int32_t>(1, static_cast<std::int32_t>(safe_f(duration_sec, 0.01f) * sr));
+    std::int32_t end_f = std::min(total, start_f + len_f);
+    if (start_f >= end_f) return;
+
+    NoiseGen ng{};
+    ng.rng = seed != 0u ? seed : 0x51A7F00Du;
+    int32_t kind = (noise_kind == 4 || noise_kind == 5 || noise_kind == 6) ? noise_kind : 5;
+    float dec = std::max(0.0f, safe_f(decay_rate, 12.0f));
+    float a = safe_f(amp, 0.5f);
+    float atk_sec = std::min(0.0015f, duration_sec * 0.2f);
+    for (std::int32_t f = start_f; f < end_f; ++f) {
+        float local_t = static_cast<float>(f - start_f) / sr;
+        float env = std::exp(-dec * local_t);
+        if (atk_sec > 0.0f && local_t < atk_sec) env *= (local_t / atk_sec);
+        float val = ng.sample_osc(kind, 0.0f, 0.0f) * a * env;
+        for (std::int32_t c = 0; c < ch; ++c) {
+            samples[static_cast<std::size_t>(f * ch + c)] += val;
+        }
+    }
+}
+
+void cfire_audio_wave_reverse(float* samples, size_t sample_count, int32_t channels) {
+    if (!samples || sample_count == 0 || channels <= 0) return;
+    std::int32_t ch = std::clamp<int32_t>(channels, 1, 2);
+    std::size_t frames = sample_count / static_cast<std::size_t>(ch);
+    if (frames < 2) return;
+    std::size_t lo = 0;
+    std::size_t hi = frames - 1;
+    while (lo < hi) {
+        for (std::int32_t c = 0; c < ch; ++c) {
+            std::swap(samples[lo * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)],
+                      samples[hi * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)]);
+        }
+        ++lo;
+        --hi;
+    }
+}
+
+void cfire_audio_wave_metrics(
+    const float* samples,
+    size_t sample_count,
+    float* out_peak_db,
+    float* out_rms_db
+) {
+    float peak = 0.0f;
+    double sum_sq = 0.0;
+    if (samples && sample_count > 0) {
+        for (size_t i = 0; i < sample_count; ++i) {
+            float v = safe_f(samples[i], 0.0f);
+            float av = std::abs(v);
+            if (av > peak) peak = av;
+            sum_sq += static_cast<double>(v) * static_cast<double>(v);
+        }
+    }
+    float rms = (sample_count > 0) ? static_cast<float>(std::sqrt(sum_sq / static_cast<double>(sample_count))) : 0.0f;
+    if (out_peak_db) *out_peak_db = (peak > 1e-6f) ? std::max(-120.0f, 20.0f * std::log10(peak)) : -120.0f;
+    if (out_rms_db) *out_rms_db = (rms > 1e-6f) ? std::max(-120.0f, 20.0f * std::log10(rms)) : -120.0f;
+}
+
+void cfire_audio_wave_slice_out(
+    const float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float start_sec,
+    float end_sec,
+    cfire_owned_bytes* out_pcm
+) {
+    if (!out_pcm) return;
+    *out_pcm = cfire_owned_bytes{nullptr, 0, 0};
+    if (!samples || sample_count == 0 || sample_rate <= 0 || channels <= 0) return;
+    std::int32_t ch = std::clamp<int32_t>(channels, 1, 2);
+    std::size_t frames = sample_count / static_cast<std::size_t>(ch);
+    if (frames == 0) return;
+    float fs = static_cast<float>(sample_rate);
+    std::size_t s0 = static_cast<std::size_t>(std::max(0.0f, safe_f(start_sec, 0.0f) * fs));
+    std::size_t s1 = static_cast<std::size_t>(std::max(0.0f, safe_f(end_sec, static_cast<float>(frames) / fs) * fs));
+    s0 = std::min(s0, frames);
+    s1 = std::min(s1, frames);
+    if (s1 <= s0) return;
+    std::vector<float> out(samples + s0 * static_cast<std::size_t>(ch), samples + s1 * static_cast<std::size_t>(ch));
+    *out_pcm = pack_f32_bytes(out);
+}
+
+void cfire_audio_wave_pitch_shift_out(
+    const float* samples,
+    size_t sample_count,
+    int32_t sample_rate,
+    int32_t channels,
+    float semitones,
+    cfire_owned_bytes* out_pcm
+) {
+    if (!out_pcm) return;
+    *out_pcm = cfire_owned_bytes{nullptr, 0, 0};
+    if (!samples || sample_count == 0 || sample_rate <= 0 || channels <= 0) return;
+    std::int32_t sr = std::clamp<int32_t>(sample_rate, 8000, 96000);
+    std::int32_t ch = std::clamp<int32_t>(channels, 1, 2);
+    std::size_t in_frames = sample_count / static_cast<std::size_t>(ch);
+    if (in_frames == 0) return;
+
+    float semi = std::clamp(safe_f(semitones, 0.0f), -36.0f, 36.0f);
+    double rate = std::pow(2.0, static_cast<double>(semi) / 12.0);
+    std::size_t out_frames = static_cast<std::size_t>(std::max(1.0, std::min(static_cast<double>(sr) * 120.0, std::round(static_cast<double>(in_frames) / rate))));
+    std::vector<float> out(out_frames * static_cast<std::size_t>(ch), 0.0f);
+
+    auto get_s = [&](std::int64_t f, std::int32_t c) noexcept -> float {
+        std::int64_t cf = std::clamp<std::int64_t>(f, 0, static_cast<std::int64_t>(in_frames) - 1);
+        return safe_f(samples[static_cast<std::size_t>(cf) * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)], 0.0f);
+    };
+    auto hermite = [](float ym1, float y0, float y1, float y2, float t) noexcept -> float {
+        float c0 = y0;
+        float c1 = 0.5f * (y1 - ym1);
+        float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+        float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+        return ((c3 * t + c2) * t + c1) * t + c0;
+    };
+
+    for (std::size_t f = 0; f < out_frames; ++f) {
+        double pos = static_cast<double>(f) * rate;
+        std::int64_t i0 = static_cast<std::int64_t>(pos);
+        float frac = static_cast<float>(pos - static_cast<double>(i0));
+        for (std::int32_t c = 0; c < ch; ++c) {
+            out[f * static_cast<std::size_t>(ch) + static_cast<std::size_t>(c)] =
+                hermite(get_s(i0 - 1, c), get_s(i0, c), get_s(i0 + 1, c), get_s(i0 + 2, c), frac);
+        }
+    }
+    *out_pcm = pack_f32_bytes(out);
+}
+
 void cfire_audio_wave_append_out(
     const float* a,
     size_t a_count,
-    int32_t sr,
-    int32_t ch,
+    int32_t a_sr,
+    int32_t a_ch,
     const float* b,
     size_t b_count,
+    int32_t b_sr,
+    int32_t b_ch,
     float crossfade_sec,
     cfire_owned_bytes* out_pcm
 ) {
     if (!out_pcm) return;
     *out_pcm = cfire_owned_bytes{nullptr, 0, 0};
-    std::int32_t s_rate = std::clamp<int32_t>(sr > 0 ? sr : 48000, 8000, 96000);
-    std::int32_t n_ch = std::clamp<int32_t>(ch > 0 ? ch : 2, 1, 2);
+    std::int32_t s_rate = std::clamp<int32_t>(a_sr > 0 ? a_sr : 48000, 8000, 96000);
+    std::int32_t n_ch = std::clamp<int32_t>(a_ch > 0 ? a_ch : 2, 1, 2);
     std::size_t af = (a && a_count > 0) ? (a_count / static_cast<std::size_t>(n_ch)) : 0;
-    std::size_t bf = (b && b_count > 0) ? (b_count / static_cast<std::size_t>(n_ch)) : 0;
+
+    std::int32_t src_sr = std::clamp<int32_t>(b_sr > 0 ? b_sr : s_rate, 8000, 96000);
+    std::int32_t src_ch = std::clamp<int32_t>(b_ch > 0 ? b_ch : n_ch, 1, 2);
+    std::size_t src_f = (b && b_count > 0) ? (b_count / static_cast<std::size_t>(src_ch)) : 0;
+
+    // Resample and channel-map `b` to match `a`'s format
+    std::vector<float> b_conv;
+    const float* b_ptr = b;
+    std::size_t bf = src_f;
+    if (b && src_f > 0 && (src_sr != s_rate || src_ch != n_ch)) {
+        double ratio = static_cast<double>(src_sr) / static_cast<double>(s_rate);
+        bf = static_cast<std::size_t>(std::max(1.0, std::ceil(static_cast<double>(src_f) / ratio)));
+        b_conv.assign(bf * static_cast<std::size_t>(n_ch), 0.0f);
+        for (std::size_t f = 0; f < bf; ++f) {
+            double src_pos = static_cast<double>(f) * ratio;
+            std::size_t i0 = std::min(static_cast<std::size_t>(src_pos), src_f - 1);
+            std::size_t i1 = std::min(i0 + 1, src_f - 1);
+            float frac = static_cast<float>(src_pos - static_cast<double>(static_cast<std::size_t>(src_pos)));
+            float sl = 0.0f, sr_v = 0.0f;
+            if (src_ch == 1) {
+                float v0 = safe_f(b[i0], 0.0f);
+                float v1 = safe_f(b[i1], 0.0f);
+                sl = v0 + (v1 - v0) * frac;
+                sr_v = sl;
+            } else {
+                float l0 = safe_f(b[i0 * 2], 0.0f);
+                float r0 = safe_f(b[i0 * 2 + 1], 0.0f);
+                float l1 = safe_f(b[i1 * 2], 0.0f);
+                float r1 = safe_f(b[i1 * 2 + 1], 0.0f);
+                sl = l0 + (l1 - l0) * frac;
+                sr_v = r0 + (r1 - r0) * frac;
+            }
+            if (n_ch == 2) {
+                b_conv[f * 2] = sl;
+                b_conv[f * 2 + 1] = sr_v;
+            } else {
+                b_conv[f] = 0.5f * (sl + sr_v);
+            }
+        }
+        b_ptr = b_conv.data();
+    }
+
     std::size_t xf = static_cast<std::size_t>(std::max(0.0f, safe_f(crossfade_sec, 0.0f) * static_cast<float>(s_rate)));
     xf = std::min(xf, std::min(af, bf));
     std::size_t total = af + bf - xf;
@@ -1094,13 +1388,13 @@ void cfire_audio_wave_append_out(
         for (std::int32_t c = 0; c < n_ch; ++c) {
             std::size_t oi = (b_start + f) * static_cast<std::size_t>(n_ch) + static_cast<std::size_t>(c);
             std::size_t bi = f * static_cast<std::size_t>(n_ch) + static_cast<std::size_t>(c);
-            out[oi] = out[oi] * ga + safe_f(b[bi], 0.0f) * gb;
+            out[oi] = out[oi] * ga + safe_f(b_ptr[bi], 0.0f) * gb;
         }
     }
-    if (b && bf > xf) {
+    if (b_ptr && bf > xf) {
         std::memcpy(
             out.data() + af * static_cast<std::size_t>(n_ch),
-            b + xf * static_cast<std::size_t>(n_ch),
+            b_ptr + xf * static_cast<std::size_t>(n_ch),
             (bf - xf) * static_cast<std::size_t>(n_ch) * sizeof(float)
         );
     }
@@ -1346,6 +1640,13 @@ void cfire_audio_synth_key_out(
             ratio = b_rat[ui] * (1.0f + inh * 0.02f * n);
             amp = std::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
             rate = (1.6f + n * (material == 4 ? 0.55f : 0.85f)) / dec;
+        } else if (material == 6) { // Hammond-style Organ drawbars (sustained)
+            if (i >= 9) break;
+            constexpr std::array<float, 9> o_rat = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
+            constexpr std::array<float, 9> o_amp = {0.55f, 1.0f, 0.45f, 0.72f, 0.36f, 0.52f, 0.22f, 0.28f, 0.20f};
+            ratio = o_rat[ui];
+            amp = o_amp[ui] * (i <= 1 ? 1.0f : vel_br);
+            rate = 0.04f;
         } else if (material == 1) { // ElectricTine (Rhodes-like warm fundamental + bell overtones)
             if (i >= 6) break;
             ratio = n * std::sqrt(1.0f + B * 0.5f * n * n);
@@ -1367,9 +1668,18 @@ void cfire_audio_synth_key_out(
 
     NoiseGen ng{};
     ng.rng = seed != 0u ? seed : 0x4B455953u;
-    Biquad ham_bp{}, warm_ls{};
+    // Seed subtle deterministic initial phase offsets so repeated takes vary organically
+    if (seed != 0u && seed != 1u) {
+        for (int i = 0; i < used_partials; ++i) {
+            auto ui = static_cast<std::size_t>(i);
+            ph_l[ui] = std::abs(ng.white()) * 0.06f;
+            ph_r[ui] = std::abs(ng.white()) * 0.06f;
+        }
+    }
+    Biquad ham_bp{}, warm_ls_l{}, warm_ls_r{};
     ham_bp.configure(2, fs, std::clamp(800.0f + vel_br * 3200.0f, 300.0f, 7000.0f), 1.3f);
-    warm_ls.configure(5, fs, 260.0f, 0.707f, wm * 5.0f);
+    warm_ls_l.configure(5, fs, 260.0f, 0.707f, wm * 5.0f);
+    warm_ls_r.configure(5, fs, 260.0f, 0.707f, wm * 5.0f);
 
     float fm_ph = 0.0f;
     float car_ph = 0.0f;
@@ -1428,11 +1738,8 @@ void cfire_audio_synth_key_out(
             trem_ph += 4.2f / fs;
         }
 
-        float ol = warm_ls.process((mid + side) * norm_scale * atk * rel_env);
-        float or_ = (mid - side) * norm_scale * atk * rel_env;
-        // Blend warm shelf symmetrically so stereo balance stays exact
-        float shelf_delta = ol - ((mid + side) * norm_scale * atk * rel_env);
-        or_ += shelf_delta;
+        float ol = warm_ls_l.process((mid + side) * norm_scale * atk * rel_env);
+        float or_ = warm_ls_r.process((mid - side) * norm_scale * atk * rel_env);
         if (wm > 0.01f) {
             ol = soft_clip_tanh(ol, sat_k);
             or_ = soft_clip_tanh(or_, sat_k);
@@ -1786,21 +2093,22 @@ void cfire_audio_polysynth_set_synth(
 ) {
     if (!ps) return;
     std::lock_guard<std::mutex> lock(ps->mtx);
-    ps->mode = 0;
-    ps->wave_kind = std::clamp<int32_t>(wave_kind, 0, 6);
-    ps->sub_level = std::clamp(safe_f(sub_level, 0.0f), 0.0f, 1.0f);
-    ps->unison = std::clamp<int32_t>(unison, 1, 7);
-    ps->detune_cents = std::clamp(safe_f(detune_cents, 10.0f), 0.0f, 50.0f);
-    ps->fm_ratio = std::clamp(safe_f(fm_ratio, 2.0f), 0.25f, 16.0f);
-    ps->fm_index = std::clamp(safe_f(fm_index, 0.0f), 0.0f, 10.0f);
-    ps->cutoff_hz = std::clamp(safe_f(cutoff_hz, 1600.0f), 40.0f, static_cast<float>(ps->sr) * 0.42f);
-    ps->filter_env_hz = std::clamp(safe_f(filter_env_hz, 0.0f), 0.0f, static_cast<float>(ps->sr) * 0.4f);
-    ps->resonance = std::clamp(safe_f(resonance, 1.0f), 0.4f, 10.0f);
-    ps->attack_sec = std::clamp(safe_f(attack_sec, 0.01f), 0.002f, 3.0f);
-    ps->decay_sec = std::clamp(safe_f(decay_sec, 0.22f), 0.005f, 4.0f);
-    ps->sustain = std::clamp(safe_f(sustain, 0.45f), 0.0f, 1.0f);
-    ps->release_sec = std::clamp(safe_f(release_sec, 0.2f), 0.008f, 4.0f);
-    ps->drive = std::clamp(safe_f(drive, 0.15f), 0.0f, 1.0f);
+    auto& p = ps->current_patch;
+    p.mode = 0;
+    p.wave_kind = std::clamp<int32_t>(wave_kind, 0, 6);
+    p.sub_level = std::clamp(safe_f(sub_level, 0.0f), 0.0f, 1.0f);
+    p.unison = std::clamp<int32_t>(unison, 1, 7);
+    p.detune_cents = std::clamp(safe_f(detune_cents, 10.0f), 0.0f, 50.0f);
+    p.fm_ratio = std::clamp(safe_f(fm_ratio, 2.0f), 0.25f, 16.0f);
+    p.fm_index = std::clamp(safe_f(fm_index, 0.0f), 0.0f, 10.0f);
+    p.cutoff_hz = std::clamp(safe_f(cutoff_hz, 1600.0f), 40.0f, static_cast<float>(ps->sr) * 0.42f);
+    p.filter_env_hz = std::clamp(safe_f(filter_env_hz, 0.0f), 0.0f, static_cast<float>(ps->sr) * 0.4f);
+    p.resonance = std::clamp(safe_f(resonance, 1.0f), 0.4f, 10.0f);
+    p.attack_sec = std::clamp(safe_f(attack_sec, 0.01f), 0.002f, 3.0f);
+    p.decay_sec = std::clamp(safe_f(decay_sec, 0.22f), 0.005f, 4.0f);
+    p.sustain = std::clamp(safe_f(sustain, 0.45f), 0.0f, 1.0f);
+    p.release_sec = std::clamp(safe_f(release_sec, 0.2f), 0.008f, 4.0f);
+    p.drive = std::clamp(safe_f(drive, 0.15f), 0.0f, 1.0f);
     ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.15f), 0.0f, 1.0f);
     ps->reverb.configure(ps->sr, 0.35f, 0.55f, 10.0f, 0.85f, ps->reverb_wet);
 }
@@ -1821,17 +2129,18 @@ void cfire_audio_polysynth_set_key(
 ) {
     if (!ps) return;
     std::lock_guard<std::mutex> lock(ps->mtx);
-    ps->mode = 1;
-    ps->key_material = std::clamp<int32_t>(material, 0, 5);
-    ps->key_brightness = std::clamp(safe_f(brightness, 0.55f), 0.05f, 1.0f);
-    ps->key_inharm = std::clamp(safe_f(inharmonicity, 0.15f), 0.0f, 1.0f);
-    ps->key_hammer = std::clamp(safe_f(hammer, 0.35f), 0.0f, 1.0f);
-    ps->key_tine_fm = std::clamp(safe_f(tine_fm, 0.0f), 0.0f, 1.0f);
-    ps->key_decay = std::clamp(safe_f(decay_sec, 1.1f), 0.08f, 8.0f);
-    ps->key_release = std::clamp(safe_f(release_sec, 0.18f), 0.01f, 3.0f);
-    ps->key_warmth = std::clamp(safe_f(warmth, 0.45f), 0.0f, 1.0f);
-    ps->key_detune = std::clamp(safe_f(detune_cents, 4.0f), 0.0f, 35.0f);
-    ps->key_width = std::clamp(safe_f(stereo_width, 0.4f), 0.0f, 1.0f);
+    auto& p = ps->current_patch;
+    p.mode = 1;
+    p.key_material = std::clamp<int32_t>(material, 0, 6);
+    p.key_brightness = std::clamp(safe_f(brightness, 0.55f), 0.05f, 1.0f);
+    p.key_inharm = std::clamp(safe_f(inharmonicity, 0.15f), 0.0f, 1.0f);
+    p.key_hammer = std::clamp(safe_f(hammer, 0.35f), 0.0f, 1.0f);
+    p.key_tine_fm = std::clamp(safe_f(tine_fm, 0.0f), 0.0f, 1.0f);
+    p.key_decay = std::clamp(safe_f(decay_sec, 1.1f), 0.08f, 8.0f);
+    p.key_release = std::clamp(safe_f(release_sec, 0.18f), 0.01f, 3.0f);
+    p.key_warmth = std::clamp(safe_f(warmth, 0.45f), 0.0f, 1.0f);
+    p.key_detune = std::clamp(safe_f(detune_cents, 4.0f), 0.0f, 35.0f);
+    p.key_width = std::clamp(safe_f(stereo_width, 0.4f), 0.0f, 1.0f);
     ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.22f), 0.0f, 1.0f);
     ps->reverb.configure(ps->sr, 0.4f, 0.52f, 12.0f, 0.85f, ps->reverb_wet);
 }
@@ -1843,20 +2152,23 @@ void cfire_audio_polysynth_set_voice(
     float breathiness,
     float vibrato_hz,
     float vibrato_cents,
+    int32_t unison,
     float attack_sec,
     float release_sec,
     float reverb_wet
 ) {
     if (!ps) return;
     std::lock_guard<std::mutex> lock(ps->mtx);
-    ps->mode = 2;
-    ps->voice_vowel = std::clamp<int32_t>(vowel, 0, 5);
-    ps->voice_formant_shift = std::clamp(safe_f(formant_shift, 1.0f), 0.45f, 2.2f);
-    ps->voice_breath = std::clamp(safe_f(breathiness, 0.18f), 0.0f, 1.0f);
-    ps->voice_vib_hz = std::clamp(safe_f(vibrato_hz, 5.2f), 0.5f, 14.0f);
-    ps->voice_vib_cents = std::clamp(safe_f(vibrato_cents, 16.0f), 0.0f, 80.0f);
-    ps->voice_attack = std::clamp(safe_f(attack_sec, 0.08f), 0.004f, 2.0f);
-    ps->voice_release = std::clamp(safe_f(release_sec, 0.25f), 0.01f, 3.0f);
+    auto& p = ps->current_patch;
+    p.mode = 2;
+    p.voice_vowel = std::clamp<int32_t>(vowel, 0, 5);
+    p.voice_formant_shift = std::clamp(safe_f(formant_shift, 1.0f), 0.45f, 2.2f);
+    p.voice_breath = std::clamp(safe_f(breathiness, 0.18f), 0.0f, 1.0f);
+    p.voice_vib_hz = std::clamp(safe_f(vibrato_hz, 5.2f), 0.5f, 14.0f);
+    p.voice_vib_cents = std::clamp(safe_f(vibrato_cents, 16.0f), 0.0f, 80.0f);
+    p.voice_unison = std::clamp<int32_t>(unison, 1, 5);
+    p.voice_attack = std::clamp(safe_f(attack_sec, 0.08f), 0.004f, 2.0f);
+    p.voice_release = std::clamp(safe_f(release_sec, 0.25f), 0.01f, 3.0f);
     ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.3f), 0.0f, 1.0f);
     ps->reverb.configure(ps->sr, 0.45f, 0.5f, 14.0f, 0.9f, ps->reverb_wet);
 }
@@ -1869,19 +2181,79 @@ void cfire_audio_polysynth_set_pluck(
     float body_resonance,
     float body_hz,
     float decay_sec,
+    float stereo_width,
     float reverb_wet
 ) {
     if (!ps) return;
     std::lock_guard<std::mutex> lock(ps->mtx);
-    ps->mode = 3;
-    ps->pluck_pick = std::clamp(safe_f(pick_position, 0.22f), 0.05f, 0.5f);
-    ps->pluck_damping = std::clamp(safe_f(damping, 0.45f), 0.02f, 0.92f);
-    ps->pluck_bright = std::clamp(safe_f(brightness, 0.6f), 0.05f, 1.0f);
-    ps->pluck_body_res = std::clamp(safe_f(body_resonance, 0.4f), 0.0f, 1.0f);
-    ps->pluck_body_hz = std::clamp(safe_f(body_hz, 190.0f), 60.0f, 1200.0f);
-    ps->pluck_decay = std::clamp(safe_f(decay_sec, 1.3f), 0.05f, 10.0f);
+    auto& p = ps->current_patch;
+    p.mode = 3;
+    p.pluck_pick = std::clamp(safe_f(pick_position, 0.22f), 0.05f, 0.5f);
+    p.pluck_damping = std::clamp(safe_f(damping, 0.45f), 0.02f, 0.92f);
+    p.pluck_bright = std::clamp(safe_f(brightness, 0.6f), 0.05f, 1.0f);
+    p.pluck_body_res = std::clamp(safe_f(body_resonance, 0.4f), 0.0f, 1.0f);
+    p.pluck_body_hz = std::clamp(safe_f(body_hz, 190.0f), 60.0f, 1200.0f);
+    p.pluck_decay = std::clamp(safe_f(decay_sec, 1.3f), 0.05f, 10.0f);
+    p.pluck_width = std::clamp(safe_f(stereo_width, 0.3f), 0.0f, 1.0f);
     ps->reverb_wet = std::clamp(safe_f(reverb_wet, 0.18f), 0.0f, 1.0f);
     ps->reverb.configure(ps->sr, 0.35f, 0.55f, 10.0f, 0.85f, ps->reverb_wet);
+}
+
+void cfire_audio_polysynth_set_drum(
+    cfire_audio_polysynth_t ps,
+    int32_t kind,
+    float pitch_hz,
+    float pitch_drop,
+    float sweep_ms,
+    float decay_sec,
+    float click,
+    float tone,
+    float snare_wire,
+    float wire_hz,
+    float metal,
+    float drive,
+    float room
+) {
+    if (!ps) return;
+    std::lock_guard<std::mutex> lock(ps->mtx);
+    auto& p = ps->current_patch;
+    p.mode = 4;
+    p.drum_kind = std::clamp<int32_t>(kind, 0, 9);
+    p.drum_pitch_hz = std::clamp(safe_f(pitch_hz, 55.0f), 25.0f, 6000.0f);
+    p.drum_pitch_drop = std::clamp(safe_f(pitch_drop, 1.0f), 0.5f, 12.0f);
+    p.drum_sweep_ms = std::clamp(safe_f(sweep_ms, 35.0f), 2.0f, 500.0f);
+    p.drum_decay_sec = std::clamp(safe_f(decay_sec, 0.3f), 0.015f, 4.0f);
+    p.drum_click = std::clamp(safe_f(click, 0.25f), 0.0f, 1.0f);
+    p.drum_tone = std::clamp(safe_f(tone, 0.5f), 0.0f, 1.0f);
+    p.drum_snare_wire = std::clamp(safe_f(snare_wire, 0.0f), 0.0f, 1.0f);
+    p.drum_wire_hz = std::clamp(safe_f(wire_hz, 2800.0f), 400.0f, static_cast<float>(ps->sr) * 0.42f);
+    p.drum_metal = std::clamp(safe_f(metal, 0.0f), 0.0f, 1.0f);
+    p.drum_drive = std::clamp(safe_f(drive, 0.2f), 0.0f, 1.0f);
+    p.drum_room = std::clamp(safe_f(room, 0.08f), 0.0f, 1.0f);
+    ps->reverb_wet = std::clamp(p.drum_room * 0.35f, 0.0f, 1.0f);
+    ps->reverb.configure(ps->sr, 0.32f, 0.6f, 6.0f, 0.8f, ps->reverb_wet);
+}
+
+void cfire_audio_polysynth_set_pitch_bend(cfire_audio_polysynth_t ps, float semitones) {
+    if (!ps) return;
+    std::lock_guard<std::mutex> lock(ps->mtx);
+    ps->pitch_bend_semis = std::clamp(safe_f(semitones, 0.0f), -24.0f, 24.0f);
+}
+
+void cfire_audio_polysynth_set_sustain_pedal(cfire_audio_polysynth_t ps, bool down) {
+    if (!ps) return;
+    std::lock_guard<std::mutex> lock(ps->mtx);
+    ps->sustain_pedal = down;
+    if (!down) {
+        for (auto& v : ps->voices) {
+            if (v.active && v.sustained && !v.releasing) {
+                v.sustained = false;
+                v.releasing = true;
+                v.rel_t = 0.0f;
+                v.rel_level = std::max(0.001f, v.last_env);
+            }
+        }
+    }
 }
 
 void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id, float hz, float velocity) {
@@ -1928,10 +2300,11 @@ void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id,
     auto& v = ps->voices[slot];
     v.active = true;
     v.releasing = false;
+    v.sustained = false;
     v.id = voice_id;
     v.age = ps->next_age++;
-    v.voice_mode = ps->mode;
-    v.hz = freq;
+    v.patch = ps->current_patch;
+    v.hz = (v.patch.mode == 4) ? v.patch.drum_pitch_hz : freq;
     v.vel = vel;
     v.env_t = 0.0f;
     v.rel_t = 0.0f;
@@ -1939,26 +2312,58 @@ void cfire_audio_polysynth_note_on(cfire_audio_polysynth_t ps, int32_t voice_id,
     v.last_env = 0.0f;
     v.phases.fill(0.0f);
     v.modal_phases.fill(0.0f);
+    v.metal_phases.fill(0.0f);
     v.sub_phase = 0.0f;
     v.mod_phase = 0.0f;
     v.vib_phase = 0.0f;
+    v.over_phase = 0.0f;
     v.svf_l.reset();
     v.svf_r.reset();
     v.ng.rng = ps->rng_seed;
     ps->rng_seed = ps->rng_seed * 1664525u + 1013904223u;
-    if (v.voice_mode == 2) {
-        FormantDef fd = vowel_formants(ps->voice_vowel);
+    float fs = static_cast<float>(ps->sr);
+
+    if (v.patch.mode == 1) {
+        float vel_br = std::clamp(v.patch.key_brightness * (0.55f + 0.65f * vel), 0.08f, 1.0f);
+        v.key_ham_bp.reset();
+        v.key_ham_bp.configure(2, fs, std::clamp(800.0f + vel_br * 3200.0f, 300.0f, 7000.0f), 1.3f);
+        v.key_warm_l.reset();
+        v.key_warm_r.reset();
+        v.key_warm_l.configure(5, fs, 260.0f, 0.707f, v.patch.key_warmth * 5.0f);
+        v.key_warm_r.configure(5, fs, 260.0f, 0.707f, v.patch.key_warmth * 5.0f);
+    } else if (v.patch.mode == 2) {
+        FormantDef fd = vowel_formants(v.patch.voice_vowel);
         for (int i = 0; i < 4; ++i) {
             auto ui = static_cast<std::size_t>(i);
-            v.formants[ui].reset();
-            v.formants[ui].configure(2, static_cast<float>(ps->sr), fd.freq[ui] * ps->voice_formant_shift, fd.q[ui]);
+            v.formants_l[ui].reset();
+            v.formants_r[ui].reset();
+            v.formants_l[ui].configure(2, fs, fd.freq[ui] * v.patch.voice_formant_shift, fd.q[ui]);
+            v.formants_r[ui].configure(2, fs, fd.freq[ui] * v.patch.voice_formant_shift, fd.q[ui]);
         }
-    } else if (v.voice_mode == 3) {
-        v.ks.trigger(
-            static_cast<float>(ps->sr), freq, vel,
-            ps->pluck_pick, ps->pluck_damping, ps->pluck_bright,
-            ps->pluck_body_res, ps->pluck_body_hz, v.ng.rng
+        for (int u = 0; u < v.patch.voice_unison; ++u) {
+            v.phases[static_cast<std::size_t>(u)] = static_cast<float>(u) * 0.21f;
+        }
+    } else if (v.patch.mode == 3) {
+        v.ks_l.trigger(
+            fs, freq * 0.999f, vel,
+            v.patch.pluck_pick, v.patch.pluck_damping, v.patch.pluck_bright,
+            v.patch.pluck_body_res, v.patch.pluck_body_hz, v.ng.rng
         );
+        v.ks_r.trigger(
+            fs, freq * 1.001f, vel,
+            std::clamp(v.patch.pluck_pick + 0.02f, 0.05f, 0.5f),
+            v.patch.pluck_damping, v.patch.pluck_bright,
+            v.patch.pluck_body_res, v.patch.pluck_body_hz * 1.06f, v.ng.rng ^ 0x9E37u
+        );
+    } else if (v.patch.mode == 4) {
+        v.drum_lp.reset();
+        v.drum_wire_bp.reset();
+        v.drum_metal_hp.reset();
+        v.drum_click_hp.reset();
+        v.drum_lp.configure(0, fs, 160.0f + v.patch.drum_tone * 4600.0f, 0.707f);
+        v.drum_wire_bp.configure(2, fs, v.patch.drum_wire_hz, 1.15f);
+        v.drum_metal_hp.configure(1, fs, 4800.0f + v.patch.drum_tone * 3200.0f, 0.85f);
+        v.drum_click_hp.configure(1, fs, 1600.0f + v.patch.drum_tone * 2800.0f, 0.9f);
     }
 }
 
@@ -1967,9 +2372,13 @@ void cfire_audio_polysynth_note_off(cfire_audio_polysynth_t ps, int32_t voice_id
     std::lock_guard<std::mutex> lock(ps->mtx);
     for (auto& v : ps->voices) {
         if (v.active && v.id == voice_id && !v.releasing) {
-            v.releasing = true;
-            v.rel_t = 0.0f;
-            v.rel_level = std::max(0.001f, v.last_env);
+            if (ps->sustain_pedal && v.patch.mode != 4) {
+                v.sustained = true;
+            } else {
+                v.releasing = true;
+                v.rel_t = 0.0f;
+                v.rel_level = std::max(0.001f, v.last_env);
+            }
         }
     }
 }
@@ -1979,6 +2388,7 @@ void cfire_audio_polysynth_all_notes_off(cfire_audio_polysynth_t ps) {
     std::lock_guard<std::mutex> lock(ps->mtx);
     for (auto& v : ps->voices) {
         if (v.active && !v.releasing) {
+            v.sustained = false;
             v.releasing = true;
             v.rel_t = 0.0f;
             v.rel_level = std::max(0.001f, v.last_env);
@@ -2005,8 +2415,9 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
     std::int32_t n_frames = std::clamp<int32_t>(frames, 1, 16384);
     float fs = static_cast<float>(ps->sr);
     float dt_sec = 1.0f / fs;
+    float bend_mul = std::pow(2.0f, ps->pitch_bend_semis / 12.0f);
     std::vector<float> out(static_cast<std::size_t>(n_frames * 2), 0.0f);
-    float sat_k = 1.0f + ps->drive * 3.0f;
+    constexpr std::array<float, 6> kMetalRatios = {1.0f, 1.342f, 1.231f, 1.653f, 1.952f, 2.152f};
 
     for (std::int32_t f = 0; f < n_frames; ++f) {
         float mix_l = 0.0f;
@@ -2014,29 +2425,32 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
 
         for (auto& v : ps->voices) {
             if (!v.active) continue;
+            const auto& p = v.patch;
             float env = 0.0f;
             float vl = 0.0f, vr = 0.0f;
+            float eff_hz = std::clamp(v.hz * bend_mul, 20.0f, fs * 0.42f);
 
-            if (v.voice_mode == 0) { // Analog / FM Synth
-                env = adsr_eval(v.env_t, ps->attack_sec, ps->decay_sec, ps->sustain, ps->release_sec, v.releasing, v.rel_level, v.rel_t);
-                if (v.releasing && v.rel_t >= ps->release_sec) {
+            if (p.mode == 0) { // Analog / FM Synth
+                float sat_k = 1.0f + p.drive * 3.0f;
+                env = adsr_eval(v.env_t, p.attack_sec, p.decay_sec, p.sustain, p.release_sec, v.releasing, v.rel_level, v.rel_t);
+                if (v.releasing && v.rel_t >= p.release_sec) {
                     v.active = false;
                     continue;
                 }
                 float mod = 0.0f;
-                if (ps->fm_index > 0.001f) {
-                    float fm_e = std::exp(-v.env_t * (4.0f / std::max(0.05f, ps->decay_sec)));
-                    mod = std::sin(v.mod_phase * kTwoPi) * ps->fm_index * fm_e * (1.0f / kTwoPi);
-                    v.mod_phase += (v.hz * ps->fm_ratio) / fs;
+                if (p.fm_index > 0.001f) {
+                    float fm_e = std::exp(-v.env_t * (4.0f / std::max(0.05f, p.decay_sec)));
+                    mod = std::sin(v.mod_phase * kTwoPi) * p.fm_index * fm_e * (1.0f / kTwoPi);
+                    v.mod_phase += (eff_hz * p.fm_ratio) / fs;
                     if (v.mod_phase >= 1.0f) v.mod_phase -= 1.0f;
                 }
-                std::int32_t uni = ps->unison;
+                std::int32_t uni = p.unison;
                 float inv_u = 1.0f / std::sqrt(static_cast<float>(uni));
                 for (int u = 0; u < uni; ++u) {
                     auto uu = static_cast<std::size_t>(u);
                     float off = (uni == 1) ? 0.0f : (static_cast<float>(u) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
-                    float dt = (v.hz * std::pow(2.0f, (off * ps->detune_cents) / 1200.0f)) / fs;
-                    float osc = v.ng.sample_osc(ps->wave_kind, v.phases[uu] + mod, dt);
+                    float dt = (eff_hz * std::pow(2.0f, (off * p.detune_cents) / 1200.0f)) / fs;
+                    float osc = v.ng.sample_osc(p.wave_kind, v.phases[uu] + mod, dt);
                     float ang = (off * 0.65f + 1.0f) * (kPi * 0.25f);
                     vl += osc * std::cos(ang);
                     vr += osc * std::sin(ang);
@@ -2045,84 +2459,157 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                 }
                 vl *= inv_u * 0.45f;
                 vr *= inv_u * 0.45f;
-                if (ps->sub_level > 0.001f) {
-                    float sub = std::sin(v.sub_phase * kTwoPi) * ps->sub_level * 0.3f;
+                if (p.sub_level > 0.001f) {
+                    float sub = std::sin(v.sub_phase * kTwoPi) * p.sub_level * 0.3f;
                     vl += sub;
                     vr += sub;
-                    v.sub_phase += (v.hz * 0.5f) / fs;
+                    v.sub_phase += (eff_hz * 0.5f) / fs;
                     if (v.sub_phase >= 1.0f) v.sub_phase -= 1.0f;
                 }
-                float fc = ps->cutoff_hz + ps->filter_env_hz * env;
-                vl = v.svf_l.process_lp(vl, fs, fc, ps->resonance) * env * v.vel;
-                vr = v.svf_r.process_lp(vr, fs, fc, ps->resonance) * env * v.vel;
-                if (ps->drive > 0.01f) {
+                float fc = p.cutoff_hz + p.filter_env_hz * env;
+                vl = v.svf_l.process_lp(vl, fs, fc, p.resonance) * env * v.vel;
+                vr = v.svf_r.process_lp(vr, fs, fc, p.resonance) * env * v.vel;
+                if (p.drive > 0.01f) {
                     vl = soft_clip_tanh(vl, sat_k);
                     vr = soft_clip_tanh(vr, sat_k);
                 }
-            } else if (v.voice_mode == 1) { // Modal Key / Piano
+            } else if (p.mode == 1) { // Modal Key / Piano / Organ (full material parity)
                 float rel_env = 1.0f;
                 if (v.releasing) {
-                    if (v.rel_t >= ps->key_release) {
+                    if (v.rel_t >= p.key_release) {
                         v.active = false;
                         continue;
                     }
-                    rel_env = std::exp(-v.rel_t * (5.5f / std::max(0.01f, ps->key_release)));
+                    rel_env = std::exp(-v.rel_t * (5.5f / std::max(0.01f, p.key_release)));
                 }
-                float atk = (v.env_t < 0.003f) ? (v.env_t / 0.003f) : 1.0f;
-                float B = ps->key_inharm * ps->key_inharm * 0.0028f;
-                float det_mul = std::pow(2.0f, ps->key_detune / 1200.0f);
+                float atk = (v.env_t < 0.0025f) ? (v.env_t / 0.0025f) : 1.0f;
+                float B = p.key_inharm * p.key_inharm * 0.0028f;
+                float vel_br = std::clamp(p.key_brightness * (0.55f + 0.65f * v.vel), 0.08f, 1.0f);
+                float det_mul = std::pow(2.0f, p.key_detune / 1200.0f);
+                float dec = std::max(0.08f, p.key_decay);
                 float sum_l = 0.0f, sum_r = 0.0f;
-                for (int i = 0; i < 6; ++i) {
+                int mat = p.key_material;
+                int max_p = (mat == 2) ? 4 : ((mat == 3) ? 5 : ((mat == 1) ? 6 : ((mat == 4 || mat == 5) ? 8 : ((mat == 6) ? 9 : 10))));
+                for (int i = 0; i < max_p; ++i) {
                     auto ui = static_cast<std::size_t>(i);
                     float n = static_cast<float>(i + 1);
-                    float ratio = (ps->key_material == 2 && i < 4) ? (i == 0 ? 1.0f : (i == 1 ? 3.98f : (i == 2 ? 9.2f : 15.1f)))
-                                : n * std::sqrt(1.0f + B * n * n);
-                    float pf = v.hz * ratio;
+                    float ratio = n;
+                    float amp = 0.0f;
+                    float rate = 1.0f;
+                    if (mat == 2) {
+                        constexpr std::array<float, 4> m_rat = {1.0f, 3.98f, 9.2f, 15.1f};
+                        constexpr std::array<float, 4> m_amp = {1.0f, 0.26f, 0.08f, 0.03f};
+                        ratio = m_rat[ui]; amp = m_amp[ui] * (i == 0 ? 1.0f : vel_br); rate = (2.6f + n * 2.2f) / dec;
+                    } else if (mat == 3) {
+                        constexpr std::array<float, 5> k_rat = {1.0f, 5.95f, 11.9f, 2.0f, 3.0f};
+                        constexpr std::array<float, 5> k_amp = {1.0f, 0.28f, 0.09f, 0.20f, 0.08f};
+                        ratio = k_rat[ui]; amp = k_amp[ui] * (i == 0 ? 1.0f : vel_br); rate = (2.2f + n * 1.4f) / dec;
+                    } else if (mat == 4 || mat == 5) {
+                        constexpr std::array<float, 8> b_rat = {1.0f, 2.0f, 2.756f, 4.07f, 5.404f, 6.18f, 8.21f, 9.7f};
+                        ratio = b_rat[ui] * (1.0f + p.key_inharm * 0.02f * n);
+                        amp = std::pow(0.68f, n - 1.0f) * (i == 0 ? 1.0f : (0.5f + 0.7f * vel_br));
+                        rate = (1.6f + n * (mat == 4 ? 0.55f : 0.85f)) / dec;
+                    } else if (mat == 6) {
+                        constexpr std::array<float, 9> o_rat = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
+                        constexpr std::array<float, 9> o_amp = {0.55f, 1.0f, 0.45f, 0.72f, 0.36f, 0.52f, 0.22f, 0.28f, 0.20f};
+                        ratio = o_rat[ui]; amp = o_amp[ui] * (i <= 1 ? 1.0f : vel_br); rate = 0.04f;
+                    } else if (mat == 1) {
+                        ratio = n * std::sqrt(1.0f + B * 0.5f * n * n);
+                        amp = std::pow(0.45f, n - 1.0f) * (i == 0 ? 1.0f : vel_br * 0.7f);
+                        rate = (1.8f + n * 1.15f) / dec;
+                    } else {
+                        ratio = n * std::sqrt(1.0f + B * n * n);
+                        amp = std::pow(0.56f + vel_br * 0.24f, n - 1.0f) * (1.0f / std::pow(n, 0.45f));
+                        rate = (1.7f + n * (0.9f + (1.0f - vel_br) * 0.8f)) / dec;
+                    }
+                    float pf = eff_hz * ratio;
                     if (pf >= fs * 0.44f) continue;
-                    float amp = std::pow(0.54f + ps->key_brightness * 0.22f, n - 1.0f);
-                    float pe = std::exp(-v.env_t * ((1.7f + n * 0.9f) / std::max(0.08f, ps->key_decay)));
+                    float pe = std::exp(-v.env_t * rate);
                     sum_l += std::sin(v.modal_phases[ui] * kTwoPi) * amp * pe;
-                    sum_r += std::sin(v.modal_phases[ui + 6] * kTwoPi) * amp * pe;
+                    sum_r += std::sin(v.modal_phases[ui + 10] * kTwoPi) * amp * pe;
                     v.modal_phases[ui] += (pf / std::sqrt(det_mul)) / fs;
-                    v.modal_phases[ui + 6] += (pf * std::sqrt(det_mul)) / fs;
+                    v.modal_phases[ui + 10] += (pf * std::sqrt(det_mul)) / fs;
                     if (v.modal_phases[ui] >= 1.0f) v.modal_phases[ui] -= 1.0f;
-                    if (v.modal_phases[ui + 6] >= 1.0f) v.modal_phases[ui + 6] -= 1.0f;
+                    if (v.modal_phases[ui + 10] >= 1.0f) v.modal_phases[ui + 10] -= 1.0f;
                 }
-                if (ps->key_tine_fm > 0.001f) {
-                    float fe = std::exp(-v.env_t * (6.0f / std::max(0.08f, ps->key_decay)));
-                    float tine = std::sin(v.sub_phase * kTwoPi + std::sin(v.mod_phase * kTwoPi) * ps->key_tine_fm * 2.5f * fe) * ps->key_tine_fm * 0.3f * fe;
+                if (p.key_tine_fm > 0.001f) {
+                    float fm_ratio = (mat == 1) ? 7.0f : (mat == 4 ? 3.5f : 2.0f);
+                    float fe = std::exp(-v.env_t * (6.5f / dec));
+                    float tine = std::sin(v.sub_phase * kTwoPi + std::sin(v.mod_phase * kTwoPi) * p.key_tine_fm * 3.2f * vel_br * fe) * p.key_tine_fm * 0.4f * fe;
                     sum_l += tine;
                     sum_r += tine;
-                    v.sub_phase += v.hz / fs;
-                    v.mod_phase += (v.hz * 7.0f) / fs;
+                    v.sub_phase += eff_hz / fs;
+                    v.mod_phase += (eff_hz * fm_ratio) / fs;
                     if (v.sub_phase >= 1.0f) v.sub_phase -= 1.0f;
                     if (v.mod_phase >= 1.0f) v.mod_phase -= 1.0f;
                 }
-                env = atk * rel_env * std::exp(-v.env_t * (1.7f / std::max(0.08f, ps->key_decay)));
-                vl = sum_l * 0.28f * v.vel * atk * rel_env;
-                vr = sum_r * 0.28f * v.vel * atk * rel_env;
-            } else if (v.voice_mode == 2) { // Formant Voice
-                env = adsr_eval(v.env_t, ps->voice_attack, 0.05f, 1.0f, ps->voice_release, v.releasing, v.rel_level, v.rel_t);
-                if (v.releasing && v.rel_t >= ps->voice_release) {
+                float h_sig = 0.0f;
+                if (p.key_hammer > 0.001f && v.env_t < 0.035f) {
+                    float h_env = std::exp(-v.env_t / 0.0045f);
+                    h_sig = v.key_ham_bp.process(v.ng.pink()) * p.key_hammer * h_env * 1.1f;
+                }
+                float mid = 0.5f * (sum_l + sum_r) + h_sig;
+                float side = 0.5f * (sum_l - sum_r) * (0.4f + p.key_width * 1.4f);
+                if (mat == 1) {
+                    side += mid * std::sin(v.vib_phase * kTwoPi) * 0.14f;
+                    v.vib_phase += 4.2f / fs;
+                    if (v.vib_phase >= 1.0f) v.vib_phase -= 1.0f;
+                }
+                float scale = 0.30f * v.vel * atk * rel_env;
+                vl = v.key_warm_l.process((mid + side) * scale);
+                vr = v.key_warm_r.process((mid - side) * scale);
+                if (p.key_warmth > 0.01f) {
+                    float sat_k = 1.0f + p.key_warmth * 1.2f;
+                    vl = soft_clip_tanh(vl, sat_k);
+                    vr = soft_clip_tanh(vr, sat_k);
+                }
+                float fund_rate = (mat == 6) ? 0.04f : (1.7f / dec);
+                env = atk * rel_env * std::exp(-v.env_t * fund_rate);
+                if (mat != 6 && v.env_t > 0.08f && env < 0.0004f) {
                     v.active = false;
                     continue;
                 }
-                float vib = std::pow(2.0f, (std::sin(v.vib_phase * kTwoPi) * ps->voice_vib_cents * std::clamp(v.env_t / 0.14f, 0.0f, 1.0f)) / 1200.0f);
-                v.vib_phase += ps->voice_vib_hz / fs;
-                float dt = (v.hz * vib) / fs;
-                float glot = v.ng.sample_osc(2, v.phases[0], dt) * 0.65f + std::sin(v.phases[0] * kTwoPi) * 0.35f + v.ng.pink() * ps->voice_breath * 0.8f;
-                v.phases[0] += dt;
-                if (v.phases[0] >= 1.0f) v.phases[0] -= 1.0f;
-                FormantDef fd = vowel_formants(ps->voice_vowel);
-                float fl = 0.0f;
+            } else if (p.mode == 2) { // Stereo Unison Formant Voice
+                env = adsr_eval(v.env_t, p.voice_attack, 0.05f, 1.0f, p.voice_release, v.releasing, v.rel_level, v.rel_t);
+                if (v.releasing && v.rel_t >= p.voice_release) {
+                    v.active = false;
+                    continue;
+                }
+                float vib = std::pow(2.0f, (std::sin(v.vib_phase * kTwoPi) * p.voice_vib_cents * std::clamp(v.env_t / 0.14f, 0.0f, 1.0f)) / 1200.0f);
+                v.vib_phase += p.voice_vib_hz / fs;
+                if (v.vib_phase >= 1.0f) v.vib_phase -= 1.0f;
+                std::int32_t uni = p.voice_unison;
+                float inv_u = 1.0f / std::sqrt(static_cast<float>(uni));
+                float src_l = 0.0f, src_r = 0.0f;
+                for (int u = 0; u < uni; ++u) {
+                    auto uu = static_cast<std::size_t>(u);
+                    float off = (uni == 1) ? 0.0f : (static_cast<float>(u) / static_cast<float>(uni - 1) - 0.5f) * 2.0f;
+                    float det = std::pow(2.0f, (off * 11.0f) / 1200.0f);
+                    float dt = (eff_hz * det * vib) / fs;
+                    float glot = v.ng.sample_osc(2, v.phases[uu], dt) * 0.65f + std::sin(v.phases[uu] * kTwoPi) * 0.35f;
+                    float ang = (off * 0.65f + 1.0f) * (kPi * 0.25f);
+                    src_l += glot * std::cos(ang) * 1.41421356f;
+                    src_r += glot * std::sin(ang) * 1.41421356f;
+                    v.phases[uu] += dt;
+                    if (v.phases[uu] >= 1.0f) v.phases[uu] -= 1.0f;
+                }
+                src_l *= inv_u;
+                src_r *= inv_u;
+                float air = v.ng.pink() * p.voice_breath * 0.9f;
+                src_l = src_l * (1.0f - p.voice_breath * 0.45f) + air;
+                src_r = src_r * (1.0f - p.voice_breath * 0.45f) + air;
+                FormantDef fd = vowel_formants(p.voice_vowel);
+                float fl = 0.0f, fr = 0.0f;
                 for (int i = 0; i < 4; ++i) {
                     auto ui = static_cast<std::size_t>(i);
-                    fl += v.formants[ui].process(glot) * fd.amp[ui];
+                    fl += v.formants_l[ui].process(src_l) * fd.amp[ui];
+                    fr += v.formants_r[ui].process(src_r) * fd.amp[ui];
                 }
                 vl = fl * 0.7f * v.vel * env;
-                vr = vl;
-            } else { // Karplus-Strong Pluck
-                float s = v.ks.step(ps->pluck_decay, fs, v.hz);
+                vr = fr * 0.7f * v.vel * env;
+            } else if (p.mode == 3) { // Stereo Karplus-Strong Pluck
+                float sl = v.ks_l.step(p.pluck_decay, fs, eff_hz);
+                float sr_v = v.ks_r.step(p.pluck_decay, fs, eff_hz);
                 float rel_env = 1.0f;
                 if (v.releasing) {
                     if (v.rel_t >= 0.08f) {
@@ -2131,12 +2618,71 @@ void cfire_audio_polysynth_render_block_out(cfire_audio_polysynth_t ps, int32_t 
                     }
                     rel_env = 1.0f - v.rel_t / 0.08f;
                 }
-                env = rel_env * std::exp(-v.env_t * (5.5f / std::max(0.05f, ps->pluck_decay)));
-                if (v.env_t > ps->pluck_decay) {
+                env = rel_env * std::exp(-v.env_t * (5.5f / std::max(0.05f, p.pluck_decay)));
+                if (v.env_t > p.pluck_decay) {
                     v.active = false;
                     continue;
                 }
-                vl = s * 0.6f * rel_env;
+                float mid = 0.5f * (sl + sr_v);
+                float side = 0.5f * (sl - sr_v) * p.pluck_width;
+                vl = (mid + side) * 0.65f * rel_env;
+                vr = (mid - side) * 0.65f * rel_env;
+            } else { // mode == 4: Real-time Drum voice
+                float dec = p.drum_decay_sec;
+                if (v.env_t >= dec * 1.25f) {
+                    v.active = false;
+                    continue;
+                }
+                float t = v.env_t;
+                float tau_pitch = std::max(0.002f, p.drum_sweep_ms * 0.001f);
+                float body_env = std::exp(-t * (5.2f / dec));
+                float cur_hz = p.drum_pitch_hz * (1.0f + (p.drum_pitch_drop - 1.0f) * std::exp(-t / tau_pitch));
+                float body = std::sin(v.phases[0] * kTwoPi);
+                if (p.drum_kind == 4 || p.drum_kind == 7 || p.drum_kind == 6 || p.drum_kind == 9) {
+                    float over_ratio = (p.drum_kind == 7) ? 2.756f : (p.drum_kind == 6 ? 1.59f : 1.52f);
+                    body = body * 0.78f + std::sin(v.over_phase * kTwoPi) * 0.28f * std::exp(-t * (9.5f / dec));
+                    v.over_phase += (cur_hz * over_ratio) / fs;
+                }
+                body = v.drum_lp.process(body * body_env);
+                v.phases[0] += cur_hz / fs;
+                if (v.phases[0] >= 1.0f) v.phases[0] -= 1.0f;
+
+                float click_sig = v.drum_click_hp.process(v.ng.white()) * std::exp(-t / 0.0045f) * p.drum_click * 0.65f;
+                float noise_sig = 0.0f;
+                if (p.drum_kind == 3) {
+                    float c_env = 0.0f;
+                    for (int tap = 0; tap < 4; ++tap) {
+                        float dt = t - static_cast<float>(tap) * 0.011f;
+                        if (dt >= 0.0f) {
+                            float tap_dec = (tap == 3) ? (dec * 0.65f) : 0.014f;
+                            c_env += std::exp(-dt / std::max(0.004f, tap_dec)) * (tap == 3 ? 0.9f : 0.55f);
+                        }
+                    }
+                    noise_sig = v.drum_wire_bp.process(v.ng.white()) * c_env * (0.45f + p.drum_snare_wire * 0.65f);
+                } else if (p.drum_snare_wire > 0.001f || p.drum_kind == 1 || p.drum_kind == 8) {
+                    float w_env = (p.drum_kind == 8)
+                        ? std::sin(std::clamp(t / std::max(0.01f, dec * 0.3f), 0.0f, 1.0f) * kPi * 0.5f) * std::exp(-t * (6.0f / dec))
+                        : std::exp(-t * (6.5f / dec));
+                    float wn = (p.drum_kind == 8) ? v.ng.pink() : v.ng.white();
+                    noise_sig = v.drum_wire_bp.process(wn) * w_env * std::max(p.drum_snare_wire, p.drum_kind == 8 ? 0.7f : 0.0f);
+                }
+                float metal_sig = 0.0f;
+                if (p.drum_metal > 0.001f) {
+                    float m_sum = 0.0f;
+                    float m_base = std::max(240.0f, p.drum_pitch_hz * 0.55f);
+                    for (int i = 0; i < 6; ++i) {
+                        auto ui = static_cast<std::size_t>(i);
+                        float mp = v.metal_phases[ui];
+                        m_sum += (mp < 0.5f ? 1.0f : -1.0f);
+                        v.metal_phases[ui] = mp + (m_base * kMetalRatios[ui]) / fs;
+                        if (v.metal_phases[ui] >= 1.0f) v.metal_phases[ui] -= 1.0f;
+                    }
+                    metal_sig = v.drum_metal_hp.process(m_sum * 0.16f + v.ng.white() * 0.35f) * std::exp(-t * (6.2f / dec)) * p.drum_metal;
+                }
+                float mix = (body * (1.0f - p.drum_metal * 0.75f) + click_sig + noise_sig + metal_sig) * v.vel;
+                if (p.drum_drive > 0.001f) mix = soft_clip_tanh(mix, 1.0f + p.drum_drive * 3.8f);
+                env = body_env;
+                vl = mix * 0.85f;
                 vr = vl;
             }
 

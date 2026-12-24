@@ -1150,7 +1150,7 @@ Types:
 - `DelayOpts`: Parameters for damped stereo / ping-pong feedback delay.
 - `MixOpts`: Placement parameters for layering one `Wave` into another via `Wave.mix`.
 - `PlayOpts`: Per-voice playback overrides and anti-fatigue jitter options for `Sound.play_ex` and `SoundBank.play`.
-- `SoundBank`: Round-robin anti-fatigue pool of sound variations with minimum retrigger cooldown.
+- `SoundBank`: Anti-fatigue pool of sound variations using no-immediate-repeat shuffle selection and a retrigger cooldown.
 - `Wave`: Interleaved 32-bit float PCM wave buffer.
 - `Sound`: Polyphonic playable sound handle backed by mixer storage.
 - `Stream`: Real-time push audio stream for custom float32 DSP synthesis.
@@ -1165,7 +1165,8 @@ Functions & Methods:
 - `fn db(decibels: f32) -> f32` (call: `audio.db`): Converts a gain value in decibels (`-6.0` ≈ `0.501`) to a linear multiplier. Parameters: `decibels: f32` ()
 - `fn note(name: str) -> f32` (call: `audio.note`): Parses a musical note name (`"A4"`, `"C#5"`, `"Bb3"`) into its frequency in Hz. Parameters: `name: str` ()
 - `fn scale_notes(root: str, scale: Scale, count: i32) -> []str` (call: `audio.scale_notes`): Generates `count` ascending note names starting at `root` in the given `Scale`. Parameters: `root: str` () `scale: Scale` () `count: i32` ()
-- `fn chord_notes(symbol: str) -> []str` (call: `audio.chord_notes`): Expands a chord symbol (`"C"`, `"Am9"`, `"Cmaj7"`, `"F#m7"`, `"G5"`) into note names. Parameters: `symbol: str` ()
+- `fn transpose_notes(notes: []str, semitones: i32) -> []str` (call: `audio.transpose_notes`): Transposes a slice of note names by a signed number of semitones. Parameters: `notes: []str` () `semitones: i32` ()
+- `fn chord_notes(symbol: str, octave: i32 = ...) -> []str` (call: `audio.chord_notes`): Expands a chord symbol (`"C"`, `"Am9"`, `"Cmaj7"`, `"F#m7"`, `"Am3"`, `"G5"`) into note names at `octave`. Parameters: `symbol: str` () `octave: i32` ()
 - `fn init(sample_rate: i32 = ..., channels: i32 = ...) -> void!` (call: `audio.init`): Initializes the hardware audio output queue (or headless software mixer in CI). Parameters: `sample_rate: i32` () `channels: i32` ()
 - `fn close()` (call: `audio.close`): Stops all active sounds and streams and releases audio hardware resources.
 - `fn is_ready() -> bool` (call: `audio.is_ready`): Returns `true` if the audio subsystem is initialized.
@@ -1186,6 +1187,12 @@ Functions & Methods:
 - `fn (mut self: Wave) apply_adsr(attack_sec: f32, decay_sec: f32, sustain_level: f32, release_sec: f32)`: Applies an attack/decay/sustain/release amplitude envelope to the `Wave` buffer in place. Parameters: `attack_sec: f32` () `decay_sec: f32` () `sustain_level: f32` () `release_sec: f32` ()
 - `fn (mut self: Wave) mix_tone_burst(start_sec: f32, duration_sec: f32, start_hz: f32, end_hz: f32, amp: f32, decay_rate: f32 = ..., kind: Waveform = ...)`: Mixes an exponentially decaying swept oscillator burst into an existing `Wave` buffer. Parameters: `start_sec: f32` () `duration_sec: f32` () `start_hz: f32` () `end_hz: f32` () `amp: f32` () `decay_rate: f32` () `kind: Waveform` ()
 - `fn (mut self: Wave) mix_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = ..., seed: u32 = ...)`: Mixes an exponentially decaying deterministic noise transient into an existing `Wave` buffer. Parameters: `start_sec: f32` () `duration_sec: f32` () `amp: f32` () `decay_rate: f32` () `seed: u32` ()
+- `fn (mut self: Wave) mix_colored_noise_burst(start_sec: f32, duration_sec: f32, amp: f32, decay_rate: f32 = ..., noise: Waveform = ..., seed: u32 = ...)`: Mixes an exponentially decaying deterministic white, pink, or brown noise transient into the `Wave`. Parameters: `start_sec: f32` () `duration_sec: f32` () `amp: f32` () `decay_rate: f32` () `noise: Waveform` () `seed: u32` ()
+- `fn (self: Wave) peak_db() -> f32`: Returns the peak amplitude of the `Wave` in decibels (`-120.0` for silence).
+- `fn (self: Wave) rms_db() -> f32`: Returns the RMS loudness of the `Wave` in decibels (`-120.0` for silence).
+- `fn (self: Wave) slice(start_sec: f32, end_sec: f32) -> Wave`: Extracts a sub-range `[start_sec, end_sec)` as a new `Wave`. Parameters: `start_sec: f32` () `end_sec: f32` ()
+- `fn (mut self: Wave) reverse()`: Reverses audio frames in place (great for swells, cymbals, and risers).
+- `fn (mut self: Wave) pitch_shift(semis: f32)`: Pitch-shifts the `Wave` by `semis` semitones using cubic Hermite resampling. Parameters: `semis: f32` ()
 - `fn (mut self: Wave) clamp_samples(limit: f32 = ...)`: Clamps all samples in the `Wave` buffer to `[-limit, limit]`. Parameters: `limit: f32` ()
 - `fn (mut self: Wave) filter(opts: FilterOpts)`: Applies a static or exponentially swept biquad filter in place. Parameters: `opts: FilterOpts` ()
 - `fn (mut self: Wave) lowpass(cutoff_hz: f32, q: f32 = ...)`: Applies an in-place lowpass filter with cutoff `cutoff_hz` and resonance `q`. Parameters: `cutoff_hz: f32` () `q: f32` ()
@@ -1203,10 +1210,11 @@ Functions & Methods:
 - `fn (mut self: Wave) stereo_widen(amount: f32 = ...)`: Widens the stereo image using Haas micro-delay and mid/side scaling (`0.0..1.0`). Parameters: `amount: f32` ()
 - `fn (mut self: Wave) chorus(depth_ms: f32 = ..., rate_hz: f32 = ..., wet: f32 = ...)`: Applies a stereo quadrature-LFO chorus modulation effect. Parameters: `depth_ms: f32` () `rate_hz: f32` () `wet: f32` ()
 - `fn (mut self: Wave) apply_reverb(opts: ReverbOpts)`: Applies a configured stereo FDN room reverb (extending the buffer when `tail_sec > 0`). Parameters: `opts: ReverbOpts` ()
-- `fn (mut self: Wave) reverb(room: f32 = ..., wet: f32 = ...)`: Convenience shortcut for adding tasteful stereo room reverb. Parameters: `room: f32` () `wet: f32` ()
+- `fn (mut self: Wave) reverb(room: f32 = ..., wet: f32 = ..., tail_sec: f32 = ...)`: Convenience shortcut for adding stereo room reverb (auto-extends tail when `tail_sec < 0.0`). Parameters: `room: f32` () `wet: f32` () `tail_sec: f32` ()
+- `fn (mut self: Wave) echo(time_sec: f32 = ..., feedback: f32 = ..., wet: f32 = ..., tail_sec: f32 = ...)`: Convenience shortcut for damped stereo ping-pong echo (auto-extends tail when `tail_sec < 0.0`). Parameters: `time_sec: f32` () `feedback: f32` () `wet: f32` () `tail_sec: f32` ()
 - `fn (mut self: Wave) delay(opts: DelayOpts)`: Applies damped stereo / ping-pong feedback delay. Parameters: `opts: DelayOpts` ()
 - `fn (mut self: Wave) mix(other: Wave, opts: MixOpts = ...)`: Mixes `other` into `self` at `opts.offset_sec` with gain/pan and automatic length growth. Parameters: `other: Wave` () `opts: MixOpts` ()
-- `fn (mut self: Wave) append(other: Wave, crossfade_sec: f32 = ...)`: Appends `other` after `self` with an optional equal-power crossfade. Parameters: `other: Wave` () `crossfade_sec: f32` ()
+- `fn (mut self: Wave) append(other: Wave, crossfade_sec: f32 = ...)`: Appends `other` after `self` with resampling, channel mapping, and optional equal-power crossfade. Parameters: `other: Wave` () `crossfade_sec: f32` ()
 - `fn (mut self: Wave) wrap_loop(loop_sec: f32)`: Folds any tail beyond `loop_sec` additively onto the start so the `Wave` loops seamlessly without clicks. Parameters: `loop_sec: f32` ()
 - `fn encode_wav(wave: Wave) -> []byte` (call: `audio.encode_wav`): Encodes an in-memory `Wave` into a 16-bit PCM RIFF/WAV byte slice. Parameters: `wave: Wave` ()
 - `fn decode_wav(data: []byte) -> Wave!` (call: `audio.decode_wav`): Decodes a RIFF/WAV byte slice into a `Wave`. Parameters: `data: []byte` ()
@@ -1216,8 +1224,10 @@ Functions & Methods:
 - `fn load_sound(path: str) -> Sound!` (call: `audio.load_sound`): Loads a `.wav` file from disk into a playable polyphonic `Sound` handle. Parameters: `path: str` ()
 - `fn (self: Sound) play()`: Triggers polyphonic playback of the sound.
 - `fn (self: Sound) play_ex(opts: PlayOpts)`: Triggers polyphonic playback with per-voice volume, pitch, pan, and jitter without altering shared `Sound` state. Parameters: `opts: PlayOpts` ()
-- `fn sound_bank(waves: []Wave, cooldown_ms: i32 = ...) -> SoundBank` (call: `audio.sound_bank`): Creates a round-robin `SoundBank` from synthesized or loaded `Wave` variations with a retrigger cooldown. Parameters: `waves: []Wave` () `cooldown_ms: i32` ()
-- `fn (mut self: SoundBank) play(opts: PlayOpts = ...)`: Triggers the next variation in the bank if the cooldown window has elapsed. Parameters: `opts: PlayOpts` ()
+- `fn sound_bank(waves: []Wave, cooldown_ms: i32 = ...) -> SoundBank` (call: `audio.sound_bank`): Creates a no-immediate-repeat `SoundBank` from synthesized or loaded `Wave` variations with a retrigger cooldown. Parameters: `waves: []Wave` () `cooldown_ms: i32` ()
+- `fn (mut self: SoundBank) play(opts: PlayOpts = ...)`: Triggers a non-repeating variation in the bank if the cooldown window has elapsed. Parameters: `opts: PlayOpts` ()
+- `fn (self: SoundBank) len() -> i32`: Returns the number of sound variations in the bank.
+- `fn (self: SoundBank) set_volume(vol: f32)`: Sets the base playback gain across every variation in the bank. Parameters: `vol: f32` ()
 - `fn (mut self: SoundBank) set_cooldown_ms(ms: i32)`: Updates the minimum retrigger cooldown in milliseconds (`0` disables throttling). Parameters: `ms: i32` ()
 - `fn (self: SoundBank) stop_all()`: Stops all currently playing voices across every variation in the bank.
 - `fn (self: Sound) stop()`: Stops active voices playing this sound.
@@ -1272,6 +1282,7 @@ Functions & Methods:
 - `fn woodblock() -> DrumProfile` (call: `synth.woodblock`): Hollow wooden percussion block ideal for rhythmic ticks and UI confirmation.
 - `fn rimshot() -> DrumProfile` (call: `synth.rimshot`): Tight acoustic rimshot click.
 - `fn ui_click_mech() -> DrumProfile` (call: `synth.ui_click_mech`): Crisp tactile mechanical detent click for camera dials, toggles, and puzzle UIs.
+- `fn (self: DrumProfile) instrument() -> Instrument`: Wraps this `DrumProfile` into a unified `Instrument` value.
 - `fn (self: DrumProfile) render(velocity: f32 = ..., seed: u32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a single hit from this `DrumProfile` into a stereo `audio.Wave`. Parameters: `velocity: f32` () `seed: u32` () `sr: i32` ()
 - `fn (self: DrumProfile) render_variants(count: i32 = ..., jitter: f32 = ..., sr: i32 = ...) -> []audio.Wave`: Renders `count` subtly varied takes for anti-fatigue `audio.sound_bank` playback. Parameters: `count: i32` () `jitter: f32` () `sr: i32` ()
 - `fn piano_felt() -> KeyProfile` (call: `synth.piano_felt`): Intimate soft felt piano profile with warm overtones and muted hammers.
@@ -1282,8 +1293,10 @@ Functions & Methods:
 - `fn vibraphone() -> KeyProfile` (call: `synth.vibraphone`): Smooth metallic vibraphone profile with sustained shimmer.
 - `fn glass_chime() -> KeyProfile` (call: `synth.glass_chime`): Crystalline glass bell chime ideal for achievements and pickups.
 - `fn ui_crystal() -> KeyProfile` (call: `synth.ui_crystal`): Clean optical UI crystal tone crafted for premium app interactions.
-- `fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a note at frequency `hz` into a stereo `audio.Wave`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
-- `fn (self: KeyProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a named note (e.g. `"C5"`, `"F#4"`) into a stereo `audio.Wave`. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
+- `fn organ_hammond() -> KeyProfile` (call: `synth.organ_hammond`): Classic warm tonewheel organ (Hammond-inspired drawbar harmonics).
+- `fn (self: KeyProfile) instrument() -> Instrument`: Wraps this `KeyProfile` into a unified `Instrument` value.
+- `fn (self: KeyProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a note at frequency `hz` into a stereo `audio.Wave`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
+- `fn (self: KeyProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a named note (e.g. `"C5"`, `"F#4"`) into a stereo `audio.Wave`. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
 - `fn (self: KeyProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a strummed stereo chord from note names. Parameters: `notes: []str` () `duration_sec: f32` () `strum_sec: f32` () `velocity: f32` () `sr: i32` ()
 - `fn guitar_nylon() -> PluckProfile` (call: `synth.guitar_nylon`): Warm classical nylon-string guitar profile.
 - `fn guitar_steel() -> PluckProfile` (call: `synth.guitar_steel`): Bright articulate steel-string acoustic guitar profile.
@@ -1291,8 +1304,9 @@ Functions & Methods:
 - `fn pizzicato() -> PluckProfile` (call: `synth.pizzicato`): Short playful orchestral pizzicato pluck.
 - `fn upright_bass() -> PluckProfile` (call: `synth.upright_bass`): Deep woody upright acoustic bass pluck.
 - `fn koto() -> PluckProfile` (call: `synth.koto`): Crisp expressive koto pluck picked close to the bridge.
-- `fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a plucked string at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
-- `fn (self: PluckProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a named note on this plucked string profile. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
+- `fn (self: PluckProfile) instrument() -> Instrument`: Wraps this `PluckProfile` into a unified `Instrument` value.
+- `fn (self: PluckProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a plucked string at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
+- `fn (self: PluckProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a named note on this plucked string profile. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
 - `fn (self: PluckProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a strummed chord across all strings in `notes`. Parameters: `notes: []str` () `duration_sec: f32` () `strum_sec: f32` () `velocity: f32` () `sr: i32` ()
 - `fn choir_pad() -> VoiceProfile` (call: `synth.choir_pad`): Lush wide stereo choir pad profile.
 - `fn solo_vocal() -> VoiceProfile` (call: `synth.solo_vocal`): Expressive solo vocal formant profile.
@@ -1300,18 +1314,22 @@ Functions & Methods:
 - `fn robot_vocoder() -> VoiceProfile` (call: `synth.robot_vocoder`): Crisp synthetic robot / sci-fi announcer formant profile.
 - `fn char_bark_friendly() -> VoiceProfile` (call: `synth.char_bark_friendly`): Warm friendly indie-game character dialogue voice bark profile.
 - `fn char_bark_gruff() -> VoiceProfile` (call: `synth.char_bark_gruff`): Deeper gruff character dialogue voice bark profile.
-- `fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a vocal note at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
-- `fn (self: VoiceProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a named vocal note into a stereo `audio.Wave`. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
+- `fn (self: VoiceProfile) instrument() -> Instrument`: Wraps this `VoiceProfile` into a unified `Instrument` value.
+- `fn (self: VoiceProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a vocal note at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
+- `fn (self: VoiceProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a named vocal note into a stereo `audio.Wave`. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
 - `fn (self: VoiceProfile) render_morph(note: str, from: Vowel, to: Vowel, duration_sec: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a smooth vowel-to-vowel formant morph (e.g. `Oo -> Ah` or `Ah -> Ee`). Parameters: `note: str` () `from: Vowel` () `to: Vowel` () `duration_sec: f32` () `sr: i32` ()
 - `fn (self: VoiceProfile) render_chord(notes: []str, duration_sec: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a sustained vocal/choir chord from note names. Parameters: `notes: []str` () `duration_sec: f32` () `sr: i32` ()
-- `fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 = ..., sr: i32 = ...) -> audio.Wave`: Synthesizes expressive game-dialogue syllable barks from `text` (questions automatically rise in pitch). Parameters: `text: str` () `base_note: str` () `rate: f32` () `sr: i32` ()
+- `fn (self: VoiceProfile) render_bark(text: str, base_note: str = "C4", rate: f32 = ..., sr: i32 = ...) -> audio.Wave`: Synthesizes expressive game-dialogue syllable barks from `text` (scans syllable vowels, adds soft consonant bursts, and rises for questions). Parameters: `text: str` () `base_note: str` () `rate: f32` () `sr: i32` ()
 - `fn warm_pad() -> SynthProfile` (call: `synth.warm_pad`): Wide lush analog saw pad profile.
 - `fn analog_bass() -> SynthProfile` (call: `synth.analog_bass`): Punchy analog subtractive bass with rich sub weight.
 - `fn synth_pluck() -> SynthProfile` (call: `synth.synth_pluck`): Snappy stereo synth pluck ideal for arpeggios and retro-modern leads.
 - `fn fm_bell() -> SynthProfile` (call: `synth.fm_bell`): Classic 2-op FM bell tone with crystalline harmonic decay.
 - `fn sci_fi_ui() -> SynthProfile` (call: `synth.sci_fi_ui`): Futuristic resonant sci-fi UI chirp/confirmation synth.
-- `fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a synth note at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
-- `fn (self: SynthProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a named note on this synth profile. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` ()
+- `fn bowed_strings() -> SynthProfile` (call: `synth.bowed_strings`): Lush slow-attack bowed string ensemble synth profile.
+- `fn brass_stab() -> SynthProfile` (call: `synth.brass_stab`): Punchy filter-swept analog brass stab for hooks, fanfares, and cinematic hits.
+- `fn (self: SynthProfile) instrument() -> Instrument`: Wraps this `SynthProfile` into a unified `Instrument` value.
+- `fn (self: SynthProfile) render_hz(hz: f32, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a synth note at frequency `hz`. Parameters: `hz: f32` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
+- `fn (self: SynthProfile) render(note: str, duration_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ..., seed: u32 = ...) -> audio.Wave`: Renders a named note on this synth profile. Parameters: `note: str` () `duration_sec: f32` () `velocity: f32` () `sr: i32` () `seed: u32` ()
 - `fn (self: SynthProfile) render_chord(notes: []str, duration_sec: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., sr: i32 = ...) -> audio.Wave`: Renders a stereo chord across all notes in `notes`. Parameters: `notes: []str` () `duration_sec: f32` () `strum_sec: f32` () `velocity: f32` () `sr: i32` ()
 - `fn render_instrument(inst: Instrument, note_name: str, duration_sec: f32 = ..., velocity: f32 = ..., seed: u32 = ..., sr: i32 = ...) -> audio.Wave` (call: `synth.render_instrument`): Renders one note or hit from any `Instrument` variant. Parameters: `inst: Instrument` () `note_name: str` () `duration_sec: f32` () `velocity: f32` () `seed: u32` () `sr: i32` ()
 - `fn design(duration_sec: f32, sr: i32 = ...) -> SoundDesign` (call: `synth.design`): Creates a new `SoundDesign` canvas with master saturation, reverb, and peak normalization. Parameters: `duration_sec: f32` () `sr: i32` ()
@@ -1320,14 +1338,21 @@ Functions & Methods:
 - `fn (mut self: SoundDesign) add_note(inst: Instrument, note_name: str, offset_sec: f32 = ..., len_sec: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)`: Adds a pitched instrument layer (body or harmonic tail). Parameters: `inst: Instrument` () `note_name: str` () `offset_sec: f32` () `len_sec: f32` () `gain_db: f32` () `pan: f32` ()
 - `fn (mut self: SoundDesign) add_drum(drum: DrumProfile, offset_sec: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)`: Adds a percussive `DrumProfile` layer. Parameters: `drum: DrumProfile` () `offset_sec: f32` () `gain_db: f32` () `pan: f32` ()
 - `fn (self: SoundDesign) render(seed: u32 = ...) -> audio.Wave`: Renders all layers through master drive, reverb, and peak normalization into a stereo `audio.Wave`. Parameters: `seed: u32` ()
-- `fn (self: SoundDesign) render_variants(count: i32 = ..., seed: u32 = ...) -> []audio.Wave`: Renders `count` subtly varied takes ready for `audio.sound_bank`. Parameters: `count: i32` () `seed: u32` ()
+- `fn (self: SoundDesign) render_variants(count: i32 = ..., jitter: f32 = ..., seed: u32 = ...) -> []audio.Wave`: Renders `count` subtly varied takes ready for `audio.sound_bank` (distinct seeds + micro-pitch variation). Parameters: `count: i32` () `jitter: f32` () `seed: u32` ()
 - `fn sequence(bpm: f32 = ..., beats: f32 = ..., sr: i32 = ...) -> Sequence` (call: `synth.sequence`): Creates a beat-synced `Sequence` at `bpm` over `beats` beats. Parameters: `bpm: f32` () `beats: f32` () `sr: i32` ()
-- `fn (mut self: Sequence) note(inst: Instrument, at_beat: f32, note_name: str, len_beats: f32 = ..., velocity: f32 = ..., pan: f32 = ...)`: Schedules a melodic or harmonic note on the beat timeline. Parameters: `inst: Instrument` () `at_beat: f32` () `note_name: str` () `len_beats: f32` () `velocity: f32` () `pan: f32` ()
-- `fn (mut self: Sequence) chord(inst: Instrument, at_beat: f32, notes: []str, len_beats: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ...)`: Schedules a strummed chord at `at_beat`. Parameters: `inst: Instrument` () `at_beat: f32` () `notes: []str` () `len_beats: f32` () `strum_sec: f32` () `velocity: f32` ()
-- `fn (mut self: Sequence) drum_grid(drum: DrumProfile, pattern: str, step_beats: f32 = ..., pan: f32 = ..., gain_db: f32 = ...)`: Schedules drums from an ASCII step grid (`'X'`=accent, `'x'`=hit, `'o'`=ghost, `'.'`=rest, `'|'`=bar separator). Parameters: `drum: DrumProfile` () `pattern: str` () `step_beats: f32` () `pan: f32` () `gain_db: f32` ()
+- `fn (mut self: Sequence) set_track(name: str)`: Sets the active stem/track name assigned to subsequent `note`, `chord`, `arpeggio`, `progression`, and `drum_grid` calls. Parameters: `name: str` ()
+- `fn (mut self: Sequence) note(inst: Instrument, at_beat: f32, note_name: str, len_beats: f32 = ..., velocity: f32 = ..., pan: f32 = ..., gain_db: f32 = ...)`: Schedules a melodic or harmonic note on the beat timeline. Parameters: `inst: Instrument` () `at_beat: f32` () `note_name: str` () `len_beats: f32` () `velocity: f32` () `pan: f32` () `gain_db: f32` ()
+- `fn (mut self: Sequence) chord(inst: Instrument, at_beat: f32, notes: []str, len_beats: f32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)`: Schedules a strummed chord at `at_beat`. Parameters: `inst: Instrument` () `at_beat: f32` () `notes: []str` () `len_beats: f32` () `strum_sec: f32` () `velocity: f32` () `gain_db: f32` () `pan: f32` ()
+- `fn (mut self: Sequence) arpeggio(inst: Instrument, at_beat: f32, notes: []str, step_beats: f32 = ..., repeats: i32 = ..., velocity: f32 = ..., gain_db: f32 = ..., pan: f32 = ...)`: Schedules an ascending/cycling arpeggio across `notes` starting at `at_beat`. Parameters: `inst: Instrument` () `at_beat: f32` () `notes: []str` () `step_beats: f32` () `repeats: i32` () `velocity: f32` () `gain_db: f32` () `pan: f32` ()
+- `fn (mut self: Sequence) progression(inst: Instrument, at_beat: f32, chords: []str, beats_per_chord: f32 = ..., octave: i32 = ..., strum_sec: f32 = ..., velocity: f32 = ..., gain_db: f32 = ...)`: Schedules a chord progression from chord symbols (e.g. `["Cmaj7", "Am9", "Dm9", "G13"]`). Parameters: `inst: Instrument` () `at_beat: f32` () `chords: []str` () `beats_per_chord: f32` () `octave: i32` () `strum_sec: f32` () `velocity: f32` () `gain_db: f32` ()
+- `fn (mut self: Sequence) drum_grid(drum: DrumProfile, pattern: str, step_beats: f32 = ..., pan: f32 = ..., gain_db: f32 = ...)`: Schedules drums from an ASCII step grid (`'X'`=accent, `'x'`=hit, `'o'`=ghost, `'.'`=rest; `'|'`, `' '`, and `'\t'` are ignored). Parameters: `drum: DrumProfile` () `pattern: str` () `step_beats: f32` () `pan: f32` () `gain_db: f32` ()
 - `fn (self: Sequence) render(loop_seamless: bool = false, seed: u32 = ...) -> audio.Wave`: Renders the sequence to a stereo `audio.Wave`; `loop_seamless=true` wraps decay/reverb tails onto beat 0. Parameters: `loop_seamless: bool` () `seed: u32` ()
+- `fn (self: Sequence) render_track(name: str, loop_seamless: bool = false, seed: u32 = ...) -> audio.Wave`: Renders a single named stem/track from the sequence, sample-aligned to the full sequence length. Parameters: `name: str` () `loop_seamless: bool` () `seed: u32` ()
 - `fn poly_synth(sample_rate: i32 = ..., max_voices: i32 = ...) -> PolySynth` (call: `synth.poly_synth`): Creates a new real-time `PolySynth` voice pool with up to `max_voices` simultaneous notes. Parameters: `sample_rate: i32` () `max_voices: i32` ()
-- `fn (self: PolySynth) set_instrument(inst: Instrument)`: Loads any `Instrument` profile into the real-time voice pool (`Drum` maps to a percussive synth voice). Parameters: `inst: Instrument` ()
+- `fn (self: PolySynth) set_instrument(inst: Instrument)`: Loads any `Instrument` profile into the real-time voice pool (existing ringing voices keep their own snapshot). Parameters: `inst: Instrument` ()
+- `fn (self: PolySynth) set_pitch_bend(semitones: f32)`: Applies real-time pitch bend in semitones across active pitched voices. Parameters: `semitones: f32` ()
+- `fn (self: PolySynth) set_sustain_pedal(down: bool)`: Holds `note_off` releases while pressed (`true`), then releases sustained notes when lifted (`false`). Parameters: `down: bool` ()
+- `fn (self: PolySynth) note_on_with(voice_id: i32, inst: Instrument, note_name: str, velocity: f32 = ...)`: Triggers a named note with an explicit `Instrument` snapshot (enables multitimbral playback on one `PolySynth`). Parameters: `voice_id: i32` () `inst: Instrument` () `note_name: str` () `velocity: f32` ()
 - `fn (self: PolySynth) note_on_hz(voice_id: i32, hz: f32, velocity: f32 = ...)`: Triggers a note by frequency in Hz under the caller-chosen `voice_id`. Parameters: `voice_id: i32` () `hz: f32` () `velocity: f32` ()
 - `fn (self: PolySynth) note_on(voice_id: i32, note_name: str, velocity: f32 = ...)`: Triggers a named note (e.g. `"E4"`) under `voice_id`. Parameters: `voice_id: i32` () `note_name: str` () `velocity: f32` ()
 - `fn (self: PolySynth) note_off(voice_id: i32)`: Releases the voice identified by `voice_id` into its envelope release tail. Parameters: `voice_id: i32` ()

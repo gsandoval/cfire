@@ -10,18 +10,22 @@ fn main() {
     defer audio.close()
     audio.set_master_volume(0.85)
 
-    // 1. Editable felt piano + lo-fi drum groove as a seamless looping bed
+    // 1. Editable felt piano + lo-fi drum groove as a seamless looping bed (with stems)
     mut seq := synth.sequence(96.0, 8.0)
     seq.swing = 0.14
-    seq.drum_grid(synth.kick_808(), "X.......x..x....|X.......x.....o.")
-    seq.drum_grid(synth.snare_lofi(), "....X.......X...|....X.......X..o")
-    seq.drum_grid(synth.hihat_closed(), "x.o.x.o.x.o.x.oo|x.o.x.o.x.o.x.o.", 0.25, 0.25, -4.0)
+    seq.set_track("drums")
+    seq.drum_grid(synth.kick_808(), "X....... x..x.... | X....... x.....o.")
+    seq.drum_grid(synth.snare_lofi(), "....X... ....X... | ....X... ....X..o")
+    seq.drum_grid(synth.hihat_closed(), "x.o.x.o. x.o.x.oo | x.o.x.o. x.o.x.o.", 0.25, 0.25, -4.0)
 
     mut felt := synth.piano_felt()
     felt.warmth = 0.78
-    seq.chord(synth.Instrument::Key(felt), 0.0, audio.chord_notes("Cmaj7"), 3.5, 0.03)
-    seq.chord(synth.Instrument::Key(felt), 4.0, audio.chord_notes("Am9"), 3.5, 0.03)
+    seq.set_track("keys")
+    seq.progression(felt.instrument(), 0.0, ["Cmaj7", "Am9"], 4.0, 3, 0.03)
+    seq.arpeggio(synth.ui_crystal().instrument(), 4.0, audio.chord_notes("Am9", 4), 0.5, 1, 0.55, -6.0)
     bg_loop := seq.render(true)
+    drums_stem := seq.render_track("drums", true)
+    assert_eq(drums_stem.frame_count(), bg_loop.frame_count())
 
     // 2. Rhodes victory arpeggio with stereo shimmer
     mut keys := synth.rhodes()
@@ -37,7 +41,7 @@ fn main() {
     mut click_design := synth.design(0.08)
     click_design.add_transient(5.0, 3400.0, 2.0, -9.0)
     click_design.add_drum(synth.ui_click_mech(), 0.0, -3.0)
-    click_design.add_note(synth.Instrument::Key(synth.ui_crystal()), "G6", 0.004, 0.045, -14.0)
+    click_design.add_note(synth.ui_crystal().instrument(), "G6", 0.004, 0.045, -14.0)
     mut click_bank := audio.sound_bank(click_design.render_variants(4), 20)
     click_bank.play(audio.PlayOpts{pitch_jitter: 0.35, gain_jitter: 1.0})
 
@@ -46,11 +50,11 @@ fn main() {
     loaded_keys := try json.parse[synth.KeyProfile](preset_json)
     assert(loaded_keys.reverb > 0.29)
 
-    // 6. Real-time PolySynth streaming into audio.Stream
+    // 6. Real-time multitimbral PolySynth streaming into audio.Stream
     mut ps := synth.poly_synth(48000, 16)
-    ps.set_instrument(synth.Instrument::Synth(synth.warm_pad()))
-    ps.note_on(1, "C4", 0.7)
-    ps.note_on(2, "G4", 0.7)
+    ps.note_on_with(1, synth.warm_pad().instrument(), "C4", 0.7)
+    ps.note_on_with(2, synth.organ_hammond().instrument(), "G4", 0.6)
+    ps.note_on_with(3, synth.kick_808().instrument(), "C2", 0.85)
     stream := try audio.open_stream(48000, 2)
     ps.pump(stream, 2048, 512)
     ps.all_notes_off()
