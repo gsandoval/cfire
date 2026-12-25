@@ -6,6 +6,7 @@
 #include "../build/package_loader.hpp"
 #include "../build/probe_cache.hpp"
 #include "../build/process_watchdog.hpp"
+#include "../build/tasks.hpp"
 #include "../build/test_cache.hpp"
 #include "../buildsys.hpp"
 #include "common_args.hpp"
@@ -54,6 +55,105 @@ struct ScopedProcessEnvGuard {
     ScopedProcessEnvGuard(const ScopedProcessEnvGuard&) = delete;
     ScopedProcessEnvGuard& operator=(const ScopedProcessEnvGuard&) = delete;
 };
+
+struct ScopedDefaultEnvGuard {
+    std::vector<std::string> set_keys{};
+
+    explicit ScopedDefaultEnvGuard(const std::vector<std::pair<std::string, std::string>>& defaults) {
+        set_keys.reserve(defaults.size());
+        for (const auto& [k, v] : defaults) {
+            if (k.empty()) continue;
+            if (std::getenv(k.c_str()) != nullptr) continue; // Process env takes precedence over RunEnv defaults
+            cfire::build::set_process_env(k.c_str(), v);
+            set_keys.push_back(k);
+        }
+    }
+    ~ScopedDefaultEnvGuard() {
+        for (auto it = set_keys.rbegin(); it != set_keys.rend(); ++it) {
+            cfire::build::unset_process_env(it->c_str());
+        }
+    }
+    ScopedDefaultEnvGuard(const ScopedDefaultEnvGuard&) = delete;
+    ScopedDefaultEnvGuard& operator=(const ScopedDefaultEnvGuard&) = delete;
+};
+
+struct ScopedCwdGuard {
+    std::filesystem::path saved{};
+    bool active{false};
+
+    [[nodiscard]] auto enter(const std::string& raw_dir) -> std::expected<void, std::string> {
+        if (raw_dir.empty()) return {};
+        std::error_code ec;
+        std::filesystem::path target(raw_dir);
+        if (!std::filesystem::is_directory(target, ec) || ec) {
+            return std::unexpected(std::format("error: RunWorkDir '{}' does not exist or is not a directory", raw_dir));
+        }
+        auto cur = std::filesystem::current_path(ec);
+        if (ec) {
+            return std::unexpected(std::format("error: could not query current working directory: {}", ec.message()));
+        }
+        std::filesystem::current_path(target, ec);
+        if (ec) {
+            return std::unexpected(std::format("error: could not switch to RunWorkDir '{}': {}", raw_dir, ec.message()));
+        }
+        saved = std::move(cur);
+        active = true;
+        return {};
+    }
+    ~ScopedCwdGuard() {
+        if (active) {
+            std::error_code ec;
+            std::filesystem::current_path(saved, ec);
+        }
+    }
+    ScopedCwdGuard() = default;
+    ScopedCwdGuard(const ScopedCwdGuard&) = delete;
+    ScopedCwdGuard& operator=(const ScopedCwdGuard&) = delete;
+};
+
+[[nodiscard]] inline auto maybe_codesign_cli_output(
+    const cfire::build::BuildPlan& plan,
+    const std::filesystem::path& bin_path,
+    const CommonCliArgs& args,
+    const std::filesystem::path& manifest_dir = {},
+    const cfire::build::ExecutableSpec* exe_spec = nullptr
+) -> std::expected<void, std::string> {
+    if (plan.is_ios || !plan.macos_app_bundle.empty() || plan.target_triple.starts_with("wasm")) return {};
+    if (bin_path.extension() == ".app" || bin_path.extension() == ".ipa" || bin_path.extension() == ".wasm" ||
+        bin_path.extension() == ".html" || bin_path.extension() == ".exe") {
+        return {};
+    }
+    const std::string eff_identity = !args.sign_identity.empty()
+        ? args.sign_identity
+        : (exe_spec && !exe_spec->sign_identity.empty() ? exe_spec->sign_identity : plan.sign_identity);
+    if (eff_identity.empty()) return {};
+    const std::string eff_identifier = !args.sign_identifier.empty()
+        ? args.sign_identifier
+        : (exe_spec && !exe_spec->sign_identifier.empty()
+            ? exe_spec->sign_identifier
+            : (!plan.sign_identifier.empty()
+                ? plan.sign_identifier
+                : (!plan.bundle_id.empty()
+                    ? plan.bundle_id
+                    : (exe_spec && !exe_spec->bundle_id.empty() ? exe_spec->bundle_id : bin_path.stem().string()))));
+    const bool eff_has_req = (exe_spec && exe_spec->has_sign_required) || plan.has_sign_required;
+    const bool eff_req_val = (exe_spec && exe_spec->has_sign_required) ? exe_spec->sign_required : plan.sign_required;
+    const bool eff_required = eff_has_req
+        ? eff_req_val
+        : (args.explicit_release || !args.sign_identity.empty());
+    std::string eff_entitlements = !args.entitlements.empty()
+        ? args.entitlements
+        : (exe_spec && !exe_spec->entitlements.empty() ? exe_spec->entitlements : plan.entitlements);
+    if (!eff_entitlements.empty()) {
+        std::error_code ec;
+        std::filesystem::path ep(eff_entitlements);
+        if (ep.is_relative() && !std::filesystem::exists(ep, ec) && !manifest_dir.empty()) {
+            auto cand = manifest_dir / ep;
+            if (std::filesystem::exists(cand, ec)) eff_entitlements = cand.string();
+        }
+    }
+    return cfire::build::codesign_macos_cli_binary(bin_path, eff_identity, eff_identifier, eff_entitlements, eff_required);
+}
 
 struct MergedTestConfig {
     std::filesystem::path suite_file{};
@@ -158,6 +258,7 @@ struct MergedTestConfig {
         cfg.env = spec->env;
         cfg.inputs = spec->inputs;
         cfg.extra_link_libs.insert(cfg.extra_link_libs.end(), spec->libraries.begin(), spec->libraries.end());
+        cfg.extra_link_libs.insert(cfg.extra_link_libs.end(), spec->link_libs.begin(), spec->link_libs.end());
         for (const auto& inc : spec->includes) {
             std::filesystem::path ip(inc);
             cfg.extra_includes.push_back((ip.is_relative() && !cfg.manifest_dir.empty()) ? (cfg.manifest_dir / ip).string() : inc);
@@ -235,6 +336,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         bool clean_all = false;
         bool dry_run = false;
         bool json_mode = false;
+        std::vector<std::string> clean_members;
         std::filesystem::path target_dir;
         bool saw_dir = false;
         for (int i = 2; i < argc; ++i) {
@@ -247,8 +349,12 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 dry_run = true;
             } else if (arg == "--json") {
                 json_mode = true;
+            } else if (arg == "--member" && i + 1 < argc) {
+                clean_members.emplace_back(argv[++i]);
+            } else if (arg.starts_with("--member=")) {
+                clean_members.emplace_back(arg.substr(9));
             } else if (arg.starts_with("-")) {
-                std::println(stderr, "error: unknown flag '{}' for 'cfire clean' (expected --cache, --all, --dry-run, --json)", arg);
+                std::println(stderr, "error: unknown flag '{}' for 'cfire clean' (expected --cache, --all, --dry-run, --json, --member)", arg);
                 return 2;
             } else if (!saw_dir) {
                 target_dir = arg;
@@ -256,6 +362,12 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             } else {
                 std::println(stderr, "error: unexpected argument '{}' for 'cfire clean'", arg);
                 return 2;
+            }
+        }
+        if (!clean_cache || clean_all || saw_dir || !clean_members.empty()) {
+            if (auto ws_rc = cfire::build::try_run_workspace_fanout(
+                    "clean", saw_dir ? target_dir : std::filesystem::path("."), clean_members, argc, argv, runtime_dir, false)) {
+                return *ws_rc;
             }
         }
         cfire::build::CleanOptions opts;
@@ -296,6 +408,19 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         return *err;
     }
 
+    if (sub == "task") {
+        return cfire::build::run_task_command(
+            args.target,
+            args.build_target_filter,
+            args.run_args,
+            runtime_dir,
+            args.target_triple,
+            args.list_only,
+            args.dry_run,
+            args.force
+        );
+    }
+
     if (sub == "emit-cpp" || sub == "emit-ir") {
         auto res = (sub == "emit-ir")
             ? cfire::build::analyze_and_emit_ir(
@@ -321,6 +446,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
     }
 
     if (sub == "build") {
+        if (auto ws_rc = cfire::build::try_run_workspace_fanout(
+                sub, args.target, args.members, argc, argv, runtime_dir, true)) {
+            return *ws_rc;
+        }
         if (args.target.filename() == "build.cf") {
             auto parsed = cfire::build::parse_build_cf(args.target, args.target_triple);
             if (!parsed) {
@@ -424,6 +553,19 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                             tgt, exe.name, plan.error());
                         return 1;
                     }
+                    if (!is_wasm_target && !plan->is_ios) {
+                        if (auto sr = maybe_codesign_cli_output(*plan, out_bin_path, args, args.target.parent_path(), &exe); !sr) {
+                            std::println(stderr, "{}", sr.error());
+                            return 1;
+                        }
+                    }
+                    if (!exe.post_build.empty()) {
+                        if (auto pbr = cfire::build::run_post_build_hooks(
+                                *parsed, exe, args.target.parent_path(), out_bin_path, runtime_dir, effective_triple, args.dry_run); !pbr) {
+                            std::println(stderr, "{}", pbr.error());
+                            return 1;
+                        }
+                    }
 
                     if (is_wasm_target) {
                         std::println("✓ Built WebAssembly: {} (profile={})", out_bin_path.string(), plan->web_profile);
@@ -501,6 +643,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             std::println(stderr, "{}", plan.error());
             return 1;
         }
+        if (auto sr = maybe_codesign_cli_output(*plan, out_bin, args, plan->manifest_dir); !sr) {
+            std::println(stderr, "{}", sr.error());
+            return 1;
+        }
         for (const auto& note : plan->portable_notes) {
             std::println(stderr, "note: {}", note);
         }
@@ -549,6 +695,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             }
         };
         if (is_test) {
+            if (auto ws_rc = cfire::build::try_run_workspace_fanout(
+                    sub, args.target, args.members, argc, argv, runtime_dir, true)) {
+                return *ws_rc;
+            }
             std::error_code test_ec;
             std::vector<MergedTestConfig> cfgs;
             std::filesystem::path hash_record_root;
@@ -1034,6 +1184,10 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     std::println(stderr, "error building native target: {}", plan.error());
                     return 1;
                 }
+                if (auto sr = maybe_codesign_cli_output(*plan, bcf_res->native_bin, args, args.target.parent_path(), &bcf_res->exe); !sr) {
+                    std::println(stderr, "{}", sr.error());
+                    return 1;
+                }
                 std::string bundle_info = plan->macos_app_bundle.empty() ? "" : std::format(" -> {}", plan->macos_app_bundle);
                 std::println("✓ Built Native {}: {}{}",
                     plan->subsystem == "gui" ? "App" : "Binary",
@@ -1049,13 +1203,23 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                 return rc == 0 ? 0 : 1;
             }
 #endif
+            if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
+                std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
+                return 2;
+            }
+            const auto& eff_run_env = bcf_res->exe.run_env;
+            const auto& eff_run_args = (!args.has_explicit_user_args && args.run_args.empty())
+                ? bcf_res->exe.run_args
+                : args.run_args;
+            ScopedDefaultEnvGuard run_env_guard(eff_run_env);
+            ScopedCwdGuard run_cwd_guard;
+            if (auto cwdr = run_cwd_guard.enter(bcf_res->exe.run_work_dir); !cwdr) {
+                std::println(stderr, "{}", cwdr.error());
+                return 1;
+            }
             cfire::build::WatchdogSpec wspec;
-        if (!is_test && (!args.screenshot_path.empty() || args.print_data_dir || args.expect_alive_sec > 0.0)) {
-            std::println(stderr, "error: --expect-alive, --screenshot, and --print-data-dir are currently supported only with `cfire run --ios`");
-            return 2;
-        }
             wspec.executable = bcf_res->native_bin;
-            wspec.args = args.run_args;
+            wspec.args = eff_run_args;
             wspec.timeout_sec = args.timeout_sec.value_or(0);
             wspec.mem_limit_mb = args.mem_limit_mb.value_or(0);
             wspec.stream_live = true;
@@ -1276,7 +1440,17 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
             std::println(stderr, "{}", plan.error());
             return 1;
         }
-        const std::vector<std::string> exec_args = is_test ? single_cfg.to_exec_args(args) : args.run_args;
+        if (!is_test) {
+            if (auto sr = maybe_codesign_cli_output(*plan, tmp_bin, args, plan->manifest_dir); !sr) {
+                std::println(stderr, "{}", sr.error());
+                return 1;
+            }
+        }
+        const std::vector<std::string> exec_args = is_test
+            ? single_cfg.to_exec_args(args)
+            : ((!args.has_explicit_user_args && args.run_args.empty() && !plan->run_args.empty())
+                ? plan->run_args
+                : args.run_args);
         if (is_test) {
             int rc = 0;
             std::string out;
@@ -1348,6 +1522,12 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
         wspec.label = args.target.filename().string();
         wspec.display_anchors = cfire::frontend::build_display_path_anchors(
             args.target, {}, cfire::build::get_package_cache_root(), runtime_dir);
+        ScopedDefaultEnvGuard single_run_env_guard(plan->run_env);
+        ScopedCwdGuard single_run_cwd_guard;
+        if (auto cwdr = single_run_cwd_guard.enter(plan->run_work_dir); !cwdr) {
+            std::println(stderr, "{}", cwdr.error());
+            return 1;
+        }
         int rc = cfire::build::run_supervised_process(wspec).exit_code;
         // Windows can still hold the just-exited .exe open (loader, antivirus); a failed delete must not turn the
         // program's exit code into a crash. `run_dir` removes what is left.

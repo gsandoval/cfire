@@ -105,6 +105,7 @@ inline constexpr SuiteEntry kSuites[] = {
     {"unit", "test_toolchain_upgrade", test_toolchain_upgrade, false, false, 60},
     {"unit", "test_language_consistency_and_docs", test_language_consistency_and_docs, false, true, 65},
     {"unit", "test_ext_soundness_cache_and_clean", test_ext_soundness_cache_and_clean, true, false, 40},
+    {"unit", "test_build_tasks_and_signing", test_build_tasks_and_signing, false, false, 45},
     {"unit", "test_package_fixes_and_generics", test_package_fixes_and_generics, false, false, 30},
     {"unit", "test_error_binding_and_named_arg_validation", run_test_error_binding_and_named_arg_validation, false, false, 1},
     {"unit", "test_closed_type_checker", run_test_closed_type_checker, false, false, 2},

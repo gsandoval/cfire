@@ -47,11 +47,33 @@ struct LockedPackage {
 };
 
 struct PreBuildCommandSpec {
+    std::string var_name{};
     std::string command{};
     std::vector<std::string> args{};
     std::vector<std::string> inputs{};
     std::vector<std::string> outputs{};
     std::string work_dir{};
+};
+
+struct TaskStepSpec {
+    std::string command{};
+    std::vector<std::string> args{};
+    std::string work_dir{};
+    std::vector<std::pair<std::string, std::string>> env{};
+};
+
+struct TaskSpec {
+    std::string var_name{};
+    std::string name{};
+    std::string description{};
+    std::vector<std::string> depends_on{};
+    std::string command{};
+    std::vector<std::string> args{};
+    std::vector<TaskStepSpec> steps{};
+    std::string work_dir{};
+    std::vector<std::pair<std::string, std::string>> env{};
+    std::vector<std::string> inputs{};
+    std::vector<std::string> outputs{};
 };
 
 struct ExecutableSpec {
@@ -68,6 +90,7 @@ struct ExecutableSpec {
     std::string backend{};
     std::vector<std::string> frameworks{};
     std::vector<std::string> libraries{};
+    std::vector<std::string> link_libs{};
     std::vector<std::string> pkg_config{};
     std::vector<std::string> includes{};
     std::vector<std::string> defines{};
@@ -76,6 +99,13 @@ struct ExecutableSpec {
     std::vector<std::string> sources{};
     std::vector<std::string> url_schemes{};
     std::string sign_identity{};
+    std::string sign_identifier{};
+    bool sign_required{false};
+    bool has_sign_required{false};
+    std::vector<std::pair<std::string, std::string>> run_env{};
+    std::vector<std::string> run_args{};
+    std::string run_work_dir{};
+    std::vector<std::string> post_build{};
     bool portable{false};
     bool static_link{false};
     bool universal{false};
@@ -117,6 +147,7 @@ struct TestSpec {
     std::optional<std::uint64_t> mem_limit_mb{};
     std::vector<std::string> pkg_config{};
     std::vector<std::string> libraries{};
+    std::vector<std::string> link_libs{};
     std::vector<std::string> frameworks{};
     std::vector<std::string> includes{};
     std::vector<std::string> defines{};
@@ -136,8 +167,11 @@ struct ParsedBuildCf {
     std::vector<PreBuildCommandSpec> pre_build_commands{};
     std::vector<ExecutableSpec> executables{};
     std::vector<TestSpec> tests{};
+    std::vector<TaskSpec> tasks{};
+    std::vector<std::string> workspace_members{};
     std::vector<std::string> pkg_config{};
     std::vector<std::string> libraries{};
+    std::vector<std::string> link_libs{};
     std::vector<std::string> frameworks{};
     std::vector<std::string> includes{};
     std::vector<std::string> defines{};
@@ -182,6 +216,13 @@ struct BuildPlan {
     std::string icon_path{};
     std::vector<std::string> url_schemes{};
     std::string sign_identity{};
+    std::string sign_identifier{};
+    bool sign_required{false};
+    bool has_sign_required{false};
+    std::vector<std::pair<std::string, std::string>> run_env{};
+    std::vector<std::string> run_args{};
+    std::string run_work_dir{};
+    std::vector<std::string> post_build{};
     std::string macos_app_bundle{};
     std::string ios_app_bundle{};
     bool is_ios{false};
@@ -443,6 +484,38 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                                 if (mem->field == "arch") {
                                     return ManifestVal{ManifestVal::Kind::Str, false, target_arch, {}, {}};
                                 }
+                                if (mem->field == "manifest_dir") {
+                                    return ManifestVal{ManifestVal::Kind::Str, false, bcf_dir.string(), {}, {}};
+                                }
+                                if (mem->field == "cfire_bin") {
+                                    return ManifestVal{ManifestVal::Kind::Str, false, "${cfire_bin}", {}, {}};
+                                }
+                            }
+                            if (obj_id->name == "build" && mem->field == "env" && !call->args.empty() && call->args[0].value) {
+                                auto kr = self(self, *call->args[0].value);
+                                if (!kr) return kr;
+                                if (kr->kind != ManifestVal::Kind::Str) {
+                                    return invalid_val(expr.line, "build.env key must be a string");
+                                }
+                                std::string def_val;
+                                if (call->args.size() >= 2 && call->args[1].value) {
+                                    auto dr = self(self, *call->args[1].value);
+                                    if (!dr) return dr;
+                                    def_val = dr->s;
+                                }
+                                const char* ev = std::getenv(kr->s.c_str());
+                                return ManifestVal{ManifestVal::Kind::Str, false, ev ? std::string(ev) : def_val, {}, {}};
+                            }
+                            if (obj_id->name == "build" && mem->field == "out" && call->args.size() == 1 && call->args[0].value) {
+                                std::string tname;
+                                if (const auto* tid = std::get_if<frontend::IdentExpr>(&call->args[0].value->node)) {
+                                    tname = tid->name;
+                                } else {
+                                    auto tr = self(self, *call->args[0].value);
+                                    if (!tr) return tr;
+                                    tname = tr->s;
+                                }
+                                return ManifestVal{ManifestVal::Kind::Str, false, "${target." + tname + ".out}", {}, {}};
                             }
                         }
                     }
@@ -691,6 +764,17 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
     };
 
+    auto collect_link_libs_expr = [&](const frontend::Expr& expr, std::vector<std::string>& out) {
+        std::vector<std::string> raw;
+        collect_str_or_arr(expr, raw);
+        for (const auto& p : raw) {
+            if (p.empty()) continue;
+            std::filesystem::path lp(p);
+            if (lp.is_relative() && !bcf_dir.empty()) lp = (bcf_dir / lp).lexically_normal();
+            out.push_back(lp.string());
+        }
+    };
+
     auto populate_pkg_fields = [&](const frontend::StructLitExpr& st_lit,
                                    std::vector<std::string>& pkg_config,
                                    std::vector<std::string>& libraries,
@@ -757,8 +841,49 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 exe_spec.backend = std::move(bm);
             } else if (fld.name == "UrlSchemes" || fld.name == "url_schemes") {
                 collect_str_or_arr(*fld.value, exe_spec.url_schemes);
+            } else if (fld.name == "LinkLibs" || fld.name == "link_libs") {
+                collect_link_libs_expr(*fld.value, exe_spec.link_libs);
             } else if (fld.name == "SignIdentity" || fld.name == "sign_identity") {
                 exe_spec.sign_identity = eval_str(*fld.value);
+            } else if (fld.name == "SignIdentifier" || fld.name == "sign_identifier") {
+                exe_spec.sign_identifier = eval_str(*fld.value);
+            } else if (fld.name == "SignRequired" || fld.name == "sign_required") {
+                exe_spec.sign_required = eval_bool(*fld.value);
+                exe_spec.has_sign_required = true;
+            } else if (fld.name == "RunArgs" || fld.name == "run_args") {
+                collect_str_or_arr(*fld.value, exe_spec.run_args, true);
+            } else if (fld.name == "RunWorkDir" || fld.name == "run_work_dir") {
+                std::string wd = eval_str(*fld.value);
+                if (!wd.empty()) {
+                    std::filesystem::path wp(wd);
+                    if (wp.is_relative() && !bcf_dir.empty()) wp = (bcf_dir / wp).lexically_normal();
+                    exe_spec.run_work_dir = wp.string();
+                }
+            } else if (fld.name == "RunEnv" || fld.name == "run_env") {
+                auto r = eval_expr(eval_expr, *fld.value);
+                if (!r) { eval_err = r.error(); return; }
+                if (r->kind != ManifestVal::Kind::Map) {
+                    eval_err = invalid_val(fld.value->line, "RunEnv field in build.Executable must be a map literal").error();
+                    return;
+                }
+                for (const auto& [k, vp] : r->map_entries) {
+                    exe_spec.run_env.emplace_back(k, vp.second);
+                }
+            } else if (fld.name == "PostBuild" || fld.name == "post_build") {
+                auto collect_ref_list = [&](const frontend::Expr& ex, std::vector<std::string>& out) {
+                    if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&ex.node)) {
+                        for (const auto& el : arr->elements) {
+                            if (!el) continue;
+                            if (const auto* id = std::get_if<frontend::IdentExpr>(&el->node)) out.push_back(id->name);
+                            else out.push_back(eval_str(*el));
+                        }
+                    } else if (const auto* id = std::get_if<frontend::IdentExpr>(&ex.node)) {
+                        out.push_back(id->name);
+                    } else {
+                        out.push_back(eval_str(ex));
+                    }
+                };
+                collect_ref_list(*fld.value, exe_spec.post_build);
             } else if (fld.name == "Portable" || fld.name == "portable") {
                 exe_spec.portable = eval_bool(*fld.value);
             } else if (fld.name == "Static" || fld.name == "static" || fld.name == "static_link") {
@@ -874,7 +999,9 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         for (const auto& fld : st_lit.fields) {
             if (!fld.value) continue;
             if (kPkgFields.contains(fld.name)) continue;
-            if (fld.name == "Name" || fld.name == "name") {
+            if (fld.name == "LinkLibs" || fld.name == "link_libs") {
+                collect_link_libs_expr(*fld.value, ts.link_libs);
+            } else if (fld.name == "Name" || fld.name == "name") {
                 std::string nm = eval_str(*fld.value);
                 if (!nm.empty()) ts.name = nm;
             } else if (fld.name == "Entry" || fld.name == "entry") {
@@ -1039,6 +1166,11 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     populate_pkg_fields(
                         *st_lit, parsed.pkg_config, parsed.libraries, parsed.frameworks,
                         parsed.includes, parsed.defines, parsed.cflags, parsed.ldflags, parsed.sources);
+                    for (const auto& fld : st_lit->fields) {
+                        if (fld.value && (fld.name == "LinkLibs" || fld.name == "link_libs")) {
+                            collect_link_libs_expr(*fld.value, parsed.link_libs);
+                        }
+                    }
                 } else {
                     return invalid_val(arg.value->line, "build.Package expects a configuration struct literal");
                 }
@@ -1068,6 +1200,13 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         if (builder_field == "Link" || builder_field == "Libraries") {
             for (const auto& arg : call->args) {
                 if (arg.value) collect_str_or_arr(*arg.value, parsed.libraries);
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            continue;
+        }
+        if (builder_field == "LinkLibs" || builder_field == "link_libs") {
+            for (const auto& arg : call->args) {
+                if (arg.value) collect_link_libs_expr(*arg.value, parsed.link_libs);
             }
             if (!eval_err.empty()) return std::unexpected(eval_err);
             continue;
@@ -1194,6 +1333,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
 
         if (builder_field == "Command" || builder_field == "Step") {
             PreBuildCommandSpec cmd_spec;
+            cmd_spec.var_name = gv.name;
             if (!call->args.empty() && call->args[0].value) {
                 if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
                     populate_step_fields(cmd_spec, *st_lit);
@@ -1214,6 +1354,133 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             }
             if (!eval_err.empty()) return std::unexpected(eval_err);
             parsed.pre_build_commands.push_back(std::move(cmd_spec));
+            continue;
+        }
+
+        if (builder_field == "Workspace") {
+            for (const auto& arg : call->args) {
+                if (!arg.value) continue;
+                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&arg.value->node)) {
+                    for (const auto& fld : st_lit->fields) {
+                        if (fld.value && (fld.name == "Members" || fld.name == "members")) {
+                            collect_str_or_arr(*fld.value, parsed.workspace_members, true);
+                        }
+                    }
+                } else {
+                    collect_str_or_arr(*arg.value, parsed.workspace_members, true);
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            continue;
+        }
+
+        if (builder_field == "Task") {
+            TaskSpec task;
+            task.var_name = gv.name;
+            auto collect_task_refs = [&](const frontend::Expr& ex, std::vector<std::string>& out) {
+                if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&ex.node)) {
+                    for (const auto& el : arr->elements) {
+                        if (!el) continue;
+                        if (const auto* id = std::get_if<frontend::IdentExpr>(&el->node)) out.push_back(id->name);
+                        else out.push_back(eval_str(*el));
+                    }
+                } else if (const auto* id = std::get_if<frontend::IdentExpr>(&ex.node)) {
+                    out.push_back(id->name);
+                } else {
+                    out.push_back(eval_str(ex));
+                }
+            };
+            auto populate_task_step = [&](TaskStepSpec& step, const frontend::StructLitExpr& st_lit) {
+                for (const auto& fld : st_lit.fields) {
+                    if (!fld.value) continue;
+                    if (fld.name == "Command" || fld.name == "command") {
+                        step.command = eval_str(*fld.value);
+                    } else if (fld.name == "Args" || fld.name == "args") {
+                        collect_str_or_arr(*fld.value, step.args);
+                    } else if (fld.name == "WorkDir" || fld.name == "work_dir") {
+                        step.work_dir = eval_str(*fld.value);
+                    } else if (fld.name == "Env" || fld.name == "env") {
+                        auto r = eval_expr(eval_expr, *fld.value);
+                        if (!r) { eval_err = r.error(); return; }
+                        if (r->kind != ManifestVal::Kind::Map) {
+                            eval_err = invalid_val(fld.value->line, "Env field in build.Task step must be a map literal").error();
+                            return;
+                        }
+                        for (const auto& [k, vp] : r->map_entries) {
+                            step.env.emplace_back(k, vp.second);
+                        }
+                    }
+                }
+            };
+            auto populate_task_fields = [&](const frontend::StructLitExpr& st_lit) {
+                for (const auto& fld : st_lit.fields) {
+                    if (!fld.value) continue;
+                    if (fld.name == "Name" || fld.name == "name") {
+                        std::string nm = eval_str(*fld.value);
+                        if (!nm.empty()) task.name = nm;
+                    } else if (fld.name == "Description" || fld.name == "description" || fld.name == "Desc" || fld.name == "desc") {
+                        task.description = eval_str(*fld.value);
+                    } else if (fld.name == "DependsOn" || fld.name == "depends_on") {
+                        collect_task_refs(*fld.value, task.depends_on);
+                    } else if (fld.name == "Command" || fld.name == "command") {
+                        task.command = eval_str(*fld.value);
+                    } else if (fld.name == "Args" || fld.name == "args") {
+                        collect_str_or_arr(*fld.value, task.args);
+                    } else if (fld.name == "WorkDir" || fld.name == "work_dir") {
+                        task.work_dir = eval_str(*fld.value);
+                    } else if (fld.name == "Inputs" || fld.name == "inputs") {
+                        collect_str_or_arr(*fld.value, task.inputs);
+                    } else if (fld.name == "Outputs" || fld.name == "outputs") {
+                        collect_str_or_arr(*fld.value, task.outputs);
+                    } else if (fld.name == "Env" || fld.name == "env") {
+                        auto r = eval_expr(eval_expr, *fld.value);
+                        if (!r) { eval_err = r.error(); return; }
+                        if (r->kind != ManifestVal::Kind::Map) {
+                            eval_err = invalid_val(fld.value->line, "Env field in build.Task must be a map literal").error();
+                            return;
+                        }
+                        for (const auto& [k, vp] : r->map_entries) {
+                            task.env.emplace_back(k, vp.second);
+                        }
+                    } else if (fld.name == "Steps" || fld.name == "steps") {
+                        if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&fld.value->node)) {
+                            for (const auto& el : arr->elements) {
+                                if (!el) continue;
+                                if (const auto* sst = std::get_if<frontend::StructLitExpr>(&el->node)) {
+                                    TaskStepSpec st;
+                                    populate_task_step(st, *sst);
+                                    if (!eval_err.empty()) return;
+                                    task.steps.push_back(std::move(st));
+                                } else {
+                                    eval_err = invalid_val(el->line, "build.Task Steps elements must be struct literals { Command, Args, WorkDir, Env }").error();
+                                    return;
+                                }
+                            }
+                        } else {
+                            eval_err = invalid_val(fld.value->line, "build.Task Steps field must be a list").error();
+                            return;
+                        }
+                    }
+                }
+            };
+            if (!call->args.empty() && call->args[0].value) {
+                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
+                    populate_task_fields(*st_lit);
+                } else {
+                    task.name = eval_str(*call->args[0].value);
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            if (task.name.empty()) task.name = gv.name;
+            if (call->args.size() > 1 && call->args[1].value) {
+                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
+                    populate_task_fields(*st_lit);
+                } else {
+                    return invalid_val(call->args[1].value->line, "expected configuration struct literal as second argument to build.Task");
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            parsed.tasks.push_back(std::move(task));
             continue;
         }
 

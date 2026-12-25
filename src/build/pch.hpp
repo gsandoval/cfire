@@ -69,6 +69,8 @@ inline std::string g_ios_min_version{};
 
 inline std::string g_sign_identity_override{};
 
+inline std::string g_sign_identifier_override{};
+
 inline std::string g_provisioning_profile_override{};
 
 inline std::string g_entitlements_override{};

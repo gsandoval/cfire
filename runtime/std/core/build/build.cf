@@ -27,6 +27,18 @@ pub type App struct {}
 /// In `build.cf`: declares a static or shared library target.
 pub type Library struct {}
 
+/// In `build.cf`: declares a named runnable workflow task (`build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })`).
+pub type Task struct {}
+
+/// In `build.cf`: declares a multi-project monorepo workspace (`build.Workspace({ Members: [...] })`).
+pub type Workspace struct {}
+
+/// In `build.cf`: what `build.Task` returns.
+pub type TaskTarget struct {}
+
+/// In `build.cf`: what `build.Workspace` returns.
+pub type WorkspaceTarget struct {}
+
 /// In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`).
 pub type Test struct {}
 
@@ -291,6 +303,15 @@ pub fn Libraries(libs: any) {
     _ = libs
 }
 
+/// Adds one or more explicit static/shared archive file paths (`str` or `[]str`, mirroring CLI `--link-lib`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// build.LinkLibs(["vendor/libfoo.a"])
+/// ```
+pub fn LinkLibs(paths: any) {
+    _ = paths
+}
+
 /// Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers.
 /// - cpp: (buildsys manifest)
 /// ```cf
@@ -324,5 +345,65 @@ pub fn os() -> str {
 /// if build.arch() == "arm64" { ... }
 /// ```
 pub fn arch() -> str {
+    return ""
+}
+
+/// Declares a named runnable task (`cfire task <name>`) with `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, and `Outputs`.
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// smoke := build.Task("smoke", { Description: "Run smoke check", DependsOn: [App], Command: build.out(App), Args: ["smoke"] })
+/// ```
+pub fn Task(name_or_cfg: any, cfg: any = none) -> TaskTarget {
+    _ = name_or_cfg
+    _ = cfg
+    return TaskTarget{}
+}
+
+/// Declares a monorepo workspace listing member project directories (`Members: ["engine", "web"]`).
+/// - cpp: (buildsys manifest)
+/// ```cf
+/// Workspace := build.Workspace({ Members: ["engine", "web"] })
+/// ```
+pub fn Workspace(cfg: any) -> WorkspaceTarget {
+    _ = cfg
+    return WorkspaceTarget{}
+}
+
+/// Reads an environment variable at manifest evaluation time (returning `default_val` when unset).
+/// - cpp: (compile-time constant)
+/// ```cf
+/// home := build.env("HOME")
+/// ```
+pub fn env(key: str, default_val: str = "") -> str {
+    _ = key
+    _ = default_val
+    return ""
+}
+
+/// Returns the output binary path placeholder for a declared `Executable` target (resolved by `cfire task`).
+/// - cpp: (compile-time constant)
+/// ```cf
+/// Command: build.out(App)
+/// ```
+pub fn out(target: any) -> str {
+    _ = target
+    return ""
+}
+
+/// Returns the directory containing the current `build.cf` manifest.
+/// - cpp: (compile-time constant)
+/// ```cf
+/// root := build.manifest_dir()
+/// ```
+pub fn manifest_dir() -> str {
+    return ""
+}
+
+/// Returns the path of the running `cfire` compiler binary.
+/// - cpp: (compile-time constant)
+/// ```cf
+/// Command: build.cfire_bin()
+/// ```
+pub fn cfire_bin() -> str {
     return ""
 }

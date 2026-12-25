@@ -5,3 +5,4 @@
 #include "test_toolchain_upgrade.hpp"
 #include "test_language_consistency_and_docs.hpp"
 #include "test_ext_soundness_cache_and_clean.hpp"
+#include "test_build_tasks_and_signing.hpp"

@@ -25,6 +25,8 @@ struct CommonCliArgs {
     bool json_mode = false;
     bool fix_mode = false;
     bool dry_run = false;
+    bool list_only = false;
+    bool force = false;
     bool verify_cpp = false;
     bool explicit_release = false;
     bool explicit_debug = false;
@@ -37,6 +39,7 @@ struct CommonCliArgs {
     std::string macos_min;
     std::string ios_min;
     std::string sign_identity;
+    std::string sign_identifier;
     std::string provisioning_profile;
     std::string entitlements;
     bool emit_ipa = false;
@@ -70,10 +73,12 @@ struct CommonCliArgs {
     std::vector<std::string> extra_includes;
     std::vector<std::string> extra_pkg_configs;
     std::vector<std::string> extra_defines;
+    std::vector<std::string> members;
     std::filesystem::path target;
     std::vector<std::string> run_args;
     std::vector<std::pair<std::string, std::string>> test_named_args;
     bool has_explicit_user_args = false;
+    bool has_pre_dashdash_task_arg = false;
     std::string test_target_filter;
     std::string ir_stage = "hir";
 };
@@ -100,7 +105,7 @@ struct CommonCliArgs {
     CommonCliArgs& out
 ) -> std::optional<int> {
     if (argc < 3) {
-        if (sub != "build" && sub != "run" && sub != "test" && sub != "bench" && sub != "check" && sub != "fix") {
+        if (sub != "build" && sub != "run" && sub != "test" && sub != "bench" && sub != "check" && sub != "fix" && sub != "task") {
             print_usage();
             return 1;
         }
@@ -120,6 +125,7 @@ struct CommonCliArgs {
     cfire::build::g_macos_min_version.clear();
     cfire::build::g_ios_min_version.clear();
     cfire::build::g_sign_identity_override.clear();
+    cfire::build::g_sign_identifier_override.clear();
     cfire::build::g_provisioning_profile_override.clear();
     cfire::build::g_entitlements_override.clear();
     cfire::build::g_emit_ipa_mode = false;
@@ -281,6 +287,47 @@ struct CommonCliArgs {
             std::string sid(arg.substr(7));
             cfire::build::g_sign_identity_override = sid;
             out.sign_identity = std::move(sid);
+            continue;
+        }
+        if (arg == "--sign-identifier") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "error: --sign-identifier requires an identifier argument");
+                return 2;
+            }
+            std::string sident = argv[++i];
+            cfire::build::g_sign_identifier_override = sident;
+            out.sign_identifier = std::move(sident);
+            continue;
+        }
+        if (arg.starts_with("--sign-identifier=")) {
+            std::string sident(arg.substr(18));
+            cfire::build::g_sign_identifier_override = sident;
+            out.sign_identifier = std::move(sident);
+            continue;
+        }
+        if (arg == "--list") {
+            out.list_only = true;
+            continue;
+        }
+        if (arg == "--force") {
+            out.force = true;
+            continue;
+        }
+        if (arg == "--member") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "error: --member requires a workspace member path or name");
+                return 2;
+            }
+            out.members.emplace_back(argv[++i]);
+            continue;
+        }
+        if (arg.starts_with("--member=")) {
+            std::string mem(arg.substr(9));
+            if (mem.empty()) {
+                std::println(stderr, "error: --member requires a non-empty workspace member path or name");
+                return 2;
+            }
+            out.members.push_back(std::move(mem));
             continue;
         }
         if (arg == "--provisioning-profile") {
@@ -702,7 +749,8 @@ struct CommonCliArgs {
                 "--output", "-o", "--icon", "--name", "--app-name", "--bundle-id", "--device",
                 "--ios", "--ios-sim", "--ios-device", "--ios-min", "--ipa",
                 "--expect-alive", "--screenshot", "--print-data-dir",
-                "--sign", "--provisioning-profile", "--entitlements",
+                "--sign", "--sign-identifier", "--provisioning-profile", "--entitlements",
+                "--list", "--force", "--member",
                 "--web", "--web-profile", "--subsystem",
                 "--no-open", "--open", "--port", "-p", "--target", "--sysroot",
                 "--link-lib", "--include", "--pkg-config", "--define", "-D", "--json", "--fix", "--dry-run", "--only",
@@ -734,8 +782,13 @@ struct CommonCliArgs {
         if (out.target.empty()) {
             out.target = arg;
         } else {
-            out.run_args.emplace_back(arg);
-            out.has_explicit_user_args = true;
+            if (sub == "task" && !after_dashdash && !out.has_pre_dashdash_task_arg) {
+                out.build_target_filter = arg;
+                out.has_pre_dashdash_task_arg = true;
+            } else {
+                out.run_args.emplace_back(arg);
+                out.has_explicit_user_args = true;
+            }
         }
     }
 
@@ -773,6 +826,21 @@ struct CommonCliArgs {
         }
         if (sub == "build" && out.target.filename() == "build.cf" && out.build_target_filter.empty() && !out.run_args.empty()) {
             out.build_target_filter = out.run_args[0];
+        }
+    } else if (sub == "task") {
+        auto build_cf_cur = std::filesystem::current_path() / "build.cf";
+        std::error_code tec;
+        if (out.target.empty()) {
+            out.target = build_cf_cur;
+            if (!out.list_only) out.list_only = true;
+        } else if (out.target.filename() == "build.cf" && std::filesystem::is_regular_file(out.target, tec)) {
+            if (out.build_target_filter.empty() && !out.list_only) out.list_only = true;
+        } else if (std::filesystem::is_directory(out.target, tec) && std::filesystem::is_regular_file(out.target / "build.cf", tec)) {
+            out.target = out.target / "build.cf";
+            if (out.build_target_filter.empty() && !out.list_only) out.list_only = true;
+        } else if (out.build_target_filter.empty()) {
+            out.build_target_filter = out.target.string();
+            out.target = build_cf_cur;
         }
     } else if (sub == "test" || sub == "bench" || sub == "check" || sub == "fix") {
         if (out.target.empty()) {

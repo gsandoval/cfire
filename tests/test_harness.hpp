@@ -519,6 +519,7 @@ void test_vendored_archives_portable_release(const std::filesystem::path& rt_dir
 void test_toolchain_upgrade(const std::filesystem::path& rt_dir);
 void test_language_consistency_and_docs(const std::filesystem::path& rt_dir);
 void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir);
+void test_build_tasks_and_signing(const std::filesystem::path& rt_dir);
 void test_package_fixes_and_generics(const std::filesystem::path& rt_dir);
 void test_error_binding_and_named_arg_validation();
 void test_fs_exclusive_create_stat_and_sync(const std::filesystem::path& rt_dir);

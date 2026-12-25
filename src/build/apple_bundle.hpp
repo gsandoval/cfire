@@ -867,6 +867,51 @@ struct IosIconResult {
 #endif
 }
 
+[[nodiscard]] inline auto codesign_macos_cli_binary(
+    const std::filesystem::path& bin_path,
+    const std::string& sign_identity,
+    const std::string& sign_identifier,
+    const std::string& entitlements_path,
+    bool sign_required
+) -> std::expected<void, std::string> {
+    if (sign_identity.empty()) return {};
+#if defined(__APPLE__)
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(bin_path, ec) || ec) {
+        return {};
+    }
+    std::string ident = !sign_identifier.empty() ? sign_identifier : bin_path.stem().string();
+    std::string cmd = std::format("codesign --force --sign {} --identifier {}",
+        bridge::shell_quote(sign_identity), bridge::shell_quote(ident));
+    if (!entitlements_path.empty()) {
+        cmd += std::format(" --entitlements {}", bridge::shell_quote(entitlements_path));
+    }
+    cmd += std::format(" {} 2>&1", bridge::shell_quote(bin_path.string()));
+    int rc = 0;
+    std::string out = bridge::run_command_capture(cmd, rc);
+    if (rc != 0) {
+        std::string detail = trim_bundle_ws(out);
+        if (sign_required) {
+            return std::unexpected(std::format("codesign failed for '{}':\n{}", bin_path.string(), detail));
+        }
+        std::println(stderr, "note: skipping codesign for '{}' ({})", bin_path.string(),
+            detail.empty() ? std::format("exit {}", rc) : detail);
+        return {};
+    }
+    int vrc = 0;
+    std::string vcmd = std::format("codesign --verify --strict {} 2>&1", bridge::shell_quote(bin_path.string()));
+    std::string vout = bridge::run_command_capture(vcmd, vrc);
+    if (vrc != 0) {
+        return std::unexpected(std::format("codesign verification failed for '{}':\n{}",
+            bin_path.string(), trim_bundle_ws(vout)));
+    }
+    return {};
+#else
+    (void)bin_path; (void)sign_identifier; (void)entitlements_path; (void)sign_required;
+    return {};
+#endif
+}
+
 [[nodiscard]] inline auto package_ios_ipa(
     const std::filesystem::path& app_bundle,
     const std::filesystem::path& ipa_out

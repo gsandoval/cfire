@@ -268,6 +268,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     plan.ios_min = resolve_effective_ios_min(target_triple);
     plan.target_triple = plan.is_ios ? normalize_ios_triple(target_triple, plan.ios_min) : target_triple;
     if (!g_sign_identity_override.empty()) plan.sign_identity = g_sign_identity_override;
+    if (!g_sign_identifier_override.empty()) plan.sign_identifier = g_sign_identifier_override;
     if (!g_provisioning_profile_override.empty()) {
         std::error_code aec;
         std::filesystem::path p(g_provisioning_profile_override);
@@ -394,6 +395,15 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
 
     auto parsed = parse_build_cf(found_bcf, plan.target_triple);
     if (!parsed) return std::unexpected(parsed.error());
+    const bool is_workspace_only =
+        !parsed->workspace_members.empty() &&
+        parsed->executables.empty() && parsed->tests.empty() &&
+        parsed->pkg_config.empty() && parsed->libraries.empty() && parsed->link_libs.empty() &&
+        parsed->frameworks.empty() && parsed->includes.empty() && parsed->defines.empty() &&
+        parsed->cflags.empty() && parsed->ldflags.empty() && parsed->sources.empty() &&
+        parsed->external_deps.empty() && parsed->pre_build_commands.empty() &&
+        parsed->backend.empty();
+    if (is_workspace_only) return {};
     auto bcf_parent = found_bcf.parent_path();
     plan.manifest_dir = bcf_parent.empty() ? std::string(".") : bcf_parent.string();
     auto add_bcf_sources_dep = [&](const std::string& dep_name,
@@ -447,6 +457,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (g_backend_mode == "auto" && !parsed->backend.empty()) {
         plan.backend_mode = parsed->backend;
     }
+    auto add_unique_link_lib = [&](const std::string& lib) {
+        if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
+            plan.extra_link_libs.push_back(lib);
+        }
+    };
+    for (const auto& lib : parsed->link_libs) add_unique_link_lib(lib);
     if (!parsed->executables.empty()) {
         const ExecutableSpec* matched_exe = &parsed->executables[0];
         bool exact_entry_match = false;
@@ -465,6 +481,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (g_backend_mode == "auto" && !matched_exe->backend.empty()) {
             plan.backend_mode = matched_exe->backend;
         }
+        for (const auto& lib : matched_exe->link_libs) add_unique_link_lib(lib);
         if (plan.bundle_id.empty()) plan.bundle_id = matched_exe->bundle_id;
         if (plan.version.empty()) plan.version = matched_exe->version;
         if (plan.build_number.empty()) plan.build_number = matched_exe->build_number;
@@ -474,6 +491,15 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         if (plan.url_schemes.empty()) plan.url_schemes = matched_exe->url_schemes;
         if (plan.sign_identity.empty()) plan.sign_identity = matched_exe->sign_identity;
+        if (plan.sign_identifier.empty()) plan.sign_identifier = matched_exe->sign_identifier;
+        if (!plan.has_sign_required && matched_exe->has_sign_required) {
+            plan.sign_required = matched_exe->sign_required;
+            plan.has_sign_required = true;
+        }
+        if (plan.run_env.empty()) plan.run_env = matched_exe->run_env;
+        if (plan.run_args.empty()) plan.run_args = matched_exe->run_args;
+        if (plan.run_work_dir.empty()) plan.run_work_dir = matched_exe->run_work_dir;
+        if (plan.post_build.empty()) plan.post_build = matched_exe->post_build;
         if (plan.team_id.empty()) plan.team_id = matched_exe->team_id;
         if (plan.provisioning_profile.empty()) plan.provisioning_profile = matched_exe->provisioning_profile;
         if (plan.entitlements.empty()) plan.entitlements = matched_exe->entitlements;
@@ -585,8 +611,10 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     bool inspect_clang_ast,
     const std::vector<std::string>& extra_link_libs
 ) -> std::expected<void, std::string> {
-    if (!extra_link_libs.empty() && plan.extra_link_libs.empty()) {
-        plan.extra_link_libs = extra_link_libs;
+    for (const auto& lib : extra_link_libs) {
+        if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
+            plan.extra_link_libs.push_back(lib);
+        }
     }
     if (plan.backend_mode.empty() || plan.backend_mode == "auto") {
         plan.backend_mode = g_backend_mode;
@@ -605,7 +633,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             plan.cflags.push_back("-Werror=dangling");
         }
     }
-    const auto& effective_extra_links = extra_link_libs.empty() ? plan.extra_link_libs : extra_link_libs;
+    const auto& effective_extra_links = plan.extra_link_libs;
 
     auto install_root = derive_install_root(runtime_dir);
     bool is_wasm = is_wasm_triple(plan.target_triple);
@@ -1276,8 +1304,10 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         cf_file, runtime_dir, test_mode, target_triple, sysroot, web_profile, subsystem, sanitize, extra_pkg_configs, extra_defines);
     if (!plan_res) return std::unexpected(plan_res.error());
     BuildPlan plan = std::move(*plan_res);
-    if (!extra_link_libs.empty()) {
-        plan.extra_link_libs = extra_link_libs;
+    for (const auto& lib : extra_link_libs) {
+        if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
+            plan.extra_link_libs.push_back(lib);
+        }
     }
     for (const auto& inc : extra_includes) {
         if (inc.empty()) continue;
@@ -2718,7 +2748,11 @@ inline void prune_unpinned_shard_objects(
         std::println(stderr, "{}", w);
     }
     plan.sanitized = sanitize;
-    plan.extra_link_libs = extra_link_libs;
+    for (const auto& lib : extra_link_libs) {
+        if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
+            plan.extra_link_libs.push_back(lib);
+        }
+    }
     for (const auto& inc : extra_includes) {
         if (!inc.empty() && std::find(plan.extra_includes.begin(), plan.extra_includes.end(), inc) == plan.extra_includes.end()) {
             plan.extra_includes.push_back(inc);
@@ -2895,8 +2929,15 @@ inline void prune_unpinned_shard_objects(
         std::filesystem::create_directories(compile_out_bin.parent_path(), out_ec);
     }
 
-    for (const auto& lib : extra_link_libs) {
-        if (lib.find("libtako") != std::string::npos) {
+    std::vector<std::string> eff_link_libs = extra_link_libs;
+    for (const auto& pl : plan.extra_link_libs) {
+        if (!pl.empty() && std::ranges::find(eff_link_libs, pl) == eff_link_libs.end()) {
+            eff_link_libs.push_back(pl);
+        }
+    }
+    for (const auto& lib : eff_link_libs) {
+        const bool is_tako_lib = (lib.find("libtako") != std::string::npos);
+        if (is_tako_lib) {
             plan.cflags.push_back("-DCFIRE_HAS_LIBTAKO=1");
         }
         plan.ldflags.push_back(lib);
@@ -2904,7 +2945,7 @@ inline void prune_unpinned_shard_objects(
         plan.ldflags.push_back("-ldl");
         plan.ldflags.push_back("-lm");
 #if defined(__APPLE__)
-        if (is_macos_target(plan.target_triple, plan.is_ios, is_wasm)) {
+        if (is_tako_lib && is_macos_target(plan.target_triple, plan.is_ios, is_wasm)) {
             plan.ldflags.insert(plan.ldflags.end(), {
                 "-framework", "CoreFoundation",
                 "-framework", "Security",
@@ -4199,6 +4240,7 @@ inline void prune_unpinned_shard_objects(
             for (const auto& rf : plan.resolved_cf_files) add_input(rf);
             for (const auto& bc : plan.resolved_build_cfs) add_input(bc);
             for (const auto& ef : plan.embedded_files) add_input(ef);
+            for (const auto& ll : plan.extra_link_libs) add_input(ll);
             if (!plan.cpp_headers.empty()) {
                 std::error_code hec;
                 for (const auto& [hdr_key, _] : plan.cpp_headers) {

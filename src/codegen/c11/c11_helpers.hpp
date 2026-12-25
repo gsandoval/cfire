@@ -940,12 +940,43 @@ namespace c11_detail {
         }
     }
     std::string stripped = frontend::CheckedFile::strip_pkg_mangle(name);
+    std::string q_pkg, q_leaf;
+    if (name.starts_with("cfire_pkg_") || name.starts_with("cfire_std_")) {
+        q_pkg = frontend::CheckedFile::extract_mangled_pkg(name);
+        q_leaf = stripped;
+    } else if (auto dc = name.find("::"); dc != std::string_view::npos) {
+        q_pkg = std::string(name.substr(0, dc));
+        q_leaf = std::string(name.substr(dc + 2));
+    } else if (auto dot = name.rfind('.'); dot != std::string_view::npos) {
+        q_pkg = std::string(name.substr(0, dot));
+        q_leaf = std::string(name.substr(dot + 1));
+    }
+    auto pkg_matches = [](std::string_view a, std::string_view b) -> bool {
+        if (a.empty() || b.empty()) return false;
+        if (a == b) return true;
+        if (a.size() > b.size() && a.ends_with(b) && a[a.size() - b.size() - 1] == '_') return true;
+        if (b.size() > a.size() && b.ends_with(a) && b[b.size() - a.size() - 1] == '_') return true;
+        return false;
+    };
     for (const auto& sm : mir.structs) {
         if (sm.is_generic_template) continue;
-        if (mir.sym_name(sm.struct_sym) == name || sm.name == name ||
+        std::string_view sym_s = mir.sym_name(sm.struct_sym);
+        if (sym_s == name || sm.name == name ||
             (!sm.package_name.empty() && ((sm.package_name + "." + sm.name) == name ||
-             (sm.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(sm.name)) == name))) {
+             (sm.package_name + "::" + sm.name) == name ||
+             (sm.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(sm.name)) == name ||
+             (sm.package_name + "::" + frontend::CheckedFile::strip_pkg_mangle(sm.name)) == name))) {
             return &sm;
+        }
+        if (!q_pkg.empty() && !q_leaf.empty()) {
+            std::string sm_leaf = frontend::CheckedFile::strip_pkg_mangle(sm.name);
+            std::string sym_leaf = frontend::CheckedFile::strip_pkg_mangle(sym_s);
+            if (sm_leaf == q_leaf || sym_leaf == q_leaf) {
+                std::string sm_mpkg = frontend::CheckedFile::extract_mangled_pkg(sm.name);
+                if (pkg_matches(sm.package_name, q_pkg) || pkg_matches(sm_mpkg, q_pkg)) {
+                    return &sm;
+                }
+            }
         }
     }
     if (!name.starts_with("cfire_pkg_") && name.find('.') == std::string_view::npos) {
@@ -991,12 +1022,43 @@ namespace c11_detail {
         }
     }
     std::string stripped = frontend::CheckedFile::strip_pkg_mangle(name);
+    std::string q_pkg, q_leaf;
+    if (name.starts_with("cfire_pkg_") || name.starts_with("cfire_std_")) {
+        q_pkg = frontend::CheckedFile::extract_mangled_pkg(name);
+        q_leaf = stripped;
+    } else if (auto dc = name.find("::"); dc != std::string_view::npos) {
+        q_pkg = std::string(name.substr(0, dc));
+        q_leaf = std::string(name.substr(dc + 2));
+    } else if (auto dot = name.rfind('.'); dot != std::string_view::npos) {
+        q_pkg = std::string(name.substr(0, dot));
+        q_leaf = std::string(name.substr(dot + 1));
+    }
+    auto pkg_matches = [](std::string_view a, std::string_view b) -> bool {
+        if (a.empty() || b.empty()) return false;
+        if (a == b) return true;
+        if (a.size() > b.size() && a.ends_with(b) && a[a.size() - b.size() - 1] == '_') return true;
+        if (b.size() > a.size() && b.ends_with(a) && b[b.size() - a.size() - 1] == '_') return true;
+        return false;
+    };
     for (const auto& em : mir.enums) {
         if (em.is_generic_template) continue;
-        if (mir.sym_name(em.enum_sym) == name || em.name == name ||
+        std::string_view sym_s = mir.sym_name(em.enum_sym);
+        if (sym_s == name || em.name == name ||
             (!em.package_name.empty() && ((em.package_name + "." + em.name) == name ||
-             (em.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(em.name)) == name))) {
+             (em.package_name + "::" + em.name) == name ||
+             (em.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(em.name)) == name ||
+             (em.package_name + "::" + frontend::CheckedFile::strip_pkg_mangle(em.name)) == name))) {
             return &em;
+        }
+        if (!q_pkg.empty() && !q_leaf.empty()) {
+            std::string em_leaf = frontend::CheckedFile::strip_pkg_mangle(em.name);
+            std::string sym_leaf = frontend::CheckedFile::strip_pkg_mangle(sym_s);
+            if (em_leaf == q_leaf || sym_leaf == q_leaf) {
+                std::string em_mpkg = frontend::CheckedFile::extract_mangled_pkg(em.name);
+                if (pkg_matches(em.package_name, q_pkg) || pkg_matches(em_mpkg, q_pkg)) {
+                    return &em;
+                }
+            }
         }
     }
     if (!name.starts_with("cfire_pkg_") && name.find('.') == std::string_view::npos) {

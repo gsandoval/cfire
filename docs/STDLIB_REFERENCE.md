@@ -256,6 +256,10 @@ fn main() {
 | `build.Executable` | manifest | In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`). |
 | `build.App` | manifest | In `build.cf`: alias for `build.Executable(...)`. |
 | `build.Library` | manifest | In `build.cf`: declares a static or shared library target. |
+| `build.Task` | manifest | In `build.cf`: declares a named runnable workflow task (`build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })`). |
+| `build.Workspace` | manifest | In `build.cf`: declares a multi-project monorepo workspace (`build.Workspace({ Members: [...] })`). |
+| `build.TaskTarget` | manifest | In `build.cf`: what `build.Task` returns. |
+| `build.WorkspaceTarget` | manifest | In `build.cf`: what `build.Workspace` returns. |
 | `build.Test` | manifest | In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`). |
 | `build.Step` | manifest | In `build.cf`: a code-generation step run when its inputs are newer than its outputs. |
 | `build.CC` | manifest | In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`). |
@@ -300,10 +304,17 @@ fn main() {
 | `fn Defines(defs: any)` | `(buildsys manifest)` | Adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map) for `import cpp` headers and native targets. Options: `defs: any` (required) | `build.Defines({ STB_IMAGE_IMPLEMENTATION: true, BUFFER_SIZE: "4096" })` |
 | `fn PkgConfig(pkg: any)` | `(buildsys manifest)` | Queries `pkg-config --cflags --libs` for a package name or list of package names (`str` or `[]str`) and links the resolved flags into the build. Options: `pkg: any` (required) | `build.PkgConfig(["libssh", "libzstd"])` |
 | `fn Libraries(libs: any)` | `(buildsys manifest)` | Adds one or more native libraries (`str` or `[]str`) to the linker flags. Options: `libs: any` (required) | `build.Libraries(["sqlite3", "z"])` |
+| `fn LinkLibs(paths: any)` | `(buildsys manifest)` | Adds one or more explicit static/shared archive file paths (`str` or `[]str`, mirroring CLI `--link-lib`). Options: `paths: any` (required) | `build.LinkLibs(["vendor/libfoo.a"])` |
 | `fn Includes(dirs: any)` | `(buildsys manifest)` | Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers. Options: `dirs: any` (required) | `build.Includes(["include", "third_party/inc"])` |
 | `fn Frameworks(frameworks: any)` | `(buildsys manifest)` | Adds one or more Apple frameworks (`str` or `[]str`) on macOS/iOS builds. Options: `frameworks: any` (required) | `build.Frameworks(["Cocoa", "Metal"])` |
 | `fn os() -> str` | `(compile-time constant)` | Returns the target operating system identifier (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`). | `if build.os() == "macos" { ... }` |
 | `fn arch() -> str` | `(compile-time constant)` | Returns the target CPU architecture identifier (`"arm64"`, `"x86_64"`, `"wasm32"`). | `if build.arch() == "arm64" { ... }` |
+| `fn Task(name_or_cfg: any, cfg: any = none) -> TaskTarget` | `(buildsys manifest)` | Declares a named runnable task (`cfire task <name>`) with `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, and `Outputs`. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `smoke := build.Task("smoke", { Description: "Run smoke check", DependsOn: [App], Command: build.out(App), Args: ["smoke"] })` |
+| `fn Workspace(cfg: any) -> WorkspaceTarget` | `(buildsys manifest)` | Declares a monorepo workspace listing member project directories (`Members: ["engine", "web"]`). Options: `cfg: any` (required) | `Workspace := build.Workspace({ Members: ["engine", "web"] })` |
+| `fn env(key: str, default_val: str = "") -> str` | `(compile-time constant)` | Reads an environment variable at manifest evaluation time (returning `default_val` when unset). Options: `key: str` (required) `default_val: str` (default `""`) | `home := build.env("HOME")` |
+| `fn out(target: any) -> str` | `(compile-time constant)` | Returns the output binary path placeholder for a declared `Executable` target (resolved by `cfire task`). Options: `target: any` (required) | `Command: build.out(App)` |
+| `fn manifest_dir() -> str` | `(compile-time constant)` | Returns the directory containing the current `build.cf` manifest. | `root := build.manifest_dir()` |
+| `fn cfire_bin() -> str` | `(compile-time constant)` | Returns the path of the running `cfire` compiler binary. | `Command: build.cfire_bin()` |
 
 ### `core:cli` (`cli`) — Command-Line Argument Parser & Interactive Prompts (`core:cli`)
 

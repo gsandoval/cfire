@@ -8577,6 +8577,21 @@
                 frontend::TypeId t_type = (!cd->type_args.empty() && cd->type_args[0].is_valid())
                     ? cd->type_args[0]
                     : ((dst_t.is_valid() && tt_.get(dst_t).kind == frontend::TypeKind::Fallible) ? tt_.unwrap_fallible(dst_t) : frontend::TypeId::Unknown());
+                if (dst_t.is_valid() && tt_.get(dst_t).kind == frontend::TypeKind::Fallible) {
+                    frontend::TypeId dst_ok = tt_.unwrap_fallible(dst_t);
+                    if (dst_ok.is_valid() && !dst_ok.is_unknown() &&
+                        tt_.get(t_type).kind != frontend::TypeKind::Slice &&
+                        tt_.get(t_type).kind != frontend::TypeKind::Optional &&
+                        tt_.get(t_type).kind != frontend::TypeKind::Map) {
+                        const auto& td0 = tt_.get(t_type);
+                        std::string_view qn0 = td0.base_name.empty() ? std::string_view(td0.name) : std::string_view(td0.base_name);
+                        const bool t0_known = (t_type == frontend::TypeId::Str() || t_type == frontend::TypeId::Bool() ||
+                            is_json_value_type(tt_, t_type) ||
+                            find_concrete_struct(mir_, qn0, td0.type_args) != nullptr ||
+                            find_concrete_enum(mir_, qn0, td0.type_args) != nullptr);
+                        if (!t0_known) t_type = dst_ok;
+                    }
+                }
                 frontend::TypeId at = operand_mir_type(fn, lmap, mc.args[0]);
                 std::string av = emit_operand(fi, fn, mc.args[0], out, mc.span, false);
                 const auto& atd = tt_.get(at);

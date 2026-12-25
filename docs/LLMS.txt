@@ -321,6 +321,10 @@ Types:
 - `Executable`: In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`).
 - `App`: In `build.cf`: alias for `build.Executable(...)`.
 - `Library`: In `build.cf`: declares a static or shared library target.
+- `Task`: In `build.cf`: declares a named runnable workflow task (`build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })`).
+- `Workspace`: In `build.cf`: declares a multi-project monorepo workspace (`build.Workspace({ Members: [...] })`).
+- `TaskTarget`: In `build.cf`: what `build.Task` returns.
+- `WorkspaceTarget`: In `build.cf`: what `build.Workspace` returns.
 - `Test`: In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`).
 - `Step`: In `build.cf`: a code-generation step run when its inputs are newer than its outputs.
 - `CC`: In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`).
@@ -363,10 +367,17 @@ Functions & Methods:
 - `fn Defines(defs: any)` (call: `build.Defines`): Adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map) for `import cpp` headers and native targets. Parameters: `defs: any` ()
 - `fn PkgConfig(pkg: any)` (call: `build.PkgConfig`): Queries `pkg-config --cflags --libs` for a package name or list of package names (`str` or `[]str`) and links the resolved flags into the build. Parameters: `pkg: any` ()
 - `fn Libraries(libs: any)` (call: `build.Libraries`): Adds one or more native libraries (`str` or `[]str`) to the linker flags. Parameters: `libs: any` ()
+- `fn LinkLibs(paths: any)` (call: `build.LinkLibs`): Adds one or more explicit static/shared archive file paths (`str` or `[]str`, mirroring CLI `--link-lib`). Parameters: `paths: any` ()
 - `fn Includes(dirs: any)` (call: `build.Includes`): Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers. Parameters: `dirs: any` ()
 - `fn Frameworks(frameworks: any)` (call: `build.Frameworks`): Adds one or more Apple frameworks (`str` or `[]str`) on macOS/iOS builds. Parameters: `frameworks: any` ()
 - `fn os() -> str` (call: `build.os`): Returns the target operating system identifier (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`).
 - `fn arch() -> str` (call: `build.arch`): Returns the target CPU architecture identifier (`"arm64"`, `"x86_64"`, `"wasm32"`).
+- `fn Task(name_or_cfg: any, cfg: any = none) -> TaskTarget` (call: `build.Task`): Declares a named runnable task (`cfire task <name>`) with `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, and `Outputs`. Parameters: `name_or_cfg: any` () `cfg: any` ()
+- `fn Workspace(cfg: any) -> WorkspaceTarget` (call: `build.Workspace`): Declares a monorepo workspace listing member project directories (`Members: ["engine", "web"]`). Parameters: `cfg: any` ()
+- `fn env(key: str, default_val: str = "") -> str` (call: `build.env`): Reads an environment variable at manifest evaluation time (returning `default_val` when unset). Parameters: `key: str` () `default_val: str` ()
+- `fn out(target: any) -> str` (call: `build.out`): Returns the output binary path placeholder for a declared `Executable` target (resolved by `cfire task`). Parameters: `target: any` ()
+- `fn manifest_dir() -> str` (call: `build.manifest_dir`): Returns the directory containing the current `build.cf` manifest.
+- `fn cfire_bin() -> str` (call: `build.cfire_bin`): Returns the path of the running `cfire` compiler binary.
 
 ### `import "core:cli"` (alias: `cli`)
 Generates zero-boilerplate command-line flag parsers from struct field tags

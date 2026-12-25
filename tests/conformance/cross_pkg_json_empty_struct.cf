@@ -1,0 +1,33 @@
+// expect: stdout
+// | cross pkg json ok
+
+// --- file: storefront/types.cf
+package storefront
+
+pub type AdminEmptyReq struct {}
+
+pub type NonEmptyReq struct {
+    name: str
+}
+
+// --- file: main.cf (entry)
+package main
+
+import "core:json"
+import "./storefront"
+
+fn strict_empty_ok(raw: str) -> bool {
+    _ = json.parse_strict[storefront.AdminEmptyReq](raw) or { return false }
+    return true
+}
+
+fn main() {
+    a := try json.parse[storefront.AdminEmptyReq]("{}")
+    s := json.stringify(a)
+    assert_eq(s, "{}")
+    assert(strict_empty_ok("{}"))
+    assert(!strict_empty_ok("{\"unexpected\":1}"))
+    b := try json.parse[storefront.NonEmptyReq]("{\"name\":\"hi\"}")
+    assert_eq(b.name, "hi")
+    println("cross pkg json ok")
+}

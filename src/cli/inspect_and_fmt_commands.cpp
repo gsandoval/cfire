@@ -7,6 +7,7 @@
 #include "usage.hpp"
 #include "../formatter.hpp"
 #include "../build/symbolizer.hpp"
+#include "../build/tasks.hpp"
 #include "../build/deps.hpp"
 #include "../frontend/display_path.hpp"
 #include "../../runtime/detail/cfire_demangle.hpp"
@@ -263,6 +264,7 @@ auto run_inspect_and_fmt_commands(std::string_view sub, int argc, char** argv, c
     if (sub == "fmt") {
         bool check_only = false;
         bool to_stdout = false;
+        std::vector<std::string> fmt_members;
         std::filesystem::path target_path = ".";
         for (int i = 2; i < argc; ++i) {
             std::string_view arg = argv[i];
@@ -270,13 +272,21 @@ auto run_inspect_and_fmt_commands(std::string_view sub, int argc, char** argv, c
                 check_only = true;
             } else if (arg == "--stdout") {
                 to_stdout = true;
+            } else if (arg == "--member" && i + 1 < argc) {
+                fmt_members.emplace_back(argv[++i]);
+            } else if (arg.starts_with("--member=")) {
+                fmt_members.emplace_back(arg.substr(9));
             } else if (arg.starts_with("-")) {
                 // an unknown flag must not fall through to rewriting files in place.
-                std::println(stderr, "error: unknown flag '{}' for 'cfire fmt' (expected --check or --stdout)", arg);
+                std::println(stderr, "error: unknown flag '{}' for 'cfire fmt' (expected --check, --stdout, --member)", arg);
                 return 2;
             } else {
                 target_path = arg;
             }
+        }
+        if (auto ws_rc = cfire::build::try_run_workspace_fanout(
+                "fmt", target_path, fmt_members, argc, argv, runtime_dir, false)) {
+            return *ws_rc;
         }
         auto res = cfire::fmt::format_path(target_path, check_only, to_stdout);
         if (!res) {

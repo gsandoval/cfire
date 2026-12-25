@@ -2055,7 +2055,7 @@ syncCfireThemeBtn();
         <select class="mobile-topic-select" id="ref-mobile-pane-select" aria-label="Jump to module" onchange="if(this.value)navigateToRefPane(this.value)">
           <option value="overview">Overview (42 Modules)</option>
           <option value="mod-builtin">builtin (203 fns)</option>
-          <option value="mod-build">core:build (23 fns)</option>
+          <option value="mod-build">core:build (30 fns)</option>
           <option value="mod-cli">core:cli (6 fns)</option>
           <option value="mod-collections">core:collections (89 fns)</option>
           <option value="mod-aes">core:crypto/aes (8 fns)</option>
@@ -2114,7 +2114,7 @@ syncCfireThemeBtn();
         </ul>
         <h4>Foundational Core (28)</h4>
         <ul class="sidebar-module-list" style="list-style: none; padding: 0;">
-          <li class="nav-item"><a href="#mod-build" id="nav-pane-mod-build" onclick="navigateToRefPane('mod-build'); return false;"><code>core:build</code> <span style="color:var(--muted);font-size:0.75rem;">(23)</span></a></li>
+          <li class="nav-item"><a href="#mod-build" id="nav-pane-mod-build" onclick="navigateToRefPane('mod-build'); return false;"><code>core:build</code> <span style="color:var(--muted);font-size:0.75rem;">(30)</span></a></li>
           <li class="nav-item"><a href="#mod-cli" id="nav-pane-mod-cli" onclick="navigateToRefPane('mod-cli'); return false;"><code>core:cli</code> <span style="color:var(--muted);font-size:0.75rem;">(6)</span></a></li>
           <li class="nav-item"><a href="#mod-collections" id="nav-pane-mod-collections" onclick="navigateToRefPane('mod-collections'); return false;"><code>core:collections</code> <span style="color:var(--muted);font-size:0.75rem;">(89)</span></a></li>
           <li class="nav-item"><a href="#mod-aes" id="nav-pane-mod-aes" onclick="navigateToRefPane('mod-aes'); return false;"><code>core:crypto/aes</code> <span style="color:var(--muted);font-size:0.75rem;">(8)</span></a></li>
@@ -2406,7 +2406,7 @@ device passcode verification via Apple <code>LocalAuthentication</code>.</div>
           <a href="#mod-build" class="ref-mod-card" onclick="navigateToRefPane('mod-build'); return false;">
             <div class="ref-mod-card-head">
               <span class="ref-mod-card-code">core:build</span>
-              <span class="ref-mod-card-count">23 fns</span>
+              <span class="ref-mod-card-count">30 fns</span>
             </div>
             <div class="ref-mod-card-title">Declarative Project &amp; Cross-Platform Build System (`build.cf`) (`core:build`)</div>
             <div class="ref-mod-card-desc">Declarative build manifest module (<code>build.cf</code>) for configuring packages (<code>build.Package</code>),
@@ -2869,7 +2869,7 @@ native/GUI/WebAssembly/iOS executables (<code>build.Executable</code>, <code>bui
 <code>build.Ninja</code>, <code>build.Git</code>, <code>build.Archive</code>), native pkg-config/library/include/define/framework
 settings (<code>build.PkgConfig</code>, <code>build.Link</code>, <code>build.Libraries</code>, <code>build.Include</code>, <code>build.Includes</code>,
 <code>build.Define</code>, <code>build.Defines</code>, <code>build.Frameworks</code>), and compile-time host/target queries
-(<code>build.os()</code>, <code>build.arch()</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(compiler-integrated)</code> &bull; Namespace: <code>build.*</code> &bull; 23 exported functions</small></p>
+(<code>build.os()</code>, <code>build.arch()</code>). <br/><small style="color:var(--muted)">Auto-linked flags: <code>(compiler-integrated)</code> &bull; Namespace: <code>build.*</code> &bull; 30 exported functions</small></p>
         <div class="code-header"><span class="tag-cf">Practical Workflow Example (.cf)</span></div>
         <pre><code>package main
 
@@ -2895,6 +2895,10 @@ fn main() {
             <tr><td><code>build.Executable</code></td><td>manifest</td><td>In <code>build.cf</code>: declares an executable target (<code>build.Executable(name, { Entry: ... })</code>).</td></tr>
             <tr><td><code>build.App</code></td><td>manifest</td><td>In <code>build.cf</code>: alias for <code>build.Executable(...)</code>.</td></tr>
             <tr><td><code>build.Library</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a static or shared library target.</td></tr>
+            <tr><td><code>build.Task</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a named runnable workflow task (<code>build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })</code>).</td></tr>
+            <tr><td><code>build.Workspace</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a multi-project monorepo workspace (<code>build.Workspace({ Members: [...] })</code>).</td></tr>
+            <tr><td><code>build.TaskTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Task</code> returns.</td></tr>
+            <tr><td><code>build.WorkspaceTarget</code></td><td>manifest</td><td>In <code>build.cf</code>: what <code>build.Workspace</code> returns.</td></tr>
             <tr><td><code>build.Test</code></td><td>manifest</td><td>In <code>build.cf</code>: declares a parameterized test/benchmark suite (<code>Entry</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code>, <code>Filter</code>, <code>FuzzRuns</code>, <code>Seed</code>, <code>BenchTime</code>, <code>Release</code>, <code>Sanitize</code>).</td></tr>
             <tr><td><code>build.Step</code></td><td>manifest</td><td>In <code>build.cf</code>: a code-generation step run when its inputs are newer than its outputs.</td></tr>
             <tr><td><code>build.CC</code></td><td>manifest</td><td>In <code>build.cf</code>: compiles C or C++ sources into the project (<code>build.CC({ Sources: [...] })</code>).</td></tr>
@@ -2941,10 +2945,17 @@ fn main() {
             <tr><td><code>fn Defines(defs: any)</code></td><td><code>(buildsys manifest)</code></td><td>Adds one or more C/C++ preprocessor macro definitions (<code>str</code>, <code>[]str</code>, or <code>{ KEY: VALUE }</code> map) for <code>import cpp</code> headers and native targets.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>defs: any</code> — </li></ul><br/><code>build.Defines({ STB_IMAGE_IMPLEMENTATION: true, BUFFER_SIZE: &quot;4096&quot; })</code></td></tr>
             <tr><td><code>fn PkgConfig(pkg: any)</code></td><td><code>(buildsys manifest)</code></td><td>Queries <code>pkg-config --cflags --libs</code> for a package name or list of package names (<code>str</code> or <code>[]str</code>) and links the resolved flags into the build.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>pkg: any</code> — </li></ul><br/><code>build.PkgConfig([&quot;libssh&quot;, &quot;libzstd&quot;])</code></td></tr>
             <tr><td><code>fn Libraries(libs: any)</code></td><td><code>(buildsys manifest)</code></td><td>Adds one or more native libraries (<code>str</code> or <code>[]str</code>) to the linker flags.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>libs: any</code> — </li></ul><br/><code>build.Libraries([&quot;sqlite3&quot;, &quot;z&quot;])</code></td></tr>
+            <tr><td><code>fn LinkLibs(paths: any)</code></td><td><code>(buildsys manifest)</code></td><td>Adds one or more explicit static/shared archive file paths (<code>str</code> or <code>[]str</code>, mirroring CLI <code>--link-lib</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>paths: any</code> — </li></ul><br/><code>build.LinkLibs([&quot;vendor/libfoo.a&quot;])</code></td></tr>
             <tr><td><code>fn Includes(dirs: any)</code></td><td><code>(buildsys manifest)</code></td><td>Adds one or more header search directories (<code>str</code> or <code>[]str</code>) for <code>import cpp</code> headers.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>dirs: any</code> — </li></ul><br/><code>build.Includes([&quot;include&quot;, &quot;third_party/inc&quot;])</code></td></tr>
             <tr><td><code>fn Frameworks(frameworks: any)</code></td><td><code>(buildsys manifest)</code></td><td>Adds one or more Apple frameworks (<code>str</code> or <code>[]str</code>) on macOS/iOS builds.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>frameworks: any</code> — </li></ul><br/><code>build.Frameworks([&quot;Cocoa&quot;, &quot;Metal&quot;])</code></td></tr>
             <tr><td><code>fn os() -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Returns the target operating system identifier (<code>&quot;macos&quot;</code>, <code>&quot;linux&quot;</code>, <code>&quot;windows&quot;</code>, <code>&quot;ios&quot;</code>, <code>&quot;wasm&quot;</code>).<br/><code>if build.os() == &quot;macos&quot; { ... }</code></td></tr>
             <tr><td><code>fn arch() -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Returns the target CPU architecture identifier (<code>&quot;arm64&quot;</code>, <code>&quot;x86_64&quot;</code>, <code>&quot;wasm32&quot;</code>).<br/><code>if build.arch() == &quot;arm64&quot; { ... }</code></td></tr>
+            <tr><td><code>fn Task(name_or_cfg: any, cfg: any = none) -&gt; TaskTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares a named runnable task (<code>cfire task &lt;name&gt;</code>) with <code>Description</code>, <code>DependsOn</code>, <code>Command</code>, <code>Args</code>, <code>Steps</code>, <code>WorkDir</code>, <code>Env</code>, <code>Inputs</code>, and <code>Outputs</code>.<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>name_or_cfg: any</code> — </li><li><code>cfg: any</code> <em>(default: <code>none</code>)</em> — </li></ul><br/><code>smoke := build.Task(&quot;smoke&quot;, { Description: &quot;Run smoke check&quot;, DependsOn: [App], Command: build.out(App), Args: [&quot;smoke&quot;] })</code></td></tr>
+            <tr><td><code>fn Workspace(cfg: any) -&gt; WorkspaceTarget</code></td><td><code>(buildsys manifest)</code></td><td>Declares a monorepo workspace listing member project directories (<code>Members: [&quot;engine&quot;, &quot;web&quot;]</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>cfg: any</code> — </li></ul><br/><code>Workspace := build.Workspace({ Members: [&quot;engine&quot;, &quot;web&quot;] })</code></td></tr>
+            <tr><td><code>fn env(key: str, default_val: str = &quot;&quot;) -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Reads an environment variable at manifest evaluation time (returning <code>default_val</code> when unset).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>key: str</code> — </li><li><code>default_val: str</code> <em>(default: <code>&quot;&quot;</code>)</em> — </li></ul><br/><code>home := build.env(&quot;HOME&quot;)</code></td></tr>
+            <tr><td><code>fn out(target: any) -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Returns the output binary path placeholder for a declared <code>Executable</code> target (resolved by <code>cfire task</code>).<br/><strong>Parameters / Options:</strong><ul class="param-docs"><li><code>target: any</code> — </li></ul><br/><code>Command: build.out(App)</code></td></tr>
+            <tr><td><code>fn manifest_dir() -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Returns the directory containing the current <code>build.cf</code> manifest.<br/><code>root := build.manifest_dir()</code></td></tr>
+            <tr><td><code>fn cfire_bin() -&gt; str</code></td><td><code>(compile-time constant)</code></td><td>Returns the path of the running <code>cfire</code> compiler binary.<br/><code>Command: build.cfire_bin()</code></td></tr>
           </tbody>
         </table></div>
         <nav class="chapter-pager" aria-label="Module Pagination">

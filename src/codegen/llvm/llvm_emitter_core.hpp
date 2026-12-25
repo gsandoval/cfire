@@ -442,6 +442,45 @@ private:
             std::string base = stripped.substr(0, br);
             if (auto it = structs_by_name_.find(base); it != structs_by_name_.end()) return it->second;
         }
+        std::string q_pkg, q_leaf;
+        if (name.starts_with("cfire_pkg_") || name.starts_with("cfire_std_")) {
+            q_pkg = frontend::CheckedFile::extract_mangled_pkg(name);
+            q_leaf = stripped;
+        } else if (auto dc = name.find("::"); dc != std::string_view::npos) {
+            q_pkg = std::string(name.substr(0, dc));
+            q_leaf = std::string(name.substr(dc + 2));
+        } else if (auto dot = name.rfind('.'); dot != std::string_view::npos) {
+            q_pkg = std::string(name.substr(0, dot));
+            q_leaf = std::string(name.substr(dot + 1));
+        }
+        auto pkg_matches = [](std::string_view a, std::string_view b) -> bool {
+            if (a.empty() || b.empty()) return false;
+            if (a == b) return true;
+            if (a.size() > b.size() && a.ends_with(b) && a[a.size() - b.size() - 1] == '_') return true;
+            if (b.size() > a.size() && b.ends_with(a) && b[b.size() - a.size() - 1] == '_') return true;
+            return false;
+        };
+        if (!q_pkg.empty() && !q_leaf.empty()) {
+            for (const auto& sm : mir_.structs) {
+                if (sm.is_generic_template) continue;
+                std::string_view sym_s = mir_.sym_name(sm.struct_sym);
+                if (sym_s == name || sm.name == name ||
+                    (!sm.package_name.empty() && ((sm.package_name + "." + sm.name) == name ||
+                     (sm.package_name + "::" + sm.name) == name ||
+                     (sm.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(sm.name)) == name ||
+                     (sm.package_name + "::" + frontend::CheckedFile::strip_pkg_mangle(sm.name)) == name))) {
+                    return &sm;
+                }
+                std::string sm_leaf = frontend::CheckedFile::strip_pkg_mangle(sm.name);
+                std::string sym_leaf = frontend::CheckedFile::strip_pkg_mangle(sym_s);
+                if (sm_leaf == q_leaf || sym_leaf == q_leaf) {
+                    std::string sm_mpkg = frontend::CheckedFile::extract_mangled_pkg(sm.name);
+                    if (pkg_matches(sm.package_name, q_pkg) || pkg_matches(sm_mpkg, q_pkg)) {
+                        return &sm;
+                    }
+                }
+            }
+        }
         if (auto dot = stripped.rfind('.'); dot != std::string::npos) {
             std::string tail = stripped.substr(dot + 1);
             if (auto it = structs_by_name_.find(tail); it != structs_by_name_.end()) return it->second;
@@ -463,6 +502,45 @@ private:
         if (auto br = stripped.find('['); br != std::string::npos) {
             std::string base = stripped.substr(0, br);
             if (auto it = enums_by_name_.find(base); it != enums_by_name_.end()) return it->second;
+        }
+        std::string q_pkg, q_leaf;
+        if (name.starts_with("cfire_pkg_") || name.starts_with("cfire_std_")) {
+            q_pkg = frontend::CheckedFile::extract_mangled_pkg(name);
+            q_leaf = stripped;
+        } else if (auto dc = name.find("::"); dc != std::string_view::npos) {
+            q_pkg = std::string(name.substr(0, dc));
+            q_leaf = std::string(name.substr(dc + 2));
+        } else if (auto dot = name.rfind('.'); dot != std::string_view::npos) {
+            q_pkg = std::string(name.substr(0, dot));
+            q_leaf = std::string(name.substr(dot + 1));
+        }
+        auto pkg_matches = [](std::string_view a, std::string_view b) -> bool {
+            if (a.empty() || b.empty()) return false;
+            if (a == b) return true;
+            if (a.size() > b.size() && a.ends_with(b) && a[a.size() - b.size() - 1] == '_') return true;
+            if (b.size() > a.size() && b.ends_with(a) && b[b.size() - a.size() - 1] == '_') return true;
+            return false;
+        };
+        if (!q_pkg.empty() && !q_leaf.empty()) {
+            for (const auto& em : mir_.enums) {
+                if (em.is_generic_template) continue;
+                std::string_view sym_s = mir_.sym_name(em.enum_sym);
+                if (sym_s == name || em.name == name ||
+                    (!em.package_name.empty() && ((em.package_name + "." + em.name) == name ||
+                     (em.package_name + "::" + em.name) == name ||
+                     (em.package_name + "." + frontend::CheckedFile::strip_pkg_mangle(em.name)) == name ||
+                     (em.package_name + "::" + frontend::CheckedFile::strip_pkg_mangle(em.name)) == name))) {
+                    return &em;
+                }
+                std::string em_leaf = frontend::CheckedFile::strip_pkg_mangle(em.name);
+                std::string sym_leaf = frontend::CheckedFile::strip_pkg_mangle(sym_s);
+                if (em_leaf == q_leaf || sym_leaf == q_leaf) {
+                    std::string em_mpkg = frontend::CheckedFile::extract_mangled_pkg(em.name);
+                    if (pkg_matches(em.package_name, q_pkg) || pkg_matches(em_mpkg, q_pkg)) {
+                        return &em;
+                    }
+                }
+            }
         }
         if (auto dot = stripped.rfind('.'); dot != std::string::npos) {
             std::string tail = stripped.substr(dot + 1);

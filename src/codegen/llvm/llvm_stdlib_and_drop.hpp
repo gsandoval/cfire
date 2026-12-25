@@ -1811,6 +1811,14 @@
             frontend::TypeId dst_t = place_type(*dest);
             frontend::TypeId tt = (!type_args.empty() && type_args[0].is_valid()) ? resolve_type(type_args[0])
                 : ((tt_.get(dst_t).kind == frontend::TypeKind::Fallible) ? resolve_type(tt_.unwrap_fallible(dst_t)) : frontend::TypeId::Unknown());
+            if (tt_.get(dst_t).kind == frontend::TypeKind::Fallible) {
+                frontend::TypeId unwrap_t = resolve_type(tt_.unwrap_fallible(dst_t));
+                if (unwrap_t.is_valid() && !unwrap_t.is_unknown() &&
+                    !is_json_value_type(tt) && !find_struct_meta(tt) && !find_enum_meta(tt) &&
+                    (is_json_value_type(unwrap_t) || find_struct_meta(unwrap_t) || find_enum_meta(unwrap_t))) {
+                    tt = unwrap_t;
+                }
+            }
             auto [sp, sl] = is_slice_like_type(operand_type(args[0]))
                 ? [&]() {
                       std::string vv = emit_operand(args[0], operand_type(args[0]), span);
