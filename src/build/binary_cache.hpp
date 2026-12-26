@@ -130,9 +130,9 @@ public:
         std::filesystem::permissions(tmp, exe_perms, std::filesystem::perm_options::replace, ec);
         ec.clear();
 #endif
-        std::filesystem::rename(tmp, out_bin, ec);
-        if (ec) {
-            std::filesystem::remove(tmp, ec);
+        if (!atomic_replace_file(tmp, out_bin, ec)) {
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp, rm_ec);
             return false;
         }
 
@@ -184,9 +184,9 @@ public:
         std::filesystem::permissions(tmp_bin, exe_perms, std::filesystem::perm_options::replace, ec);
         ec.clear();
 #endif
-        std::filesystem::rename(tmp_bin, cached_bin, ec);
-        if (ec) {
-            std::filesystem::remove(tmp_bin, ec);
+        if (!atomic_replace_file(tmp_bin, cached_bin, ec)) {
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp_bin, rm_ec);
             return;
         }
         std::filesystem::last_write_time(cached_bin, std::filesystem::file_time_type::clock::now(), ec);

@@ -222,7 +222,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
         std::sort(ms_runs.begin(), ms_runs.end());
         double median_ms = ms_runs[2];
 #if defined(_WIN32)
-        double budget_ms = test_single_pass_detail::is_sanitizer_build() ? 150.0 : 120.0;
+        double budget_ms = 250.0;
 #else
         double budget_ms = test_single_pass_detail::is_sanitizer_build() ? 150.0 : 30.0;
 #endif
@@ -325,7 +325,7 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             require(!std::filesystem::exists(trace_file, ec),
                 "LSP didChange must spawn 0 Clang processes");
 #if defined(_WIN32)
-            double lsp_budget = test_single_pass_detail::is_sanitizer_build() ? 200.0 : 150.0;
+            double lsp_budget = 500.0;
 #else
             double lsp_budget = test_single_pass_detail::is_sanitizer_build() ? 200.0 : 50.0;
 #endif

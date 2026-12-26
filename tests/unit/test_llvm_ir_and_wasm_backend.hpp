@@ -1309,13 +1309,15 @@ fn main() {
             const char* build_flags;
             bool run_san;
         };
-        const std::vector<ModeSpec> modes = {
+        std::vector<ModeSpec> modes = {
             {"c",            "--backend=c --no-cache",               false},
             {"llvm",         "--backend=llvm --no-cache",            false},
             {"cpp",          "--backend=cpp --no-cache",             false},
-            {"cpp+sanitize", "--backend=cpp --sanitize --no-cache",  true},
-            {"c+sanitize",   "--backend=c --sanitize --no-cache",    true},
         };
+        if constexpr (kHostAsanSupported) {
+            modes.push_back({"cpp+sanitize", "--backend=cpp --sanitize --no-cache",  true});
+            modes.push_back({"c+sanitize",   "--backend=c --sanitize --no-cache",    true});
+        }
 
         std::string baseline;
         for (const auto& m : modes) {
@@ -1643,8 +1645,7 @@ fn main() {
             }
             cfire::build::g_backend_mode = "auto";
             cfire::build::g_no_binary_cache = false;
-#if !defined(_WIN32)
-            {
+            if constexpr (kHostAsanSupported) {
                 auto asan_bin = pdir.path / "parity_c_asan";
                 int rc_b = 0;
                 std::string out_b = cfire::bridge::run_command_capture(
@@ -1658,7 +1659,6 @@ fn main() {
                 require(rc_r == 0 && out_r == ref_out,
                     std::format("3-backend parity c+ASan run failed (rc={}): {}", rc_r, out_r));
             }
-#endif
         }
 
         // str(<view>) & escaping string-view materialization UAF regression across cpp/c/llvm + c+ASan
@@ -1816,8 +1816,7 @@ fn main() {
             }
             cfire::build::g_backend_mode = "auto";
             cfire::build::g_no_binary_cache = false;
-#if !defined(_WIN32)
-            {
+            if constexpr (kHostAsanSupported) {
                 auto asan_bin = sdir.path / "str_view_c_asan";
                 int rc_b = 0;
                 std::string out_b = cfire::bridge::run_command_capture(
@@ -1831,7 +1830,6 @@ fn main() {
                 require(rc_r == 0 && out_r.contains(want),
                     std::format("str-view parity c+ASan run failed (rc={}) expected '{}' got '{}'", rc_r, want, out_r));
             }
-#endif
         }
 
         // Incremental cache-hit test (dom + app + app_test.cf) on --backend=c and --backend=llvm

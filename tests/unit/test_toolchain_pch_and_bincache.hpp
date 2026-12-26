@@ -376,6 +376,75 @@ void test_toolchain_pch_and_binary_caching([[maybe_unused]] const std::filesyste
         auto run_hit = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(out_dbg.string()) + " 2>&1", rc);
         require(rc == 0 && run_hit.contains("cache_ok"), "BinaryCache restored binary executes cleanly");
 
+        // Regression: normalize_target_executable_path + extensionless output path on cache miss & hit
+        {
+            require(cfire::build::normalize_target_executable_path("foo", "x86_64-pc-windows-gnu") ==
+                        std::filesystem::path("foo.exe"),
+                    "normalize_target_executable_path appends .exe for Windows target");
+            require(cfire::build::normalize_target_executable_path("foo.exe", "x86_64-pc-windows-gnu") ==
+                        std::filesystem::path("foo.exe"),
+                    "normalize_target_executable_path preserves existing .exe");
+            require(cfire::build::normalize_target_executable_path("foo.dll", "x86_64-pc-windows-gnu") ==
+                        std::filesystem::path("foo.dll"),
+                    "normalize_target_executable_path preserves .dll");
+            require(cfire::build::normalize_target_executable_path("foo", "x86_64-unknown-linux-gnu") ==
+                        std::filesystem::path("foo"),
+                    "normalize_target_executable_path leaves Linux path unchanged");
+            require(cfire::build::normalize_target_executable_path("foo", "wasm32-unknown-emscripten") ==
+                        std::filesystem::path("foo"),
+                    "normalize_target_executable_path leaves WASM path unchanged");
+
+            auto extless = proj / "app_extless";
+            auto extless_actual = cfire::build::normalize_target_executable_path(extless, "");
+            std::filesystem::remove(extless, ec);
+            std::filesystem::remove(extless_actual, ec);
+            auto bm = cfire::build::build_native(hello_cf, rt_dir, extless, false, false);
+            require(bm.has_value(),
+                    std::format("extless build_native (miss) failed: {}", bm ? "" : bm.error()));
+            auto rm = cfire::bridge::run_command_capture(
+                cfire::bridge::shell_quote(extless.string()) + " 2>&1", rc);
+            require(rc == 0 && rm.contains("cache_ok"),
+                    std::format("extless build_native (miss) run failed (rc={}): {}", rc, rm));
+
+            std::filesystem::remove(extless_actual, ec);
+            auto bh = cfire::build::build_native(hello_cf, rt_dir, extless, false, false);
+            require(bh.has_value(),
+                    std::format("extless build_native (hit) failed: {}", bh ? "" : bh.error()));
+            require(std::filesystem::exists(extless_actual, ec),
+                    std::format("extless cache hit must restore to normalized path '{}'", extless_actual.string()));
+            auto rh = cfire::bridge::run_command_capture(
+                cfire::bridge::shell_quote(extless.string()) + " 2>&1", rc);
+            require(rc == 0 && rh.contains("cache_ok"),
+                    std::format("extless build_native (hit) run failed (rc={}): {}", rc, rh));
+        }
+
+        // Regression: atomic_write_text_file overwrites cleanly without leaking .tmp.* and preserves real error_code
+        {
+            auto atomic_dir = proj / "atomic_test";
+            std::filesystem::create_directories(atomic_dir, ec);
+            auto atomic_target = atomic_dir / "sample.txt";
+            std::error_code wec;
+            for (std::string_view payload : {"v1\n", "v2\n", "v3\n"}) {
+                require(cfire::build::atomic_write_text_file(atomic_target, payload, wec) && !wec,
+                        std::format("atomic_write_text_file overwrite failed: {}", wec.message()));
+            }
+            require(cfire::fs::read_text(atomic_target).value_or("") == "v3\n",
+                    "atomic_write_text_file must persist final overwritten contents");
+            bool leaked_tmp = false;
+            for (const auto& entry : std::filesystem::directory_iterator(atomic_dir, ec)) {
+                if (entry.path().filename().string().contains(".tmp.")) {
+                    leaked_tmp = true;
+                }
+            }
+            require(!leaked_tmp, "atomic_write_text_file must not leave behind .tmp.* files");
+
+            std::error_code fail_ec;
+            bool fail_ok = cfire::build::atomic_write_text_file(atomic_dir, "nope\n", fail_ec);
+            require(!fail_ok && fail_ec.value() != 0,
+                    std::format("atomic_write_text_file on directory must fail with non-zero error_code (ok={}, val={})",
+                                fail_ok, fail_ec.value()));
+        }
+
         auto b_nocache = cfire::bridge::run_command_capture(
             cfire_exe() + " build --backend=cpp --debug --no-cache -o " + cfire::bridge::shell_quote(out_dbg.string()) + " " +
             cfire::bridge::shell_quote(hello_cf.string()) + " 2>&1", rc);

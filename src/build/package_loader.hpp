@@ -23,6 +23,19 @@ namespace cfire::build {
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto is_windows_target(std::string_view target) noexcept -> bool;
 
+[[nodiscard]] inline auto normalize_target_executable_path(
+    const std::filesystem::path& p,
+    std::string_view target_triple
+) -> std::filesystem::path {
+    if (is_windows_target(target_triple) && !is_wasm_target(target_triple) && !p.empty()) {
+        const auto ext = p.extension();
+        if (ext != ".exe" && ext != ".dll" && ext != ".app" && ext != ".ipa" && ext != ".wasm" && ext != ".html") {
+            return std::filesystem::path(p.string() + ".exe");
+        }
+    }
+    return p;
+}
+
 [[nodiscard]] CFIRE_INFRA_INLINE auto is_platform_file_enabled(
     const std::filesystem::path& p,
     const BuildPlan& plan

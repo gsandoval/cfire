@@ -284,9 +284,9 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
         }
         if (tc.name == "09-stdlib-test-pointers") {
             auto test_bin = tmp_dir / "09_test_runner";
-            auto test_plan = cfire::build::build_native(tc.cf_path, rt_dir, test_bin, true, true);
-            require(test_plan.has_value() && test_plan->sanitized && test_plan->used_pch,
-                "build_native(..., test_mode=true, sanitize=true) for 09-stdlib-test-pointers");
+            auto test_plan = cfire::build::build_native(tc.cf_path, rt_dir, test_bin, true, kHostAsanSupported);
+            require(test_plan.has_value() && test_plan->sanitized == kHostAsanSupported && test_plan->used_pch,
+                "build_native(..., test_mode=true, sanitize=kHostAsanSupported) for 09-stdlib-test-pointers");
             if (test_plan) {
                 int trc = 0;
                 std::string tout = cfire::bridge::run_command_capture("\"" + test_bin.string() + "\"", trc);

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -161,16 +163,46 @@ inline bool read_text_file(const std::filesystem::path& path, std::string& out) 
     return !ifs.bad();
 }
 
+// Atomically replace `dst` with `src` without clobbering `ec`.
+// On Windows, retries briefly on transient sharing/access violations (Defender, indexers,
+// or concurrent readers closing handles).
+inline bool atomic_replace_file(
+    const std::filesystem::path& src,
+    const std::filesystem::path& dst,
+    std::error_code& ec
+) {
+    ec.clear();
+#if defined(_WIN32)
+    constexpr int kMaxAttempts = 5;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+        ec.clear();
+        std::filesystem::rename(src, dst, ec);
+        if (!ec) return true;
+        if (attempt + 1 < kMaxAttempts) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10 * (attempt + 1)));
+        }
+    }
+    return false;
+#else
+    std::filesystem::rename(src, dst, ec);
+    return !ec;
+#endif
+}
+
 inline bool atomic_write_text_file(
     const std::filesystem::path& target,
     std::string_view content,
+    std::error_code& ec_out,
     std::filesystem::perms perms = std::filesystem::perms::none
 ) {
-    if (target.empty()) return false;
-    std::error_code ec;
+    ec_out.clear();
+    if (target.empty()) {
+        ec_out = std::make_error_code(std::errc::invalid_argument);
+        return false;
+    }
     if (target.has_parent_path()) {
-        std::filesystem::create_directories(target.parent_path(), ec);
-        if (ec) return false;
+        std::filesystem::create_directories(target.parent_path(), ec_out);
+        if (ec_out) return false;
     }
     static std::atomic<uint64_t> tmp_seq{0};
     uint64_t seq = tmp_seq.fetch_add(1, std::memory_order_relaxed);
@@ -179,27 +211,45 @@ inline bool atomic_write_text_file(
     );
     {
         std::ofstream ofs(tmp, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!ofs.is_open()) return false;
+        if (!ofs.is_open()) {
+            const int saved_errno = errno;
+            ec_out = saved_errno ? std::error_code(saved_errno, std::generic_category())
+                                 : std::make_error_code(std::errc::io_error);
+            return false;
+        }
         if (!content.empty()) {
             ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
         }
         ofs.flush();
         if (!ofs) {
+            const int saved_errno = errno;
             ofs.close();
-            std::filesystem::remove(tmp, ec);
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp, rm_ec);
+            ec_out = saved_errno ? std::error_code(saved_errno, std::generic_category())
+                                 : std::make_error_code(std::errc::io_error);
             return false;
         }
     }
     if (perms != std::filesystem::perms::none) {
-        std::filesystem::permissions(tmp, perms, std::filesystem::perm_options::replace, ec);
-        ec.clear();
+        std::error_code perm_ec;
+        std::filesystem::permissions(tmp, perms, std::filesystem::perm_options::replace, perm_ec);
     }
-    std::filesystem::rename(tmp, target, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
+    if (!atomic_replace_file(tmp, target, ec_out)) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
         return false;
     }
     return true;
+}
+
+inline bool atomic_write_text_file(
+    const std::filesystem::path& target,
+    std::string_view content,
+    std::filesystem::perms perms = std::filesystem::perms::none
+) {
+    std::error_code ec;
+    return atomic_write_text_file(target, content, ec, perms);
 }
 
 inline std::string json_escape_str(std::string_view s) {

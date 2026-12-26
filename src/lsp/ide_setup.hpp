@@ -2,6 +2,7 @@
 // src/lsp/ide_setup.hpp — Editor, IDE & AI Agent (MCP + LSP) Integration Bootstrapper (`cfire ide` & `cfire mcp --setup`)
 
 #include "../version.hpp"
+#include "../build/cache_paths.hpp"
 #include "detail/cfire_encoding_util.hpp"
 #include <algorithm>
 #include <chrono>
@@ -1305,12 +1306,7 @@ CFIRE_LSP_IDE_INLINE void register_vscode_extension_manifest(
     }
     out += "]";
 
-    std::filesystem::path tmp_path = ext_root / "extensions.json.tmp";
-    {
-        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
-        ofs << out;
-    }
-    std::filesystem::rename(tmp_path, manifest_path, ec);
+    (void)cfire::build::atomic_write_text_file(manifest_path, out);
 }
 
 [[nodiscard]] CFIRE_LSP_IDE_INLINE auto configure_ide(

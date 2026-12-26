@@ -331,11 +331,11 @@ fn main() {
             require(b_pure.has_value() && b_pure->resolved_backend == "c",
                 std::format("--backend=auto should route pure .cf to 'c': {}", b_pure ? b_pure->resolved_backend : b_pure.error()));
 
-#if !defined(_WIN32)
-            auto b_pure_san = cfire::build::build_native(pure_cf, rt_dir, dir.path / "pure_auto_san", false, true);
-            require(b_pure_san.has_value() && b_pure_san->resolved_backend == "c",
-                std::format("--backend=auto (sanitized) should route pure .cf to 'c': {}", b_pure_san ? b_pure_san->resolved_backend : b_pure_san.error()));
-#endif
+            if constexpr (kHostAsanSupported) {
+                auto b_pure_san = cfire::build::build_native(pure_cf, rt_dir, dir.path / "pure_auto_san", false, true);
+                require(b_pure_san.has_value() && b_pure_san->resolved_backend == "c",
+                    std::format("--backend=auto (sanitized) should route pure .cf to 'c': {}", b_pure_san ? b_pure_san->resolved_backend : b_pure_san.error()));
+            }
 
             auto b_cpp = cfire::build::build_native(cpp_cf, rt_dir, dir.path / "cpp_auto");
             require(b_cpp.has_value() && b_cpp->resolved_backend == "cpp",
@@ -470,13 +470,7 @@ fn main() {
         programs.emplace_back("pure_stdlib_diff", diff_pure);
 
         for (const auto& [name, cf_path] : programs) {
-#if defined(_WIN32)
-            // MSYS2 clang64 + Win11 ucrtbase ASan interceptor aborts in HeapAlloc during CRT startup;
-            // still run differential C vs C++ parity unsanitized on Windows (ASan/UBSan runs on macOS/Linux).
-            constexpr bool kDiffSanitize = false;
-#else
-            constexpr bool kDiffSanitize = true;
-#endif
+            constexpr bool kDiffSanitize = kHostAsanSupported;
             std::filesystem::path bin_cpp = dir.path / (name + "_cpp");
             std::filesystem::path bin_c = dir.path / (name + "_c");
             {
@@ -1181,11 +1175,7 @@ fn main() {
 }
 )CF";
             }
-#if defined(_WIN32)
-            constexpr bool kSan = false;
-#else
-            constexpr bool kSan = true;
-#endif
+            constexpr bool kSan = kHostAsanSupported;
             std::filesystem::path bin_cpp = pkg_dir / (name + "_cpp");
             std::filesystem::path bin_c = pkg_dir / (name + "_c");
             {
@@ -1227,11 +1217,7 @@ void test_mir_c11_backend_wave6b_sync_col(const std::filesystem::path& rt_dir) {
             const auto golden_cf = rt_dir.parent_path() / "tests" / "golden" / "concurrency_and_closures.cf";
             std::filesystem::path bin_cpp = dir.path / "golden_conc_cpp";
             std::filesystem::path bin_c = dir.path / "golden_conc_c";
-#if defined(_WIN32)
-            constexpr bool kSan = false;
-#else
-            constexpr bool kSan = true;
-#endif
+            constexpr bool kSan = kHostAsanSupported;
             {
                 BackendModeGuard g("cpp");
                 auto r = cfire::build::build_native(golden_cf, rt_dir, bin_cpp, false, kSan);

@@ -302,7 +302,7 @@ inline void emit_symbolized_meta_if_present(
 
 [[nodiscard]] inline auto run_supervised_process(const WatchdogSpec& spec) -> WatchdogResult {
     WatchdogResult res;
-    const auto start_tp = std::chrono::steady_clock::now();
+    auto start_tp = std::chrono::steady_clock::now();
     watchdog_detail::MetaTempFileGuard meta_guard;
 
 #if defined(_WIN32)
@@ -461,6 +461,7 @@ inline void emit_symbolized_meta_if_present(
 
     if (hJob) ::AssignProcessToJobObject(hJob, pi.hProcess);
     ::ResumeThread(pi.hThread);
+    start_tp = std::chrono::steady_clock::now();
 
     std::mutex out_mtx;
     std::string line_buf;
@@ -564,6 +565,7 @@ inline void emit_symbolized_meta_if_present(
             ::execv(argv_storage[0].c_str(), argv_ptrs.data());
             ::_exit(127);
         }
+        start_tp = std::chrono::steady_clock::now();
         int wst = 0;
         while (::waitpid(pid, &wst, 0) < 0 && errno == EINTR) {}
         res.elapsed_ms = static_cast<std::uint64_t>(
@@ -608,6 +610,7 @@ inline void emit_symbolized_meta_if_present(
     }
 
     ::setpgid(pid, pid);
+    start_tp = std::chrono::steady_clock::now();
     ::close(pipefd[1]);
     int fl = ::fcntl(pipefd[0], F_GETFL, 0);
     if (fl >= 0) ::fcntl(pipefd[0], F_SETFL, fl | O_NONBLOCK);

@@ -87,6 +87,13 @@ inline void test_set_env(const char* name, const char* value) {
     return "./cfire";
 #endif
 }
+// MSYS2 clang64 + Win11 ucrtbase ASan interceptor aborts in HeapAlloc during CRT startup.
+// Centralize host ASan availability so every sanitizer parity test degrades cleanly on Windows.
+#if defined(_WIN32)
+inline constexpr bool kHostAsanSupported = false;
+#else
+inline constexpr bool kHostAsanSupported = true;
+#endif
 inline void test_ignore_sigpipe() {
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);

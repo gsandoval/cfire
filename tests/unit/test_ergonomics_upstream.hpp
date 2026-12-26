@@ -1537,6 +1537,13 @@ fn main() {
                                     std::format("GUARD-01 test: full temp path leaked in output:\n{}", r_test.output));
                         }
 
+                        // Shared watchdog timeout budget across GUARD-02 and GUARD-05 (parallel Windows VM startup).
+#if defined(_WIN32)
+                        constexpr int kGuardTimeoutSec = 3;
+#else
+                        constexpr int kGuardTimeoutSec = 1;
+#endif
+
                         // GUARD-02: Watchdog enforces `--timeout` on infinite loops for both `cfire test` and `cfire run`, capturing live backtrace
                         {
                             auto hang_cf = cf_tmp.file("guard_timeout/main.cf", R"CF(package main
@@ -1558,7 +1565,7 @@ fn main() {
     println("{}", spin_forever())
 }
 )CF");
-                            auto r_test = run_cfire(std::format("test --no-cache --timeout 1 \"{}\"", hang_cf.string()));
+                            auto r_test = run_cfire(std::format("test --no-cache --timeout {} \"{}\"", kGuardTimeoutSec, hang_cf.string()));
                             require(r_test.exit_code == 124 &&
                                     r_test.output.contains("timed out") &&
                                     r_test.output.contains("hang"),
@@ -1568,7 +1575,7 @@ fn main() {
                                     std::format("GUARD-02 test: expected unmangled backtrace without raw _Z/_sigtramp:\n{}", r_test.output));
 #endif
 
-                            auto r_run = run_cfire(std::format("run --timeout 1 \"{}\"", hang_cf.string()));
+                            auto r_run = run_cfire(std::format("run --timeout {} \"{}\"", kGuardTimeoutSec, hang_cf.string()));
                             require(r_run.exit_code == 124 &&
                                     r_run.output.contains("timed out"),
                                     std::format("GUARD-02 run: expected timeout exit 124 (rc={}), got:\n{}", r_run.exit_code, r_run.output));
@@ -1651,10 +1658,10 @@ fn main() {
     _ = spin()
 }
 )CF");
-                            auto r_test = run_cfire(std::format("test --no-cache --timeout 1 \"{}\"", live_cf.string()));
+                            auto r_test = run_cfire(std::format("test --no-cache --timeout {} \"{}\"", kGuardTimeoutSec, live_cf.string()));
                             require(r_test.exit_code == 124 && r_test.output.contains("LIVE_FLUSH_TEST_PING"),
                                     std::format("GUARD-05 test: expected unbuffered partial stdout before timeout (rc={}), got:\n{}", r_test.exit_code, r_test.output));
-                            auto r_run = run_cfire(std::format("run --timeout 1 \"{}\"", live_cf.string()));
+                            auto r_run = run_cfire(std::format("run --timeout {} \"{}\"", kGuardTimeoutSec, live_cf.string()));
                             require(r_run.exit_code == 124 && r_run.output.contains("LIVE_FLUSH_RUN_PING"),
                                     std::format("GUARD-05 run: expected unbuffered partial stdout before timeout (rc={}), got:\n{}", r_run.exit_code, r_run.output));
                         }

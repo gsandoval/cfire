@@ -11,6 +11,7 @@
 
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_REFACTOR_IMPL)
 #include "lsp.hpp"
+#include "build/cache_paths.hpp"
 #include "build/toolchain_layout.hpp"
 #include <atomic>
 #endif
@@ -356,13 +357,12 @@ using lsp::detail::check_rename_collision;
         const auto& mod = res.modifications[i];
         const auto& tmp_file = tmp_files[i];
         std::error_code ec;
-        std::filesystem::rename(tmp_file, mod.file_path, ec);
-        if (ec) {
+        if (!cfire::build::atomic_replace_file(tmp_file, mod.file_path, ec)) {
             // Rollback already applied files!
             for (std::size_t j = 0; j < applied_count; ++j) {
                 const auto& [bp, orig_path] = backups[j];
                 std::error_code rbec;
-                std::filesystem::rename(bp, orig_path, rbec);
+                (void)cfire::build::atomic_replace_file(bp, orig_path, rbec);
             }
             cleanup_tmps();
             cleanup_backups();

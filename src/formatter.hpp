@@ -4,6 +4,7 @@
 #include "ast.hpp"
 #if !defined(CFIRE_SPLIT_TUS) || defined(CFIRE_FMT_IMPL)
 #include "parser.hpp"
+#include "build/cache_paths.hpp"
 #endif
 #include "../runtime/cfire_prelude.hpp"
 #include <algorithm>
@@ -603,19 +604,10 @@ inline void align_struct_fields(std::vector<std::string>& lines, const std::vect
         if (*formatted != orig) {
             ++changed_count;
             if (!check_only) {
-                auto tmp = f;
-                tmp += ".cffmt.tmp";
-                {
-                    std::ofstream ofs(tmp, std::ios::trunc | std::ios::binary);
-                    ofs << *formatted;
-                }
-                std::error_code rename_ec;
-                std::filesystem::rename(tmp, f, rename_ec);
-                if (rename_ec) {
-                    std::error_code rm_ec;
-                    std::filesystem::remove(tmp, rm_ec);
+                std::error_code write_ec;
+                if (!cfire::build::atomic_write_text_file(f, *formatted, write_ec)) {
                     if (first_error.empty()) {
-                        first_error = std::format("failed to atomic write {}: {}", f.string(), rename_ec.message());
+                        first_error = std::format("failed to atomic write {}: {}", f.string(), write_ec.message());
                     }
                 }
             }

@@ -2797,7 +2797,7 @@ inline void prune_unpinned_shard_objects(
         if (SourceFastCache::try_read(fast_key, fentry) &&
             SourceFastCache::verify(fentry, is_dev_debug_profile())) {
             BinaryCacheMeta cached_meta;
-            if (BinaryCache::try_restore(fentry.bin_key, out_bin, &cached_meta)) {
+            if (BinaryCache::try_restore(fentry.bin_key, normalize_target_executable_path(out_bin, target_triple), &cached_meta)) {
                 BuildPlan fast_plan;
                 fast_plan.entry_file = cf_file.string();
                 fast_plan.resolved_backend = fentry.resolved_backend;
@@ -3528,7 +3528,7 @@ inline void prune_unpinned_shard_objects(
 #endif
         if (can_restore) {
             BinaryCacheMeta cached_meta;
-            if (BinaryCache::try_restore(bin_cache_key, compile_out_bin, &cached_meta)) {
+            if (BinaryCache::try_restore(bin_cache_key, normalize_target_executable_path(compile_out_bin, plan.target_triple), &cached_meta)) {
                 plan.used_pch = cached_meta.used_pch;
                 if (will_shard) {
                     plan.sharded_recompiled_units = 0;
@@ -4292,7 +4292,7 @@ inline void prune_unpinned_shard_objects(
         if ((will_shard && dev_debug) || (!will_shard && use_persistent_obj)) {
             store_meta.obj_fp = compute_active_obj_fp();
         }
-        BinaryCache::store(bin_cache_key, compile_out_bin, store_meta);
+        BinaryCache::store(bin_cache_key, normalize_target_executable_path(compile_out_bin, plan.target_triple), store_meta);
         if (fast_check_eligible && !fast_key.empty() && plan.warnings.empty() &&
             plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
             !plan.has_explicit_resources && plan.compiled_metallib.empty() &&
