@@ -1201,6 +1201,46 @@ private:
             return std::holds_alternative<IrIndex>(pe->node) || std::holds_alternative<IrDeref>(pe->node);
         }
 
+        [[nodiscard]] static auto is_read_place_expr(const IrExprPtr& pe) noexcept -> bool {
+            if (!pe) return false;
+            if (const auto* fa = std::get_if<IrFieldAccess>(&pe->node)) {
+                return fa->object && !fa->is_assoc_const && !fa->is_namespace &&
+                       !fa->is_str_or_slice_len && !fa->is_guard_value;
+            }
+            return std::holds_alternative<IrIndex>(pe->node) || std::holds_alternative<IrDeref>(pe->node);
+        }
+
+        [[nodiscard]] static auto expr_is_call_free(const IrExprPtr& pe) noexcept -> bool {
+            if (!pe) return true;
+            return std::visit([](const auto& ex) -> bool {
+                using T = std::decay_t<decltype(ex)>;
+                if constexpr (std::is_same_v<T, IrLiteral> || std::is_same_v<T, IrLocalRef> ||
+                              std::is_same_v<T, IrGlobalRef> || std::is_same_v<T, IrFnRef> ||
+                              std::is_same_v<T, IrDiscardRef> || std::is_same_v<T, IrEnumVariantRef>) {
+                    return true;
+                } else if constexpr (std::is_same_v<T, IrFieldAccess>) {
+                    return !ex.is_assoc_const && !ex.is_namespace && expr_is_call_free(ex.object);
+                } else if constexpr (std::is_same_v<T, IrDeref>) {
+                    return expr_is_call_free(ex.inner);
+                } else if constexpr (std::is_same_v<T, IrIndex>) {
+                    return expr_is_call_free(ex.object) && expr_is_call_free(ex.index);
+                } else if constexpr (std::is_same_v<T, IrUnary>) {
+                    return ex.op != "&mut" && expr_is_call_free(ex.operand);
+                } else if constexpr (std::is_same_v<T, IrBinary>) {
+                    return ex.op != "&&" && ex.op != "||" && !ex.str_concat &&
+                           expr_is_call_free(ex.left) && expr_is_call_free(ex.right);
+                } else {
+                    return false;
+                }
+            }, pe->node);
+        }
+
+        [[nodiscard]] auto lower_read_place_op(const IrExprPtr& pe) -> MirOperand {
+            return is_read_place_expr(pe)
+                ? MirOperand{MirOpPlaceRead{lower_place(pe, false), false}}
+                : lower_expr_to_op(pe);
+        }
+
         [[nodiscard]] auto lower_mut_place_op(const IrExprPtr& pe) -> MirOperand {
             return is_mut_place_expr(pe)
                 ? MirOperand{MirOpPlaceRead{lower_place(pe, true), false}}
@@ -1507,7 +1547,7 @@ private:
                         return MirRvUse{MirConstInt{ex.field}};
                     }
                     if (ex.is_str_or_slice_len) {
-                        MirOperand obj = lower_expr_to_op(ex.object);
+                        MirOperand obj = lower_read_place_op(ex.object);
                         return MirRvLen{std::move(obj), ex.is_str_len};
                     }
                     return MirRvUse{MirOpPlaceRead{lower_place(e), false}};
@@ -1685,9 +1725,22 @@ private:
                     std::vector<std::string> arg_labels;
                     args.reserve(ex.args.size());
                     arg_labels.reserve(ex.args.size());
-                    for (const auto& a : ex.args) {
+                    auto args_safe_from = [&](std::size_t start_idx) -> bool {
+                        if (ex.block_arg) return false;
+                        for (std::size_t j = start_idx; j < ex.args.size(); ++j) {
+                            if (ex.args[j].intent == "mut" || ex.args[j].intent == "move" ||
+                                !expr_is_call_free(ex.args[j].value)) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                    for (std::size_t ai = 0; ai < ex.args.size(); ++ai) {
+                        const auto& a = ex.args[ai];
                         if (a.intent == "mut") {
                             args.push_back(lower_mut_place_op(a.value));
+                        } else if (a.intent != "move" && args_safe_from(ai + 1)) {
+                            args.push_back(lower_read_place_op(a.value));
                         } else {
                             MirOperand op = lower_expr_to_op(a.value);
                             if (a.intent == "move") {
@@ -1708,14 +1761,29 @@ private:
                     return emit_call_to(MirCallDirect{fs, owner_.resolve_type_args(ex.type_args, fn_type_params_.empty() ? nullptr : &fn_type_params_)}, std::move(args), dest_local, e->type, sp, std::move(arg_labels));
                 } else if constexpr (std::is_same_v<T, IrMethodCall>) {
                     const bool mut_r = ex.mut_receiver || is_mutating_builtin_method(ex.method_name);
-                    MirOperand recv = mut_r ? lower_mut_place_op(ex.receiver) : lower_expr_to_op(ex.receiver);
+                    auto args_safe_from = [&](std::size_t start_idx) -> bool {
+                        if (ex.block_arg) return false;
+                        for (std::size_t j = start_idx; j < ex.args.size(); ++j) {
+                            if (ex.args[j].intent == "mut" || ex.args[j].intent == "move" ||
+                                !expr_is_call_free(ex.args[j].value)) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                    MirOperand recv = mut_r
+                        ? lower_mut_place_op(ex.receiver)
+                        : (args_safe_from(0) ? lower_read_place_op(ex.receiver) : lower_expr_to_op(ex.receiver));
                     std::vector<MirOperand> args;
                     std::vector<std::string> arg_labels;
                     args.reserve(ex.args.size());
                     arg_labels.reserve(ex.args.size());
-                    for (const auto& a : ex.args) {
+                    for (std::size_t ai = 0; ai < ex.args.size(); ++ai) {
+                        const auto& a = ex.args[ai];
                         if (a.intent == "mut") {
                             args.push_back(lower_mut_place_op(a.value));
+                        } else if (a.intent != "move" && args_safe_from(ai + 1)) {
+                            args.push_back(lower_read_place_op(a.value));
                         } else {
                             MirOperand op = lower_expr_to_op(a.value);
                             if (a.intent == "move") {

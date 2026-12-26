@@ -2330,6 +2330,67 @@ fn main() {
             require(r.has_value() && r->resolved_backend == "cpp",
                 std::format("wave7a import cpp must route to C++23: {}", r ? r->resolved_backend : r.error()));
         }
+
+        // Regression: reading .length() on a struct's Vec field in Flat-C11 must not deep-clone the Vec
+        auto cf_no_clone = dir.file("no_clone_field_len.cf", R"CF(package main
+
+type Img struct {
+    pixels: []u8,
+}
+
+fn (self: Img) pixel_count() -> i64 {
+    return self.pixels.length()
+}
+
+fn read_slice_len(xs: []u8) -> i64 {
+    return xs.length()
+}
+
+fn call_slice_len(img: Img) -> i64 {
+    return read_slice_len(img.pixels)
+}
+
+fn main() {
+    mut px: []u8 = []
+    px.push(1)
+    px.push(2)
+    px.push(3)
+    img := Img{ pixels: px }
+    println("len={} call={}", img.pixel_count(), call_slice_len(img))
+}
+)CF");
+        auto bin_no_clone = dir.path / "no_clone_field_len";
+        {
+            BackendModeGuard g("c");
+            auto r = cfire::build::build_native(cf_no_clone, rt_dir, bin_no_clone, false, false);
+            require(r.has_value() && r->resolved_backend == "c",
+                std::format("no_clone_field_len build failed: {}", r ? r->resolved_backend : r.error()));
+        }
+        bool checked_c = false;
+        auto gen_dir = dir.path / ".cfire" / "gen";
+        if (std::filesystem::exists(gen_dir)) {
+            for (const auto& ent : std::filesystem::recursive_directory_iterator(gen_dir)) {
+                if (ent.is_regular_file() && ent.path().extension() == ".c") {
+                    std::ifstream ifs(ent.path());
+                    std::string csrc((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    if (csrc.contains("pixel_count")) {
+                        checked_c = true;
+                        auto pos = csrc.find("pixel_count(");
+                        if (pos != std::string::npos) {
+                            auto fn_end = csrc.find("\n}\n", pos);
+                            std::string body = csrc.substr(pos, fn_end == std::string::npos ? 1024 : fn_end - pos);
+                            require(!body.contains("cfire_clone_"),
+                                std::format("pixel_count must not deep-clone field Vec on .length():\n{}", body));
+                        }
+                    }
+                }
+            }
+        }
+        require(checked_c, "no_clone_field_len must inspect generated C file containing pixel_count");
+        int rc_nc = 0;
+        std::string out_nc = cfire::bridge::run_command_capture(cfire::bridge::shell_quote(bin_no_clone.string()) + " 2>&1", rc_nc);
+        require(rc_nc == 0 && out_nc.contains("len=3 call=3"),
+            std::format("no_clone_field_len output rc={}: {}", rc_nc, out_nc));
     }
 
     std::println("--- PASS: test_mir_c11_backend_wave7_tako_ffi");
