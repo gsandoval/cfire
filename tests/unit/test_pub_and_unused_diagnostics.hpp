@@ -203,6 +203,61 @@ fn main() {
         run_cfire(std::format("check \"{}\"", main_cf.string()))
             .assert_ok("app/main.cf checks cleanly after --only cfire/PRIVATE-SYMBOL migration");
 
+        // Directory-wide combined migration regression (RETIRED-API + PRIVATE-SYMBOL):
+        // cmd/ sorts before pkg/, and pkg/lib.cf has Phase-1 RETIRED-API edits AND receives
+        // Phase-C `pub ` promotions from cmd/ callers — later Phase-1 flush must never clobber `pub `.
+        {
+            ScopedTempDir cws("cfire_fix_combined_pub_retired");
+            auto lib_cf = cws.file("pkg/lib.cf", R"CF(package lib
+import "core:os"
+type Msg struct { text: str }
+fn helper(s: str) -> i64 { return s.len() }
+fn greet(m: Msg) -> str {
+    env := os.getenv("CFIRE_FIX_TEST_ENV", "y")
+    return "{env}:{helper(m.text)}"
+}
+)CF");
+            auto c1_cf = cws.file("cmd/main.cf", R"CF(package main
+import "../pkg" as lib
+fn main() {
+    m := lib.Msg{ text: "hi" }
+    s := lib.greet(m)
+    println("{} {}", s.len(), lib.helper(s))
+}
+)CF");
+            (void)cws.file("cmd/main2.cf", R"CF(package main
+import "../pkg" as lib
+fn main() {
+    m := lib.Msg{ text: "ok" }
+    println("{}", lib.greet(m))
+}
+)CF");
+
+            auto dry_res = run_cfire(std::format("fix --dry-run --only cfire/RETIRED-API,cfire/PRIVATE-SYMBOL \"{}\"", cws.path.string()));
+            dry_res.assert_ok("combined fix --dry-run succeeds");
+            std::string lib_after_dry = cfire::fs::read_text(lib_cf).value_or("");
+            require(!lib_after_dry.contains("pub fn greet") && lib_after_dry.contains(".len()"),
+                std::format("dry-run must not modify pkg/lib.cf, got:\n{}", lib_after_dry));
+
+            auto fix_all = run_cfire(std::format("fix --only cfire/RETIRED-API,cfire/PRIVATE-SYMBOL \"{}\"", cws.path.string()));
+            fix_all.assert_ok("combined fix --only cfire/RETIRED-API,cfire/PRIVATE-SYMBOL succeeds");
+
+            std::string lib_fixed = cfire::fs::read_text(lib_cf).value_or("");
+            require(lib_fixed.contains("pub type Msg struct") &&
+                    lib_fixed.contains("pub fn helper(") &&
+                    lib_fixed.contains("pub fn greet(") &&
+                    lib_fixed.contains("s.length()") &&
+                    lib_fixed.contains("(os.getenv(\"CFIRE_FIX_TEST_ENV\") or \"y\")"),
+                std::format("pkg/lib.cf must retain BOTH pub promotions AND retired-api rewrites:\n{}", lib_fixed));
+
+            std::string c1_fixed = cfire::fs::read_text(c1_cf).value_or("");
+            require(c1_fixed.contains("s.length()"),
+                std::format("cmd/main.cf must have .length() rewrite:\n{}", c1_fixed));
+
+            run_cfire(std::format("check \"{}\"", cws.path.string()))
+                .assert_ok("combined migrated workspace checks cleanly with 0 errors");
+        }
+
         // Reject `pub` on method or constructor as `cfire/SYNTAX`
         auto method_pub_cf = ws.file("bad_method_pub.cf", R"CF(package dep
 pub type Foo struct { x: i64 }

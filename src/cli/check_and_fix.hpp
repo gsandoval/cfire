@@ -57,6 +57,7 @@ namespace cfire::cli {
             bool has_syntax_errors = false;
             bool groupable = false;
             bool rewrote_import_path = false;
+            bool dirty = false;
         };
         std::vector<FixFileState> states(fix_files.size());
         std::unordered_map<std::string, std::vector<std::size_t>> pkg_groups;
@@ -265,98 +266,128 @@ namespace cfire::cli {
 
                     for (auto& a : applied) st.total_applied.push_back(std::move(a));
                     st.current_text = std::move(new_text);
+                    st.dirty = true;
                     any_changed = true;
                 }
                 if (!any_changed) break;
             }
         };
 
-        std::unordered_set<std::string> handled_fix_groups;
-        for (std::size_t i = 0; i < states.size(); ++i) {
-            const auto& st = states[i];
-            if (!st.read_ok) continue;
-            if (!st.groupable || pkg_group_has_syntax_err[st.canon_dir + "::" + st.pkg_name]) {
-                run_fix_batch({i});
-                continue;
+        std::unordered_map<std::string, FixFileState*> canon_to_state;
+        if (dry_run) {
+            for (auto& st : states) {
+                if (st.read_ok) canon_to_state[st.canon] = &st;
             }
-            std::string gkey = st.canon_dir + "::" + st.pkg_name;
-            if (!handled_fix_groups.insert(gkey).second) continue;
-            std::vector<std::size_t> prod_batch;
-            std::vector<std::size_t> test_batch;
-            for (std::size_t idx : pkg_groups[gkey]) {
-                if (!states[idx].read_ok) continue;
-                if (states[idx].is_test) test_batch.push_back(idx);
-                else prod_batch.push_back(idx);
-            }
-            if (!prod_batch.empty()) run_fix_batch(prod_batch);
-            if (!test_batch.empty()) run_fix_batch(test_batch);
         }
+        std::unordered_set<std::string> global_seen_pub_targets;
 
-        for (auto& st : states) {
-            if (!st.read_ok) continue;
-            const auto& fpath = st.path;
-            auto& current_text = st.current_text;
-            auto& total_applied = st.total_applied;
+        // Outer bounded convergence loop: cross-file `pub` / rename promotions can unmask
+        // previously unknown-typed in-place diagnostics (e.g. `s.len()` after `lib.greet` becomes `pub`).
+        for (int round = 0; round < 3; ++round) {
+            bool any_cross_file_changed = false;
 
-            if (!dry_run && !total_applied.empty()) {
-                std::ofstream out(fpath, std::ios::binary | std::ios::trunc);
-                out << current_text;
+            std::unordered_set<std::string> handled_fix_groups;
+            for (std::size_t i = 0; i < states.size(); ++i) {
+                const auto& st = states[i];
+                if (!st.read_ok) continue;
+                if (!st.groupable || pkg_group_has_syntax_err[st.canon_dir + "::" + st.pkg_name]) {
+                    run_fix_batch({i});
+                    continue;
+                }
+                std::string gkey = st.canon_dir + "::" + st.pkg_name;
+                if (!handled_fix_groups.insert(gkey).second) continue;
+                std::vector<std::size_t> prod_batch;
+                std::vector<std::size_t> test_batch;
+                for (std::size_t idx : pkg_groups[gkey]) {
+                    if (!states[idx].read_ok) continue;
+                    if (states[idx].is_test) test_batch.push_back(idx);
+                    else prod_batch.push_back(idx);
+                }
+                if (!prod_batch.empty()) run_fix_batch(prod_batch);
+                if (!test_batch.empty()) run_fix_batch(test_batch);
             }
 
-            // FIELD-NAME-CASE renames the field and every use across the workspace (the rename engine), so
-            // it runs after this file's in-place edits are on disk. Each rename is planned against fresh text.
+            // Phase A: Flush ALL Phase-1 in-place edits to disk before any cross-file edit runs,
+            // so later files never overwrite earlier cross-file `pub ` or rename edits with stale buffers.
+            if (!dry_run) {
+                for (auto& st : states) {
+                    if (!st.read_ok || !st.dirty) continue;
+                    std::ofstream out(st.path, std::ios::binary | std::ios::trunc);
+                    out << st.current_text;
+                    st.dirty = false;
+                }
+            }
+
+            // Phase B: Cross-file FIELD-NAME-CASE workspace renames (always reading fresh disk text).
             if (!dry_run && wanted("cfire/FIELD-NAME-CASE")) {
-                for (int guard = 0; guard < 64; ++guard) {
-                    auto txt = cfire::build::read_file_text(fpath);
-                    if (!txt) break;
-                    auto chk = cfire::frontend::analyze_resilient(cfire::frontend::parse_source_resilient(fpath.string(), *txt).ast);
-                    auto lines = cfire::diag::split_lines(*txt);
-                    bool renamed = false;
-                    for (const auto& d : chk.diagnostics) {
-                        if (d.code != "cfire/FIELD-NAME-CASE") continue;
-                        const std::string field = cfire::diag::fact_of(d, "field");
-                        const std::string to = cfire::diag::fact_of(d, "to");
-                        if (to.empty() || d.line < 1 || static_cast<std::size_t>(d.line) > lines.size()) continue;
-                        const std::string& ln = lines[static_cast<std::size_t>(d.line - 1)];
-                        auto pos = ln.find(field);
-                        if (pos == std::string::npos) continue;
-                        auto plan = cfire::refactor::plan_rename(fpath, d.line, static_cast<int>(pos) + 1, to);
-                        if (!plan.error.empty() || !cfire::refactor::apply_rename(plan)) continue;
-                        cfire::diag::FixItEdit note;
-                        note.title = std::format("Rename field '{}' to '{}' across the workspace (cfire/FIELD-NAME-CASE)", field, to);
-                        total_applied.push_back(std::move(note));
-                        renamed = true;
-                        break;
+                for (auto& st : states) {
+                    if (!st.read_ok) continue;
+                    const auto& fpath = st.path;
+                    auto& total_applied = st.total_applied;
+                    for (int guard = 0; guard < 64; ++guard) {
+                        auto txt = cfire::build::read_file_text(fpath);
+                        if (!txt) break;
+                        auto chk = cfire::frontend::analyze_resilient(cfire::frontend::parse_source_resilient(fpath.string(), *txt).ast);
+                        auto lines = cfire::diag::split_lines(*txt);
+                        bool renamed = false;
+                        for (const auto& d : chk.diagnostics) {
+                            if (d.code != "cfire/FIELD-NAME-CASE") continue;
+                            const std::string field = cfire::diag::fact_of(d, "field");
+                            const std::string to = cfire::diag::fact_of(d, "to");
+                            if (to.empty() || d.line < 1 || static_cast<std::size_t>(d.line) > lines.size()) continue;
+                            const std::string& ln = lines[static_cast<std::size_t>(d.line - 1)];
+                            auto pos = ln.find(field);
+                            if (pos == std::string::npos) continue;
+                            auto plan = cfire::refactor::plan_rename(fpath, d.line, static_cast<int>(pos) + 1, to);
+                            if (!plan.error.empty() || !cfire::refactor::apply_rename(plan)) continue;
+                            cfire::diag::FixItEdit note;
+                            note.title = std::format("Rename field '{}' to '{}' across the workspace (cfire/FIELD-NAME-CASE)", field, to);
+                            total_applied.push_back(std::move(note));
+                            any_cross_file_changed = true;
+                            renamed = true;
+                            break;
+                        }
+                        if (!renamed) break;
                     }
-                    if (!renamed) break;
                 }
             }
 
-            // PRIVATE-SYMBOL (`cfire fix --only cfire/PRIVATE-SYMBOL`) marks referenced private declarations
-            // `pub` in their owning package file.
+            // Phase C: Cross-file PRIVATE-SYMBOL (`cfire fix --only cfire/PRIVATE-SYMBOL`) promotion,
+            // deduplicated run-wide and keyed by canonical target path.
             if (!only.empty() && wanted("cfire/PRIVATE-SYMBOL")) {
-                cfire::analysis::CheckOptions pub_opts;
-                pub_opts.verify_cpp_backend = false;
-                pub_opts.verify_ir = false;
-                pub_opts.skip_stdlib_bodies = true;
-                pub_opts.strip_external_pkg_bodies = true;
-                pub_opts.resolve_sibling_packages = true;
-                std::optional<std::string> pub_txt;
-                if (dry_run) {
-                    pub_txt = current_text;
-                } else if (auto r = cfire::build::read_file_text(fpath)) {
-                    pub_txt = std::move(*r);
-                }
-                if (pub_txt) {
-                    pub_opts.source_overlays[fpath.string()] = *pub_txt;
+                for (auto& st : states) {
+                    if (!st.read_ok) continue;
+                    const auto& fpath = st.path;
+                    cfire::analysis::CheckOptions pub_opts;
+                    pub_opts.verify_cpp_backend = false;
+                    pub_opts.verify_ir = false;
+                    pub_opts.skip_stdlib_bodies = true;
+                    pub_opts.strip_external_pkg_bodies = true;
+                    pub_opts.resolve_sibling_packages = true;
+                    std::optional<std::string> pub_txt;
+                    if (dry_run) {
+                        pub_txt = st.current_text;
+                        for (const auto& ost : states) {
+                            if (!ost.read_ok) continue;
+                            pub_opts.source_overlays[ost.path.string()] = ost.current_text;
+                            pub_opts.source_overlays[ost.path.lexically_normal().string()] = ost.current_text;
+                            pub_opts.source_overlays[ost.canon] = ost.current_text;
+                        }
+                    } else if (auto r = cfire::build::read_file_text(fpath)) {
+                        pub_txt = std::move(*r);
+                        pub_opts.source_overlays[fpath.string()] = *pub_txt;
+                        pub_opts.source_overlays[fpath.lexically_normal().string()] = *pub_txt;
+                        pub_opts.source_overlays[st.canon] = *pub_txt;
+                    }
+                    if (!pub_txt) continue;
+
                     auto p_diags = cfire::analysis::check_source(fpath.string(), *pub_txt, pub_opts);
                     struct PubTarget {
-                        std::string file;
+                        std::string canon_file;
                         int line;
                         std::string symbol;
                     };
-                    std::vector<PubTarget> pub_targets;
-                    std::unordered_set<std::string> seen_targets;
+                    std::unordered_map<std::string, std::vector<PubTarget>> by_file;
                     for (const auto& pd : p_diags) {
                         if (pd.code != "cfire/PRIVATE-SYMBOL") continue;
                         std::string tf = cfire::diag::fact_of(pd, "target_file");
@@ -367,15 +398,24 @@ namespace cfire::cli {
                         if (tl < 1) continue;
                         std::error_code tec;
                         auto tc = std::filesystem::weakly_canonical(std::filesystem::path(tf), tec);
-                        std::string key = std::format("{}:{}", (!tec && !tc.empty()) ? tc.string() : tf, tl);
-                        if (seen_targets.insert(key).second) {
-                            pub_targets.push_back({tf, tl, sym});
+                        std::string canon_tf = (!tec && !tc.empty()) ? tc.string() : tf;
+                        std::string key = std::format("{}:{}", canon_tf, tl);
+                        if (global_seen_pub_targets.insert(key).second) {
+                            by_file[canon_tf].push_back({canon_tf, tl, sym});
                         }
                     }
-                    std::unordered_map<std::string, std::vector<PubTarget>> by_file;
-                    for (auto& pt : pub_targets) by_file[pt.file].push_back(std::move(pt));
-                    for (auto& [tf, targets] : by_file) {
-                        auto target_txt = cfire::build::read_file_text(tf);
+                    for (auto& [canon_tf, targets] : by_file) {
+                        std::optional<std::string> target_txt;
+                        if (dry_run) {
+                            if (auto cit = canon_to_state.find(canon_tf); cit != canon_to_state.end()) {
+                                target_txt = cit->second->current_text;
+                            }
+                        }
+                        if (!target_txt) {
+                            if (auto r = cfire::build::read_file_text(canon_tf)) {
+                                target_txt = std::move(*r);
+                            }
+                        }
                         if (!target_txt) continue;
                         auto tlines = cfire::diag::split_lines(*target_txt);
                         std::vector<cfire::diag::FixItEdit> fedits;
@@ -386,7 +426,7 @@ namespace cfire::cli {
                             while (indent_end < ln.size() && (ln[indent_end] == ' ' || ln[indent_end] == '\t')) ++indent_end;
                             if (ln.compare(indent_end, 4, "pub ") == 0) continue;
                             cfire::diag::FixItEdit ed;
-                            ed.title = std::format("Mark '{}' as 'pub' in {}:{} (cfire/PRIVATE-SYMBOL)", pt.symbol, tf, pt.line);
+                            ed.title = std::format("Mark '{}' as 'pub' in {}:{} (cfire/PRIVATE-SYMBOL)", pt.symbol, pt.canon_file, pt.line);
                             ed.start_line = pt.line;
                             ed.start_col = static_cast<int>(indent_end) + 1;
                             ed.end_line = pt.line;
@@ -398,17 +438,37 @@ namespace cfire::cli {
                         if (!fedits.empty()) {
                             auto [updated, applied_pub] = cfire::diag::apply_fixits(*target_txt, fedits);
                             if (!applied_pub.empty() && updated != *target_txt) {
+                                any_cross_file_changed = true;
                                 if (!dry_run) {
-                                    std::ofstream out(tf, std::ios::binary | std::ios::trunc);
+                                    std::ofstream out(canon_tf, std::ios::binary | std::ios::trunc);
                                     out << updated;
+                                } else if (auto cit = canon_to_state.find(canon_tf); cit != canon_to_state.end()) {
+                                    cit->second->current_text = updated;
                                 }
-                                for (auto& ap : applied_pub) total_applied.push_back(std::move(ap));
+                                for (auto& ap : applied_pub) st.total_applied.push_back(std::move(ap));
                             }
                         }
                     }
                 }
             }
 
+            if (!any_cross_file_changed) break;
+            if (!dry_run) {
+                for (auto& st : states) {
+                    if (!st.read_ok) continue;
+                    if (auto r = cfire::build::read_file_text(st.path)) {
+                        st.current_text = std::move(*r);
+                    }
+                    st.dirty = false;
+                }
+            }
+        }
+
+        // Phase D: Report summary per file.
+        for (auto& st : states) {
+            if (!st.read_ok) continue;
+            const auto& fpath = st.path;
+            auto& total_applied = st.total_applied;
             grand_total_fixes += total_applied.size();
             if (sub == "fix") {
                 if (json_mode) {
