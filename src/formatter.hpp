@@ -583,10 +583,13 @@ inline void align_struct_fields(std::vector<std::string>& lines, const std::vect
     int changed_count = 0;
     std::string first_error;
     for (const auto& f : files) {
-        std::ifstream ifs(f);
-        std::stringstream ss;
-        ss << ifs.rdbuf();
-        std::string orig = ss.str();
+        std::string orig;
+        {
+            std::ifstream ifs(f, std::ios::binary);
+            std::stringstream ss;
+            ss << ifs.rdbuf();
+            orig = ss.str();
+        }
 
         auto formatted = format_source(orig, f.string());
         if (!formatted) {
@@ -609,7 +612,8 @@ inline void align_struct_fields(std::vector<std::string>& lines, const std::vect
                 std::error_code rename_ec;
                 std::filesystem::rename(tmp, f, rename_ec);
                 if (rename_ec) {
-                    std::filesystem::remove(tmp, rename_ec);
+                    std::error_code rm_ec;
+                    std::filesystem::remove(tmp, rm_ec);
                     if (first_error.empty()) {
                         first_error = std::format("failed to atomic write {}: {}", f.string(), rename_ec.message());
                     }
