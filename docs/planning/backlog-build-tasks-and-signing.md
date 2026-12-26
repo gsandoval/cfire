@@ -1,7 +1,7 @@
-# `build.cf` Gaps & Requirements — Replacing Project Makefiles (`CF-278` – `CF-283`)
+# `build.cf` Gaps & Requirements — Replacing Project Makefiles (`CF-278` – `CF-288`)
 
-**Status:** Implemented (`CF-278` – `CF-283`; awaiting downstream verification & cross-platform CI/VM gates)  
-**ID Range:** `CF-278` – `CF-283` · **Design Questions:** `Q109` – `Q115`  
+**Status:** `CF-278` – `CF-288` Implemented (`CF-278` – `CF-283` in `6374e02`; `CF-284` – `CF-288` uncommitted pending verification & commit)  
+**ID Range:** `CF-278` – `CF-288` · **Design Questions:** `Q109` – `Q115`  
 **Motivating Downstream Case Study:** `/Users/memo/Programming/mechadrop` (`studio/` native CLI + HTTP/MCP server, `storefront/` Tako web app, and monorepo root orchestration)
 
 ---
@@ -188,3 +188,61 @@ Every promoted item (`CF-278` – `CF-283`) must satisfy [`docs/planning/README.
 - Updated `cfire doc --check` and `GUIDE.md` manifest documentation.
 - Downstream proof: `mechadrop/studio/engine` builds, signs (`dev.mechadrop.cli`), runs tests, runs `smoke`, and installs its Antigravity plugin via `cfire` alone—zero `Makefile` required.
 - Full `make check`, `make check-deep`, and `make check-platforms` (macOS + Linux + Windows VM gates) green before marking `[x]` in `active.md`.
+
+---
+
+## 6. Follow-Up Bugs Discovered During Downstream Migration (`CF-284` – `CF-287`)
+
+The four issues below were uncovered while migrating `/Users/memo/Programming/mechadrop` (`build.Workspace` + `studio/engine/build.cf` + `storefront/build.cf`) onto `cfire 0.15.9 (6374e02)` with all project `Makefile`s removed.
+
+### `CF-284`: `cfire check` (`sema`) Rejects New `build.cf` Manifest Fields (`cfire/UNKNOWN-FIELD`) & Mixed `DependsOn`
+
+- **Status:** `[x]` Fixed (uncommitted; class fix: full `manifest.hpp` ↔ `builtin_methods.hpp` parity + `TypeId::Foreign()` heterogeneous array checking for `any`-typed `StdlibStruct` fields + `cfire check` kitchen-sink test)
+- **Symptom:** Running `cfire check` (or workspace `cfire check`) on a `build.cf` using the new `CF-278` – `CF-283` fields fails with `cfire/UNKNOWN-FIELD` (`SignIdentifier`, `SignRequired`, `RunArgs`, `RunEnv`, `RunWorkDir`, `PostBuild`, `LinkLibs`, `Backend`, `Timeout`, `MemLimit`, `Entitlements`, `ProvisioningProfile`, `Version`, `BuildNumber`, `Resources`, `SceneDelegate`, etc.), even though `cfire build`, `cfire test`, `cfire run`, and `cfire task` parse and execute them cleanly. Separately, mixing `Target` bindings and `"member:target"` strings in `build.Task.DependsOn` (e.g. `DependsOn: [App, "../studio/engine:mechadrop"]`) fails `cfire check` with `cfire/TYPE-MISMATCH` (`array literal element expects 'build.Target', got 'str'`).
+- **Root Cause:** `src/sema/builtin_methods.hpp:590-651` hardcodes `StdlibStruct` field tables for `build.Package`, `build.Executable`, `build.App`, `build.Library`, and `build.Test`, which were not updated when `src/build/manifest.hpp` added the new fields.
+- **Requirements:**
+  1. Sync every field accepted by `src/build/manifest.hpp` (both PascalCase and `snake_case` aliases) into `src/sema/builtin_methods.hpp` for `build.Package`, `build.Executable`, `build.App`, `build.Library`, `build.Test`, `build.Task`, and `build.Workspace`.
+  2. Allow heterogeneous `Target`/`TaskTarget`/`TestTarget`/`str` entries inside `build.Task.DependsOn` and `PostBuild` array literals under `cfire check` (or treat `core:build` manifest list fields expecting `any` elements permissively).
+  3. Add a unit test asserting `cfire check build.cf` exits 0 on a manifest exercising all `CF-278` – `CF-283` fields and mixed `DependsOn`.
+
+### `CF-285`: Flat-C11 Sharded Codegen Calls Undeclared `cfire_ws_conn_destroy` in `std_core_time.c`
+
+- **Status:** `[x]` Fixed (uncommitted; class fix: receiver-type filtering in `collect_shard_refs()` across all 5 `MirOperand` local/place forms prevents unqualified method-name collisions leaking user types into stdlib shards; `collect_all_types()` runs before `#include "abi/cfire_*_abi.h"` with all 8 `uses_*()` predicates scanning `ordered_types_`; also fixed Sema `infer_expr_type_id_sema` to resolve user `fn` / local callable bindings before non-intrinsic builtin names like `assert_true`, fixing `try assert_true(...)` returning `void!` in `e2e_storefront.cf`)
+- **Symptom:** Building a pure `.cf` binary that imports `core:net/websocket` alongside `core:time` (reproducer: `/Users/memo/Programming/mechadrop/storefront/tests/e2e_storefront.cf`) on the default Flat-C11 `PureBackend` fails with `cfire/INTERNAL-BACKEND-ERROR`:
+  ```text
+  tests/.cfire/gen/shards/e2e_storefront/std_core_time.c:352:17: error: call to undeclared function 'cfire_ws_conn_destroy'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    352 |     if (*(p)) { cfire_ws_conn_destroy(*(p)); *(p) = NULL; }
+  ```
+- **Root Cause:** The Flat-C11 sharded emitter places a generated drop helper for `websocket.Conn` (`cfire_ws_conn_destroy`) into an unrelated stdlib shard (`std_core_time.c`) that does not `#include <abi/cfire_websocket_abi.h>`. (Currently worked around in `mechadrop/storefront/build.cf` by pinning `Backend: "cpp"` on `E2ERunner`.)
+- **Requirements:**
+  1. Ensure any Flat-C11 shard emitting a `core:net/websocket` (or other runtime handle) destructor either includes the corresponding runtime ABI header (`<abi/cfire_websocket_abi.h>`) or declares the destructor prototype in the shared shard header, and avoid emitting unrelated user-type drop helpers into cached stdlib shards (`std_core_time.c`).
+  2. Add a sharded Flat-C11 conformance/unit test covering a user struct containing `websocket.Conn` in a program that also imports `core:time`.
+  3. Verify `mechadrop/storefront/tests/e2e_storefront.cf` builds cleanly on default `--backend auto` (Flat-C11) so `Backend: "cpp"` can be removed from `storefront/build.cf`.
+
+### `CF-286`: `build.Workspace` Fan-Out Runs Member Commands in Workspace Root CWD Instead of Member Directory
+
+- **Status:** `[x]` Fixed (uncommitted; class fix: both `try_run_workspace_fanout` and `DepKind::WorkspaceTarget` now execute inside `abs_mdir` with target `"."`, resolving relative CLI path flags against the caller's original CWD)
+- **Symptom:** Running `cfire test` from a `build.Workspace` root (`/Users/memo/Programming/mechadrop`) executes `cfire test storefront` with `cwd = /Users/memo/Programming/mechadrop` rather than `/Users/memo/Programming/mechadrop/storefront`. Member tests that open relative project paths (e.g. `./web/templates/layout.html`) fail under workspace `cfire test` even though `cd storefront && cfire test` passes 160/160.
+- **Root Cause:** `src/build/tasks.hpp:901-911` (`try_run_workspace_fanout`) passes `mdir.string()` as the positional target while invoking `run_direct_argv_live(child_argv, ws_root, {})` with `work_dir = ws_root`.
+- **Requirements:**
+  1. Execute each workspace member sub-invocation with `work_dir = mdir` and target `"."` (matching `CF-281`: *"runs each member in its own directory context"*), while keeping forwarded path flags or relative `--output` overrides sensible.
+  2. Add a workspace fan-out regression test where a member `build.Test` reads a relative `./fixture.txt` inside its own member directory and assert `cfire test` passes from the workspace root.
+
+### `CF-287`: Top-Level `var := build.env(...)` (and Value Helpers) Rejected as Unknown Builder in `build.cf`
+
+- **Status:** `[x]` Fixed (uncommitted; class fix: replaced `is_manifest_builder_call`'s negative exclusion list with an explicit positive allowlist of declarative builders so every current/future value-returning helper routes through `eval_expr`)
+- **Symptom:** Writing a reusable top-level manifest binding such as `tako_bin := build.env("TAKO", "/Users/memo/go/bin/tako")` or `cur_os := build.os()` in `build.cf` fails manifest parsing with:
+  ```text
+  error parsing build.cf: .../build.cf:5: unknown build manifest builder 'build.env' (cfire/INVALID-BUILD-VALUE)
+  ```
+  Forcing users to repeat `build.env(...)` inline inside every target/task field.
+- **Root Cause:** `src/build/manifest.hpp:1090-1095` (`is_manifest_builder_call`) intercepts *any* top-level `build.<field>(...)` call as a declarative builder before falling through to constant variable evaluation (`eval_expr`), rather than routing value-returning helpers (`build.env`, `build.os`, `build.arch`, `build.manifest_dir`, `build.cfire_bin`, `build.out`) to constant variable binding.
+- **Requirements:**
+  1. Exclude value-returning helpers (`env`, `os`, `arch`, `manifest_dir`, `cfire_bin`, `out`) from `is_manifest_builder_call` in `src/build/manifest.hpp` so top-level `x := build.env(...)` (and `if build.os() == ...` expressions) bind into manifest local variables and can be referenced across multiple targets/tasks.
+  2. Add a manifest-parsing unit test covering top-level `build.env(...)`, `build.os()`, `build.arch()`, and `build.manifest_dir()` variable bindings reused across `build.Executable`, `build.Test`, and `build.Task`.
+
+### `CF-288`: $O(\text{Exits} \times \text{Locals})$ Drop-Glue Codegen Explosion on Functions with Many `try` Statements
+
+- **Status:** `[x]` Fixed (uncommitted; class fix: forward `may_init` bitset dataflow in `src/ir/drop_glue.hpp` + shared zero-safe exit-cleanup blocks `_cf_ret_cleanup` / `_cf_panic_cleanup` in Flat-C11 and `%cf.ret.cleanup` in LLVM, keeping custom user `fn drop()` structs inline at their exact exit blocks)
+- **Symptom:** Compiling `/Users/memo/Programming/mechadrop/storefront/tests/e2e_storefront.cf` on `--backend c` produced **791,818 lines** in `main.c` (**758,613** `cfire_drop_*` lines inside `cfire_f_c537f62f47b3_run_e2e`), stalling `clang -O2` past 120s.
+- **Root Cause:** `DropElaborator::elaborate_fn` (`src/ir/drop_glue.hpp`) emitted drops for every `initialized_somewhere` local in the function at every `MirTermReturn` and `MirTermPanic` block, duplicating hundreds of drop calls across hundreds of `try` error exits in both Flat-C11 and LLVM.

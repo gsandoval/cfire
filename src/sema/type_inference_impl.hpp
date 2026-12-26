@@ -1382,6 +1382,32 @@
                 return cm->field == "try_as" ? cf_.type_table.make_optional(target) : target;
             }
             if (const auto* cid = std::get_if<IdentExpr>(&call->callee->node)) {
+                auto lookup_user_fn_or_var = [&]() -> std::optional<TypeId> {
+                    const FnDecl* fdecl = nullptr;
+                    if (!pkg_name_.empty()) {
+                        if (auto pit = cf_.fn_sigs.find(pkg_name_ + "." + cid->name); pit != cf_.fn_sigs.end()) {
+                            fdecl = &pit->second;
+                        }
+                    }
+                    if (!fdecl) {
+                        if (auto it = cf_.fn_sigs.find(cid->name); it != cf_.fn_sigs.end()) fdecl = &it->second;
+                    }
+                    if (fdecl) return infer_fn_decl_ret(*fdecl);
+                    if (auto vit = lookup_var_type_id(cid->name)) {
+                        const auto& vd = cf_.type_table.get(*vit);
+                        if (vd.kind == TypeKind::Function) return vd.ret_type;
+                    }
+                    return std::nullopt;
+                };
+                const bool is_hard_intrinsic =
+                    cid->name == "some" || cid->name == "println" || cid->name == "print" ||
+                    cid->name == "eprintln" || cid->name == "eprint" ||
+                    cid->name == "assert" || cid->name == "assert_eq" || cid->name == "assert_ne" ||
+                    cid->name == "panic" || cid->name == "format" ||
+                    cid->name == "embed_str" || cid->name == "embed_bytes" || cid->name == "error";
+                if (!is_hard_intrinsic) {
+                    if (auto uret = lookup_user_fn_or_var()) return *uret;
+                }
                 if (cid->name == "some" && call->args.size() == 1 && call->args[0].value) {
                     return cf_.type_table.make_optional(infer_expr_type_id_sema(call->args[0].value));
                 }

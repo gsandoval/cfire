@@ -557,24 +557,161 @@ private:
             }
         }
 
-        // First collect locals that are actually written/initialized somewhere in the function
-        // (or move params initialized at entry).
-        std::unordered_set<LocalId> initialized_somewhere;
-        for (const auto& l : fn.locals) {
-            if (l.is_param && l.ownership == MirOwnershipKind::MoveOnly) {
-                initialized_somewhere.insert(l.id);
+        // Forward may-be-initialized bitset dataflow over the CFG so exit blocks only drop locals
+        // that can actually be initialized (and not already moved/dead) along a path reaching that block,
+        // instead of dropping every `initialized_somewhere` local at every return/panic block.
+        const std::size_t num_blocks = fn.blocks.size();
+        const std::size_t num_locals = fn.locals.size();
+        const std::size_t words = (num_locals + 63u) / 64u;
+        std::unordered_map<BlockId, std::size_t> bb_idx;
+        bb_idx.reserve(num_blocks);
+        for (std::size_t bi = 0; bi < num_blocks; ++bi) bb_idx[fn.blocks[bi].id] = bi;
+
+        auto set_bit = [&](std::vector<std::uint64_t>& bs, LocalId lid) {
+            if (lid < num_locals) bs[lid >> 6] |= (std::uint64_t{1} << (lid & 63u));
+        };
+        auto clr_bit = [&](std::vector<std::uint64_t>& bs, LocalId lid) {
+            if (lid < num_locals) bs[lid >> 6] &= ~(std::uint64_t{1} << (lid & 63u));
+        };
+        auto test_bit = [&](const std::vector<std::uint64_t>& bs, LocalId lid) -> bool {
+            return lid < num_locals && ((bs[lid >> 6] >> (lid & 63u)) & std::uint64_t{1}) != 0;
+        };
+        auto apply_term_moves = [&](const MirTerminator& term, auto&& on_move) {
+            if (const auto* mc = std::get_if<MirTermCall>(&term)) {
+                if (const auto* cd = std::get_if<MirCallDirect>(&mc->callee)) {
+                    if (const MirFn* tf = find_fn_by_sym(cd->sym)) {
+                        for (std::size_t ai = 0; ai < mc->args.size(); ++ai) {
+                            if (ai < tf->param_locals.size() &&
+                                tf->locals[tf->param_locals[ai]].ownership == MirOwnershipKind::MoveOnly) {
+                                on_move(mc->args[ai]);
+                            }
+                        }
+                    } else {
+                        for (const auto& a : mc->args) on_move(a);
+                    }
+                } else if (const auto* cm = std::get_if<MirCallMethod>(&mc->callee)) {
+                    if (const MirFn* mf = find_method_fn(*cm)) {
+                        if (cm->receiver && mf->receiver_local &&
+                            mf->locals[*mf->receiver_local].ownership == MirOwnershipKind::MoveOnly) {
+                            on_move(*cm->receiver);
+                        }
+                        for (std::size_t ai = 0; ai < mc->args.size(); ++ai) {
+                            if (ai < mf->param_locals.size() &&
+                                mf->locals[mf->param_locals[ai]].ownership == MirOwnershipKind::MoveOnly) {
+                                on_move(mc->args[ai]);
+                            }
+                        }
+                    } else {
+                        const bool consumes_args = (cm->name == "push" || cm->name == "push_front" ||
+                                                    cm->name == "push_back" || cm->name == "insert" ||
+                                                    cm->name == "set" || cm->name == "unwrap_or");
+                        if (consumes_args) {
+                            for (const auto& a : mc->args) on_move(a);
+                        }
+                    }
+                } else if (std::holds_alternative<MirCallClosure>(mc->callee) ||
+                           std::holds_alternative<MirCallBuiltin>(mc->callee)) {
+                    // Builtins and closures borrow arguments (`consume_move = false`).
+                }
+            } else if (const auto* br = std::get_if<MirTermBranch>(&term)) {
+                on_move(br->cond);
+            } else if (const auto* sw = std::get_if<MirTermSwitchInt>(&term)) {
+                on_move(sw->discr);
+            } else if (const auto* pan = std::get_if<MirTermPanic>(&term)) {
+                on_move(pan->msg);
             }
-        }
-        for (const auto& bb : fn.blocks) {
-            for (const auto& st : bb.stmts) {
-                if (const auto* asg = std::get_if<MirStmtAssign>(&st)) {
-                    if (asg->place.global_sym == kInvalidId && asg->place.base < fn.locals.size()) initialized_somewhere.insert(asg->place.base);
-                } else if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
-                    if (ao->dest && ao->dest->global_sym == kInvalidId && ao->dest->base < fn.locals.size()) initialized_somewhere.insert(ao->dest->base);
+        };
+
+        std::vector<std::vector<std::uint64_t>> may_init_in(num_blocks, std::vector<std::uint64_t>(words, 0));
+        if (words > 0 && num_blocks > 0) {
+            for (const auto& l : fn.locals) {
+                if (l.is_param && l.ownership == MirOwnershipKind::MoveOnly) {
+                    set_bit(may_init_in[0], l.id);
                 }
             }
-            if (const auto* mc = std::get_if<MirTermCall>(&bb.terminator)) {
-                if (mc->dest && mc->dest->global_sym == kInvalidId && mc->dest->base < fn.locals.size()) initialized_somewhere.insert(mc->dest->base);
+            std::vector<std::size_t> worklist;
+            std::vector<std::uint8_t> in_wl(num_blocks, 0);
+            worklist.push_back(0);
+            in_wl[0] = 1;
+            std::vector<std::uint64_t> cur(words, 0);
+            while (!worklist.empty()) {
+                std::size_t bi = worklist.back();
+                worklist.pop_back();
+                in_wl[bi] = 0;
+                cur = may_init_in[bi];
+                const auto& bb = fn.blocks[bi];
+                for (const auto& st : bb.stmts) {
+                    if (const auto* asg = std::get_if<MirStmtAssign>(&st)) {
+                        const bool is_whole_local =
+                            (asg->place.global_sym == kInvalidId && asg->place.projections.empty() && asg->place.base < num_locals);
+                        bool dst_is_borrow = false;
+                        if (is_whole_local) {
+                            const frontend::TypeId dst_eff = resolve_local_type(fn, inferred_types, asg->place.base);
+                            dst_is_borrow =
+                                (fn.locals[asg->place.base].ownership == MirOwnershipKind::Borrow ||
+                                 fn.locals[asg->place.base].ownership == MirOwnershipKind::MutBorrow) ||
+                                (dst_eff.is_valid() && mir_.cf_types &&
+                                 mir_.cf_types->type_table.get(dst_eff).kind == frontend::TypeKind::Borrow);
+                        }
+                        if (!dst_is_borrow) {
+                            std::unordered_set<LocalId> rhs_moves;
+                            collect_moves_in_rvalue(asg->rvalue, rhs_moves);
+                            for (LocalId ml : rhs_moves) clr_bit(cur, ml);
+                        }
+                        if (is_whole_local) {
+                            set_bit(cur, asg->place.base);
+                        }
+                    } else if (const auto* sd = std::get_if<MirStmtStorageDead>(&st)) {
+                        clr_bit(cur, sd->local);
+                    } else if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
+                        if (ao->arg) {
+                            std::unordered_set<LocalId> am;
+                            collect_moves_in_op(*ao->arg, am);
+                            for (LocalId ml : am) clr_bit(cur, ml);
+                        }
+                        if (ao->dest && ao->dest->global_sym == kInvalidId && ao->dest->projections.empty() && ao->dest->base < num_locals) {
+                            set_bit(cur, ao->dest->base);
+                        }
+                    }
+                }
+                apply_term_moves(bb.terminator, [&](const MirOperand& op) {
+                    std::unordered_set<LocalId> tm;
+                    collect_moves_in_op(op, tm);
+                    for (LocalId ml : tm) clr_bit(cur, ml);
+                });
+                if (const auto* mc = std::get_if<MirTermCall>(&bb.terminator)) {
+                    if (mc->dest && mc->dest->global_sym == kInvalidId && mc->dest->projections.empty() && mc->dest->base < num_locals) {
+                        set_bit(cur, mc->dest->base);
+                    }
+                }
+                auto propagate = [&](BlockId succ_id) {
+                    auto it = bb_idx.find(succ_id);
+                    if (it == bb_idx.end()) return;
+                    std::size_t si = it->second;
+                    bool changed = false;
+                    for (std::size_t w = 0; w < words; ++w) {
+                        std::uint64_t next = may_init_in[si][w] | cur[w];
+                        if (next != may_init_in[si][w]) {
+                            may_init_in[si][w] = next;
+                            changed = true;
+                        }
+                    }
+                    if (changed && !in_wl[si]) {
+                        in_wl[si] = 1;
+                        worklist.push_back(si);
+                    }
+                };
+                if (const auto* gt = std::get_if<MirTermGoto>(&bb.terminator)) {
+                    propagate(gt->target);
+                } else if (const auto* br = std::get_if<MirTermBranch>(&bb.terminator)) {
+                    propagate(br->then_bb);
+                    propagate(br->else_bb);
+                } else if (const auto* sw = std::get_if<MirTermSwitchInt>(&bb.terminator)) {
+                    for (const auto& [_, tid] : sw->targets) propagate(tid);
+                    propagate(sw->otherwise);
+                } else if (const auto* mc = std::get_if<MirTermCall>(&bb.terminator)) {
+                    propagate(mc->next_bb);
+                }
             }
         }
 
@@ -583,12 +720,14 @@ private:
             std::erase_if(bb.stmts, [](const MirStmt& s) { return std::holds_alternative<MirStmtDrop>(s); });
         }
 
-        for (auto& bb : fn.blocks) {
+        for (std::size_t bi = 0; bi < num_blocks; ++bi) {
+            auto& bb = fn.blocks[bi];
             std::unordered_set<LocalId> live_in_bb;
             std::unordered_set<LocalId> moved_in_bb;
             std::unordered_map<LocalId, std::unordered_set<LocalId>> borrows_of;
             for (const auto& l : fn.locals) {
                 if (l.is_param && l.ownership == MirOwnershipKind::MoveOnly) live_in_bb.insert(l.id);
+                else if (words > 0 && test_bit(may_init_in[bi], l.id)) live_in_bb.insert(l.id);
             }
 
             std::vector<MirStmt> new_stmts;
@@ -665,6 +804,9 @@ private:
                         moved_in_bb.erase(dst);
                     } else {
                         collect_moves_in_rvalue(asg->rvalue, moved_in_bb);
+                        std::unordered_set<LocalId> rhs_moves;
+                        collect_moves_in_rvalue(asg->rvalue, rhs_moves);
+                        for (LocalId ml : rhs_moves) live_in_bb.erase(ml);
                     }
                     new_stmts.push_back(std::move(st));
                 } else if (const auto* sd = std::get_if<MirStmtStorageDead>(&st)) {
@@ -672,7 +814,7 @@ private:
                         const MirTypeLayout* lay = nullptr;
                         const frontend::TypeId sd_eff = resolve_local_type(fn, inferred_types, sd->local);
                         if (is_droppable_local(fn.locals[sd->local], sd_eff, lay) &&
-                            (live_in_bb.contains(sd->local) || initialized_somewhere.contains(sd->local))) {
+                            live_in_bb.contains(sd->local)) {
                             new_stmts.push_back(MirStmtDrop{
                                 MirPlace{sd->local, {}},
                                 sd_eff,
@@ -688,57 +830,29 @@ private:
                     new_stmts.push_back(std::move(st));
                 } else {
                     if (const auto* ao = std::get_if<MirStmtAsyncScopeOp>(&st)) {
-                        if (ao->arg) collect_moves_in_op(*ao->arg, moved_in_bb);
+                        if (ao->arg) {
+                            std::unordered_set<LocalId> am;
+                            collect_moves_in_op(*ao->arg, am);
+                            for (LocalId ml : am) { moved_in_bb.insert(ml); live_in_bb.erase(ml); }
+                        }
+                        if (ao->dest && ao->dest->global_sym == kInvalidId && ao->dest->projections.empty() && ao->dest->base < fn.locals.size()) {
+                            live_in_bb.insert(ao->dest->base);
+                            moved_in_bb.erase(ao->dest->base);
+                        }
                     }
                     new_stmts.push_back(std::move(st));
                 }
             }
 
+            apply_term_moves(bb.terminator, [&](const MirOperand& op) {
+                std::unordered_set<LocalId> tm;
+                collect_moves_in_op(op, tm);
+                for (LocalId ml : tm) { moved_in_bb.insert(ml); live_in_bb.erase(ml); }
+            });
             if (const auto* mc = std::get_if<MirTermCall>(&bb.terminator)) {
-                if (const auto* cd = std::get_if<MirCallDirect>(&mc->callee)) {
-                    if (const MirFn* tf = find_fn_by_sym(cd->sym)) {
-                        for (std::size_t ai = 0; ai < mc->args.size(); ++ai) {
-                            if (ai < tf->param_locals.size() &&
-                                tf->locals[tf->param_locals[ai]].ownership == MirOwnershipKind::MoveOnly) {
-                                collect_moves_in_op(mc->args[ai], moved_in_bb);
-                            }
-                        }
-                    } else {
-                        for (const auto& a : mc->args) collect_moves_in_op(a, moved_in_bb);
-                    }
-                } else if (const auto* cm = std::get_if<MirCallMethod>(&mc->callee)) {
-                    if (const MirFn* mf = find_method_fn(*cm)) {
-                        if (cm->receiver && mf->receiver_local &&
-                            mf->locals[*mf->receiver_local].ownership == MirOwnershipKind::MoveOnly) {
-                            collect_moves_in_op(*cm->receiver, moved_in_bb);
-                        }
-                        for (std::size_t ai = 0; ai < mc->args.size(); ++ai) {
-                            if (ai < mf->param_locals.size() &&
-                                mf->locals[mf->param_locals[ai]].ownership == MirOwnershipKind::MoveOnly) {
-                                collect_moves_in_op(mc->args[ai], moved_in_bb);
-                            }
-                        }
-                    } else {
-                        const bool consumes_args = (cm->name == "push" || cm->name == "push_front" ||
-                                                    cm->name == "push_back" || cm->name == "insert" ||
-                                                    cm->name == "set" || cm->name == "unwrap_or");
-                        if (consumes_args) {
-                            for (const auto& a : mc->args) collect_moves_in_op(a, moved_in_bb);
-                        }
-                    }
-                } else if (std::holds_alternative<MirCallClosure>(mc->callee) ||
-                           std::holds_alternative<MirCallBuiltin>(mc->callee)) {
-                    // Builtins and closures borrow arguments (`consume_move = false`).
-                }
                 if (mc->dest && mc->dest->global_sym == kInvalidId && mc->dest->base < fn.locals.size()) {
                     moved_in_bb.erase(mc->dest->base);
                 }
-            } else if (const auto* br = std::get_if<MirTermBranch>(&bb.terminator)) {
-                collect_moves_in_op(br->cond, moved_in_bb);
-            } else if (const auto* sw = std::get_if<MirTermSwitchInt>(&bb.terminator)) {
-                collect_moves_in_op(sw->discr, moved_in_bb);
-            } else if (const auto* pan = std::get_if<MirTermPanic>(&bb.terminator)) {
-                collect_moves_in_op(pan->msg, moved_in_bb);
             }
 
             const bool is_exit_block = std::holds_alternative<MirTermReturn>(bb.terminator) ||
@@ -754,11 +868,11 @@ private:
                 if (const auto* ret = std::get_if<MirTermReturn>(&bb.terminator)) exit_sp = ret->span;
                 else if (const auto* pan = std::get_if<MirTermPanic>(&bb.terminator)) exit_sp = pan->span;
 
-                // Drop in reverse declaration order before returning/panicking
+                // Drop in reverse declaration order before returning/panicking (only locals that may be live here!)
                 for (std::size_t li = fn.locals.size(); li > 0; --li) {
                     LocalId lid = static_cast<LocalId>(li - 1);
                     if (lid == ret_local || moved_in_bb.contains(lid)) continue;
-                    if (!initialized_somewhere.contains(lid)) continue;
+                    if (!live_in_bb.contains(lid)) continue;
                     const MirTypeLayout* lay = nullptr;
                     const frontend::TypeId leff = resolve_local_type(fn, inferred_types, lid);
                     if (is_droppable_local(fn.locals[lid], leff, lay)) {

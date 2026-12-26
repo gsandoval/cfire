@@ -887,6 +887,7 @@ private:
     std::string receiver_type_base_{};
     std::unordered_set<std::string> mut_vars_{};
     std::unordered_set<std::string> imm_vars_{};
+    const StdlibStruct* active_stdlib_struct_ctx_ = nullptr;
 
     struct TrackedBinding {
         std::string name{};

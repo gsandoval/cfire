@@ -2473,10 +2473,33 @@
                     }
                 }
             }
+            const StdlibStruct* eff_stdlib_st = !st->type_name.empty()
+                ? lookup_stdlib_struct(st->type_name)
+                : active_stdlib_struct_ctx_;
+            const StdlibStruct* saved_stdlib_st_ctx = active_stdlib_struct_ctx_;
+            active_stdlib_struct_ctx_ = nullptr;
+            const auto eff_stdlib_fields = eff_stdlib_st
+                ? stdlib_struct_fields(*eff_stdlib_st)
+                : std::vector<StdlibStructField>{};
             for (const auto& f : st->fields) {
-                if (auto r = check_expr(f.value); !r) return finalize(std::move(r));
-                if (auto r = reject_void_value(f.value, std::format("struct field '{}'", f.name), e->line, e->col); !r) return finalize(std::move(r));
+                TypeId f_exp = TypeId::Unknown();
+                if (eff_stdlib_st) {
+                    auto fit = std::find_if(eff_stdlib_fields.begin(), eff_stdlib_fields.end(),
+                        [&](const StdlibStructField& sf) { return sf.name == f.name; });
+                    if (fit != eff_stdlib_fields.end()) {
+                        f_exp = (fit->type == "any") ? TypeId::Foreign() : type_id_of(fit->type);
+                    }
+                }
+                if (auto r = check_expr(f.value, f_exp); !r) {
+                    active_stdlib_struct_ctx_ = saved_stdlib_st_ctx;
+                    return finalize(std::move(r));
+                }
+                if (auto r = reject_void_value(f.value, std::format("struct field '{}'", f.name), e->line, e->col); !r) {
+                    active_stdlib_struct_ctx_ = saved_stdlib_st_ctx;
+                    return finalize(std::move(r));
+                }
             }
+            active_stdlib_struct_ctx_ = saved_stdlib_st_ctx;
             if (st->fields.empty() && !st->type_name.empty() && is_collections_type_name(st->type_name)) {
                 emit_warning_once(diag_at(e->line, e->col, "cfire/PREFER-MAKE",
                     std::format("construct '{}' with 'make(...)' instead of empty braces '{{}}'", st->type_name),
@@ -2488,11 +2511,17 @@
                     if (auto r = check_move_only_copy(f.value, std::format("field '{}'", f.name), f.value->line, f.value->col); !r) return finalize(std::move(r));
                 }
             }
+            if (st->type_name.empty() && e->resolved_type_id == 0 && expected == TypeId::Foreign()) {
+                e->resolved_type_id = TypeId::Foreign().index;
+            }
             return finalize({});
         }
         if (const auto* arr = std::get_if<ArrayLitExpr>(&e->node)) {
+            const bool allow_heterogeneous = (expected == TypeId::Foreign());
             TypeId elem_exp = TypeId::Unknown();
-            if (expected.is_valid() && !expected.is_unknown()) {
+            if (allow_heterogeneous) {
+                elem_exp = TypeId::Foreign();
+            } else if (expected.is_valid() && !expected.is_unknown()) {
                 const auto& ed = cf_.type_table.get(expected);
                 if (ed.kind == TypeKind::Slice || ed.kind == TypeKind::Array) {
                     elem_exp = ed.elem_type;
@@ -2502,7 +2531,9 @@
                 if (auto r = check_expr(el, elem_exp); !r) return finalize(std::move(r));
                 if (auto r = reject_void_value(el, "array literal element", e->line, e->col); !r) return finalize(std::move(r));
             }
-            if (!elem_exp.is_unknown()) {
+            if (allow_heterogeneous) {
+                arr->resolved_elem_type_id = TypeId::Foreign().index;
+            } else if (!elem_exp.is_unknown()) {
                 arr->resolved_elem_type_id = elem_exp.index;
             } else if (!arr->elements.empty()) {
                 TypeId elem_t = TypeId::Unknown();

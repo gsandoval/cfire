@@ -564,14 +564,92 @@
             }
         }
 
+        // Identify types with custom user `fn drop()` — keep those inline so custom destructors never
+        // run on uninitialized locals. All runtime handles are zero-safe no-ops.
+        std::unordered_map<std::uint32_t, bool> custom_drop_cache;
+        auto type_has_custom_user_drop = [&](auto& self, frontend::TypeId tid, std::unordered_set<std::uint32_t>& vis) -> bool {
+            tid = resolve_type(tid);
+            if (!tid.is_valid() || tid.is_unknown() || !vis.insert(tid.index).second) return false;
+            if (auto it = custom_drop_cache.find(tid.index); it != custom_drop_cache.end()) return it->second;
+            bool res = false;
+            const auto& td = tt_.get(tid);
+            if (td.elem_type.is_valid() && self(self, td.elem_type, vis)) res = true;
+            if (!res && td.key_type.is_valid() && self(self, td.key_type, vis)) res = true;
+            if (!res) {
+                for (frontend::TypeId p : td.param_types) {
+                    if (self(self, p, vis)) { res = true; break; }
+                }
+            }
+            if (!res) {
+                for (frontend::TypeId a : td.type_args) {
+                    if (self(self, a, vis)) { res = true; break; }
+                }
+            }
+            if (!res && (td.kind == frontend::TypeKind::NominalStruct || td.kind == frontend::TypeKind::GenericInst)) {
+                if (const auto* sm = find_struct_meta(tid)) {
+                    if (sm->has_drop) {
+                        res = true;
+                    } else {
+                        for (const auto& f : sm->fields) {
+                            if (self(self, f.type, vis)) { res = true; break; }
+                        }
+                    }
+                }
+            } else if (!res && td.kind == frontend::TypeKind::NominalEnum) {
+                if (const auto* em = find_enum_meta(tid)) {
+                    for (const auto& v : em->variants) {
+                        for (frontend::TypeId pt : v.payload_types) {
+                            if (self(self, pt, vis)) { res = true; break; }
+                        }
+                        if (res) break;
+                    }
+                }
+            }
+            custom_drop_cache[tid.index] = res;
+            return res;
+        };
+        auto is_zero_safe_local_drop = [&](const ir::MirStmtDrop& dr) -> bool {
+            if (dr.place.global_sym != ir::kInvalidId || !dr.place.projections.empty()) return false;
+            auto lit = cur_locals_.find(dr.place.base);
+            if (lit == cur_locals_.end()) return false;
+            frontend::TypeId dt = lit->second.type.is_valid() ? lit->second.type : dr.type;
+            if (!dt.is_valid() || !type_needs_drop(dt)) return false;
+            std::unordered_set<std::uint32_t> vis;
+            return !type_has_custom_user_drop(type_has_custom_user_drop, dt, vis);
+        };
+
+        std::size_t ret_block_count = 0;
+        std::size_t ret_zero_safe_total = 0;
+        std::map<ir::LocalId, ir::MirStmtDrop, std::greater<ir::LocalId>> shared_ret_drops;
+        for (const auto& bb : fn.blocks) {
+            if (!std::holds_alternative<ir::MirTermReturn>(bb.terminator)) continue;
+            ++ret_block_count;
+            std::size_t ts = bb.stmts.size();
+            while (ts > 0 && std::holds_alternative<ir::MirStmtDrop>(bb.stmts[ts - 1])) --ts;
+            for (std::size_t si = ts; si < bb.stmts.size(); ++si) {
+                const auto& dr = std::get<ir::MirStmtDrop>(bb.stmts[si]);
+                if (is_zero_safe_local_drop(dr)) {
+                    ++ret_zero_safe_total;
+                    shared_ret_drops.try_emplace(dr.place.base, dr);
+                }
+            }
+        }
+        const frontend::TypeId fn_ret_ty_id = resolve_type(fn.return_type);
+        const bool ret_is_nonvoid = (tt_.get(fn_ret_ty_id).kind != frontend::TypeKind::Void);
+        const bool use_shared_ret = (ret_block_count >= 2 && ret_zero_safe_total >= 16);
+        if (use_shared_ret && ret_is_nonvoid) {
+            fn_allocas_ << std::format("  %cf.ret.slot = alloca {}\n  store {} zeroinitializer, ptr %cf.ret.slot\n",
+                llvm_type(fn_ret_ty_id), llvm_type(fn_ret_ty_id));
+        }
+
         // Emit blocks (defer trailing drops until after return value is materialized)
         for (const auto& bb : fn.blocks) {
             fn_body_ << std::format("bb.{}:\n", bb.id);
             cur_block_terminated_ = false;
             const auto* ret_tm = std::get_if<ir::MirTermReturn>(&bb.terminator);
-            frontend::TypeId ret_ty_id = resolve_type(fn.return_type);
+            const bool ret_uses_shared = (ret_tm && use_shared_ret);
             const bool defer_trailing_drops =
-                ret_tm && ret_tm->value && tt_.get(ret_ty_id).kind != frontend::TypeKind::Void;
+                ret_tm && (ret_uses_shared || (ret_tm->value && ret_is_nonvoid));
             std::size_t trail_drop_start = bb.stmts.size();
             if (defer_trailing_drops) {
                 while (trail_drop_start > 0 &&
@@ -584,28 +662,76 @@
                 emit_stmt(bb.stmts[si]);
             }
             if (!cur_block_terminated_) {
-                if (defer_trailing_drops && trail_drop_start < bb.stmts.size()) {
-                    std::string rv = emit_operand(*ret_tm->value, ret_ty_id, ret_tm->span);
+                if (ret_uses_shared) {
+                    if (ret_is_nonvoid) {
+                        if (ret_tm->value) {
+                            std::string rv = emit_operand(*ret_tm->value, fn_ret_ty_id, ret_tm->span);
+                            fn_body_ << std::format("  store {} {}, ptr %cf.ret.slot{}\n",
+                                llvm_type(fn_ret_ty_id), rv, dbg_suffix(ret_tm->span));
+                            if (const auto* mv = std::get_if<ir::MirOpMove>(&*ret_tm->value)) {
+                                if (type_needs_drop(fn_ret_ty_id) && shared_ret_drops.contains(mv->local)) {
+                                    const auto& mli = cur_locals_.at(mv->local);
+                                    if (mli.ll_type == llvm_type(fn_ret_ty_id)) {
+                                        fn_body_ << std::format("  store {} zeroinitializer, ptr {}\n", mli.ll_type, mli.alloca_name);
+                                    }
+                                }
+                            } else if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*ret_tm->value)) {
+                                if (pr->is_move && pr->place.global_sym == ir::kInvalidId && pr->place.projections.empty() &&
+                                    type_needs_drop(fn_ret_ty_id) && shared_ret_drops.contains(pr->place.base)) {
+                                    const auto& mli = cur_locals_.at(pr->place.base);
+                                    if (mli.ll_type == llvm_type(fn_ret_ty_id)) {
+                                        fn_body_ << std::format("  store {} zeroinitializer, ptr {}\n", mli.ll_type, mli.alloca_name);
+                                    }
+                                }
+                            }
+                        } else if (llvm_type(fn_ret_ty_id) == "{ i8, %cfire.error }") {
+                            std::string okv = fresh_reg("okv");
+                            fn_body_ << std::format("  {} = insertvalue {{ i8, %cfire.error }} zeroinitializer, i8 1, 0\n  store {{ i8, %cfire.error }} {}, ptr %cf.ret.slot\n", okv, okv);
+                        }
+                    }
+                    for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
+                        const auto& dr = std::get<ir::MirStmtDrop>(bb.stmts[si]);
+                        if (is_zero_safe_local_drop(dr) && shared_ret_drops.contains(dr.place.base)) continue;
+                        emit_stmt(bb.stmts[si]);
+                    }
+                    fn_body_ << "  br label %cf.ret.cleanup\n";
+                    cur_block_terminated_ = true;
+                } else if (defer_trailing_drops && trail_drop_start < bb.stmts.size()) {
+                    std::string rv = emit_operand(*ret_tm->value, fn_ret_ty_id, ret_tm->span);
                     if (const auto* mv = std::get_if<ir::MirOpMove>(&*ret_tm->value)) {
-                        if (type_needs_drop(ret_ty_id)) {
+                        if (type_needs_drop(fn_ret_ty_id)) {
                             const auto& mli = cur_locals_.at(mv->local);
-                            if (mli.ll_type == llvm_type(ret_ty_id)) {
+                            if (mli.ll_type == llvm_type(fn_ret_ty_id)) {
                                 fn_body_ << std::format("  store {} zeroinitializer, ptr {}\n", mli.ll_type, mli.alloca_name);
                             }
                         }
                     } else if (const auto* pr = std::get_if<ir::MirOpPlaceRead>(&*ret_tm->value)) {
-                        if (pr->is_move && type_needs_drop(ret_ty_id)) {
+                        if (pr->is_move && type_needs_drop(fn_ret_ty_id)) {
                             // emit_operand already zeroed the moved place
                         }
                     }
                     for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
                         emit_stmt(bb.stmts[si]);
                     }
-                    fn_body_ << std::format("  ret {} {}{}\n", llvm_type(ret_ty_id), rv, dbg_suffix(ret_tm->span));
+                    fn_body_ << std::format("  ret {} {}{}\n", llvm_type(fn_ret_ty_id), rv, dbg_suffix(ret_tm->span));
                     cur_block_terminated_ = true;
                 } else {
                     emit_terminator(bb.terminator, fn);
                 }
+            }
+        }
+        if (use_shared_ret) {
+            fn_body_ << "cf.ret.cleanup:\n";
+            for (const auto& [lid, dr] : shared_ret_drops) {
+                (void)lid;
+                emit_stmt(dr);
+            }
+            if (ret_is_nonvoid) {
+                std::string rv = fresh_reg("retv");
+                fn_body_ << std::format("  {} = load {}, ptr %cf.ret.slot\n  ret {} {}\n",
+                    rv, llvm_type(fn_ret_ty_id), llvm_type(fn_ret_ty_id), rv);
+            } else {
+                fn_body_ << "  ret void\n";
             }
         }
 

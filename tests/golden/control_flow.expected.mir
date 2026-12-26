@@ -11,26 +11,17 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=5)
       if move %1 -> bb1 else bb2
     bb1 (if_then):
       %2 = "greater"
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
       return move %2
     bb2 (if_else):
       %3 = copy %0 == 10
       if move %3 -> bb4 else bb5
     bb3 (if_join):
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
       return
     bb4 (if_then):
       %4 = "equal"
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
       return move %4
     bb5 (if_else):
       %5 = "less"
-      Drop(%4, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
       return move %5
     bb6 (if_join):
       goto -> bb3

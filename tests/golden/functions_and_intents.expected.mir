@@ -63,7 +63,6 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=7)
     bb4 (post_call):
       call builtin::println(5 args) -> bb5
     bb5 (post_call):
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
       Drop(%3, size=24, align=8, fn=@__cfire_drop_t22)
       return 0
   }

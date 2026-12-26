@@ -25,8 +25,6 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=9)
       if move %5 -> bb5 else bb7
     bb4 (post_call):
       %3 = move %2
-      Drop(%8, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%7, size=40, align=8, fn=@__cfire_drop_t23)
       return move %3
     bb5 (if_then):
       %7 = call builtin::error(1 args) -> bb8
@@ -34,15 +32,9 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=9)
       unreachable
     bb7 (if_join):
       %9 = copy %4
-      Drop(%8, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%7, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%3, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%2, size=40, align=8, fn=@__cfire_drop_t23)
       return move %9
     bb8 (post_call):
       %8 = move %7
-      Drop(%3, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%2, size=40, align=8, fn=@__cfire_drop_t23)
       return move %8
   }
   fn @find_name -> str? [lifted=false] {
@@ -55,13 +47,11 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=9)
       if move %1 -> bb1 else bb3
     bb1 (if_then):
       %2 = "alice"
-      Drop(%3, size=32, align=8, fn=@__cfire_drop_t24)
       return move %2
     bb2 (if_else):
       unreachable
     bb3 (if_join):
       %3 = none
-      Drop(%2, size=24, align=8, fn=@__cfire_drop_t16)
       return move %3
   }
   fn @main -> void! [lifted=false] {
@@ -89,10 +79,6 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=9)
     bb3 (try_err):
       %3 = unwrap_err(move %1)
       %4 = error_push_frame(move %3, main:22)
-      Drop(%9, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%8, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
       panic(move %4)
     bb4 (post_call):
       %7 = is_some(move %6)
@@ -107,19 +93,9 @@ MirProgram(stage=3C, abi=SysV, test_mode=false, cpp_interop=false, syms=9)
     bb8 (post_call):
       %9 = move %8
       Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
-      Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%4, size=40, align=8, fn=@__cfire_drop_t18)
-      Drop(%3, size=40, align=8, fn=@__cfire_drop_t18)
-      Drop(%1, size=48, align=8, fn=@__cfire_drop_t21)
       return move %9
     bb9 (post_call):
-      Drop(%9, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%8, size=40, align=8, fn=@__cfire_drop_t23)
-      Drop(%6, size=32, align=8, fn=@__cfire_drop_t24)
       Drop(%5, size=24, align=8, fn=@__cfire_drop_t16)
-      Drop(%4, size=40, align=8, fn=@__cfire_drop_t18)
-      Drop(%3, size=40, align=8, fn=@__cfire_drop_t18)
-      Drop(%1, size=48, align=8, fn=@__cfire_drop_t21)
       return 0
   }
   layout void [size=0, align=1, stride=0, drop=false]

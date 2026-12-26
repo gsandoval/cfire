@@ -11008,13 +11008,121 @@
             }
         }
 
+        // Identify types with custom user `fn drop()` — those stay inline at their exact exit blocks
+        // so custom destructors never run on uninitialized locals. All runtime handles are zero-safe no-ops.
+        std::unordered_map<std::uint32_t, bool> custom_drop_cache;
+        auto type_has_custom_user_drop = [&](auto& self, frontend::TypeId tid, std::unordered_set<std::uint32_t>& vis) -> bool {
+            if (!tid.is_valid() || tid.is_unknown() || !vis.insert(tid.index).second) return false;
+            if (auto it = custom_drop_cache.find(tid.index); it != custom_drop_cache.end()) return it->second;
+            bool res = false;
+            const auto& td = tt_.get(tid);
+            if (td.elem_type.is_valid() && self(self, td.elem_type, vis)) res = true;
+            if (!res && td.key_type.is_valid() && self(self, td.key_type, vis)) res = true;
+            if (!res) {
+                for (frontend::TypeId p : td.param_types) {
+                    if (self(self, p, vis)) { res = true; break; }
+                }
+            }
+            if (!res) {
+                for (frontend::TypeId a : td.type_args) {
+                    if (self(self, a, vis)) { res = true; break; }
+                }
+            }
+            if (!res && (td.kind == frontend::TypeKind::NominalStruct || td.kind == frontend::TypeKind::GenericInst)) {
+                std::string_view qname = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                if (const auto* sm = find_concrete_struct(mir_, qname, td.type_args)) {
+                    if (sm->has_drop) {
+                        res = true;
+                    } else {
+                        for (const auto& f : sm->fields) {
+                            if (self(self, f.type, vis)) { res = true; break; }
+                        }
+                    }
+                }
+            } else if (!res && td.kind == frontend::TypeKind::NominalEnum) {
+                std::string_view qname = td.base_name.empty() ? std::string_view(td.name) : std::string_view(td.base_name);
+                if (const auto* em = find_concrete_enum(mir_, qname, td.type_args)) {
+                    for (const auto& v : em->variants) {
+                        for (frontend::TypeId pt : v.payload_types) {
+                            if (self(self, pt, vis)) { res = true; break; }
+                        }
+                        if (res) break;
+                    }
+                }
+            }
+            custom_drop_cache[tid.index] = res;
+            return res;
+        };
+        auto is_zero_safe_local_drop = [&](const ir::MirStmtDrop& dr) -> bool {
+            if (dr.place.global_sym != ir::kInvalidId || !dr.place.projections.empty() || dr.place.base >= fn.locals.size()) {
+                return false;
+            }
+            const auto& li = lmap.at(dr.place.base);
+            if (!li.mir_type.is_valid() || !type_needs_drop(li.mir_type)) return false;
+            std::unordered_set<std::uint32_t> vis;
+            return !type_has_custom_user_drop(type_has_custom_user_drop, li.mir_type, vis);
+        };
+
+        std::size_t ret_block_count = 0;
+        std::size_t ret_zero_safe_total = 0;
+        std::map<ir::LocalId, ir::MirStmtDrop, std::greater<ir::LocalId>> shared_ret_drops;
+        std::size_t pan_block_count = 0;
+        std::size_t pan_zero_safe_total = 0;
+        std::map<ir::LocalId, ir::MirStmtDrop, std::greater<ir::LocalId>> shared_panic_drops;
+        for (const auto& bb : fn.blocks) {
+            std::size_t ts = bb.stmts.size();
+            while (ts > 0 && std::holds_alternative<ir::MirStmtDrop>(bb.stmts[ts - 1])) --ts;
+            if (std::holds_alternative<ir::MirTermReturn>(bb.terminator)) {
+                ++ret_block_count;
+                for (std::size_t si = ts; si < bb.stmts.size(); ++si) {
+                    const auto& dr = std::get<ir::MirStmtDrop>(bb.stmts[si]);
+                    if (is_zero_safe_local_drop(dr)) {
+                        ++ret_zero_safe_total;
+                        shared_ret_drops.try_emplace(dr.place.base, dr);
+                    }
+                }
+            } else if (const auto* pt = std::get_if<ir::MirTermPanic>(&bb.terminator)) {
+                if (is_error_type(operand_mir_type(fn, lmap, pt->msg))) {
+                    ++pan_block_count;
+                    for (std::size_t si = ts; si < bb.stmts.size(); ++si) {
+                        const auto& dr = std::get<ir::MirStmtDrop>(bb.stmts[si]);
+                        if (is_zero_safe_local_drop(dr)) {
+                            ++pan_zero_safe_total;
+                            shared_panic_drops.try_emplace(dr.place.base, dr);
+                        }
+                    }
+                }
+            }
+        }
+        const bool use_shared_ret = (ret_block_count >= 2 && ret_zero_safe_total >= 16);
+        const bool use_shared_panic = (pan_block_count >= 2 && pan_zero_safe_total >= 16);
+        const bool ret_is_nonvoid = (!fn.return_type.is_void() && c_type_name(fn.return_type) != "void");
+        if (use_shared_ret && ret_is_nonvoid) {
+            out << std::format("    {} _cf_ret_val = {{0}};\n", c_type_name(fn.return_type));
+        }
+        if (use_shared_panic) {
+            out << "    cfire_error _cf_pan_err = {0};\n";
+        }
+        auto emit_free_col_iters = [&]() {
+            for (const auto& [clid, clinfo] : lmap) {
+                if (clinfo.cursor_info.kind == CursorLocalInfo::Kind::Cursor &&
+                    (clinfo.cursor_info.for_kind == ir::IrForKind::MapKV ||
+                     clinfo.cursor_info.for_kind == ir::IrForKind::Set)) {
+                    out << std::format("    if (_l{}) {{ cfire_col_iter_free(_l{}); _l{} = NULL; }}\n",
+                        clid, clid, clid);
+                }
+            }
+        };
+
         for (const auto& bb : fn.blocks) {
             out << std::format("bb{}:;\n", bb.id);
             const auto* ret_tm = std::get_if<ir::MirTermReturn>(&bb.terminator);
             const auto* pan_tm = std::get_if<ir::MirTermPanic>(&bb.terminator);
             const bool is_exit_block = (ret_tm != nullptr) || (pan_tm != nullptr);
+            const bool pan_uses_shared = (pan_tm && use_shared_panic && is_error_type(operand_mir_type(fn, lmap, pan_tm->msg)));
+            const bool ret_uses_shared = (ret_tm && use_shared_ret);
             const bool defer_trailing_drops =
-                ret_tm && ret_tm->value && !fn.return_type.is_void() && c_type_name(fn.return_type) != "void";
+                (ret_tm && (ret_uses_shared || (ret_tm->value && ret_is_nonvoid))) || pan_uses_shared;
             std::size_t trail_drop_start = bb.stmts.size();
             if (defer_trailing_drops) {
                 while (trail_drop_start > 0 &&
@@ -11138,45 +11246,89 @@
                 } else if constexpr (std::is_same_v<T, ir::MirTermCall>) {
                     emit_call_term(fi, fn, tm, out);
                 } else if constexpr (std::is_same_v<T, ir::MirTermReturn>) {
+                    auto emit_non_shared_ret_drops = [&]() {
+                        for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
+                            if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) {
+                                if (ret_uses_shared && is_zero_safe_local_drop(*dr) && shared_ret_drops.contains(dr->place.base)) {
+                                    continue;
+                                }
+                                emit_drop(*dr);
+                            }
+                        }
+                    };
                     if (tm.value && !fn.return_type.is_void()) {
                         frontend::TypeId vt = operand_mir_type(fn, lmap, *tm.value);
                         std::string vs = emit_operand(fi, fn, *tm.value, out, tm.span);
                         std::string coerced = coerce_value_to_type(vs, vt, fn.return_type);
-                        if ((trail_drop_start < bb.stmts.size() || !extra_drops.empty()) && c_type_name(fn.return_type) != "void") {
+                        if (ret_uses_shared) {
+                            if (ret_is_nonvoid) {
+                                out << std::format("        _cf_ret_val = {};\n", coerced);
+                            }
+                            emit_non_shared_ret_drops();
+                            emit_extra_drops();
+                            out << "        goto _cf_ret_cleanup;\n";
+                        } else if ((trail_drop_start < bb.stmts.size() || !extra_drops.empty()) && ret_is_nonvoid) {
                             std::string rv = fresh_tmp("_rv");
                             out << std::format("        {} {} = {};\n", c_type_name(fn.return_type), rv, coerced);
-                            for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
-                                if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) emit_drop(*dr);
-                            }
+                            emit_non_shared_ret_drops();
                             emit_extra_drops();
                             free_col_iters();
                             out << std::format("        return {};\n", rv);
                         } else {
-                            for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
-                                if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) emit_drop(*dr);
-                            }
+                            emit_non_shared_ret_drops();
                             emit_extra_drops();
                             free_col_iters();
                             out << std::format("        return {};\n", coerced);
                         }
                     } else if (!fn.return_type.is_void()) {
-                        emit_extra_drops();
-                        free_col_iters();
-                        if (tt_.get(fn.return_type).kind == frontend::TypeKind::Fallible) {
-                            out << std::format("        {{ {} _zr = {{0}}; _zr.is_ok = 1; return _zr; }}\n", c_type_name(fn.return_type));
+                        if (ret_uses_shared) {
+                            if (tt_.get(fn.return_type).kind == frontend::TypeKind::Fallible) {
+                                out << std::format("        _cf_ret_val = (({}){{ .is_ok = 1 }});\n", c_type_name(fn.return_type));
+                            } else {
+                                out << std::format("        _cf_ret_val = (({}){{0}});\n", c_type_name(fn.return_type));
+                            }
+                            emit_non_shared_ret_drops();
+                            emit_extra_drops();
+                            out << "        goto _cf_ret_cleanup;\n";
                         } else {
-                            out << std::format("        {{ {} _zr = {{0}}; return _zr; }}\n", c_type_name(fn.return_type));
+                            emit_non_shared_ret_drops();
+                            emit_extra_drops();
+                            free_col_iters();
+                            if (tt_.get(fn.return_type).kind == frontend::TypeKind::Fallible) {
+                                out << std::format("        {{ {} _zr = {{0}}; _zr.is_ok = 1; return _zr; }}\n", c_type_name(fn.return_type));
+                            } else {
+                                out << std::format("        {{ {} _zr = {{0}}; return _zr; }}\n", c_type_name(fn.return_type));
+                            }
                         }
                     } else {
-                        emit_extra_drops();
-                        free_col_iters();
-                        out << "        return;\n";
+                        if (ret_uses_shared) {
+                            emit_non_shared_ret_drops();
+                            emit_extra_drops();
+                            out << "        goto _cf_ret_cleanup;\n";
+                        } else {
+                            emit_non_shared_ret_drops();
+                            emit_extra_drops();
+                            free_col_iters();
+                            out << "        return;\n";
+                        }
                     }
                 } else if constexpr (std::is_same_v<T, ir::MirTermPanic>) {
                     frontend::TypeId mt = operand_mir_type(fn, lmap, tm.msg);
                     std::string ms = emit_operand(fi, fn, tm.msg, out, tm.span);
                     if (is_error_type(mt)) {
-                        if (fn.is_main && fn.is_fallible) {
+                        if (pan_uses_shared) {
+                            out << std::format("        _cf_pan_err = {};\n", ms);
+                            for (std::size_t si = trail_drop_start; si < bb.stmts.size(); ++si) {
+                                if (const auto* dr = std::get_if<ir::MirStmtDrop>(&bb.stmts[si])) {
+                                    if (is_zero_safe_local_drop(*dr) && shared_panic_drops.contains(dr->place.base)) {
+                                        continue;
+                                    }
+                                    emit_drop(*dr);
+                                }
+                            }
+                            emit_extra_drops();
+                            out << "        goto _cf_panic_cleanup;\n";
+                        } else if (fn.is_main && fn.is_fallible) {
                             out << std::format("        {{ cfire_error _me = {}; cfire_c11_report_error(&_me);\n", ms);
                             emit_extra_drops();
                             free_col_iters();
@@ -11193,6 +11345,43 @@
                     out << "        cfire_c11_panic_at(\"unreachable control flow reached\", \"\", 0);\n";
                 }
             }, bb.terminator);
+        }
+
+        if (use_shared_ret) {
+            out << "_cf_ret_cleanup:;\n";
+            for (const auto& [lid, dr] : shared_ret_drops) {
+                (void)lid;
+                const auto& li = lmap.at(dr.place.base);
+                if (li.mir_type.is_valid() && type_needs_drop(li.mir_type)) {
+                    std::string pe = emit_place_expr(fi, fn, dr.place, true, out, dr.span);
+                    std::string dfn = ensure_type_helpers(li.mir_type);
+                    out << std::format("        {}(&({}));\n", dfn, pe);
+                }
+            }
+            emit_free_col_iters();
+            if (ret_is_nonvoid) out << "        return _cf_ret_val;\n";
+            else out << "        return;\n";
+        }
+        if (use_shared_panic) {
+            out << "_cf_panic_cleanup:;\n";
+            for (const auto& [lid, dr] : shared_panic_drops) {
+                (void)lid;
+                const auto& li = lmap.at(dr.place.base);
+                if (li.mir_type.is_valid() && type_needs_drop(li.mir_type)) {
+                    std::string pe = emit_place_expr(fi, fn, dr.place, true, out, dr.span);
+                    std::string dfn = ensure_type_helpers(li.mir_type);
+                    out << std::format("        {}(&({}));\n", dfn, pe);
+                }
+            }
+            emit_free_col_iters();
+            if (fn.is_main && fn.is_fallible) {
+                out << std::format("        cfire_c11_report_error(&_cf_pan_err);\n"
+                                   "        return (({}){{ .is_ok = 0, .data = {{ .err = {{0}} }} }});\n",
+                    c_type_name(fn.return_type));
+            } else {
+                out << "        cfire_c11_report_error(&_cf_pan_err);\n"
+                       "        abort();\n";
+            }
         }
 
         out << "}\n\n";

@@ -517,6 +517,9 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                                 }
                                 return ManifestVal{ManifestVal::Kind::Str, false, "${target." + tname + ".out}", {}, {}};
                             }
+                            if (obj_id->name == "build") {
+                                return invalid_val(expr.line, std::format("unknown build manifest builder or helper 'build.{}'", mem->field));
+                            }
                         }
                     }
                 }
@@ -1092,10 +1095,16 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         if (!call || !call->callee) return nullptr;
         const auto* mem = std::get_if<frontend::MemberExpr>(&call->callee->node);
         if (!mem) return nullptr;
+        static const std::unordered_set<std::string_view> kKnownBuilders = {
+            "Package", "Backend", "PkgConfig", "Link", "Libraries", "LinkLibs", "link_libs",
+            "Include", "Includes", "Frameworks", "CFlags", "Flags", "LDFlags", "Define", "Defines",
+            "Executable", "App", "Library", "Test", "Command", "Step", "Workspace", "Task",
+            "CC", "CMake", "Make", "Ninja", "Autotools", "Git", "Archive"
+        };
         if (mem->object) {
             if (const auto* id = std::get_if<frontend::IdentExpr>(&mem->object->node)) {
-                if (id->name == "build" && (mem->field == "os" || mem->field == "arch")) {
-                    return nullptr; // query call, not a builder statement
+                if (id->name == "build" && !kKnownBuilders.contains(mem->field)) {
+                    return nullptr; // value helper (`build.env`, `build.os`, `build.out`, etc.) or unknown helper -> eval_expr
                 }
             }
         }

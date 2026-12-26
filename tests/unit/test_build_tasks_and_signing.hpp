@@ -342,10 +342,32 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             ws_tmp.file(std::format("apps/{}/main.cf", m),
                 std::format("package main\n\nfn main() {{\n    println(\"ws {} ok\")\n}}\n", m));
         }
+        // CF-286: workspace member test reading relative ./fixture.txt must run with cwd = member dir
+        ws_tmp.file("apps/a/fixture.txt", "member-cwd-ok\n");
+        ws_tmp.file("apps/a/main_test.cf",
+            "package main\n"
+            "import \"core:fs\"\n"
+            "\n"
+            "test \"reads relative fixture inside member cwd\" {\n"
+            "    raw := try fs.read_text(\"./fixture.txt\")\n"
+            "    assert(raw.contains(\"member-cwd-ok\"))\n"
+            "}\n"
+        );
+        ws_tmp.file("apps/b/main_test.cf",
+            "package main\n"
+            "\n"
+            "test \"ws b ok\" {\n"
+            "    assert_eq(1 + 1, 2)\n"
+            "}\n"
+        );
         auto wchk = run_process({cfire, "check"}, ws_tmp.path, 60);
         require(wchk.exit_code == 0 && wchk.out.contains("apps/a") && wchk.out.contains("apps/b") &&
                 wchk.out.contains("Workspace 'check' summary"),
             "workspace cfire check fans out across all members");
+        auto wtest = run_process({cfire, "test", "--no-cache"}, ws_tmp.path, 120);
+        require(wtest.exit_code == 0 && wtest.out.contains("Workspace 'test' summary"),
+            std::format("workspace cfire test runs members in member CWD (rc={}, out={}, err={})",
+                wtest.exit_code, wtest.out, wtest.err));
         auto wfmt = run_process({cfire, "fmt", "--check"}, ws_tmp.path, 60);
         require(wfmt.exit_code == 0 && wfmt.out.contains("Workspace 'fmt' summary"),
             std::format("workspace cfire fmt --check fans out across all members (rc={}, out={}, err={})",
@@ -388,6 +410,233 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         require(lt.exit_code == 0 && lt.out.contains("PASS"), "LinkLibs cfire test passes");
     }
 #endif
+
+    // 7. CF-284 & CF-287: Sema manifest parity + heterogeneous DependsOn/PostBuild + top-level build.* helpers
+    {
+        test_build_tasks_and_signing_detail::ScopedTestEnv ev("CFIRE_TOP_ENV", "top-val");
+        ScopedTempDir sema_tmp("cfire_manifest_sema_parity");
+        auto bcf = sema_tmp.file("build.cf",
+            "package build\n"
+            "import \"core:build\"\n"
+            "\n"
+            "top_env := build.env(\"CFIRE_TOP_ENV\", \"fallback\")\n"
+            "top_os := build.os()\n"
+            "top_arch := build.arch()\n"
+            "top_dir := build.manifest_dir()\n"
+            "top_cfire := build.cfire_bin()\n"
+            "\n"
+            "Pkg := build.Package({\n"
+            "    LinkLibs: [\"vendor/a.a\"],\n"
+            "    Backend: \"c\",\n"
+            "    SwiftBridgingHeader: \"Bridge.h\",\n"
+            "})\n"
+            "\n"
+            "WS := build.Workspace({ Members: [\"apps/a\"] })\n"
+            "\n"
+            "After := build.Task(\"after\", {\n"
+            "    Description: \"Post hook\",\n"
+            "    Command: top_cfire,\n"
+            "    Args: [\"version\"],\n"
+            "    Env: { K: top_env, OS: top_os, ARCH: top_arch, DIR: top_dir },\n"
+            "})\n"
+            "\n"
+            "App := build.Executable({\n"
+            "    Name: \"parityapp\",\n"
+            "    Entry: \"main.cf\",\n"
+            "    Backend: \"c\",\n"
+            "    LinkLibs: [\"vendor/a.a\"],\n"
+            "    SignIdentity: \"-\",\n"
+            "    SignIdentifier: \"dev.cfire.parity\",\n"
+            "    SignRequired: false,\n"
+            "    RunEnv: { K: top_env },\n"
+            "    RunArgs: [\"--x\"],\n"
+            "    RunWorkDir: \".\",\n"
+            "    PostBuild: [After, \"after\"],\n"
+            "    Entitlements: \"ent.plist\",\n"
+            "    ProvisioningProfile: \"dev.mobileprovision\",\n"
+            "    PrivacyManifest: \"PrivacyInfo.xcprivacy\",\n"
+            "    SceneDelegate: \"Scene.swift\",\n"
+            "    SwiftBridgingHeader: \"Bridge.h\",\n"
+            "    Version: \"1.0.0\",\n"
+            "    BuildNumber: \"42\",\n"
+            "    Resources: [\"res\"],\n"
+            "    IosMin: \"17.0\",\n"
+            "    IosOrientations: [\"portrait\"],\n"
+            "    IosDeviceFamily: [1, 2],\n"
+            "    InfoPlist: { NSHumanReadableCopyright: \"demo\" },\n"
+            "})\n"
+            "\n"
+            "top_out := build.out(App)\n"
+            "\n"
+            "T := build.Test({\n"
+            "    Name: \"paritytest\",\n"
+            "    Entry: \"main_test.cf\",\n"
+            "    Backend: \"c\",\n"
+            "    LinkLibs: [\"vendor/a.a\"],\n"
+            "    Timeout: 30,\n"
+            "    MemLimit: 512,\n"
+            "    Env: { K: top_env },\n"
+            "})\n"
+            "\n"
+            "Smoke := build.Task(\"smoke\", {\n"
+            "    Description: \"Mixed DependsOn and Steps\",\n"
+            "    DependsOn: [App, \"../studio/engine:mechadrop\"],\n"
+            "    Steps: [\n"
+            "        { Command: top_out, Args: [\"a\"] },\n"
+            "        { Command: top_cfire, Args: [\"version\"] },\n"
+            "    ],\n"
+            "    Inputs: [\"in.txt\"],\n"
+            "    Outputs: [\"out.txt\"],\n"
+            "})\n"
+        );
+        auto parsed = cfire::build::parse_build_cf(bcf);
+        require(parsed.has_value(), std::format("CF-287 parse_build_cf failed: {}", parsed ? "" : parsed.error()));
+        require(parsed->tasks.size() == 2 &&
+                parsed->tasks[0].env.size() == 4 &&
+                parsed->tasks[0].env[0].second == "top-val" &&
+                parsed->tasks[1].steps.size() == 2 &&
+                parsed->tasks[1].steps[0].command == "${target.App.out}",
+            "CF-287 top-level build.env/os/arch/manifest_dir/cfire_bin/out bindings reused cleanly");
+
+        auto chk = run_process({cfire, "check", bcf.string()}, sema_tmp.path, 30);
+        require(chk.exit_code == 0,
+            std::format("CF-284 cfire check build.cf failed (rc={}, out={}, err={})", chk.exit_code, chk.out, chk.err));
+
+        auto bad_bcf = sema_tmp.file("bad_build.cf",
+            "package build\n"
+            "import \"core:build\"\n"
+            "Bad := build.NotARealThing()\n"
+        );
+        auto bad_parsed = cfire::build::parse_build_cf(bad_bcf);
+        require(!bad_parsed.has_value() && bad_parsed.error().contains("INVALID-BUILD-VALUE"),
+            "CF-287 typo'd top-level build.* call still rejected with INVALID-BUILD-VALUE");
+    }
+
+    // 8. CF-285: Flat-C11 sharded codegen must not leak user method types into unrelated stdlib shards
+    //    and must include matching ABI headers whenever a shard transitively wraps runtime handles.
+    {
+        ScopedTempDir ws_time_tmp("cfire_c11_shard_ws_time");
+        ws_time_tmp.file("main.cf",
+            "package main\n"
+            "import \"core:net/websocket\"\n"
+            "import \"core:time\"\n"
+            "import \"core:sync\"\n"
+            "\n"
+            "type FakeClient struct {\n"
+            "    ws: websocket.Conn\n"
+            "    counter: i64\n"
+            "}\n"
+            "\n"
+            "fn (mut c: FakeClient) wait_for(ms: i64) -> bool {\n"
+            "    c.counter = c.counter + ms\n"
+            "    return c.counter > 0\n"
+            "}\n"
+            "\n"
+            "fn (c: FakeClient) format() -> str {\n"
+            "    return \"fake:{c.counter}\"\n"
+            "}\n"
+            "\n"
+            "fn assert_true(cond: bool, msg: str) -> void! {\n"
+            "    if !cond { return error(\"assert_true failed: {msg}\") }\n"
+            "}\n"
+            "\n"
+            "fn verify_client(mut c: FakeClient) -> void! {\n"
+            "    try assert_true(c.wait_for(5), \"wait_for\")\n"
+            "    try assert_true(c.format() == \"fake:5\", \"format\")\n"
+            "}\n"
+            "\n"
+            "fn main() {\n"
+            "    t := time.now_ms()\n"
+            "    assert(t > 0)\n"
+            "    mut c := FakeClient{ws: websocket.Conn{}, counter: 0}\n"
+            "    try verify_client(mut c)\n"
+            "    println(\"shard-iso-ok\")\n"
+            "}\n"
+        );
+        auto r = run_process({cfire, "build", "--backend", "c", "-o", "ws_time_app", "main.cf"}, ws_time_tmp.path, 120);
+        require(r.exit_code == 0,
+            std::format("CF-285 Flat-C11 build with websocket.Conn + core:time failed (rc={}, out={}, err={})",
+                r.exit_code, r.out, r.err));
+        auto run_r = run_process({(ws_time_tmp.path / "ws_time_app").string()}, ws_time_tmp.path, 30);
+        require(run_r.exit_code == 0 && run_r.out.contains("shard-iso-ok"), "CF-285 binary executes cleanly");
+        auto time_shard = ws_time_tmp.path / ".cfire" / "gen" / "shards" / "main" / "std_core_time.c";
+        if (std::filesystem::exists(time_shard)) {
+            auto ts_src = cfire::fs::read_text(time_shard).value_or("");
+            require(!ts_src.contains("FakeClient") && !ts_src.contains("cfire_ws_conn_destroy"),
+                "CF-285 std_core_time.c shard must not pull in unrelated FakeClient or cfire_ws_conn_destroy");
+        }
+    }
+
+    // 9. CF-288: Drop-glue O(Exits * Locals) explosion guard across Flat-C11 and LLVM + defer cleanup accuracy
+    {
+        ScopedTempDir dg_tmp("cfire_drop_glue_scale");
+        std::string src =
+            "package main\n"
+            "\n"
+            "mut g_drops := 0\n"
+            "\n"
+            "fn fallible_step(x: i64, fail_at: i64) -> str! {\n"
+            "    if x == fail_at { return error(\"boom-{x}\") }\n"
+            "    return \"v{x}\"\n"
+            "}\n"
+            "\n"
+            "fn many_tries(fail_at: i64) -> str! {\n"
+            "    defer { g_drops = g_drops + 1 }\n";
+        for (int i = 0; i < 60; ++i) {
+            src += std::format("    s{} := try fallible_step({}, fail_at)\n", i, i);
+        }
+        src +=
+            "    defer { g_drops = g_drops + 10 }\n";
+        for (int i = 60; i < 120; ++i) {
+            src += std::format("    _ = try fallible_step({}, fail_at)\n", i);
+        }
+        src +=
+            "    return s0 + s59\n"
+            "}\n"
+            "\n"
+            "fn main() {\n"
+            "    g_drops = 0\n"
+            "    r_ok := try many_tries(999)\n"
+            "    assert_eq(r_ok, \"v0v59\")\n"
+            "    assert_eq(g_drops, 11)\n"
+            "    g_drops = 0\n"
+            "    r_err := many_tries(10) or \"caught\"\n"
+            "    assert_eq(r_err, \"caught\")\n"
+            "    assert_eq(g_drops, 1)\n";
+        for (int i = 0; i < 80; ++i) {
+            src += std::format("    _ = try fallible_step({}, 999)\n", i);
+        }
+        src +=
+            "    println(\"drop-glue-scale-ok\")\n"
+            "}\n";
+        dg_tmp.file("main.cf", src);
+
+        for (std::string_view backend : {"c", "llvm"}) {
+            std::string out_name = std::format("dg_{}", backend);
+            auto b = run_process({cfire, "build", "--backend", std::string(backend), "-o", out_name, "main.cf"}, dg_tmp.path, 120);
+            require(b.exit_code == 0,
+                std::format("CF-288 build --backend {} failed (rc={}, out={}, err={})", backend, b.exit_code, b.out, b.err));
+            auto rr = run_process({(dg_tmp.path / out_name).string()}, dg_tmp.path, 30);
+            require(rr.exit_code == 0 && rr.out.contains("drop-glue-scale-ok"),
+                std::format("CF-288 run --backend {} failed (rc={}, out={}, err={})", backend, rr.exit_code, rr.out, rr.err));
+        }
+        // Assert Flat-C11 emitted linear shared cleanup drops instead of O(Exits * Locals)
+        auto gen_c = dg_tmp.path / ".cfire" / "gen" / "main.c";
+        if (!std::filesystem::exists(gen_c)) {
+            gen_c = dg_tmp.path / ".cfire" / "gen" / "shards" / "main" / "main.c";
+        }
+        if (std::filesystem::exists(gen_c)) {
+            auto c_src = cfire::fs::read_text(gen_c).value_or("");
+            std::size_t drop_calls = 0;
+            std::size_t pos = 0;
+            while ((pos = c_src.find("cfire_drop_", pos)) != std::string::npos) {
+                ++drop_calls;
+                pos += 11;
+            }
+            require(drop_calls < 1500,
+                std::format("CF-288 drop-glue regression: expected <1500 cfire_drop_ occurrences, got {}", drop_calls));
+        }
+    }
 
     std::println("--- PASS: test_build_tasks_and_signing");
 }

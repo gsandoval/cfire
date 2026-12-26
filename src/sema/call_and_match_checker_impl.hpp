@@ -1768,7 +1768,15 @@
                     }
                 }
             }
-            if (auto r = check_expr(arg.value, expected_arg_types[i]); !r) return r;
+            const StdlibStruct* saved_stdlib_st_ctx = active_stdlib_struct_ctx_;
+            if (build_cfg_st && arg.value) {
+                if (const auto* st = std::get_if<StructLitExpr>(&arg.value->node); st && st->type_name.empty()) {
+                    active_stdlib_struct_ctx_ = build_cfg_st;
+                }
+            }
+            auto arg_chk = check_expr(arg.value, expected_arg_types[i]);
+            active_stdlib_struct_ctx_ = saved_stdlib_st_ctx;
+            if (!arg_chk) return arg_chk;
             if (target_sig && !target_tp_map.empty() && arg.value) {
                 const ParamDecl* param = (i < matched_target_params.size()) ? matched_target_params[i] : nullptr;
                 if (param && !(param->is_variadic && (param->type.name == "Formattable" || param->type.name == "any"))) {

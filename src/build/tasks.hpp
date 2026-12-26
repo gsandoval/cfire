@@ -725,16 +725,18 @@ inline void print_dry_run_step(
                 }
             }
         } else if (act.kind == DepKind::WorkspaceTarget) {
-            std::vector<std::string> argv{self_bin, "build", act.ws_member_dir.string(), act.ws_target};
+            auto abs_mdir = std::filesystem::weakly_canonical(act.ws_member_dir, ec);
+            if (ec || abs_mdir.empty()) abs_mdir = std::filesystem::absolute(act.ws_member_dir, ec);
+            std::vector<std::string> argv{self_bin, "build", ".", act.ws_target};
             if (!target_triple.empty()) {
                 argv.push_back("--target");
                 argv.push_back(target_triple);
             }
             if (dry_run) {
                 std::println("[dry-run] build workspace target '{}:{}':", act.ws_member_dir.string(), act.ws_target);
-                print_dry_run_step(argv, manifest_dir, {});
+                print_dry_run_step(argv, abs_mdir, {});
             } else {
-                int rc = run_direct_argv_live(argv, manifest_dir, {});
+                int rc = run_direct_argv_live(argv, abs_mdir, {});
                 if (rc != 0) {
                     std::println(stderr, "error: workspace dependency '{}:{}' failed (exit {})",
                         act.ws_member_dir.string(), act.ws_target, rc);
@@ -779,6 +781,10 @@ inline void print_dry_run_step(
     std::error_code ec;
     std::filesystem::path bcf_path;
     std::filesystem::path raw_t = target_path.empty() ? std::filesystem::path(".") : target_path;
+    if ((sub == "check" || sub == "fix" || sub == "fmt") &&
+        raw_t.filename() == "build.cf" && member_filters.empty()) {
+        return std::nullopt;
+    }
     if (raw_t.filename() == "build.cf" && std::filesystem::is_regular_file(raw_t, ec)) {
         bcf_path = raw_t;
     } else if (std::filesystem::is_directory(raw_t, ec) && std::filesystem::is_regular_file(raw_t / "build.cf", ec)) {
@@ -834,6 +840,25 @@ inline void print_dry_run_step(
     }
 
     // Build forwarded flags (strip `--member`, original target dir/build.cf, preserve `-- <args>`).
+    // Resolve relative path flags against the caller's original CWD before running each member inside `mdir`.
+    const auto original_cwd = std::filesystem::current_path(ec);
+    static const std::unordered_set<std::string_view> kPathFlags = {
+        "--sysroot", "--include", "--link-lib", "--entitlements",
+        "--provisioning-profile", "--icon", "--output", "-o"
+    };
+    auto resolve_fwd_path_val = [&](std::string_view flag, std::string_view raw_val) -> std::string {
+        if (raw_val.empty() || original_cwd.empty() || !kPathFlags.contains(flag)) {
+            return std::string(raw_val);
+        }
+        std::filesystem::path vp(raw_val);
+        if (vp.is_absolute()) return std::string(raw_val);
+        std::filesystem::path cand = (original_cwd / vp).lexically_normal();
+        std::error_code pec;
+        if (flag == "--output" || flag == "-o" || std::filesystem::exists(cand, pec)) {
+            return cand.string();
+        }
+        return std::string(raw_val);
+    };
     std::vector<std::string> fwd_flags;
     std::vector<std::string> trailing_args;
     bool after_dashdash = false;
@@ -864,8 +889,15 @@ inline void print_dry_run_step(
         if (a.starts_with("--member=")) continue;
         if (kValueFlags.contains(a) && i + 1 < argc) {
             fwd_flags.emplace_back(a);
-            fwd_flags.emplace_back(argv[++i]);
+            fwd_flags.push_back(resolve_fwd_path_val(a, argv[++i]));
             continue;
+        }
+        if (auto eq = a.find('='); eq != std::string_view::npos) {
+            std::string_view fk = a.substr(0, eq);
+            if (kPathFlags.contains(fk)) {
+                fwd_flags.push_back(std::format("{}={}", fk, resolve_fwd_path_val(fk, a.substr(eq + 1))));
+                continue;
+            }
         }
         if (a.starts_with("-")) {
             fwd_flags.emplace_back(a);
@@ -897,18 +929,20 @@ inline void print_dry_run_step(
             overall_rc = 1;
             continue;
         }
-        std::println("==> [workspace {}] cfire {} {}", mname, sub, mdir.string());
+        auto abs_mdir = std::filesystem::weakly_canonical(mdir, ec);
+        if (ec || abs_mdir.empty()) abs_mdir = std::filesystem::absolute(mdir, ec);
+        std::println("==> [workspace {}] cfire {} .", mname, sub);
         std::vector<std::string> child_argv;
         child_argv.push_back(self_bin);
         child_argv.emplace_back(sub);
         for (const auto& f : fwd_flags) child_argv.push_back(f);
-        child_argv.push_back(mdir.string());
+        child_argv.emplace_back(".");
         if (after_dashdash) {
             child_argv.emplace_back("--");
             for (const auto& ta : trailing_args) child_argv.push_back(ta);
         }
         auto t0 = std::chrono::steady_clock::now();
-        int rc = run_direct_argv_live(child_argv, ws_root, {});
+        int rc = run_direct_argv_live(child_argv, abs_mdir, {});
         auto ms = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
         results.push_back(MemberResult{mname, rc, ms});
