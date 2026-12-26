@@ -2308,6 +2308,9 @@ concept Formattable = requires(cfire::rt_fmt::Buf& b, const T& v) {
 
 template <typename T>
 concept Default = std::default_initializable<std::remove_cvref_t<T>>;
+
+template <typename T>
+concept Cloneable = std::copy_constructible<std::remove_cvref_t<T>>;
 } // namespace constraints
 
 } // namespace cfire

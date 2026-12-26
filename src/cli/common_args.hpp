@@ -132,6 +132,8 @@ struct CommonCliArgs {
     cfire::build::g_sanitizer_set = "address,undefined";
     cfire::build::g_backend_mode = "auto";
     cfire::build::g_explain_backend = false;
+    cfire::build::g_contracts_mode = "auto";
+    cfire::build::g_no_contract_fuzz = false;
     cfire::build::explicit_entry_file_only() = false;
 
     out = CommonCliArgs{};
@@ -603,6 +605,32 @@ struct CommonCliArgs {
         if (arg == "--explain-backend") {
             out.explain_backend = true;
             cfire::build::g_explain_backend = true;
+            continue;
+        }
+        if (arg == "--contracts") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "error: --contracts requires one of off, requires, requires-invariant, observe, enforce");
+                return 2;
+            }
+            std::string cmode = argv[++i];
+            if (!cfire::build::is_valid_contracts_mode(cmode)) {
+                std::println(stderr, "error: unknown contracts mode '{}'; expected off, requires, requires-invariant, observe, or enforce", cmode);
+                return 2;
+            }
+            cfire::build::g_contracts_mode = std::move(cmode);
+            continue;
+        }
+        if (arg.starts_with("--contracts=")) {
+            std::string cmode(arg.substr(12));
+            if (!cfire::build::is_valid_contracts_mode(cmode)) {
+                std::println(stderr, "error: unknown contracts mode '{}'; expected off, requires, requires-invariant, observe, or enforce", cmode);
+                return 2;
+            }
+            cfire::build::g_contracts_mode = std::move(cmode);
+            continue;
+        }
+        if (arg == "--no-contract-fuzz") {
+            cfire::build::g_no_contract_fuzz = true;
             continue;
         }
         if (arg.starts_with("--backend=")) {

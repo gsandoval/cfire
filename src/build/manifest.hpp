@@ -121,6 +121,7 @@ struct ExecutableSpec {
     std::string out_dir{};
     std::string web_profile{"auto"};
     std::string backend{};
+    std::string contracts{};
     std::vector<std::string> deps{};
     std::vector<std::string> pre_build{};
     std::vector<std::string> post_build{};
@@ -174,6 +175,7 @@ struct TestSpec {
     std::vector<std::string> inputs{};
     std::string filter{};
     std::string backend{};
+    std::string contracts{};
     std::vector<std::string> deps{};
     std::vector<std::string> pre_build{};
     std::uint64_t fuzz_runs{0};
@@ -220,6 +222,7 @@ struct ParsedBuildCf {
     std::vector<std::string> sources{};
     std::string swift_bridging_header{};
     std::string backend{};
+    std::string contracts{};
 };
 
 struct BuildPlan {
@@ -304,6 +307,7 @@ struct BuildPlan {
     bool use_vendored_stb{false};
     bool uses_async{false};
     std::string backend_mode{"auto"};
+    std::string contracts_mode{};
     std::string resolved_backend{"cpp"};
     std::vector<std::string> runtime_archives{};
     std::vector<std::string> portable_notes{};
@@ -1119,6 +1123,16 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         return bm;
     };
+    auto validate_contracts = [&](const frontend::Expr& expr) -> std::string {
+        std::string cm = eval_str(expr);
+        if (!eval_err.empty()) return {};
+        if (!cm.empty() && cm != "off" && cm != "requires" && cm != "requires-invariant" &&
+            cm != "observe" && cm != "enforce") {
+            eval_err = invalid_val(expr.line, std::format("invalid contracts mode '{}' in build.cf (expected off, requires, requires-invariant, observe, or enforce)", cm)).error();
+            return {};
+        }
+        return cm;
+    };
 
     parse_run_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<RunSpec, std::string> {
         if (auto vr = validate_struct_fields("Run", st_lit); !vr) return std::unexpected(vr.error());
@@ -1232,6 +1246,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
 
     auto apply_shared_native_field = [&](const frontend::StructLitField& fld,
                                          std::string& backend,
+                                         std::string& contracts,
                                          std::vector<std::string>& deps,
                                          std::vector<std::string>& pre_build,
                                          std::vector<std::string>& sources,
@@ -1246,6 +1261,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                                          std::string& swift_bridging_header) -> bool {
         if (!fld.value) return false;
         if (fld.name == "backend") { backend = validate_backend(*fld.value); return true; }
+        if (fld.name == "contracts") { contracts = validate_contracts(*fld.value); return true; }
         if (fld.name == "deps") { collect_ref_list(*fld.value, deps); return true; }
         if (fld.name == "pre_build") { collect_ref_list(*fld.value, pre_build); return true; }
         if (fld.name == "sources") { collect_str_or_arr(*fld.value, sources); return true; }
@@ -1293,7 +1309,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 if (short_t == "Package") {
                     for (const auto& fld : st_lit->fields) {
                         apply_shared_native_field(fld,
-                            parsed.backend, parsed.deps, parsed.pre_build,
+                            parsed.backend, parsed.contracts, parsed.deps, parsed.pre_build,
                             parsed.sources, parsed.includes, parsed.defines,
                             parsed.cflags, parsed.ldflags, parsed.pkg_config,
                             parsed.libraries, parsed.link_libs, parsed.frameworks,
@@ -1320,7 +1336,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     for (const auto& fld : st_lit->fields) {
                         if (!fld.value) continue;
                         if (apply_shared_native_field(fld,
-                                exe.backend, exe.deps, exe.pre_build,
+                                exe.backend, exe.contracts, exe.deps, exe.pre_build,
                                 exe.sources, exe.includes, exe.defines,
                                 exe.cflags, exe.ldflags, exe.pkg_config,
                                 exe.libraries, exe.link_libs, exe.frameworks,
@@ -1393,7 +1409,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     for (const auto& fld : st_lit->fields) {
                         if (!fld.value) continue;
                         if (apply_shared_native_field(fld,
-                                ts.backend, ts.deps, ts.pre_build,
+                                ts.backend, ts.contracts, ts.deps, ts.pre_build,
                                 ts.sources, ts.includes, ts.defines,
                                 ts.cflags, ts.ldflags, ts.pkg_config,
                                 ts.libraries, ts.link_libs, ts.frameworks,

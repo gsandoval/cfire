@@ -20,8 +20,12 @@ namespace detail {
 
 class HirLowerer {
 public:
-    HirLowerer(const frontend::CheckedFile& cf, bool test_mode)
-        : cf_(cf), test_mode_(test_mode), cur_source_(cf.ast.path) {
+    HirLowerer(const frontend::CheckedFile& cf, bool test_mode, std::string_view contracts_mode = "", bool auto_contract_fuzz = false)
+        : cf_(cf),
+          test_mode_(test_mode),
+          contracts_mode_(contracts_mode.empty() ? std::string(test_mode ? "enforce" : "off") : std::string(contracts_mode)),
+          auto_contract_fuzz_(auto_contract_fuzz),
+          cur_source_(cf.ast.path) {
         default_pkg_ = cf_.ast.package_name.empty() ? std::string("main") : cf_.ast.package_name;
         for (const auto& imp : cf_.ast.imports) {
             if (!imp.is_foreign() && (imp.path.starts_with("core:") || imp.path.starts_with("ext:"))) {
@@ -126,6 +130,11 @@ public:
             prog.globals.push_back(std::move(d));
         }
 
+        for (const auto& st : ast.structs) {
+            if (!st.type_params.empty() || !has_active_invariants(st)) continue;
+            prog.functions.push_back(build_struct_invariant_checker(st));
+        }
+
         for (const auto& fn : ast.functions) {
             prog.functions.push_back(lower_fn(fn));
         }
@@ -134,12 +143,25 @@ public:
             prog.tests.push_back(lower_test(td));
         }
 
+        if (auto_contract_fuzz_ && contracts_mode_ != "off") {
+            synthesize_contract_fuzz_tests(prog);
+        }
+
         return prog;
     }
 
 private:
     const frontend::CheckedFile& cf_;
     bool test_mode_ = false;
+    std::string contracts_mode_{"off"};
+    bool auto_contract_fuzz_ = false;
+    int contract_tmp_count_ = 0;
+    bool in_inv_checker_ = false;
+    std::unordered_map<std::string, std::string> ident_alias_{};
+    std::unordered_map<std::string, frontend::TypeId> ident_alias_type_{};
+    std::unordered_map<const frontend::OldExpr*, std::string> old_expr_map_{};
+    std::unordered_map<std::string, std::string> inv_checker_syms_{};
+    std::unordered_map<std::string, frontend::TypeId> inv_checker_types_{};
     std::string default_pkg_{"main"};
     std::string cur_pkg_{};
     std::string cur_fn_{};
@@ -547,9 +569,109 @@ private:
             d.return_type = resolve_typeref_in_pkg(fn.return_type, fn.package_name, tp_env.empty() ? nullptr : &tp_env);
         }
 
-        for (const auto& st : fn.body) {
-            if (auto ls = lower_stmt(st)) d.body.push_back(std::move(ls));
+        old_expr_map_.clear();
+        ident_alias_.clear();
+        ident_alias_type_.clear();
+
+        const bool want_req = check_requires_enabled();
+        const bool want_inv = check_invariants_enabled();
+        const bool want_ens = check_ensures_enabled();
+        const bool is_contract_fn = !fn.is_extern_c && !fn.body_stripped && !fn.is_stdlib &&
+                                    !fn.name.starts_with("__cfire_inv_check_");
+
+        std::vector<const frontend::ContractClause*> active_reqs;
+        std::vector<const frontend::ContractClause*> active_ens;
+        std::vector<const frontend::ContractClause*> active_decs;
+        std::vector<const frontend::ContractClause*> active_recv_invs;
+        const frontend::StructDecl* recv_st = nullptr;
+
+        if (is_contract_fn) {
+            if (want_req) {
+                for (const auto& c : fn.requires_clauses) {
+                    if (allow_quantifiers() || !expr_has_quantifier(c.cond)) active_reqs.push_back(&c);
+                }
+            }
+            if (want_ens) {
+                for (const auto& c : fn.ensures_clauses) active_ens.push_back(&c);
+                for (const auto& c : fn.decreases_clauses) active_decs.push_back(&c);
+            }
+            if (want_inv && fn.receiver) {
+                recv_st = frontend::json_support::find_struct_decl(cf_, fn.receiver->type.name, fn.package_name);
+                if (recv_st) {
+                    for (const auto& c : recv_st->invariant_clauses) {
+                        if (allow_quantifiers() || !expr_has_quantifier(c.cond)) active_recv_invs.push_back(&c);
+                    }
+                }
+            }
         }
+
+        // 1. Entry checks: requires -> receiver invariants -> old(...) snapshots -> decreases >= 0
+        for (const auto* c : active_reqs) {
+            d.body.push_back(make_contract_check_stmt(*c, "requires", fn.name));
+        }
+        if (recv_st && !active_recv_invs.empty()) {
+            for (const auto* c : active_recv_invs) {
+                std::string b = c->binder.empty() ? "self" : c->binder;
+                auto prev_a = ident_alias_;
+                auto prev_t = ident_alias_type_;
+                ident_alias_[b] = fn.receiver->name;
+                ident_alias_type_[b] = d.receiver_type;
+                d.body.push_back(make_contract_check_stmt(*c, "invariant", recv_st->name));
+                ident_alias_ = std::move(prev_a);
+                ident_alias_type_ = std::move(prev_t);
+            }
+        }
+        for (const auto* c : active_ens) {
+            collect_old_exprs(c->cond, d.body);
+        }
+        for (const auto* c : active_decs) {
+            if (!c->cond) continue;
+            auto val = lower_expr(c->cond);
+            auto zero = make_int_lit_ir(0, val ? val->type : frontend::TypeId::Int64(), c->line, c->col);
+            auto cond_ir = make_binary_ir(">=", std::move(val), std::move(zero), frontend::TypeId::Bool(), c->line, c->col);
+            d.body.push_back(make_contract_panic_if_false(std::move(cond_ir), "decreases", fn.name, c->source_text + " >= 0", c->line, c->col));
+        }
+
+        std::vector<IrStmtPtr> body_stmts = lower_stmt_list(fn.body);
+
+        const bool need_exit_checks = !active_ens.empty() ||
+            (fn.receiver && fn.receiver->intent == "mut" && recv_st && !active_recv_invs.empty());
+        if (need_exit_checks) {
+            auto emit_exit_checks = [&](std::vector<IrStmtPtr>& out_stmts, const std::string& ret_tmp, frontend::TypeId ret_tid) {
+                for (const auto* c : active_ens) {
+                    auto prev_a = ident_alias_;
+                    auto prev_t = ident_alias_type_;
+                    if (!c->binder.empty() && !ret_tmp.empty()) {
+                        ident_alias_[c->binder] = ret_tmp;
+                        ident_alias_type_[c->binder] = ret_tid;
+                    }
+                    out_stmts.push_back(make_contract_check_stmt(*c, "ensures", fn.name));
+                    ident_alias_ = std::move(prev_a);
+                    ident_alias_type_ = std::move(prev_t);
+                }
+                if (fn.receiver && fn.receiver->intent == "mut" && recv_st) {
+                    for (const auto* c : active_recv_invs) {
+                        std::string b = c->binder.empty() ? "self" : c->binder;
+                        auto prev_a = ident_alias_;
+                        auto prev_t = ident_alias_type_;
+                        ident_alias_[b] = fn.receiver->name;
+                        ident_alias_type_[b] = d.receiver_type;
+                        out_stmts.push_back(make_contract_check_stmt(*c, "invariant", recv_st->name));
+                        ident_alias_ = std::move(prev_a);
+                        ident_alias_type_ = std::move(prev_t);
+                    }
+                }
+            };
+            const bool is_void_ret = d.return_type.is_void();
+            rewrite_returns_with_checks(body_stmts, is_void_ret, d.return_type, emit_exit_checks);
+            if (is_void_ret && (body_stmts.empty() || !std::holds_alternative<IrReturn>(body_stmts.back()->node))) {
+                emit_exit_checks(body_stmts, "", d.return_type);
+            }
+        }
+        for (auto& bs : body_stmts) d.body.push_back(std::move(bs));
+        old_expr_map_.clear();
+        ident_alias_.clear();
+        ident_alias_type_.clear();
         pop_scope();
         return d;
     }
@@ -604,6 +726,68 @@ private:
         std::vector<IrStmtPtr> out;
         out.reserve(stmts.size());
         for (const auto& s : stmts) {
+            if (s && check_ensures_enabled()) {
+                if (const auto* fs = std::get_if<frontend::ForStmt>(&s->node); fs && !fs->decreases_clauses.empty()) {
+                    std::vector<std::tuple<std::string, std::string, const frontend::ContractClause*>> dec_vars;
+                    for (const auto& dc : fs->decreases_clauses) {
+                        if (!dc.cond) continue;
+                        int id = ++contract_tmp_count_;
+                        std::string has_name = std::format("__cfire_dh_{}", id);
+                        std::string prev_name = std::format("__cfire_dp_{}", id);
+                        auto has_vd = std::make_unique<IrStmt>();
+                        has_vd->span = detail::make_span(cur_source_, dc.line, dc.col);
+                        has_vd->node = IrVarDecl{has_name, has_name, true, frontend::TypeId::Bool(), std::nullopt, make_bool_lit_ir(false, dc.line, dc.col)};
+                        out.push_back(std::move(has_vd));
+                        auto prev_vd = std::make_unique<IrStmt>();
+                        prev_vd->span = detail::make_span(cur_source_, dc.line, dc.col);
+                        prev_vd->node = IrVarDecl{prev_name, prev_name, true, frontend::TypeId::Int64(), std::nullopt, make_int_lit_ir(0, frontend::TypeId::Int64(), dc.line, dc.col)};
+                        out.push_back(std::move(prev_vd));
+                        dec_vars.emplace_back(std::move(has_name), std::move(prev_name), &dc);
+                    }
+                    auto ls = lower_stmt(s);
+                    if (ls) {
+                        if (auto* lf = std::get_if<IrFor>(&ls->node)) {
+                            std::vector<IrStmtPtr> top_body_decs;
+                            for (const auto& [has_name, prev_name, dc] : dec_vars) {
+                                int id = ++contract_tmp_count_;
+                                std::string cur_name = std::format("__cfire_dc_{}", id);
+                                auto dv_expr = lower_expr(dc->cond);
+                                auto dt = (dv_expr && dv_expr->type.is_valid()) ? dv_expr->type : frontend::TypeId::Int64();
+                                auto cur_vd = std::make_unique<IrStmt>();
+                                cur_vd->span = detail::make_span(cur_source_, dc->line, dc->col);
+                                cur_vd->node = IrVarDecl{cur_name, cur_name, false, dt, std::nullopt, std::move(dv_expr)};
+                                top_body_decs.push_back(std::move(cur_vd));
+                                auto ge0 = make_binary_ir(">=", make_local_ref_ir(cur_name, dt, dc->line, dc->col),
+                                    make_int_lit_ir(0, dt, dc->line, dc->col), frontend::TypeId::Bool(), dc->line, dc->col);
+                                top_body_decs.push_back(make_contract_panic_if_false(std::move(ge0), "decreases", cur_fn_, dc->source_text + " >= 0", dc->line, dc->col));
+                                IrIf strict_if;
+                                strict_if.cond = make_local_ref_ir(has_name, frontend::TypeId::Bool(), dc->line, dc->col);
+                                auto lt_prev = make_binary_ir("<", make_local_ref_ir(cur_name, dt, dc->line, dc->col),
+                                    make_local_ref_ir(prev_name, frontend::TypeId::Int64(), dc->line, dc->col), frontend::TypeId::Bool(), dc->line, dc->col);
+                                strict_if.then_body.push_back(make_contract_panic_if_false(std::move(lt_prev), "decreases", cur_fn_, dc->source_text + " (strict decrease)", dc->line, dc->col));
+                                auto sif_st = std::make_unique<IrStmt>();
+                                sif_st->span = detail::make_span(cur_source_, dc->line, dc->col);
+                                sif_st->node = std::move(strict_if);
+                                top_body_decs.push_back(std::move(sif_st));
+                                auto upd_prev = std::make_unique<IrStmt>();
+                                upd_prev->span = detail::make_span(cur_source_, dc->line, dc->col);
+                                upd_prev->node = IrAssign{make_local_ref_ir(prev_name, frontend::TypeId::Int64(), dc->line, dc->col), "=",
+                                    make_local_ref_ir(cur_name, dt, dc->line, dc->col)};
+                                top_body_decs.push_back(std::move(upd_prev));
+                                auto upd_has = std::make_unique<IrStmt>();
+                                upd_has->span = detail::make_span(cur_source_, dc->line, dc->col);
+                                upd_has->node = IrAssign{make_local_ref_ir(has_name, frontend::TypeId::Bool(), dc->line, dc->col), "=",
+                                    make_bool_lit_ir(true, dc->line, dc->col)};
+                                top_body_decs.push_back(std::move(upd_has));
+                            }
+                            top_body_decs.insert(top_body_decs.end(), std::make_move_iterator(lf->body.begin()), std::make_move_iterator(lf->body.end()));
+                            lf->body = std::move(top_body_decs);
+                        }
+                        out.push_back(std::move(ls));
+                    }
+                    continue;
+                }
+            }
             if (auto ls = lower_stmt(s)) out.push_back(std::move(ls));
         }
         return out;
@@ -950,6 +1134,13 @@ private:
             if constexpr (std::is_same_v<T, frontend::IdentExpr>) {
                 if (ex.name == "_") {
                     return IrDiscardRef{};
+                }
+                if (auto ait = ident_alias_.find(ex.name); ait != ident_alias_.end()) {
+                    if (auto tit = ident_alias_type_.find(ex.name); tit != ident_alias_type_.end() && tit->second.is_valid()) {
+                        out->type = tit->second;
+                    }
+                    out->value_kind = IrValueKind::LValue;
+                    return IrLocalRef{ait->second, ait->second, false};
                 }
                 if (ex.resolution) {
                     const auto& res = *ex.resolution;
@@ -1320,6 +1511,22 @@ private:
                         out->type = resolve_typeref_in_pkg(tr, st->package_name);
                     }
                 }
+                if (!in_inv_checker_ && sdef && sdef->type_params.empty() && check_invariants_enabled()) {
+                    auto cit = inv_checker_syms_.find(sdef->name);
+                    if (cit != inv_checker_syms_.end()) {
+                        auto inner_expr = std::make_unique<IrExpr>();
+                        inner_expr->span = out->span;
+                        inner_expr->type = out->type;
+                        inner_expr->value_kind = IrValueKind::RValue;
+                        inner_expr->ast_expr = e;
+                        inner_expr->node = std::move(sl);
+                        IrFnCall fc;
+                        fc.callee_name = cit->second;
+                        fc.cpp_symbol = cit->second;
+                        fc.args.push_back(IrFnCall::Arg{"", "move", std::move(inner_expr), false, false});
+                        return fc;
+                    }
+                }
                 return sl;
             } else if constexpr (std::is_same_v<T, frontend::ArrayLitExpr>) {
                 IrArrayLit al;
@@ -1400,6 +1607,99 @@ private:
                 if (me.result_type.is_unknown() && out->type.is_valid()) me.result_type = out->type;
                 for (const auto& arm : ex.arms) me.arms.push_back(lower_match_arm(arm));
                 if (out->type.is_unknown()) out->type = me.result_type;
+                return me;
+            } else if constexpr (std::is_same_v<T, frontend::OldExpr>) {
+                if (auto it = old_expr_map_.find(&ex); it != old_expr_map_.end()) {
+                    if (ex.resolved_type_id != 0) out->type = frontend::TypeId{ex.resolved_type_id};
+                    out->value_kind = IrValueKind::LValue;
+                    return IrLocalRef{it->second, it->second, false};
+                }
+                return lower_expr(ex.inner) ? std::move(lower_expr(ex.inner)->node) : IrExprVariant{IrDiscardRef{}};
+            } else if constexpr (std::is_same_v<T, frontend::QuantifierExpr>) {
+                out->type = frontend::TypeId::Bool();
+                int qid = ++contract_tmp_count_;
+                std::string ok_var = std::format("__cfire_q_ok_{}", qid);
+                std::string idx_var = frontend::sanitize_cpp_ident(ex.var_name);
+                frontend::TypeId idx_tid = ex.resolved_var_type_id != 0 ? frontend::TypeId{ex.resolved_var_type_id} : frontend::TypeId::Int64();
+
+                IrMatchExpr me;
+                me.kind = IrMatchKind::Bool;
+                me.target = make_bool_lit_ir(true, ex.line, ex.col);
+                me.target_type = frontend::TypeId::Bool();
+                me.result_type = frontend::TypeId::Bool();
+
+                IrMatchArm true_arm;
+                true_arm.line = ex.line;
+                IrMatchPattern true_pat;
+                true_pat.literal_val = "true";
+                true_pat.line = ex.line;
+                true_arm.patterns.push_back(std::move(true_pat));
+                const auto qspan = detail::make_span(cur_source_, ex.line, ex.col);
+
+                auto init_ok = std::make_unique<IrStmt>();
+                init_ok->span = qspan;
+                init_ok->node = IrVarDecl{ok_var, ok_var, true, frontend::TypeId::Bool(), std::nullopt, make_bool_lit_ir(ex.is_forall, ex.line, ex.col)};
+                true_arm.body.push_back(std::move(init_ok));
+
+                IrFor qfor;
+                qfor.kind = IrForKind::Range;
+                qfor.item_var = ex.var_name;
+                qfor.item_cpp_var = idx_var;
+                qfor.index_type = idx_tid;
+                qfor.item_type = idx_tid;
+                qfor.range_inclusive = ex.inclusive;
+                qfor.iter_expr = lower_expr(ex.start);
+                qfor.range_end = lower_expr(ex.end);
+
+                push_scope();
+                scope_stack_.back().insert(ex.var_name);
+                auto qcond = lower_expr(ex.body);
+                pop_scope();
+                if (ex.is_forall) {
+                    auto neg = std::make_unique<IrExpr>();
+                    neg->span = qspan;
+                    neg->type = frontend::TypeId::Bool();
+                    neg->node = IrUnary{"!", std::move(qcond)};
+                    qcond = std::move(neg);
+                }
+                IrIf qif;
+                qif.cond = std::move(qcond);
+                auto set_ok = std::make_unique<IrStmt>();
+                set_ok->span = qspan;
+                set_ok->node = IrAssign{make_local_ref_ir(ok_var, frontend::TypeId::Bool(), ex.line, ex.col), "=", make_bool_lit_ir(!ex.is_forall, ex.line, ex.col)};
+                qif.then_body.push_back(std::move(set_ok));
+                auto brk = std::make_unique<IrStmt>();
+                brk->span = qspan;
+                brk->node = IrBreak{};
+                qif.then_body.push_back(std::move(brk));
+                auto qif_st = std::make_unique<IrStmt>();
+                qif_st->span = qspan;
+                qif_st->node = std::move(qif);
+                qfor.body.push_back(std::move(qif_st));
+
+                auto qfor_st = std::make_unique<IrStmt>();
+                qfor_st->span = qspan;
+                qfor_st->node = std::move(qfor);
+                true_arm.body.push_back(std::move(qfor_st));
+
+                auto ret_ok = std::make_unique<IrStmt>();
+                ret_ok->span = qspan;
+                ret_ok->node = IrExprStmt{make_local_ref_ir(ok_var, frontend::TypeId::Bool(), ex.line, ex.col)};
+                true_arm.body.push_back(std::move(ret_ok));
+                me.arms.push_back(std::move(true_arm));
+
+                IrMatchArm false_arm;
+                false_arm.line = ex.line;
+                IrMatchPattern false_pat;
+                false_pat.variant_name = "_";
+                false_pat.line = ex.line;
+                false_arm.patterns.push_back(std::move(false_pat));
+                auto ret_f = std::make_unique<IrStmt>();
+                ret_f->span = qspan;
+                ret_f->node = IrExprStmt{make_bool_lit_ir(true, ex.line, ex.col)};
+                false_arm.body.push_back(std::move(ret_f));
+                me.arms.push_back(std::move(false_arm));
+
                 return me;
             } else if constexpr (std::is_same_v<T, frontend::CallExpr>) {
                 return lower_call_expr(ex, e->resolved_type_id, out->type);
@@ -2298,12 +2598,458 @@ private:
         }
         return mk;
     }
+
+    // --- Tier 1 Contracts & Auto-Fuzz Helpers ---
+    [[nodiscard]] auto check_requires_enabled() const noexcept -> bool {
+        return contracts_mode_ != "off";
+    }
+    [[nodiscard]] auto check_invariants_enabled() const noexcept -> bool {
+        return contracts_mode_ == "requires-invariant" || contracts_mode_ == "observe" || contracts_mode_ == "enforce";
+    }
+    [[nodiscard]] auto check_ensures_enabled() const noexcept -> bool {
+        return contracts_mode_ == "observe" || contracts_mode_ == "enforce";
+    }
+    [[nodiscard]] auto allow_quantifiers() const noexcept -> bool {
+        return contracts_mode_ == "observe" || contracts_mode_ == "enforce";
+    }
+    [[nodiscard]] auto is_observe_mode() const noexcept -> bool {
+        return contracts_mode_ == "observe";
+    }
+
+    [[nodiscard]] static auto expr_has_quantifier(const frontend::ExprPtr& e) -> bool {
+        bool found = false;
+        frontend::visit_expr_tree(e, [&](const frontend::ExprPtr& node) -> bool {
+            if (node && std::holds_alternative<frontend::QuantifierExpr>(node->node)) {
+                found = true;
+                return false;
+            }
+            return !found;
+        });
+        return found;
+    }
+
+    [[nodiscard]] auto make_bool_lit_ir(bool v, int line, int col) const -> IrExprPtr {
+        auto ex = std::make_unique<IrExpr>();
+        ex->span = detail::make_span(cur_source_, line, col);
+        ex->type = frontend::TypeId::Bool();
+        ex->node = IrLiteral{v ? frontend::TokenKind::KwTrue : frontend::TokenKind::KwFalse, v ? "true" : "false"};
+        return ex;
+    }
+
+    [[nodiscard]] auto make_int_lit_ir(std::int64_t v, frontend::TypeId tid, int line, int col) const -> IrExprPtr {
+        auto ex = std::make_unique<IrExpr>();
+        ex->span = detail::make_span(cur_source_, line, col);
+        ex->type = (tid.is_valid() && !tid.is_unknown()) ? tid : frontend::TypeId::Int64();
+        ex->node = IrLiteral{frontend::TokenKind::Int, std::to_string(v)};
+        return ex;
+    }
+
+    [[nodiscard]] auto make_str_lit_ir(std::string s, int line, int col) const -> IrExprPtr {
+        auto ex = std::make_unique<IrExpr>();
+        ex->span = detail::make_span(cur_source_, line, col);
+        ex->type = frontend::TypeId::Str();
+        ex->node = IrLiteral{frontend::TokenKind::String, std::move(s)};
+        return ex;
+    }
+
+    [[nodiscard]] auto make_local_ref_ir(std::string name, frontend::TypeId tid, int line, int col) const -> IrExprPtr {
+        auto ex = std::make_unique<IrExpr>();
+        ex->span = detail::make_span(cur_source_, line, col);
+        ex->type = tid;
+        ex->value_kind = IrValueKind::LValue;
+        ex->node = IrLocalRef{name, name, false};
+        return ex;
+    }
+
+    [[nodiscard]] auto make_binary_ir(std::string op, IrExprPtr lhs, IrExprPtr rhs, frontend::TypeId res_tid, int line, int col) const -> IrExprPtr {
+        auto ex = std::make_unique<IrExpr>();
+        ex->span = detail::make_span(cur_source_, line, col);
+        ex->type = res_tid;
+        ex->node = IrBinary{std::move(op), std::move(lhs), std::move(rhs), false, false};
+        return ex;
+    }
+
+    [[nodiscard]] static auto escape_contract_msg(std::string_view s) -> std::string {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s) {
+            if (c == '\\') out += "\\\\";
+            else if (c == '"') out += "\\\"";
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else out.push_back(c);
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto make_contract_panic_if_false(
+        IrExprPtr cond_ir,
+        std::string_view kind,
+        std::string_view owner_name,
+        std::string_view expr_text,
+        int line,
+        int col
+    ) const -> IrStmtPtr {
+        auto span = detail::make_span(cur_source_, line, col);
+        auto neg = std::make_unique<IrExpr>();
+        neg->span = span;
+        neg->type = frontend::TypeId::Bool();
+        neg->node = IrUnary{"!", std::move(cond_ir)};
+
+        std::string prefix = is_observe_mode() ? "contract violation (observe)" : "contract violation";
+        std::string msg = std::format("{}: {}:{}: {} in {} failed: {}",
+            prefix, std::filesystem::path(cur_source_).filename().string(), line, kind, owner_name, expr_text);
+        IrBuiltinCall bc;
+        bc.op = is_observe_mode() ? IrBuiltinOp::Eprintln : IrBuiltinOp::Panic;
+        bc.op_name = is_observe_mode() ? "eprintln" : "panic";
+        bc.args.push_back(make_str_lit_ir(escape_contract_msg(msg), line, col));
+        auto call_ex = std::make_unique<IrExpr>();
+        call_ex->span = span;
+        call_ex->type = frontend::TypeId::Void();
+        call_ex->node = std::move(bc);
+        auto call_st = std::make_unique<IrStmt>();
+        call_st->span = span;
+        call_st->node = IrExprStmt{std::move(call_ex)};
+
+        IrIf ifs;
+        ifs.cond = std::move(neg);
+        ifs.then_body.push_back(std::move(call_st));
+        auto out = std::make_unique<IrStmt>();
+        out->span = span;
+        out->node = std::move(ifs);
+        return out;
+    }
+
+    [[nodiscard]] auto make_contract_check_stmt(
+        const frontend::ContractClause& clause,
+        std::string_view kind,
+        std::string_view owner_name
+    ) -> IrStmtPtr {
+        auto cond_ir = lower_expr(clause.cond);
+        return make_contract_panic_if_false(std::move(cond_ir), kind, owner_name, clause.source_text, clause.line, clause.col);
+    }
+
+    void collect_old_exprs(const frontend::ExprPtr& expr, std::vector<IrStmtPtr>& out_stmts) {
+        if (!expr) return;
+        frontend::visit_expr_tree(expr, [&](const frontend::ExprPtr& node) -> bool {
+            if (!node) return false;
+            if (const auto* olde = std::get_if<frontend::OldExpr>(&node->node)) {
+                if (old_expr_map_.contains(olde)) return false;
+                std::string name = std::format("__cfire_old_{}", ++contract_tmp_count_);
+                auto inner_ir = lower_expr(olde->inner);
+                frontend::TypeId tid = olde->resolved_type_id != 0
+                    ? frontend::TypeId{olde->resolved_type_id}
+                    : (inner_ir ? inner_ir->type : frontend::TypeId::Int64());
+                auto vd = std::make_unique<IrStmt>();
+                vd->span = detail::make_span(cur_source_, node->line, node->col);
+                vd->node = IrVarDecl{name, name, false, tid, std::nullopt, std::move(inner_ir)};
+                out_stmts.push_back(std::move(vd));
+                old_expr_map_[olde] = std::move(name);
+                return false;
+            }
+            return true;
+        });
+    }
+
+    template <typename EmitFn>
+    void rewrite_returns_with_checks(
+        std::vector<IrStmtPtr>& stmts,
+        bool is_void,
+        frontend::TypeId ret_tid,
+        EmitFn&& emit_checks
+    ) {
+        std::vector<IrStmtPtr> out;
+        out.reserve(stmts.size());
+        for (auto& st : stmts) {
+            if (!st) continue;
+            if (auto* ret = std::get_if<IrReturn>(&st->node)) {
+                if (!is_void && ret->value) {
+                    std::string tmp = std::format("__cfire_ret_{}", ++contract_tmp_count_);
+                    frontend::TypeId rtid = (ret_tid.is_valid() && !ret_tid.is_unknown())
+                        ? ret_tid
+                        : ret->value->type;
+                    auto vd = std::make_unique<IrStmt>();
+                    vd->span = st->span;
+                    vd->node = IrVarDecl{tmp, tmp, false, rtid, std::nullopt, std::move(ret->value)};
+                    out.push_back(std::move(vd));
+                    emit_checks(out, tmp, rtid);
+                    auto new_ret = std::make_unique<IrStmt>();
+                    new_ret->span = st->span;
+                    new_ret->node = IrReturn{make_local_ref_ir(tmp, rtid, st->span.line, st->span.col)};
+                    out.push_back(std::move(new_ret));
+                } else {
+                    emit_checks(out, "", ret_tid);
+                    out.push_back(std::move(st));
+                }
+                continue;
+            }
+            if (auto* ifs = std::get_if<IrIf>(&st->node)) {
+                rewrite_returns_with_checks(ifs->then_body, is_void, ret_tid, emit_checks);
+                rewrite_returns_with_checks(ifs->else_body, is_void, ret_tid, emit_checks);
+            } else if (auto* lf = std::get_if<IrFor>(&st->node)) {
+                rewrite_returns_with_checks(lf->body, is_void, ret_tid, emit_checks);
+            } else if (auto* ms = std::get_if<IrMatch>(&st->node)) {
+                for (auto& arm : ms->arms) rewrite_returns_with_checks(arm.body, is_void, ret_tid, emit_checks);
+            } else if (auto* sc = std::get_if<IrAsyncScope>(&st->node)) {
+                rewrite_returns_with_checks(sc->body, is_void, ret_tid, emit_checks);
+            }
+            out.push_back(std::move(st));
+        }
+        stmts = std::move(out);
+    }
+
+    [[nodiscard]] auto has_active_invariants(const frontend::StructDecl& st) const -> bool {
+        if (!check_invariants_enabled() || st.invariant_clauses.empty()) return false;
+        for (const auto& c : st.invariant_clauses) {
+            if (allow_quantifiers() || !expr_has_quantifier(c.cond)) return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto build_struct_invariant_checker(const frontend::StructDecl& st) -> IrFnDecl {
+        std::string sym = "__cfire_inv_check_" + frontend::sanitize_cpp_ident(st.name);
+        if (!st.package_name.empty() && st.package_name != "main") {
+            sym = std::format("__cfire_inv_check_{}__{}", frontend::sanitize_cpp_ident(st.package_name), frontend::sanitize_cpp_ident(st.name));
+        }
+        frontend::TypeRef s_tr;
+        s_tr.name = st.name;
+        frontend::TypeId s_tid = resolve_typeref_in_pkg(s_tr, st.package_name);
+        inv_checker_syms_[st.name] = sym;
+        inv_checker_types_[st.name] = s_tid;
+
+        IrFnDecl d;
+        d.ast.name = sym;
+        d.ast.package_name = st.package_name;
+        d.ast.source_path = st.source_path;
+        d.ast.line = st.line;
+        d.ast.return_type = s_tr;
+        d.ast.params.push_back(frontend::ParamDecl{.intent = "move", .name = "__self", .type = s_tr, .line = st.line, .col = 1});
+        d.cpp_symbol = sym;
+        d.param_types.push_back(s_tid);
+        d.cpp_param_names.push_back("__self");
+        d.return_type = s_tid;
+
+        const bool prev_in = in_inv_checker_;
+        in_inv_checker_ = true;
+        cur_pkg_ = st.package_name;
+        cur_fn_ = sym;
+        cur_source_ = st.source_path.empty() ? cf_.ast.path : st.source_path;
+        auto prev_a = ident_alias_;
+        auto prev_t = ident_alias_type_;
+        for (const auto& c : st.invariant_clauses) {
+            if (!allow_quantifiers() && expr_has_quantifier(c.cond)) continue;
+            std::string b = c.binder.empty() ? "self" : c.binder;
+            ident_alias_.clear();
+            ident_alias_type_.clear();
+            ident_alias_[b] = "__self";
+            ident_alias_type_[b] = s_tid;
+            d.body.push_back(make_contract_check_stmt(c, "invariant", st.name));
+        }
+        ident_alias_ = std::move(prev_a);
+        ident_alias_type_ = std::move(prev_t);
+        auto ret_st = std::make_unique<IrStmt>();
+        ret_st->span = detail::make_span(cur_source_, st.line, 1);
+        ret_st->node = IrReturn{make_local_ref_ir("__self", s_tid, st.line, 1)};
+        d.body.push_back(std::move(ret_st));
+        in_inv_checker_ = prev_in;
+        return d;
+    }
+
+    [[nodiscard]] static auto is_contract_fuzz_generatable(const frontend::TypeRef& tr) -> bool {
+        if (tr.is_optional || tr.is_fallible || tr.is_ptr || tr.is_mut_ptr ||
+            tr.is_array || tr.is_map || tr.is_tuple || tr.is_fn || !tr.smart_wrap.empty()) {
+            return false;
+        }
+        if (tr.is_slice) {
+            return tr.elem_type && !tr.elem_type->is_slice && !tr.elem_type->is_optional &&
+                   (tr.elem_type->name == "i64" || tr.elem_type->name == "str");
+        }
+        const auto& n = tr.name;
+        return n == "i64" || n == "i32" || n == "i16" || n == "i8" ||
+               n == "u64" || n == "u32" || n == "u16" || n == "u8" ||
+               n == "byte" || n == "bool" || n == "f64" || n == "f32" || n == "str";
+    }
+
+    [[nodiscard]] auto make_fuzz_gen_expr(
+        const frontend::TypeRef& tr,
+        std::string_view iter_var,
+        std::size_t param_idx,
+        std::uint64_t fn_seed,
+        int line
+    ) const -> IrExprPtr {
+        auto span = detail::make_span(cur_source_, line, 1);
+        // Deterministic ascending-magnitude integer sequence: 0, 1, -1, 2, -2, 3, -3, ..., mixed with param_idx + fn_seed
+        auto make_raw_i64 = [&]() -> IrExprPtr {
+            std::int64_t mix = static_cast<std::int64_t>((fn_seed ^ (param_idx * 0x9e3779b97f4a7c15ULL)) & 0x7fffULL);
+            auto iter_ref = make_local_ref_ir(std::string(iter_var), frontend::TypeId::Int64(), line, 1);
+            // Alternate sign and grow slowly across 0..64 so small counterexamples hit first
+            auto plus_p = make_binary_ir("+", std::move(iter_ref), make_int_lit_ir(static_cast<std::int64_t>(param_idx * 3), frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1);
+            auto rem = make_binary_ir("%", std::move(plus_p), make_int_lit_ir(37, frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1);
+            auto shifted = make_binary_ir("-", std::move(rem), make_int_lit_ir(18, frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1);
+            (void)mix;
+            return shifted;
+        };
+        if (tr.is_slice) {
+            IrArrayLit al;
+            al.elem_type = (tr.elem_type->name == "str") ? frontend::TypeId::Str() : frontend::TypeId::Int64();
+            if (tr.elem_type->name == "str") {
+                al.elements.push_back(make_str_lit_ir("a", line, 1));
+            } else {
+                al.elements.push_back(make_raw_i64());
+                al.elements.push_back(make_int_lit_ir(static_cast<std::int64_t>(param_idx) - 1, frontend::TypeId::Int64(), line, 1));
+            }
+            auto ex = std::make_unique<IrExpr>();
+            ex->span = span;
+            ex->type = resolve_typeref_in_pkg(tr, cur_pkg_);
+            ex->node = std::move(al);
+            return ex;
+        }
+        if (tr.name == "bool") {
+            auto rem = make_binary_ir("%",
+                make_binary_ir("+", make_local_ref_ir(std::string(iter_var), frontend::TypeId::Int64(), line, 1),
+                    make_int_lit_ir(static_cast<std::int64_t>(param_idx), frontend::TypeId::Int64(), line, 1),
+                    frontend::TypeId::Int64(), line, 1),
+                make_int_lit_ir(2, frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1);
+            return make_binary_ir("==", std::move(rem), make_int_lit_ir(0, frontend::TypeId::Int64(), line, 1), frontend::TypeId::Bool(), line, 1);
+        }
+        if (tr.name == "str") {
+            return make_str_lit_ir("cfire", line, 1);
+        }
+        if (tr.name == "f64" || tr.name == "f32") {
+            auto ex = std::make_unique<IrExpr>();
+            ex->span = span;
+            ex->type = resolve_typeref_in_pkg(tr, cur_pkg_);
+            ex->node = IrLiteral{frontend::TokenKind::Float, "1.5"};
+            return ex;
+        }
+        if (tr.name == "u64" || tr.name == "u32" || tr.name == "u16" || tr.name == "u8" || tr.name == "byte") {
+            auto iter_ref = make_local_ref_ir(std::string(iter_var), frontend::TypeId::Int64(), line, 1);
+            auto rem = make_binary_ir("%",
+                make_binary_ir("+", std::move(iter_ref), make_int_lit_ir(static_cast<std::int64_t>(param_idx), frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1),
+                make_int_lit_ir(16, frontend::TypeId::Int64(), line, 1), frontend::TypeId::Int64(), line, 1);
+            return rem;
+        }
+        return make_raw_i64();
+    }
+
+    void synthesize_contract_fuzz_tests(IrProgram& prog) {
+        for (const auto& fn : cf_.ast.functions) {
+            if (fn.is_stdlib || fn.is_extern_c || fn.body_stripped || fn.receiver || !fn.type_params.empty()) continue;
+            if (fn.name == "main" || fn.name.starts_with("__cfire_")) continue;
+            if (fn.requires_clauses.empty() && fn.ensures_clauses.empty()) continue;
+            bool all_gen = true;
+            for (const auto& p : fn.params) {
+                if (!is_contract_fuzz_generatable(p.type)) { all_gen = false; break; }
+            }
+            if (!all_gen) continue;
+
+            IrTestDecl td;
+            td.ast.name = std::format("[auto] contract: {}", fn.name);
+            td.ast.line = fn.line;
+            td.ast.is_fuzz = false;
+            td.ast.source_path = fn.source_path.empty() ? cf_.ast.path : fn.source_path;
+            td.ast.package_name = fn.package_name;
+
+            cur_pkg_ = fn.package_name;
+            cur_source_ = td.ast.source_path;
+            std::uint64_t fn_seed = 1469598103934665603ULL;
+            for (unsigned char ch : fn.name) {
+                fn_seed ^= ch;
+                fn_seed *= 1099511628211ULL;
+            }
+            const auto span = detail::make_span(cur_source_, fn.line, 1);
+            std::string iter_var = "__cfire_fuzz_i";
+            IrFor loop;
+            loop.kind = IrForKind::Range;
+            loop.item_var = iter_var;
+            loop.item_cpp_var = iter_var;
+            loop.index_type = frontend::TypeId::Int64();
+            loop.item_type = frontend::TypeId::Int64();
+            loop.iter_expr = make_int_lit_ir(0, frontend::TypeId::Int64(), fn.line, 1);
+            loop.range_end = make_int_lit_ir(64, frontend::TypeId::Int64(), fn.line, 1);
+
+            auto prev_a = ident_alias_;
+            auto prev_t = ident_alias_type_;
+            ident_alias_.clear();
+            ident_alias_type_.clear();
+
+            std::vector<IrFnCall::Arg> call_args;
+            for (std::size_t pi = 0; pi < fn.params.size(); ++pi) {
+                const auto& p = fn.params[pi];
+                std::string pname = std::format("__cfire_fp_{}", pi);
+                frontend::TypeId ptid = resolve_typeref_in_pkg(p.type, fn.package_name);
+                auto vd = std::make_unique<IrStmt>();
+                vd->span = span;
+                vd->node = IrVarDecl{pname, pname, false, ptid, std::nullopt, make_fuzz_gen_expr(p.type, iter_var, pi, fn_seed, fn.line)};
+                loop.body.push_back(std::move(vd));
+                ident_alias_[p.name] = pname;
+                ident_alias_type_[p.name] = ptid;
+                call_args.push_back(IrFnCall::Arg{"", "", make_local_ref_ir(pname, ptid, fn.line, 1), false, false});
+            }
+            for (const auto& rc : fn.requires_clauses) {
+                if (!allow_quantifiers() && expr_has_quantifier(rc.cond)) continue;
+                auto rcond = lower_expr(rc.cond);
+                auto neg = std::make_unique<IrExpr>();
+                neg->span = span;
+                neg->type = frontend::TypeId::Bool();
+                neg->node = IrUnary{"!", std::move(rcond)};
+                IrIf skip_if;
+                skip_if.cond = std::move(neg);
+                auto cont = std::make_unique<IrStmt>();
+                cont->span = span;
+                cont->node = IrContinue{};
+                skip_if.then_body.push_back(std::move(cont));
+                auto sif = std::make_unique<IrStmt>();
+                sif->span = span;
+                sif->node = std::move(skip_if);
+                loop.body.push_back(std::move(sif));
+            }
+            ident_alias_ = std::move(prev_a);
+            ident_alias_type_ = std::move(prev_t);
+
+            IrFnCall fc;
+            fc.callee_name = fn.name;
+            fc.cpp_symbol = emitted_fn_symbol(fn);
+            fc.package_name = fn.package_name;
+            fc.args = std::move(call_args);
+            auto call_ex = std::make_unique<IrExpr>();
+            call_ex->span = span;
+            call_ex->type = resolve_typeref_in_pkg(fn.return_type, fn.package_name);
+            call_ex->node = std::move(fc);
+            if (fn.return_type.is_fallible) {
+                IrBuiltinCall ign;
+                ign.op = IrBuiltinOp::IgnoreError;
+                ign.op_name = "ignore_error";
+                ign.args.push_back(std::move(call_ex));
+                auto iex = std::make_unique<IrExpr>();
+                iex->span = span;
+                iex->type = frontend::TypeId::Void();
+                iex->node = std::move(ign);
+                call_ex = std::move(iex);
+            }
+            auto cst = std::make_unique<IrStmt>();
+            cst->span = span;
+            cst->node = IrExprStmt{std::move(call_ex)};
+            loop.body.push_back(std::move(cst));
+
+            auto lst = std::make_unique<IrStmt>();
+            lst->span = span;
+            lst->node = std::move(loop);
+            td.body.push_back(std::move(lst));
+            prog.tests.push_back(std::move(td));
+        }
+    }
 };
 
 } // namespace detail
 
-[[nodiscard]] CFIRE_IR_INLINE auto lower_to_ir(const frontend::CheckedFile& cf, bool test_mode) -> IrProgram {
-    detail::HirLowerer lowerer(cf, test_mode);
+[[nodiscard]] CFIRE_IR_INLINE auto lower_to_ir(
+    const frontend::CheckedFile& cf,
+    bool test_mode,
+    std::string_view contracts_mode,
+    bool auto_contract_fuzz
+) -> IrProgram {
+    detail::HirLowerer lowerer(cf, test_mode, contracts_mode, auto_contract_fuzz);
     return lowerer.lower_program();
 }
 

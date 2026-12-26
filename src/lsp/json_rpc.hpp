@@ -1577,6 +1577,12 @@ CFIRE_LSP_RPC_INLINE void walk_exprs(
         if (orex->fallback_val) walk_exprs(orex->fallback_val, visitor);
     } else if (const auto* tup = std::get_if<TupleExpr>(&e->node)) {
         for (const auto& elem : tup->elements) walk_exprs(elem, visitor);
+    } else if (const auto* olde = std::get_if<OldExpr>(&e->node)) {
+        walk_exprs(olde->inner, visitor);
+    } else if (const auto* qe = std::get_if<QuantifierExpr>(&e->node)) {
+        walk_exprs(qe->start, visitor);
+        walk_exprs(qe->end, visitor);
+        walk_exprs(qe->body, visitor);
     }
 }
 

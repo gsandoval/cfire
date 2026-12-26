@@ -537,7 +537,8 @@ namespace cfire::frontend {
                 }
                 if (bound == "Comparable" || bound == "Equatable" || bound == "Ordered" ||
                     bound == "Numeric" || bound == "Integer" || bound == "Float" ||
-                    bound == "Hashable" || bound == "Formattable" || bound == "Default") {
+                    bound == "Hashable" || bound == "Formattable" || bound == "Default" ||
+                    bound == "Cloneable") {
                     continue;
                 }
                 cf.add_error(cfire::diag::diag(decl_path, decl_line, 1, "cfire/UNDECLARED-TYPE",
@@ -1366,7 +1367,7 @@ namespace cfire::frontend {
         }
     }
     for (const auto& st : cf.ast.structs) {
-        bool any_default = false;
+        bool any_default = !st.invariant_clauses.empty();
         for (const auto& fld : st.fields) {
             if (fld.default_val) { any_default = true; break; }
         }
@@ -1380,6 +1381,9 @@ namespace cfire::frontend {
             if (fld.default_val) {
                 (void)st_checker.check_expr(fld.default_val);
             }
+        }
+        if (!st.invariant_clauses.empty()) {
+            (void)st_checker.check_struct_invariants(st);
         }
     }
 
@@ -1413,6 +1417,9 @@ namespace cfire::frontend {
             continue;
         }
         SemaFnChecker checker(fn_path, fn, cf, cf.warnings, cf.errors, cf.diagnostics, true);
+        if (!fn.requires_clauses.empty() || !fn.ensures_clauses.empty() || !fn.decreases_clauses.empty()) {
+            (void)checker.check_fn_contracts(fn);
+        }
         for (const auto& st : fn.body) {
             (void)checker.check_stmt(st);
         }

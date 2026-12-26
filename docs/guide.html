@@ -5173,6 +5173,7 @@ cfire fix src/main.cf
       <tr><td><code>cfire/ARITY-MISMATCH</code></td><td>Types</td><td>A call passes the wrong number of arguments.</td></tr>
       <tr><td><code>cfire/ASSIGN-IMMUTABLE</code></td><td>Mutability</td><td>Assignment to a binding declared without <code>mut</code>.</td></tr>
       <tr><td><code>cfire/BREAK-OUTSIDE-LOOP</code></td><td>Detailed rule</td><td><code>break</code> or <code>continue</code> Outside of a <code>for</code> Loop</td></tr>
+      <tr><td><code>cfire/CONTRACT-ERROR</code></td><td>Contracts</td><td>An invalid contract clause, <code>old(...)</code> used outside <code>ensures</code> or on a move-only type, <code>ensures |r|</code> on a <code>void</code> function, or non-integer <code>decreases</code>/quantifier bounds.</td></tr>
       <tr><td><code>cfire/DANGLING-POINTER</code></td><td>Detailed rule</td><td>Inner-Scope Address Escaping to an Outer Pointer (retired with raw pointers)</td></tr>
       <tr><td><code>cfire/DANGLING-RETURN</code></td><td>Detailed rule</td><td>Returning a Pointer to Function-Local Storage (retired with raw pointers)</td></tr>
       <tr><td><code>cfire/DANGLING-TEMPORARY</code></td><td>Memory safety</td><td>A view or pointer borrows from a temporary that is destroyed at the end of the statement.</td></tr>
@@ -5190,9 +5191,11 @@ cfire fix src/main.cf
       <tr><td><code>cfire/EMBED-NON-CONSTANT-PATH</code></td><td>Compile-time embedding</td><td><code>embed_bytes(...)</code> or <code>embed_str(...)</code> requires a string literal file path known at compile time.</td></tr>
       <tr><td><code>cfire/ERROR</code></td><td>Tooling</td><td>An internal error with no more specific code.</td></tr>
       <tr><td><code>cfire/ESCAPING-CAPTURE-MUT</code></td><td>Concurrency</td><td>An escaping closure mutates a captured outer variable.</td></tr>
+      <tr><td><code>cfire/EXPENSIVE-OLD-CAPTURE</code></td><td>Contracts</td><td><code>old(...)</code> captures a heap-allocated cloneable value (<code>[]T</code>, <code>str</code>, <code>Map</code>, or struct with heap fields) and clones it on function entry (warning).</td></tr>
       <tr><td><code>cfire/FIELD-NAME-CASE</code></td><td>Detailed rule</td><td>Struct Field Is Not snake_case</td></tr>
       <tr><td><code>cfire/FILE-NOT-FOUND</code></td><td>Tooling</td><td>A file named on the command line or imported does not exist.</td></tr>
       <tr><td><code>cfire/IMMUTABLE-MUT-ARG</code></td><td>Detailed rule</td><td>Passing Immutable Binding as <code>mut</code> Argument</td></tr>
+      <tr><td><code>cfire/IMPURE-CONTRACT</code></td><td>Contracts</td><td>A mutating, I/O, extern C, or otherwise impure operation is used inside a <code>requires</code>, <code>ensures</code>, <code>invariant</code>, or <code>decreases</code> clause.</td></tr>
       <tr><td><code>cfire/INDEX-OUT-OF-BOUNDS</code></td><td>Detailed rule</td><td>Compile-Time Out-of-Bounds or Negative Constant Sequence Index</td></tr>
       <tr><td><code>cfire/INTERNAL-BACKEND-ERROR</code></td><td>Tooling</td><td>Internal compiler error: the C++ backend rejected generated code for a pure .cf program that Sema accepted (please report).</td></tr>
       <tr><td><code>cfire/INVALID-ASSIGN-TARGET</code></td><td>Types</td><td>An assignment or destructuring assignment target is not an assignable variable, field, or index expression.</td></tr>

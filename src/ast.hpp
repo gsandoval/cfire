@@ -256,10 +256,19 @@ struct TypeParam {
     std::vector<std::string> constraints{}; // optional interface/concept bounds `T: A + B`
 };
 
+struct ContractClause {
+    std::string binder{};      // e.g. "r" for `ensures |r|`, "self" for `invariant |self|`
+    ExprPtr cond = nullptr;
+    std::string source_text{}; // concise rendered expr text for violation diagnostics
+    int line = 1;
+    int col = 1;
+};
+
 struct StructDecl {
     std::string name{};
     std::vector<TypeParam> type_params{};
     std::vector<StructField> fields{};
+    std::vector<ContractClause> invariant_clauses{};
     int line = 1;
     std::string source_path{};
     std::string package_name{};
@@ -602,6 +611,23 @@ struct MatchExpr {
     mutable uint32_t resolved_type_id = 0;
 };
 
+struct OldExpr {
+    ExprPtr inner{};
+    mutable uint32_t resolved_type_id = 0;
+};
+
+struct QuantifierExpr {
+    bool is_forall = true;
+    std::string var_name{};
+    ExprPtr start{};
+    ExprPtr end{};
+    bool inclusive = false;
+    ExprPtr body{};
+    int line = 1;
+    int col = 1;
+    mutable uint32_t resolved_var_type_id = 0;
+};
+
 using ExprVariant = std::variant<
     IdentExpr,
     LiteralExpr,
@@ -617,7 +643,9 @@ using ExprVariant = std::variant<
     TryExpr,
     OrExpr,
     TupleExpr,
-    MatchExpr>;
+    MatchExpr,
+    OldExpr,
+    QuantifierExpr>;
 
 inline std::atomic<uint64_t> g_expr_id_seq{1};
 
@@ -705,6 +733,7 @@ struct ForStmt {
     // Conditional unwrap: `for [mut] val := expr { ... }`
     bool is_unwrap = false;
     bool unwrap_mut = false;
+    std::vector<ContractClause> decreases_clauses{};
     mutable uint32_t resolved_index_type_id = 0;
     mutable uint32_t resolved_item_type_id = 0;
     mutable uint32_t resolved_unwrap_type_id = 0;
@@ -834,6 +863,12 @@ void visit_expr_tree(const ExprPtr& e, F&& visit) {
                 visit_expr_tree(arm.guard, visit);
                 visit_exprs(arm.body, visit);
             }
+        } else if constexpr (std::is_same_v<T, OldExpr>) {
+            visit_expr_tree(ex.inner, visit);
+        } else if constexpr (std::is_same_v<T, QuantifierExpr>) {
+            visit_expr_tree(ex.start, visit);
+            visit_expr_tree(ex.end, visit);
+            visit_expr_tree(ex.body, visit);
         }
     }, e->node);
 }
@@ -889,6 +924,9 @@ struct FnDecl {
     std::vector<ParamDecl> params{};
     bool is_async = false;
     TypeRef return_type{"void"};
+    std::vector<ContractClause> requires_clauses{};
+    std::vector<ContractClause> ensures_clauses{};
+    std::vector<ContractClause> decreases_clauses{};
     std::vector<StmtPtr> body{};
     int line = 1;
     std::string package_name{};

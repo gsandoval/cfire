@@ -959,6 +959,12 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
                         if (arm.guard) self(self, rewrite_stmts, arm.guard, cur_pkg);
                         rewrite_stmts(rewrite_stmts, self, arm.body, cur_pkg);
                     }
+                } else if constexpr (std::is_same_v<T, frontend::OldExpr>) {
+                    self(self, rewrite_stmts, ex.inner, cur_pkg);
+                } else if constexpr (std::is_same_v<T, frontend::QuantifierExpr>) {
+                    self(self, rewrite_stmts, ex.start, cur_pkg);
+                    self(self, rewrite_stmts, ex.end, cur_pkg);
+                    self(self, rewrite_stmts, ex.body, cur_pkg);
                 }
             }, e->node);
         };

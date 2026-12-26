@@ -33,8 +33,9 @@ struct RetiredFieldItem {
     std::string_view hint;
 };
 
-inline constexpr std::array<FieldSpec, 13> kPackageFields = {{
+inline constexpr std::array<FieldSpec, 14> kPackageFields = {{
     {"backend", "str", "\"\"", "Default backend pin (\"auto\", \"c\", \"llvm\", or \"cpp\")."},
+    {"contracts", "str", "\"\"", "Default contract enforcement mode (\"off\", \"requires\", \"requires-invariant\", \"observe\", or \"enforce\")."},
     {"deps", "any", "[]", "External native dependencies (build.CC/CMake/Make/Ninja/Autotools/Git/Archive) attached to all targets."},
     {"pre_build", "any", "[]", "build.Task references run before building any target in this manifest."},
     {"sources", "[]str", "[]", "Native C/C++/ObjC/Swift source files compiled with every target."},
@@ -93,13 +94,14 @@ inline constexpr std::array<FieldSpec, 4> kStepFields = {{
     {"env", "any", "{}", "Environment variables merged on top of Task.env."},
 }};
 
-inline constexpr std::array<FieldSpec, 29> kExecutableFields = {{
+inline constexpr std::array<FieldSpec, 30> kExecutableFields = {{
     {"name", "str", "\"\"", "Target binary name (defaults to binding name)."},
     {"entry", "str", "\"\"", "Entry .cf file containing fn main()."},
     {"out_dir", "str", "\"\"", "Output directory relative to build.cf."},
     {"targets", "[]str", "[\"native\"]", "Target list (\"native\", \"wasm\", \"ios-sim\", \"ios\", or target triple)."},
     {"subsystem", "str", "\"auto\"", "Subsystem mode (\"auto\", \"cli\", or \"gui\")."},
     {"backend", "str", "\"\"", "Backend pin (\"auto\", \"c\", \"llvm\", or \"cpp\")."},
+    {"contracts", "str", "\"\"", "Contract enforcement mode (\"off\", \"requires\", \"requires-invariant\", \"observe\", or \"enforce\")."},
     {"icon", "str", "\"\"", "Path to .png, .svg, .icns, or .ico icon."},
     {"version", "str", "\"\"", "Semantic application version string."},
     {"resources", "[]str", "[]", "Resource files or directories bundled with the app."},
@@ -125,7 +127,7 @@ inline constexpr std::array<FieldSpec, 29> kExecutableFields = {{
     {"web", "build.Web", "build.Web{}", "WebAssembly target configuration."},
 }};
 
-inline constexpr std::array<FieldSpec, 28> kTestFields = {{
+inline constexpr std::array<FieldSpec, 29> kTestFields = {{
     {"name", "str", "\"\"", "Test target name (defaults to binding name)."},
     {"entry", "str", "\"\"", "Entry .cf file or directory (defaults to \".\")."},
     {"args", "[]str", "[]", "Default arguments passed to the test binary."},
@@ -142,6 +144,7 @@ inline constexpr std::array<FieldSpec, 28> kTestFields = {{
     {"release", "bool", "false", "Build and run tests with release optimization."},
     {"sanitize", "bool", "false", "Build and run tests with sanitizers enabled."},
     {"backend", "str", "\"\"", "Backend pin (\"auto\", \"c\", \"llvm\", or \"cpp\")."},
+    {"contracts", "str", "\"\"", "Contract enforcement mode (\"off\", \"requires\", \"requires-invariant\", \"observe\", or \"enforce\")."},
     {"deps", "any", "[]", "External native dependencies attached to this test target."},
     {"pre_build", "any", "[]", "build.Task references run before building this test target."},
     {"sources", "[]str", "[]", "Native C/C++/ObjC/Swift source files compiled with this test target."},

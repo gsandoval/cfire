@@ -1855,6 +1855,7 @@ Functions & Methods:
 - `cfire/ARITY-MISMATCH` (Types): A call passes the wrong number of arguments.
 - `cfire/ASSIGN-IMMUTABLE` (Mutability): Assignment to a binding declared without `mut`.
 - `cfire/BREAK-OUTSIDE-LOOP` (Detailed rule): `break` or `continue` Outside of a `for` Loop
+- `cfire/CONTRACT-ERROR` (Contracts): An invalid contract clause, `old(...)` used outside `ensures` or on a move-only type, `ensures |r|` on a `void` function, or non-integer `decreases`/quantifier bounds.
 - `cfire/DANGLING-POINTER` (Detailed rule): Inner-Scope Address Escaping to an Outer Pointer (retired with raw pointers)
 - `cfire/DANGLING-RETURN` (Detailed rule): Returning a Pointer to Function-Local Storage (retired with raw pointers)
 - `cfire/DANGLING-TEMPORARY` (Memory safety): A view or pointer borrows from a temporary that is destroyed at the end of the statement.
@@ -1872,9 +1873,11 @@ Functions & Methods:
 - `cfire/EMBED-NON-CONSTANT-PATH` (Compile-time embedding): `embed_bytes(...)` or `embed_str(...)` requires a string literal file path known at compile time.
 - `cfire/ERROR` (Tooling): An internal error with no more specific code.
 - `cfire/ESCAPING-CAPTURE-MUT` (Concurrency): An escaping closure mutates a captured outer variable.
+- `cfire/EXPENSIVE-OLD-CAPTURE` (Contracts): `old(...)` captures a heap-allocated cloneable value (`[]T`, `str`, `Map`, or struct with heap fields) and clones it on function entry (warning).
 - `cfire/FIELD-NAME-CASE` (Detailed rule): Struct Field Is Not snake_case
 - `cfire/FILE-NOT-FOUND` (Tooling): A file named on the command line or imported does not exist.
 - `cfire/IMMUTABLE-MUT-ARG` (Detailed rule): Passing Immutable Binding as `mut` Argument
+- `cfire/IMPURE-CONTRACT` (Contracts): A mutating, I/O, extern C, or otherwise impure operation is used inside a `requires`, `ensures`, `invariant`, or `decreases` clause.
 - `cfire/INDEX-OUT-OF-BOUNDS` (Detailed rule): Compile-Time Out-of-Bounds or Negative Constant Sequence Index
 - `cfire/INTERNAL-BACKEND-ERROR` (Tooling): Internal compiler error: the C++ backend rejected generated code for a pure .cf program that Sema accepted (please report).
 - `cfire/INVALID-ASSIGN-TARGET` (Types): An assignment or destructuring assignment target is not an assignable variable, field, or index expression.

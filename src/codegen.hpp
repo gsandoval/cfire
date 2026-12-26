@@ -797,7 +797,8 @@ public:
         }
         if (bound == "Comparable" || bound == "Equatable" || bound == "Ordered" ||
             bound == "Numeric" || bound == "Integer" || bound == "Float" ||
-            bound == "Hashable" || bound == "Formattable" || bound == "Default") {
+            bound == "Hashable" || bound == "Formattable" || bound == "Default" ||
+            bound == "Cloneable") {
             return "cfire::constraints::" + std::string(bound);
         }
         if (auto dot = bound.rfind('.'); dot != std::string_view::npos) {

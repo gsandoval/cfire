@@ -11,7 +11,12 @@
 
 namespace cfire::ir {
 
-[[nodiscard]] CFIRE_IR_INLINE auto lower_to_ir(const frontend::CheckedFile& cf, bool test_mode = false) -> IrProgram;
+[[nodiscard]] CFIRE_IR_INLINE auto lower_to_ir(
+    const frontend::CheckedFile& cf,
+    bool test_mode = false,
+    std::string_view contracts_mode = "",
+    bool auto_contract_fuzz = false
+) -> IrProgram;
 
 } // namespace cfire::ir
 

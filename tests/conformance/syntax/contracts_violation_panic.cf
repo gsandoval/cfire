@@ -1,0 +1,13 @@
+// expect: panic "contract violation"
+// flags: --contracts=enforce
+package main
+
+fn positive(x: i64) -> i64
+    requires x > 0
+{
+    return x
+}
+
+fn main() {
+    println("{}", positive(-5))
+}

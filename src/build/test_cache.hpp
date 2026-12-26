@@ -279,6 +279,8 @@ struct TestCacheInputs {
     feed("no_trap", g_no_trap ? "1" : "0");
     feed("target", target_triple);
     feed("backend", g_backend_mode);
+    feed("contracts", g_contracts_mode);
+    feed("no_cfuzz", g_no_contract_fuzz ? "1" : "0");
     feed("sysroot", sysroot);
     feed("filter", filter_pattern);
     feed("json", json_mode ? "1" : "0");

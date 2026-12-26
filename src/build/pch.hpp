@@ -87,6 +87,13 @@ inline std::string g_sanitizer_set = "address,undefined";
 
 inline std::string g_backend_mode = "auto";
 inline bool g_explain_backend = false;
+inline std::string g_contracts_mode = "auto";
+inline bool g_no_contract_fuzz = false;
+
+[[nodiscard]] inline auto is_valid_contracts_mode(std::string_view m) noexcept -> bool {
+    return m == "off" || m == "requires" || m == "requires-invariant" ||
+           m == "observe" || m == "enforce";
+}
 inline std::string g_test_target_override{};
 inline std::string g_build_exe_override{};
 

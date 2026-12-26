@@ -18,12 +18,15 @@ struct TypeCapabilities {
     bool hashable = false;
     bool formattable = false;
     bool default_constructible = false;
+    bool cloneable = false;
+    bool trivially_copyable = false;
     bool has_custom_to_string = false;
     const FnDecl* to_string_fn = nullptr;
     std::string non_equatable_reason{};
     std::string non_ordered_reason{};
     std::string non_hashable_reason{};
     std::string non_formattable_reason{};
+    std::string non_cloneable_reason{};
 };
 
 namespace detail {
@@ -177,6 +180,11 @@ namespace detail {
     }
     caps.formattable = true;
     caps.default_constructible = true;
+    caps.cloneable = !is_move_only_st;
+    caps.trivially_copyable = !is_move_only_st;
+    if (is_move_only_st) {
+        caps.non_cloneable_reason = std::format("move-only struct '{}' is not cloneable", disp);
+    }
 
     std::unordered_map<std::string, TypeId> env;
     if (!st.type_params.empty()) {
@@ -216,6 +224,15 @@ namespace detail {
                 ? std::format("struct '{}' cannot be formatted directly because field '{}' ({}) is not formattable; add 'fn (x: {}) to_string() -> str'", disp, fld.name, ft_str, disp)
                 : std::format("struct '{}' cannot be formatted directly because field '{}' ({}): {}; add 'fn (x: {}) to_string() -> str'", disp, fld.name, ft_str, fc.non_formattable_reason, disp);
         }
+        if (!fc.cloneable && caps.cloneable) {
+            caps.cloneable = false;
+            caps.non_cloneable_reason = fc.non_cloneable_reason.empty()
+                ? std::format("struct '{}' is not cloneable because field '{}' ({}) is not cloneable", disp, fld.name, ft_str)
+                : std::format("struct '{}' is not cloneable because field '{}' ({}): {}", disp, fld.name, ft_str, fc.non_cloneable_reason);
+        }
+        if (!fc.trivially_copyable) {
+            caps.trivially_copyable = false;
+        }
     }
     return caps;
 }
@@ -235,6 +252,8 @@ namespace detail {
     caps.hashable = true;
     caps.formattable = true;
     caps.default_constructible = true;
+    caps.cloneable = true;
+    caps.trivially_copyable = true;
 
     std::unordered_map<std::string, TypeId> env;
     if (!en.type_params.empty()) {
@@ -280,6 +299,15 @@ namespace detail {
                     ? std::format("enum '{}' variant '{}' payload ({}) is not formattable; add 'fn (e: {}) to_string() -> str'", disp, v.name, ft_str, disp)
                     : std::format("enum '{}' variant '{}' payload ({}): {}; add 'fn (e: {}) to_string() -> str'", disp, v.name, ft_str, pc.non_formattable_reason, disp);
             }
+            if (!pc.cloneable && caps.cloneable) {
+                caps.cloneable = false;
+                caps.non_cloneable_reason = pc.non_cloneable_reason.empty()
+                    ? std::format("enum '{}' variant '{}' payload ({}) is not cloneable", disp, v.name, ft_str)
+                    : std::format("enum '{}' variant '{}' payload ({}): {}", disp, v.name, ft_str, pc.non_cloneable_reason);
+            }
+            if (!pc.trivially_copyable) {
+                caps.trivially_copyable = false;
+            }
         }
     }
     return caps;
@@ -297,6 +325,8 @@ namespace detail {
         caps.hashable = true;
         caps.formattable = true;
         caps.default_constructible = true;
+        caps.cloneable = true;
+        caps.trivially_copyable = true;
         return caps;
     }
     if (tid.is_void()) {
@@ -323,6 +353,8 @@ namespace detail {
         caps.hashable = true;
         caps.formattable = true;
         caps.default_constructible = true;
+        caps.cloneable = true;
+        caps.trivially_copyable = true;
         caps.non_ordered_reason = "'bool' has no ordering ('<' / '>')";
         return caps;
     }
@@ -332,6 +364,8 @@ namespace detail {
         caps.hashable = true;
         caps.formattable = true;
         caps.default_constructible = true;
+        caps.cloneable = true;
+        caps.trivially_copyable = (tid != TypeId::Str());
         return caps;
     }
 
@@ -341,6 +375,8 @@ namespace detail {
         caps.hashable = true;
         caps.formattable = true;
         caps.default_constructible = true;
+        caps.cloneable = true;
+        caps.trivially_copyable = false;
         return caps;
     }
 
@@ -362,6 +398,8 @@ namespace detail {
             caps.hashable = true;      // Validated on concrete call/instantiation sites
             caps.formattable = true;   // Validated on concrete call/instantiation sites
             caps.default_constructible = true;
+            caps.cloneable = true;     // Validated on concrete call/instantiation sites
+            caps.trivially_copyable = false;
             if (!has_eq) caps.non_equatable_reason = std::format("unconstrained type parameter '{}'", d.name);
             if (!has_ord) caps.non_ordered_reason = std::format("type parameter '{}' does not declare ': Ordered'", d.name);
             return caps;
@@ -375,10 +413,15 @@ namespace detail {
             caps.hashable = false;
             caps.formattable = false;
             caps.default_constructible = true;
+            caps.cloneable = (d.kind == TypeKind::Shared);
+            caps.trivially_copyable = false;
             caps.non_equatable_reason = std::format("pointer/handle '{}' compares identities rather than values", tstr);
             caps.non_ordered_reason = std::format("pointer/handle '{}' cannot be ordered", tstr);
             caps.non_hashable_reason = std::format("pointer/handle '{}' is not hashable", tstr);
             caps.non_formattable_reason = std::format("pointer/handle '{}' cannot be formatted directly", tstr);
+            if (!caps.cloneable) {
+                caps.non_cloneable_reason = std::format("pointer/handle '{}' is not cloneable", tstr);
+            }
             return caps;
 
         case TypeKind::Borrow:
@@ -389,10 +432,13 @@ namespace detail {
             caps.hashable = ec.hashable;
             caps.formattable = ec.formattable;
             caps.default_constructible = ec.default_constructible;
+            caps.cloneable = ec.cloneable;
+            caps.trivially_copyable = ec.trivially_copyable;
             caps.non_equatable_reason = ec.non_equatable_reason;
             caps.non_ordered_reason = ec.non_ordered_reason;
             caps.non_hashable_reason = ec.non_hashable_reason;
             caps.non_formattable_reason = ec.non_formattable_reason;
+            caps.non_cloneable_reason = ec.non_cloneable_reason;
             return caps;
         }
 
@@ -403,10 +449,13 @@ namespace detail {
             caps.hashable = ec.hashable;
             caps.formattable = ec.formattable;
             caps.default_constructible = true;
+            caps.cloneable = ec.cloneable;
+            caps.trivially_copyable = ec.trivially_copyable;
             caps.non_equatable_reason = ec.non_equatable_reason;
             caps.non_ordered_reason = std::format("optional '{}' cannot be ordered directly without unwrapping ('x or default' or 'by:')", tstr);
             caps.non_hashable_reason = ec.non_hashable_reason;
             caps.non_formattable_reason = ec.non_formattable_reason;
+            caps.non_cloneable_reason = ec.non_cloneable_reason;
             return caps;
         }
 
@@ -417,6 +466,9 @@ namespace detail {
             caps.hashable = false;
             caps.formattable = ec.formattable;
             caps.default_constructible = false;
+            caps.cloneable = false;
+            caps.trivially_copyable = false;
+            caps.non_cloneable_reason = std::format("fallible '{}' is not cloneable; unwrap first", tstr);
             caps.non_equatable_reason = std::format("fallible '{}' cannot be compared directly; handle with 'try' or 'or'", tstr);
             caps.non_ordered_reason = std::format("fallible '{}' cannot be ordered", tstr);
             caps.non_hashable_reason = std::format("fallible '{}' is not hashable", tstr);
@@ -433,10 +485,13 @@ namespace detail {
             caps.hashable = ec.hashable;
             caps.formattable = ec.formattable;
             caps.default_constructible = (d.kind == TypeKind::Slice) ? true : ec.default_constructible;
+            caps.cloneable = ec.cloneable;
+            caps.trivially_copyable = (d.kind == TypeKind::Array) && ec.trivially_copyable;
             caps.non_equatable_reason = ec.non_equatable_reason;
             caps.non_ordered_reason = ec.non_ordered_reason;
             caps.non_hashable_reason = ec.non_hashable_reason;
             caps.non_formattable_reason = ec.non_formattable_reason;
+            caps.non_cloneable_reason = ec.non_cloneable_reason;
             return caps;
         }
 
@@ -446,6 +501,12 @@ namespace detail {
             caps.hashable = false;
             caps.formattable = true;
             caps.default_constructible = true;
+            caps.cloneable = (!d.key_type.is_valid() || compute_type_capabilities(cf, d.key_type, visiting).cloneable) &&
+                             (!d.elem_type.is_valid() || compute_type_capabilities(cf, d.elem_type, visiting).cloneable);
+            caps.trivially_copyable = false;
+            if (!caps.cloneable) {
+                caps.non_cloneable_reason = std::format("container '{}' contains a non-cloneable key or value type", tstr);
+            }
             caps.non_equatable_reason = std::format("container '{}' does not support structural '=='", tstr);
             caps.non_ordered_reason = std::format("container '{}' does not support '<'", tstr);
             caps.non_hashable_reason = std::format("container '{}' is not hashable", tstr);
@@ -457,6 +518,8 @@ namespace detail {
             caps.hashable = true;
             caps.formattable = true;
             caps.default_constructible = true;
+            caps.cloneable = true;
+            caps.trivially_copyable = true;
             for (std::size_t i = 0; i < d.param_types.size(); ++i) {
                 TypeCapabilities ec = compute_type_capabilities(cf, d.param_types[i], visiting);
                 if (!ec.equatable && caps.equatable) {
@@ -477,6 +540,13 @@ namespace detail {
                 }
                 if (!ec.default_constructible) {
                     caps.default_constructible = false;
+                }
+                if (!ec.cloneable && caps.cloneable) {
+                    caps.cloneable = false;
+                    caps.non_cloneable_reason = std::format("tuple element {} ({}): {}", i, cf.type_table.to_string(d.param_types[i]), ec.non_cloneable_reason);
+                }
+                if (!ec.trivially_copyable) {
+                    caps.trivially_copyable = false;
                 }
             }
             return caps;
@@ -515,6 +585,8 @@ namespace detail {
             caps.hashable = true;
             caps.formattable = true;
             caps.default_constructible = true;
+            caps.cloneable = true;
+            caps.trivially_copyable = true;
             return caps;
         }
 
@@ -537,6 +609,8 @@ namespace detail {
                 caps.hashable = true;
                 caps.formattable = true;
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = true;
                 return caps;
             }
             if (cf.interface_defs.contains(d.name)) {
@@ -574,6 +648,8 @@ namespace detail {
                 caps.hashable = false;
                 caps.formattable = false;
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = true;
                 caps.non_hashable_reason = std::format("'{}' is not hashable", canon);
                 caps.non_formattable_reason = std::format("'{}' cannot be formatted directly", canon);
                 return caps;
@@ -584,6 +660,8 @@ namespace detail {
                 caps.hashable = false;
                 caps.formattable = (canon == "json.Value");
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = (canon == "ipc.PeerCred");
                 caps.non_ordered_reason = std::format("'{}' is not ordered", canon);
                 caps.non_hashable_reason = std::format("'{}' is not hashable", canon);
                 if (!caps.formattable) {
@@ -597,6 +675,8 @@ namespace detail {
                 caps.hashable = false;
                 caps.formattable = false;
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = true;
                 caps.non_hashable_reason = std::format("'{}' is not hashable", canon);
                 caps.non_formattable_reason = std::format("'{}' cannot be formatted directly", canon);
                 return caps;
@@ -607,6 +687,8 @@ namespace detail {
                 caps.hashable = false;
                 caps.formattable = true;
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = false;
                 caps.non_equatable_reason = std::format("container '{}' does not support '=='", canon);
                 caps.non_ordered_reason = std::format("container '{}' does not support '<'", canon);
                 caps.non_hashable_reason = std::format("container '{}' is not hashable", canon);
@@ -637,6 +719,8 @@ namespace detail {
                 caps.hashable = kc.hashable && vc.hashable;
                 caps.formattable = kc.formattable && vc.formattable;
                 caps.default_constructible = kc.default_constructible && vc.default_constructible;
+                caps.cloneable = kc.cloneable && vc.cloneable;
+                caps.trivially_copyable = kc.trivially_copyable && vc.trivially_copyable;
                 if (!caps.equatable) caps.non_equatable_reason = !kc.equatable ? kc.non_equatable_reason : vc.non_equatable_reason;
                 if (!caps.ordered) caps.non_ordered_reason = !kc.ordered ? kc.non_ordered_reason : vc.non_ordered_reason;
                 if (!caps.hashable) caps.non_hashable_reason = !kc.hashable ? kc.non_hashable_reason : vc.non_hashable_reason;
@@ -659,6 +743,8 @@ namespace detail {
                 caps.hashable = false;
                 caps.formattable = true;
                 caps.default_constructible = true;
+                caps.cloneable = true;
+                caps.trivially_copyable = false;
                 caps.non_equatable_reason = std::format("container '{}' does not support '==' directly", tstr);
                 caps.non_ordered_reason = std::format("container '{}' does not support '<'", tstr);
                 caps.non_hashable_reason = std::format("container '{}' is not hashable", tstr);

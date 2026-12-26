@@ -913,6 +913,12 @@ struct StrippedTypeInfo {
         res += ")";
         return res;
     }
+    if (std::holds_alternative<QuantifierExpr>(e->node)) {
+        return "bool";
+    }
+    if (const auto* olde = std::get_if<OldExpr>(&e->node)) {
+        return infer_expr_cf_type(olde->inner, ast, ws, env, sema_types);
+    }
     if (const auto* un = std::get_if<UnaryExpr>(&e->node)) {
         if (un->op == "!") return "bool";
         std::string inner = infer_expr_cf_type(un->operand, ast, ws, env, sema_types);

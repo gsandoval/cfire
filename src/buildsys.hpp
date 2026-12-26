@@ -461,6 +461,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (g_backend_mode == "auto" && !parsed->backend.empty()) {
         plan.backend_mode = parsed->backend;
     }
+    if (g_contracts_mode == "auto" && !parsed->contracts.empty()) {
+        plan.contracts_mode = parsed->contracts;
+    }
     auto add_unique_link_lib = [&](const std::string& lib) {
         if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
             plan.extra_link_libs.push_back(lib);
@@ -497,6 +500,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (matched_test) {
             for (const auto& dr : matched_test->deps) add_unique_ref(selected_dep_refs, dr);
             for (const auto& pr : matched_test->pre_build) add_unique_ref(selected_pre_build, pr);
+            if (g_contracts_mode == "auto" && !matched_test->contracts.empty()) {
+                plan.contracts_mode = matched_test->contracts;
+            }
             apply_manifest_pkg_fields(
                 plan, bcf_parent, matched_test->pkg_config, matched_test->libraries, matched_test->frameworks,
                 matched_test->includes, matched_test->defines, matched_test->cflags, matched_test->ldflags);
@@ -536,6 +542,9 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         if (plan.app_name.empty()) plan.app_name = matched_exe->app_name;
         if (g_backend_mode == "auto" && !matched_exe->backend.empty()) {
             plan.backend_mode = matched_exe->backend;
+        }
+        if (!test_mode && g_contracts_mode == "auto" && !matched_exe->contracts.empty()) {
+            plan.contracts_mode = matched_exe->contracts;
         }
         for (const auto& lib : matched_exe->link_libs) add_unique_link_lib(lib);
         if (plan.bundle_id.empty()) plan.bundle_id = matched_exe->bundle_id;
@@ -681,6 +690,11 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     }
     if (plan.backend_mode.empty() || plan.backend_mode == "auto") {
         plan.backend_mode = g_backend_mode;
+    }
+    if (g_contracts_mode != "auto" && !g_contracts_mode.empty()) {
+        plan.contracts_mode = g_contracts_mode;
+    } else if (plan.contracts_mode.empty() && is_dev_debug_profile()) {
+        plan.contracts_mode = "enforce";
     }
     for (const auto& ef : checked.embedded_files) {
         if (std::ranges::find(plan.embedded_files, ef) == plan.embedded_files.end()) {
@@ -1498,7 +1512,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     auto& [checked, plan] = *prep;
 
     // 4. Typed HIR Lowering + Verification + Lowered MIR (3A/3B) + C++23 Code Generation
-    auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
+    const std::string eff_contracts = !plan.contracts_mode.empty()
+        ? plan.contracts_mode
+        : ((test_mode || is_dev_debug_profile()) ? "enforce" : "off");
+    auto ir_prog = cfire::ir::lower_to_ir(
+        checked, test_mode, eff_contracts,
+        test_mode && !cfire::build::g_no_contract_fuzz);
     if (auto verrs = cfire::ir::verify_ir(ir_prog); !verrs.empty()) {
         std::string msg = "IR verifier failure:";
         for (const auto& d : verrs) {
@@ -1930,7 +1949,12 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     if (!prep) return std::unexpected(prep.error());
     auto& [checked, plan] = *prep;
 
-    auto ir_prog = cfire::ir::lower_to_ir(checked, test_mode);
+    const std::string eff_contracts = !plan.contracts_mode.empty()
+        ? plan.contracts_mode
+        : ((test_mode || is_dev_debug_profile()) ? "enforce" : "off");
+    auto ir_prog = cfire::ir::lower_to_ir(
+        checked, test_mode, eff_contracts,
+        test_mode && !cfire::build::g_no_contract_fuzz);
     auto format_diags = [&](const std::vector<cfire::diag::StructuredDiagnostic>& diags) {
         std::string err_msg;
         for (const auto& d : diags) {
@@ -2754,6 +2778,8 @@ inline void prune_unpinned_shard_objects(
         ffeed("static", g_static_mode ? "1" : "0");
         ffeed("mmin", g_macos_min_version);
         ffeed("bmode", g_backend_mode);
+        ffeed("cmode", g_contracts_mode);
+        ffeed("nocfuzz", g_no_contract_fuzz ? "1" : "0");
         ffeed("target", target_triple);
         ffeed("sysroot", sysroot);
         ffeed("webprof", web_profile);

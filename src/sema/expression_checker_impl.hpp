@@ -2222,6 +2222,10 @@
                         std::format("type '{}' cannot be used as a value", id->name))));
                 }
             }
+            if (in_old_ && !ensures_ret_binder_.empty() && id->name == ensures_ret_binder_) {
+                return finalize(emit_error(diag_at(e->line, e->col, "cfire/CONTRACT-ERROR",
+                    std::format("cannot reference 'ensures' return binding '{}' inside 'old(...)'", id->name))));
+            }
             return finalize({});
         }
         if (const auto* lit = std::get_if<LiteralExpr>(&e->node)) {
@@ -2594,6 +2598,63 @@
             }
             return finalize({});
         }
+        if (const auto* olde = std::get_if<OldExpr>(&e->node)) {
+            if (!in_ensures_) {
+                return finalize(emit_error(diag_at(e->line, e->col, "cfire/CONTRACT-ERROR",
+                    "'old(...)' is only valid inside 'ensures' contract clauses")));
+            }
+            if (in_old_) {
+                return finalize(emit_error(diag_at(e->line, e->col, "cfire/CONTRACT-ERROR",
+                    "nested 'old(...)' expressions are not allowed")));
+            }
+            const bool prev_old = in_old_;
+            in_old_ = true;
+            auto old_guard = cfire::scope_exit([this, prev_old] { in_old_ = prev_old; });
+            if (auto r = check_expr(olde->inner); !r) return finalize(std::move(r));
+            TypeId ot = infer_expr_type_id_sema(olde->inner);
+            if (ot.is_valid()) olde->resolved_type_id = ot.index;
+            if (ot.is_valid() && !ot.is_unknown() && !ot.is_error()) {
+                auto caps = compute_type_capabilities(cf_, ot);
+                if (!caps.cloneable || is_move_only_type(ot)) {
+                    std::string hint = caps.non_cloneable_reason.empty()
+                        ? std::format("move-only type '{}' cannot be snapshotted in 'old(...)'", cf_.type_table.to_string(ot))
+                        : caps.non_cloneable_reason;
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/CONTRACT-ERROR",
+                        std::format("{}; project a cloneable field or scalar property (e.g. '.length()') instead", hint))));
+                }
+                if (!caps.trivially_copyable) {
+                    emit_warning(diag_at(e->line, e->col, "cfire/EXPENSIVE-OLD-CAPTURE",
+                        std::format("'old(...)' captures heap-allocated '{}' and will clone it on function entry; consider projecting a scalar property like '.length()'",
+                            cf_.type_table.to_string(ot))));
+                }
+            }
+            return finalize({});
+        }
+        if (const auto* qe = std::get_if<QuantifierExpr>(&e->node)) {
+            if (auto r = check_expr(qe->start); !r) return finalize(std::move(r));
+            if (auto r = check_expr(qe->end); !r) return finalize(std::move(r));
+            TypeId st = infer_expr_type_id_sema(qe->start);
+            TypeId et = infer_expr_type_id_sema(qe->end);
+            if (st.is_valid() && !st.is_unknown() && !st.is_error() && !cf_.type_table.is_integer(st)) {
+                return finalize(emit_error(diag_at(qe->start->line, qe->start->col, "cfire/CONTRACT-ERROR",
+                    std::format("quantifier range start must be an integer type, got '{}'", cf_.type_table.to_string(st)))));
+            }
+            if (et.is_valid() && !et.is_unknown() && !et.is_error() && !cf_.type_table.is_integer(et)) {
+                return finalize(emit_error(diag_at(qe->end->line, qe->end->col, "cfire/CONTRACT-ERROR",
+                    std::format("quantifier range end must be an integer type, got '{}'", cf_.type_table.to_string(et)))));
+            }
+            TypeId idx_tid = (st.is_valid() && cf_.type_table.is_integer(st)) ? st : TypeId::Int64();
+            qe->resolved_var_type_id = idx_tid.index;
+            ScopeGuard qsg(*this);
+            bind_scoped_var(qe->var_name, false, qe->line, qe->col);
+            var_type_ids_[qe->var_name] = idx_tid;
+            var_types_[qe->var_name] = cf_.type_table.to_string(idx_tid);
+            if (auto r = check_expr(qe->body, TypeId::Bool()); !r) return finalize(std::move(r));
+            if (auto r = check_bool_condition(qe->body, qe->is_forall ? "'forall' body" : "'exists' body"); !r) {
+                return finalize(std::move(r));
+            }
+            return finalize({});
+        }
         if (const auto* me = std::get_if<MatchExpr>(&e->node)) {
             if (auto r = check_match_common(me->target, me->is_move, me->arms, me->line, me->col, true); !r) return finalize(std::move(r));
             if (me->is_if && if_exprs_checked_.insert(me).second) {
@@ -2640,6 +2701,177 @@
         return finalize({});
     }
   // an initializer can be checked twice
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_contract_purity_call(const CallExpr& call, const FnDecl* target_sig, int line, int col) -> std::expected<void, std::string> {
+        if (!in_contract_) return {};
+        for (const auto& a : call.args) {
+            if (a.intent == "mut") {
+                return emit_error(diag_at(a.line, a.col, "cfire/IMPURE-CONTRACT",
+                    "mutating 'mut' argument is not allowed inside a contract clause"));
+            }
+            if (a.intent == "move") {
+                return emit_error(diag_at(a.line, a.col, "cfire/IMPURE-CONTRACT",
+                    "'move' argument is not allowed inside a contract clause"));
+            }
+        }
+        if (target_sig) {
+            if (target_sig->is_extern_c) {
+                return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                    std::format("extern C function '{}' cannot be called inside a contract clause", target_sig->name)));
+            }
+            if (target_sig->receiver && target_sig->receiver->intent == "mut") {
+                return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                    std::format("mutating method '{}' cannot be called inside a contract clause", target_sig->name)));
+            }
+            for (const auto& p : target_sig->params) {
+                if (p.intent == "mut") {
+                    return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                        std::format("function '{}' taking 'mut' parameter '{}' cannot be called inside a contract clause", target_sig->name, p.name)));
+                }
+            }
+            if (!target_sig->body.empty()) {
+                bool body_impure = false;
+                visit_exprs(target_sig->body, [&](const ExprPtr& be) -> bool {
+                    if (!be) return false;
+                    if (const auto* bc = std::get_if<CallExpr>(&be->node); bc && bc->callee) {
+                        if (const auto* cid = std::get_if<IdentExpr>(&bc->callee->node)) {
+                            if (cid->name == "println" || cid->name == "print" ||
+                                cid->name == "eprintln" || cid->name == "eprint" ||
+                                cid->name == "panic") {
+                                body_impure = true;
+                                return false;
+                            }
+                        } else if (const auto* cm = std::get_if<MemberExpr>(&bc->callee->node); cm && cm->object) {
+                            if (const auto* oid = std::get_if<IdentExpr>(&cm->object->node)) {
+                                if (oid->name == "fs" || oid->name == "os" || oid->name == "http" ||
+                                    oid->name == "sqlite" || oid->name == "net" || oid->name == "process") {
+                                    body_impure = true;
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    return true;
+                });
+                if (body_impure) {
+                    return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                        std::format("function '{}' performs I/O or panics and cannot be called inside a contract clause", target_sig->name)));
+                }
+            }
+        }
+        if (call.callee) {
+            if (const auto* cid = std::get_if<IdentExpr>(&call.callee->node)) {
+                if (cid->name == "println" || cid->name == "print" ||
+                    cid->name == "eprintln" || cid->name == "eprint" ||
+                    cid->name == "panic" || cid->name == "assert" ||
+                    cid->name == "assert_eq" || cid->name == "assert_ne") {
+                    return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                        std::format("'{}' is not allowed inside a contract clause", cid->name)));
+                }
+            } else if (const auto* cm = std::get_if<MemberExpr>(&call.callee->node)) {
+                static const std::unordered_set<std::string_view> kImpureMethods = {
+                    "push", "pop", "clear", "remove", "insert", "set", "append",
+                    "push_front", "pop_front", "push_back", "pop_back", "reserve",
+                    "resize", "sort", "sort_by", "reverse", "swap", "write", "flush", "close",
+                    "exec", "query", "delete", "put", "update"
+                };
+                if (kImpureMethods.contains(cm->field)) {
+                    return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                        std::format("mutating or I/O method '.{}()' is not allowed inside a contract clause", cm->field)));
+                }
+                if (cm->object) {
+                    if (const auto* oid = std::get_if<IdentExpr>(&cm->object->node)) {
+                        if (oid->name == "fs" || oid->name == "os" || oid->name == "http" ||
+                            oid->name == "sqlite" || oid->name == "net" || oid->name == "process" ||
+                            oid->name == "time" || oid->name == "rand" || oid->name == "crypto") {
+                            return emit_error(diag_at(line, col, "cfire/IMPURE-CONTRACT",
+                                std::format("I/O or non-deterministic call '{}.{}()' is not allowed inside a contract clause", oid->name, cm->field)));
+                        }
+                    }
+                }
+            }
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_contract_expr(const ContractClause& clause, std::string_view kind, bool is_ensures, bool require_int) -> std::expected<void, std::string> {
+        if (!clause.cond) return {};
+        const bool prev_contract = in_contract_;
+        const bool prev_ensures = in_ensures_;
+        const bool prev_old = in_old_;
+        in_contract_ = true;
+        in_ensures_ = is_ensures;
+        in_old_ = false;
+        auto guard = cfire::scope_exit([&] {
+            in_contract_ = prev_contract;
+            in_ensures_ = prev_ensures;
+            in_old_ = prev_old;
+        });
+        if (require_int) {
+            if (auto r = check_expr(clause.cond); !r) return r;
+            TypeId dt = infer_expr_type_id_sema(clause.cond);
+            if (dt.is_valid() && !dt.is_unknown() && !dt.is_error() && !cf_.type_table.is_integer(dt)) {
+                return emit_error(diag_at(clause.line, clause.col, "cfire/CONTRACT-ERROR",
+                    std::format("'{}' clause must be an integer type, got '{}'", kind, cf_.type_table.to_string(dt))));
+            }
+            return {};
+        }
+        if (auto r = check_expr(clause.cond, TypeId::Bool()); !r) return r;
+        return check_bool_condition(clause.cond, std::format("'{}' clause", kind));
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_fn_contracts(const FnDecl& fn) -> std::expected<void, std::string> {
+        for (const auto& c : fn.requires_clauses) {
+            if (auto r = check_contract_expr(c, "requires", false, false); !r) return r;
+        }
+        for (const auto& c : fn.decreases_clauses) {
+            if (auto r = check_contract_expr(c, "decreases", false, true); !r) return r;
+        }
+        for (const auto& c : fn.ensures_clauses) {
+            if (!c.binder.empty()) {
+                if (fn.return_type.name.empty() || fn.return_type.name == "void") {
+                    if (auto r = emit_error(diag_at(c.line, c.col, "cfire/CONTRACT-ERROR",
+                        std::format("'ensures |{}|' cannot bind a return value on a 'void' function", c.binder))); !r) return r;
+                    continue;
+                }
+                ScopeGuard esg(*this);
+                bind_scoped_var(c.binder, false, c.line, c.col);
+                TypeId rt = resolve_typeref_in_pkg(fn.return_type, fn.package_name);
+                if (rt.is_valid() && !rt.is_unknown()) {
+                    var_type_ids_[c.binder] = rt;
+                    var_types_[c.binder] = cf_.type_table.to_string(rt);
+                } else {
+                    var_types_[c.binder] = fn.return_type.name;
+                }
+                std::string prev_binder = std::move(ensures_ret_binder_);
+                ensures_ret_binder_ = c.binder;
+                auto bguard = cfire::scope_exit([&] { ensures_ret_binder_ = std::move(prev_binder); });
+                if (auto r = check_contract_expr(c, "ensures", true, false); !r) return r;
+            } else {
+                if (auto r = check_contract_expr(c, "ensures", true, false); !r) return r;
+            }
+        }
+        return {};
+    }
+
+    CFIRE_SEMA_INLINE auto SemaFnChecker::check_struct_invariants(const StructDecl& st) -> std::expected<void, std::string> {
+        for (const auto& c : st.invariant_clauses) {
+            std::string b = c.binder.empty() ? "self" : c.binder;
+            ScopeGuard isg(*this);
+            bind_scoped_var(b, false, c.line, c.col);
+            TypeRef self_tr;
+            self_tr.name = st.name;
+            TypeId self_tid = resolve_typeref_in_pkg(self_tr, st.package_name);
+            if (self_tid.is_valid() && !self_tid.is_unknown()) {
+                var_type_ids_[b] = self_tid;
+                var_types_[b] = cf_.type_table.to_string(self_tid);
+            } else {
+                var_types_[b] = st.name;
+            }
+            if (auto r = check_contract_expr(c, "invariant", false, false); !r) return r;
+        }
+        return {};
+    }
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_if_expr_branches(const MatchExpr& me) -> std::expected<void, std::string> {
         struct Branch { TypeId t; bool num_literal = false; int line = 0; int col = 0; };

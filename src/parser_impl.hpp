@@ -265,6 +265,7 @@ private:
     bool resilient_ = true;
     bool allow_struct_lit_ = true;
     bool stop_at_pipe_ = false;
+    int contract_expr_depth_ = 0;
     int recursion_depth_ = 0;
     static constexpr int kMaxParseDepth = 256;
 
@@ -273,6 +274,96 @@ private:
         explicit DepthGuard(int& depth) noexcept : d(depth) { ++d; }
         ~DepthGuard() { --d; }
     };
+
+    struct ContractExprScope {
+        Parser& p;
+        explicit ContractExprScope(Parser& parser) noexcept : p(parser) { ++p.contract_expr_depth_; }
+        ~ContractExprScope() { --p.contract_expr_depth_; }
+    };
+
+    [[nodiscard]] auto render_token_slice(std::size_t start_pos, std::size_t end_pos) const -> std::string {
+        std::string out;
+        for (std::size_t i = start_pos; i < end_pos && i < tokens_.size(); ++i) {
+            const auto& tk = tokens_[i];
+            if (!out.empty()) {
+                const auto& prev = tokens_[i - 1];
+                bool no_space_before =
+                    tk.kind == TokenKind::RParen || tk.kind == TokenKind::RBracket ||
+                    tk.kind == TokenKind::Comma || tk.kind == TokenKind::Semicolon ||
+                    tk.kind == TokenKind::Dot || tk.kind == TokenKind::DoubleColon ||
+                    tk.kind == TokenKind::Colon || tk.kind == TokenKind::Question ||
+                    tk.kind == TokenKind::Bang || tk.kind == TokenKind::LParen ||
+                    tk.kind == TokenKind::LBracket;
+                bool no_space_after =
+                    prev.kind == TokenKind::LParen || prev.kind == TokenKind::LBracket ||
+                    prev.kind == TokenKind::Dot || prev.kind == TokenKind::DoubleColon ||
+                    prev.kind == TokenKind::Bang || prev.kind == TokenKind::Tilde;
+                if (tk.kind == TokenKind::LParen && prev.kind == TokenKind::Ident) no_space_before = true;
+                if (tk.kind == TokenKind::LBracket && prev.kind == TokenKind::Ident) no_space_before = true;
+                if (!no_space_before && !no_space_after) out.push_back(' ');
+            }
+            if (tk.kind == TokenKind::String) {
+                out.push_back('"');
+                out += tk.lexeme;
+                out.push_back('"');
+            } else {
+                out += tk.lexeme;
+            }
+        }
+        return out;
+    }
+
+    [[nodiscard]] static auto is_contract_clause_kw(std::string_view lex) -> bool {
+        return lex == "requires" || lex == "ensures" || lex == "decreases" || lex == "invariant";
+    }
+
+    [[nodiscard]] auto parse_contract_clause_list(
+        std::vector<ContractClause>& out,
+        std::string binder,
+        bool in_struct
+    ) -> std::expected<void, SourceError> {
+        ContractExprScope cscope(*this);
+        while (true) {
+            if (cur().kind == TokenKind::LBrace || cur().kind == TokenKind::RBrace || cur().kind == TokenKind::Eof) {
+                return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col),
+                    "expected contract condition expression"});
+            }
+            std::size_t t0 = pos_;
+            int c_line = cur().line;
+            int c_col = cur().col;
+            ExprPtr cond = nullptr;
+            {
+                StructLitScope sl(*this, false);
+                auto ce = parse_expr();
+                if (!ce) return std::unexpected(ce.error());
+                cond = std::move(*ce);
+            }
+            std::string src_text = render_token_slice(t0, pos_);
+            out.push_back(ContractClause{
+                .binder = binder,
+                .cond = std::move(cond),
+                .source_text = std::move(src_text),
+                .line = c_line,
+                .col = c_col,
+            });
+            if (cur().kind == TokenKind::Comma) {
+                advance();
+                if (cur().kind == TokenKind::LBrace || cur().kind == TokenKind::RBrace || cur().kind == TokenKind::Eof) {
+                    break;
+                }
+                if (cur().kind == TokenKind::Ident && is_contract_clause_kw(cur().lexeme) &&
+                    peek(1).kind != TokenKind::Colon) {
+                    break;
+                }
+                if (in_struct && cur().kind == TokenKind::Ident && peek(1).kind == TokenKind::Colon) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        return {};
+    }
 
     struct StructLitScope {
         Parser& p;
@@ -582,6 +673,25 @@ private:
             st.line = start.line;
             st.source_path = file_;
             while (cur().kind != TokenKind::RBrace && cur().kind != TokenKind::Eof) {
+                if (cur().kind == TokenKind::Ident && cur().lexeme == "invariant" &&
+                    peek(1).kind != TokenKind::Colon) {
+                    advance(); // 'invariant'
+                    std::string binder = "self";
+                    if (cur().kind == TokenKind::Pipe) {
+                        advance();
+                        auto bt = expect(TokenKind::Ident);
+                        if (!bt) return std::unexpected(bt.error());
+                        binder = bt->lexeme;
+                        if (auto pe = expect(TokenKind::Pipe); !pe) return std::unexpected(pe.error());
+                    }
+                    if (auto cr = parse_contract_clause_list(st.invariant_clauses, std::move(binder), true); !cr) {
+                        return std::unexpected(cr.error());
+                    }
+                    while (cur().kind == TokenKind::Comma || cur().kind == TokenKind::Semicolon) {
+                        advance();
+                    }
+                    continue;
+                }
                 auto f_tok = expect(TokenKind::Ident);
                 if (!f_tok) return std::unexpected(f_tok.error());
                 if (cur().kind == TokenKind::Colon) advance();
@@ -1165,6 +1275,31 @@ private:
             if (!ret) return std::unexpected(ret.error());
             fn.return_type = std::move(*ret);
             hoist_nested_fallible_optional(fn.return_type);
+        }
+        while (cur().kind == TokenKind::Ident &&
+               (cur().lexeme == "requires" || cur().lexeme == "ensures" || cur().lexeme == "decreases")) {
+            std::string kw = advance().lexeme;
+            if (kw == "requires") {
+                if (auto cr = parse_contract_clause_list(fn.requires_clauses, "", false); !cr) {
+                    return std::unexpected(cr.error());
+                }
+            } else if (kw == "ensures") {
+                std::string binder;
+                if (cur().kind == TokenKind::Pipe) {
+                    advance();
+                    auto bt = expect(TokenKind::Ident);
+                    if (!bt) return std::unexpected(bt.error());
+                    binder = bt->lexeme;
+                    if (auto pe = expect(TokenKind::Pipe); !pe) return std::unexpected(pe.error());
+                }
+                if (auto cr = parse_contract_clause_list(fn.ensures_clauses, std::move(binder), false); !cr) {
+                    return std::unexpected(cr.error());
+                }
+            } else if (kw == "decreases") {
+                if (auto cr = parse_contract_clause_list(fn.decreases_clauses, "", false); !cr) {
+                    return std::unexpected(cr.error());
+                }
+            }
         }
         if (allow_bodyless && cur().kind != TokenKind::LBrace) {
             return fn;
@@ -1769,9 +1904,16 @@ private:
                     range_end_ex = std::move(*re);
                 }
             }
+            std::vector<ContractClause> loop_dec;
+            if (cur().kind == TokenKind::Ident && cur().lexeme == "decreases") {
+                advance();
+                if (auto cr = parse_contract_clause_list(loop_dec, "", false); !cr) {
+                    return std::unexpected(cr.error());
+                }
+            }
             auto body = parse_block();
             if (!body) return std::unexpected(body.error());
-            return make_stmt(ForStmt{
+            ForStmt fs{
                 std::move(idx_var),
                 std::move(item_var),
                 std::move(iter_ex),
@@ -1779,7 +1921,9 @@ private:
                 start.line,
                 std::move(range_end_ex),
                 range_inc
-            }, start.line);
+            };
+            fs.decreases_clauses = std::move(loop_dec);
+            return make_stmt(std::move(fs), start.line);
         }
         ExprPtr cond = nullptr;
         if (cur().kind == TokenKind::LBrace) {
@@ -1790,9 +1934,18 @@ private:
             if (!c) return std::unexpected(c.error());
             cond = std::move(*c);
         }
+        std::vector<ContractClause> loop_dec;
+        if (cur().kind == TokenKind::Ident && cur().lexeme == "decreases") {
+            advance();
+            if (auto cr = parse_contract_clause_list(loop_dec, "", false); !cr) {
+                return std::unexpected(cr.error());
+            }
+        }
         auto body = parse_block();
         if (!body) return std::unexpected(body.error());
-        return make_stmt(ForStmt{"", "", std::move(cond), std::move(*body), start.line}, start.line);
+        ForStmt fs{"", "", std::move(cond), std::move(*body), start.line};
+        fs.decreases_clauses = std::move(loop_dec);
+        return make_stmt(std::move(fs), start.line);
     }
 
     [[nodiscard]] auto parse_match_arms() -> std::expected<std::vector<MatchArm>, SourceError> {
@@ -2541,6 +2694,62 @@ private:
             case TokenKind::KwCpp: {
                 advance();
                 std::string name = tok.lexeme;
+
+                if (contract_expr_depth_ > 0 && name == "old" && cur().kind == TokenKind::LParen) {
+                    advance(); // '('
+                    ExprPtr inner = nullptr;
+                    {
+                        StructLitScope sl(*this, true);
+                        auto ie = parse_expr();
+                        if (!ie) return std::unexpected(ie.error());
+                        inner = std::move(*ie);
+                    }
+                    if (auto rp = expect(TokenKind::RParen); !rp) return std::unexpected(rp.error());
+                    return make_expr(OldExpr{std::move(inner)}, tok.line, tok.col);
+                }
+                if ((name == "forall" || name == "exists") &&
+                    cur().kind == TokenKind::Ident && peek(1).kind == TokenKind::KwIn) {
+                    Token var_tok = advance(); // loop variable
+                    advance(); // 'in'
+                    ExprPtr q_start = nullptr;
+                    ExprPtr q_end = nullptr;
+                    bool q_inc = false;
+                    {
+                        StructLitScope sl(*this, false);
+                        auto se = parse_expr();
+                        if (!se) return std::unexpected(se.error());
+                        q_start = std::move(*se);
+                        if (cur().kind == TokenKind::DotDot || cur().kind == TokenKind::DotDotEq) {
+                            q_inc = (cur().kind == TokenKind::DotDotEq);
+                            advance();
+                        } else {
+                            return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col),
+                                std::format("expected '..' or '..=' in '{}' quantifier range", name)});
+                        }
+                        auto ee = parse_expr();
+                        if (!ee) return std::unexpected(ee.error());
+                        q_end = std::move(*ee);
+                    }
+                    if (auto lb = expect(TokenKind::LBrace); !lb) return std::unexpected(lb.error());
+                    ExprPtr q_body = nullptr;
+                    {
+                        ContractExprScope cscope(*this);
+                        auto be = parse_expr();
+                        if (!be) return std::unexpected(be.error());
+                        q_body = std::move(*be);
+                    }
+                    if (auto rb = expect(TokenKind::RBrace); !rb) return std::unexpected(rb.error());
+                    return make_expr(QuantifierExpr{
+                        .is_forall = (name == "forall"),
+                        .var_name = var_tok.lexeme,
+                        .start = std::move(q_start),
+                        .end = std::move(q_end),
+                        .inclusive = q_inc,
+                        .body = std::move(q_body),
+                        .line = tok.line,
+                        .col = tok.col,
+                    }, tok.line, tok.col);
+                }
 
                 // / Only merge type paths when immediately constructing a struct literal.
                 // General dot and double-colon expressions are parsed uniformly as MemberExpr.

@@ -1713,6 +1713,9 @@
                 }
             }
             if (auto r = check_block_stmts(fs.body); !r) return r;
+            for (const auto& dc : fs.decreases_clauses) {
+                if (auto r = check_contract_expr(dc, "decreases", false, true); !r) return r;
+            }
         }
 
         for (const auto& [var, line] : moved_at_line_) {

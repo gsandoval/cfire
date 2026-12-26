@@ -17,6 +17,7 @@ package build
 /// Package-level manifest defaults in `build.cf` (`build.Package{ ... }`).
 pub type Package struct {
     backend: str = ""
+    contracts: str = ""
     deps: any = []
     pre_build: any = []
     sources: []str = []
@@ -89,6 +90,7 @@ pub type Executable struct {
     targets: []str = ["native"]
     subsystem: str = "auto"
     backend: str = ""
+    contracts: str = ""
     icon: str = ""
     version: str = ""
     resources: []str = []
@@ -132,6 +134,7 @@ pub type Test struct {
     release: bool = false
     sanitize: bool = false
     backend: str = ""
+    contracts: str = ""
     deps: any = []
     pre_build: any = []
     sources: []str = []

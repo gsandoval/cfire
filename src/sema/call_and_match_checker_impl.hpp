@@ -2156,6 +2156,9 @@
                 }
             }
         }
+        if (in_contract_) {
+            if (auto pr = check_contract_purity_call(call, target_sig, line, col); !pr) return pr;
+        }
         return {};
     }
 

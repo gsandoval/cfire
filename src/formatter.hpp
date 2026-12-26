@@ -179,6 +179,34 @@ using namespace cfire::frontend;
     if (fn.return_type.name != "void" || fn.return_type.is_fallible || fn.return_type.is_optional) {
         out += " -> " + format_type_ref(fn.return_type);
     }
+    if (!fn.requires_clauses.empty()) {
+        out += "\n    requires ";
+        for (std::size_t i = 0; i < fn.requires_clauses.size(); ++i) {
+            if (i > 0) out += ", ";
+            out += fn.requires_clauses[i].source_text;
+        }
+    }
+    if (!fn.decreases_clauses.empty()) {
+        out += "\n    decreases ";
+        for (std::size_t i = 0; i < fn.decreases_clauses.size(); ++i) {
+            if (i > 0) out += ", ";
+            out += fn.decreases_clauses[i].source_text;
+        }
+    }
+    if (!fn.ensures_clauses.empty()) {
+        std::size_t i = 0;
+        while (i < fn.ensures_clauses.size()) {
+            const std::string& b = fn.ensures_clauses[i].binder;
+            out += b.empty() ? "\n    ensures " : std::format("\n    ensures |{}| ", b);
+            std::size_t j = i;
+            while (j < fn.ensures_clauses.size() && fn.ensures_clauses[j].binder == b) {
+                if (j > i) out += ", ";
+                out += fn.ensures_clauses[j].source_text;
+                ++j;
+            }
+            i = j;
+        }
+    }
     return out;
 }
 
@@ -197,6 +225,22 @@ using namespace cfire::frontend;
             out += std::format("{}{} `{}`\n", t_str, std::string(max_type - t_str.size(), ' '), f.raw_tag);
         } else {
             out += t_str + "\n";
+        }
+    }
+    if (!st.invariant_clauses.empty()) {
+        std::size_t i = 0;
+        while (i < st.invariant_clauses.size()) {
+            const std::string& b = st.invariant_clauses[i].binder.empty() ? std::string("self") : st.invariant_clauses[i].binder;
+            out += std::format("    invariant |{}| ", b);
+            std::size_t j = i;
+            while (j < st.invariant_clauses.size() &&
+                   (st.invariant_clauses[j].binder.empty() ? std::string("self") : st.invariant_clauses[j].binder) == b) {
+                if (j > i) out += ", ";
+                out += st.invariant_clauses[j].source_text;
+                ++j;
+            }
+            out += "\n";
+            i = j;
         }
     }
     out += "}";

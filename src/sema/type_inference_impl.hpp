@@ -2243,6 +2243,13 @@
             }
             if (all_diverge) return TypeId::Never();
         }
+        if (std::holds_alternative<QuantifierExpr>(e->node)) {
+            return TypeId::Bool();
+        }
+        if (const auto* olde = std::get_if<OldExpr>(&e->node)) {
+            if (olde->resolved_type_id != 0) return TypeId{olde->resolved_type_id};
+            return infer_expr_type_id_sema(olde->inner);
+        }
         if (const auto* mem = std::get_if<MemberExpr>(&e->node)) {
             if (TypeId prim = primitive_type_prefix(mem->object); prim.is_valid()) {
                 if (mem->field == "BITS") return TypeId::Uint32();
@@ -2727,6 +2734,7 @@
             if (constraint == "Hashable") return compute_type_capabilities(cf_, concrete).hashable;
             if (constraint == "Formattable") return compute_type_capabilities(cf_, concrete).formattable;
             if (constraint == "Default") return compute_type_capabilities(cf_, concrete).default_constructible;
+            if (constraint == "Cloneable") return compute_type_capabilities(cf_, concrete).cloneable;
             return false;
         }
         TypeId un_t = unwrap_receiver_type(concrete, /*unwrap_opt=*/false);

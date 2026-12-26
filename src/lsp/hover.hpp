@@ -870,6 +870,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
         if (caps.equatable) ok.push_back("Equatable");
         if (caps.ordered) ok.push_back("Ordered");
         if (caps.hashable) ok.push_back("Hashable");
+        if (caps.cloneable) ok.push_back("Cloneable");
         if (caps.formattable) ok.push_back(caps.has_custom_to_string ? "Formattable (custom `to_string() -> str`)" : "Formattable");
         std::string s = "\n\n**Derived Capabilities:** ";
         for (std::size_t i = 0; i < ok.size(); ++i) {

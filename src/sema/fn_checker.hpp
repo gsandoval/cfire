@@ -727,6 +727,8 @@ public:
     void discard_bindings_at_depth(int depth);
 
     void finish_unused_checks();
+    [[nodiscard]] auto check_fn_contracts(const FnDecl& fn) -> std::expected<void, std::string>;
+    [[nodiscard]] auto check_struct_invariants(const StructDecl& st) -> std::expected<void, std::string>;
 
     void record_typeref_use_and_check_visibility(const TypeRef& tr, int line, int col) const;
 
@@ -850,6 +852,13 @@ private:
     mutable std::unordered_map<const ClosureExpr*, std::vector<std::string>> closure_param_hints_{};
     int loop_depth_{0};
     int in_invalid_unwrap_context_{0};
+    bool in_contract_{false};
+    bool in_ensures_{false};
+    bool in_old_{false};
+    std::string ensures_ret_binder_{};
+
+    [[nodiscard]] auto check_contract_expr(const ContractClause& clause, std::string_view kind, bool is_ensures, bool require_int = false) -> std::expected<void, std::string>;
+    [[nodiscard]] auto check_contract_purity_call(const CallExpr& call, const FnDecl* target_sig, int line, int col) -> std::expected<void, std::string>;
     std::vector<std::unordered_map<std::string, SavedVarDeclState>*> scope_stack_{};
     std::unordered_set<const Expr*> unwrapped_exprs_{};
     std::unordered_set<const Expr*> discarded_or_exprs_{};
