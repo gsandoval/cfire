@@ -744,6 +744,11 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             sc_tmp.file("a.cf", "package main\nimport c \"a.h\"\nfn main() { println(\"a={c.dep_a_val()}\") }\n");
             sc_tmp.file("b.cf", "package main\nfn main() { println(\"b=ok\") }\n");
 
+            auto chk = run_process({cfire, "check", "."}, sc_tmp.path, 60);
+            require(chk.exit_code == 0, std::format("cfire check failed: {}{}", chk.out, chk.err));
+            require(!std::filesystem::exists(sc_tmp.path / "gen_a.marker"),
+                "cfire check must NOT execute side-effectful pre_build tasks");
+
             auto bb = run_process({cfire, "build", "app_b"}, sc_tmp.path, 120);
             require(bb.exit_code == 0, std::format("build app_b failed: {}{}", bb.out, bb.err));
             require(!std::filesystem::exists(sc_tmp.path / "gen_a.marker"),

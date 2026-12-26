@@ -1,6 +1,6 @@
 # `build.cf` Gaps & Requirements — Replacing Project Makefiles (`CF-278` – `CF-288`)
 
-**Status:** `CF-278` – `CF-288` Implemented (`CF-278` – `CF-283` in `6374e02`; `CF-284` – `CF-288` uncommitted pending verification & commit)  
+**Status:** `CF-278` – `CF-288` Implemented (`CF-278` – `CF-283` in `6374e02`; `CF-284` – `CF-288` in `875da81`; `build.cf` v2 in `563d087`)  
 **ID Range:** `CF-278` – `CF-288` · **Design Questions:** `Q109` – `Q115`  
 **Motivating Downstream Case Study:** `/Users/memo/Programming/mechadrop` (`studio/` native CLI + HTTP/MCP server, `storefront/` Tako web app, and monorepo root orchestration)
 

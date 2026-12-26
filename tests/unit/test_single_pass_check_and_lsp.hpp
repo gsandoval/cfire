@@ -627,6 +627,41 @@ void test_single_pass_in_memory_check(const std::filesystem::path& rt_dir) {
             std::format("7c: expected str.join rewrite in a12.cf, got: {}", a12_fixed));
         require(fix_ms <= 5000, std::format("7c scaling regression: cfire fix on 25-file app took {} ms", fix_ms));
 
+        // 7c2. Multiple same-line retired API calls fixed via relative `.` overlay (regression for `.length(th()` corruption).
+        auto a11_path = app_dir / "a11.cf";
+        require(cfire::fs::write_text(a11_path,
+            "package app\n"
+            "pub fn multi_len_slice(p: str, prefix: str) -> str {\n"
+            "    return p[prefix.len()..p.len()]\n"
+            "}\n"
+            "pub fn multi_len_cond(a: str, b: str) -> str {\n"
+            "    if a.len() == 0 || b.len() == 0 { return \"\" }\n"
+            "    return a\n"
+            "}\n"
+            "pub fn multi_join(xs: []str, ys: []str) -> str {\n"
+            "    return xs.join(\",\") + ys.join(\";\")\n"
+            "}\n").has_value(), "write a11.cf");
+        const std::string cfire_abs = std::filesystem::absolute(cfire_exe()).string();
+        int rel_fix_rc = 0;
+        std::string rel_fix_out = cfire::bridge::run_command_capture(
+            std::format("cd \"{}\" && \"{}\" fix --only cfire/RETIRED-API .", app_dir.string(), cfire_abs), rel_fix_rc);
+        require(rel_fix_rc == 0, std::format("7c2: relative cfire fix failed: {}", rel_fix_out));
+        auto a11_fixed = cfire::fs::read_text(a11_path).value_or("");
+        require(!a11_fixed.contains(".length(th("),
+            std::format("7c2: corrupted same-line replacement in a11.cf:\n{}", a11_fixed));
+        require(a11_fixed.contains("p[prefix.length()..p.length()]"),
+            std::format("7c2: expected both .len() in slice rewritten:\n{}", a11_fixed));
+        require(a11_fixed.contains("a.length() == 0 || b.length() == 0"),
+            std::format("7c2: expected both .len() in condition rewritten:\n{}", a11_fixed));
+        require(a11_fixed.contains("str.join(xs, \",\") + str.join(ys, \";\")"),
+            std::format("7c2: expected both .join() rewritten:\n{}", a11_fixed));
+        int a11_chk_rc = 0;
+        std::string a11_chk_out = cfire::bridge::run_command_capture(
+            std::format("cd \"{}\" && \"{}\" check a11.cf", app_dir.string(), cfire_abs), a11_chk_rc);
+        require(a11_chk_rc == 0,
+            std::format("7c2: a11.cf must check cleanly after fix:\n{}", a11_chk_out));
+        std::filesystem::remove(a11_path);
+
         // 7d. Syntax error fallback: broken file in app/ must still report both syntax error and valid sibling errors.
         auto a13_path = app_dir / "a13.cf";
         auto a13_orig = cfire::fs::read_text(a13_path).value_or("");

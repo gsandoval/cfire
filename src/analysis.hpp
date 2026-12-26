@@ -225,8 +225,9 @@ struct ScopedDevDebugGuard {
     // 2. Local package / sibling & build.cf resolution (strictly using in-memory overlays)
     bool unresolved_local_package = false;
     if (opts.resolve_sibling_packages && has_real_dir) {
+        // Read-only static analysis (`cfire check`, `cfire fix`, LSP, MCP) must never execute side-effectful pre_build tasks.
         if (auto bcr = cfire::build::discover_and_apply_build_cf(
-                local_plan, fpath, parent_dir, is_test_f, /*run_pre_build=*/opts.source_overlays.empty());
+                local_plan, fpath, parent_dir, is_test_f, /*run_pre_build=*/false);
             !bcr && bcr.error().contains("invalid C macro identifier")) {
             Diagnostic d;
             d.file = std::string(file_path);
@@ -362,8 +363,19 @@ struct ScopedDevDebugGuard {
             flines = cfire::diag::split_lines(oit->second);
         } else if (auto oit2 = overlays.find(norm); oit2 != overlays.end()) {
             flines = cfire::diag::split_lines(oit2->second);
-        } else if (auto raw = cfire::build::read_file_text(df)) {
-            flines = cfire::diag::split_lines(*raw);
+        } else {
+            std::error_code dcec;
+            auto dcanon = std::filesystem::weakly_canonical(std::filesystem::path(df), dcec);
+            if (!dcec && !dcanon.empty()) {
+                if (auto oit3 = overlays.find(dcanon.string()); oit3 != overlays.end()) {
+                    flines = cfire::diag::split_lines(oit3->second);
+                }
+            }
+            if (flines.empty()) {
+                if (auto raw = cfire::build::read_file_text(df)) {
+                    flines = cfire::diag::split_lines(*raw);
+                }
+            }
         }
         auto [ins, _] = file_lines_cache.emplace(std::move(norm), std::move(flines));
         return ins->second;

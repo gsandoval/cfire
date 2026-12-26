@@ -171,6 +171,7 @@ namespace cfire::cli {
                 for (std::size_t idx : batch) {
                     const auto& st = states[idx];
                     fix_opts.source_overlays[st.path.string()] = st.current_text;
+                    fix_opts.source_overlays[st.path.lexically_normal().string()] = st.current_text;
                     fix_opts.source_overlays[st.canon] = st.current_text;
                 }
                 auto all_diags = cfire::analysis::check_source(

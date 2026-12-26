@@ -649,12 +649,20 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
             d.fixits.push_back(std::move(edit));
             return;
         }
+        auto find_token_near_col = [](std::string_view ln_v, std::string_view tok, int col_1based) -> std::size_t {
+            if (tok.empty()) return std::string::npos;
+            const std::size_t target = col_1based > 0 ? static_cast<std::size_t>(col_1based - 1) : 0;
+            for (std::size_t p = ln_v.find(tok); p != std::string::npos; p = ln_v.find(tok, p + 1)) {
+                if (p <= target && target <= p + tok.size()) return p;
+            }
+            if (auto p = ln_v.find(tok, target); p != std::string::npos) return p;
+            if (auto p = ln_v.rfind(tok, std::min(target, ln_v.size())); p != std::string::npos) return p;
+            return ln_v.find(tok);
+        };
         if (kind == "getenv_fallback") {
             // `os.getenv(key, fallback)` -> `(os.getenv(key) or fallback)`
             std::string from = fact_of(d, "from") + "(";
-            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
-            std::size_t pos = ln.find(from, from_col);
-            if (pos == std::string::npos) pos = ln.find(from);
+            std::size_t pos = find_token_near_col(ln, from, d.col);
             std::vector<std::string> args;
             std::size_t close = pos == std::string::npos ? pos : rewrite_detail::split_call_args(ln, pos + from.size() - 1, args);
             if (close == std::string::npos || args.size() != 2) return;
@@ -673,9 +681,7 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
             // `'a'` in a `byte` context -> `b'a'`
             std::string from = fact_of(d, "from");
             std::string to = fact_of(d, "to");
-            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
-            std::size_t pos = !from.empty() ? ln.find(from, from_col) : std::string::npos;
-            if (pos == std::string::npos && !from.empty()) pos = ln.find(from);
+            std::size_t pos = find_token_near_col(ln, from, d.col);
             if (pos != std::string::npos && (pos == 0 || ln[pos - 1] != 'b')) {
                 FixItEdit edit;
                 edit.title = std::format("Replace '{}' with '{}' ({})", from, to, d.code);
@@ -741,9 +747,7 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
         if (kind == "method_to_assoc") {
             // `s.parse_i32()` -> `i32.parse(s)`, `xs.join(sep)` -> `str.join(xs, sep)`, `p.with_ext(ext)` -> `fs.with_ext(p, ext)`.
             std::string head = "." + fact_of(d, "method") + "(";
-            std::size_t from_col = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
-            std::size_t dot = ln.find(head, from_col);
-            if (dot == std::string::npos) dot = ln.find(head);
+            std::size_t dot = find_token_near_col(ln, head, d.col);
             std::vector<std::string> args;
             std::size_t close = dot == std::string::npos ? dot : rewrite_detail::split_call_args(ln, dot + head.size() - 1, args);
             std::size_t start = dot == std::string::npos ? dot : rewrite_detail::receiver_start(ln, dot);
@@ -768,7 +772,16 @@ CFIRE_DIAG_IMPL_INLINE void synthesize_fixits_for_diagnostic(
         if (d.line >= 1 && static_cast<std::size_t>(d.line - 1) < lines.size()) {
             const std::string& cur_ln = lines[static_cast<std::size_t>(d.line - 1)];
             auto try_replace_token = [&](std::string_view from_tok, std::string_view to_tok) -> bool {
-                if (auto pos = cur_ln.find(from_tok); pos != std::string::npos) {
+                if (from_tok.empty()) return false;
+                const std::size_t target = d.col > 0 ? static_cast<std::size_t>(d.col - 1) : 0;
+                std::size_t pos = std::string::npos;
+                for (std::size_t p = cur_ln.find(from_tok); p != std::string::npos; p = cur_ln.find(from_tok, p + 1)) {
+                    if (p <= target && target <= p + from_tok.size()) { pos = p; break; }
+                }
+                if (pos == std::string::npos) pos = cur_ln.find(from_tok, target);
+                if (pos == std::string::npos) pos = cur_ln.rfind(from_tok, std::min(target, cur_ln.size()));
+                if (pos == std::string::npos) pos = cur_ln.find(from_tok);
+                if (pos != std::string::npos) {
                     FixItEdit edit;
                     edit.title = std::format("Replace '{}' with '{}' ({})", from_tok, to_tok, d.code);
                     edit.start_line = d.line;
