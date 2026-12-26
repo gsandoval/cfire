@@ -721,6 +721,27 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         }();
         require(fmt_buf_drop_count >= 3,
             std::format("pick_match must drop return fmt buf, arm fmt buf, and arm str (>=3 drops, got {}):\n{}", fmt_buf_drop_count, pm_mir));
+
+        // Regression: extern/stdlib MirCallDirect (find_fn_by_sym == nullptr) borrows its args,
+        // so caller-owned temporaries (e.g. `["a", "b", "c"]` passed to `str.join`) must still be dropped at exit.
+        auto ext_arg_cf = dg_tmp.file("ext_direct_arg_drop.cf",
+            "package main\n"
+            "fn main() {\n"
+            "    s := str.join([\"a\", \"b\", \"c\"], \",\")\n"
+            "    println(\"{}\", s)\n"
+            "}\n"
+        );
+        auto ea_mir_out = run_process({cfire, "emit-ir", "--stage=mir", ext_arg_cf.string()}, dg_tmp.path, 60);
+        require(ea_mir_out.exit_code == 0,
+            std::format("ext_direct_arg_drop emit-ir failed (rc={}, out={}, err={})", ea_mir_out.exit_code, ea_mir_out.out, ea_mir_out.err));
+        const auto m_pos = ea_mir_out.out.find("fn @main");
+        require(m_pos != std::string::npos, "ext_direct_arg_drop MIR must contain @main");
+        const auto m_end = ea_mir_out.out.find("\n  layout ", m_pos + 1);
+        const std::string m_mir = ea_mir_out.out.substr(m_pos, m_end == std::string::npos ? 2048 : m_end - m_pos);
+        std::size_t main_drops = 0;
+        for (std::size_t p = 0; (p = m_mir.find("Drop(%", p)) != std::string::npos; p += 6) ++main_drops;
+        require(main_drops >= 2,
+            std::format("main must drop both result str and temporary []str passed to str.join (>=2 drops, got {}):\n{}", main_drops, m_mir));
     }
 
     // 10. build.cf v2 strict regressions: schema parity, explicit deps/pre_build scoping, and RETIRED-API matrix

@@ -587,7 +587,8 @@ private:
                             }
                         }
                     } else {
-                        for (const auto& a : mc->args) on_move(a);
+                        // Cross-shard, stdlib, and extern C-ABI callees borrow arguments and never
+                        // free caller-owned temporaries; keep them in `may_init_in` to drop at exit.
                     }
                 } else if (const auto* cm = std::get_if<MirCallMethod>(&mc->callee)) {
                     if (const MirFn* mf = find_method_fn(*cm)) {
