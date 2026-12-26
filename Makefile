@@ -48,6 +48,7 @@ CFIRE_SRCS := src/codegen/body_emitter.cpp \
               src/ir/verify.cpp \
               src/ir/mir_lower.cpp \
               src/ir/mir_verify.cpp \
+              src/verify/verify_driver.cpp \
               src/main.cpp
 
 CFIRE_OBJS := $(CFIRE_SRCS:.cpp=.o)

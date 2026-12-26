@@ -143,6 +143,9 @@ auto main(int argc, char** argv) -> int {
     if (sub == "check" || sub == "fix") {
         return cfire::cli::run_check_commands(sub, eff_argc, eff_ptr, runtime_dir);
     }
+    if (sub == "verify") {
+        return cfire::cli::run_verify_command(eff_argc, eff_ptr, runtime_dir);
+    }
     if (sub == "clean" || sub == "emit-cpp" || sub == "emit-ir" || sub == "build" || sub == "run" ||
         sub == "test" || sub == "bench" || sub == "eject" || sub == "task") {
         return cfire::cli::run_build_commands(sub, eff_argc, eff_ptr, runtime_dir);
@@ -161,4 +164,5 @@ auto main(int argc, char** argv) -> int {
 #include "cli/project_commands.cpp"
 #include "cli/check_commands.cpp"
 #include "cli/build_commands.cpp"
+#include "verify/verify_driver.cpp"
 #endif

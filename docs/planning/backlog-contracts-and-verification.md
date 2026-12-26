@@ -1,6 +1,6 @@
 # Lightweight Contracts & Verification Framework (`CF-289` – `CF-298`)
 
-**Status:** Planned (Design Locked)  
+**Status:** Tier 1 Implemented & Committed (`77a8cc8`) · Tier 2 Implemented (`CF-294` – `CF-298`)  
 **ID Range:** `CF-289` – `CF-298` · **Design Decisions:** `Q116` – `Q120`  
 **Tiers:** Tier 1 (Executable Contracts + Automatic Property Fuzzing: `CF-289` – `CF-293`) · Tier 2 (Optional Static SMT Verification via `z3`/`cvc5`: `CF-294` – `CF-298`)
 

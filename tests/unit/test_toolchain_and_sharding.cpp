@@ -7,3 +7,4 @@
 #include "test_ext_soundness_cache_and_clean.hpp"
 #include "test_build_tasks_and_signing.hpp"
 #include "test_contracts.hpp"
+#include "test_verify.hpp"

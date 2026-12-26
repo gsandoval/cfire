@@ -3,6 +3,7 @@
 
 #include "mcp_jsonrpc.hpp"
 #include "analysis.hpp"
+#include "verify/verify_driver.hpp"
 #include "buildsys.hpp"
 #include "diagnostics.hpp"
 #include "docgen.hpp"
@@ -59,6 +60,15 @@ struct TestInput {
     int fuzz_runs{100};
     std::uint64_t seed{0};
     int bench_time{200};
+};
+struct VerifyInput {
+    std::string code{};
+    std::string path{};
+    bool bv{false};
+    std::string solver{"auto"};
+    int timeout_ms{5000};
+    std::string filter{};
+    bool json{false};
 };
 struct FixInput {
     std::string path{};
@@ -319,6 +329,38 @@ inline auto parse_input<TestInput>(const JsonVal& obj) -> std::expected<TestInpu
     auto bt = get_opt_i64(obj, "bench_time");
     if (!bt) return std::unexpected(bt.error());
     if (*bt) out.bench_time = static_cast<int>(**bt);
+    return out;
+}
+
+template <>
+inline auto schema_for<VerifyInput>() -> std::string {
+    return R"JSON({"type":"object","properties":{"code":{"type":"string","description":"Inline cfire (.cf) source to statically verify"},"path":{"type":"string","description":"Path to a .cf file or directory to verify (defaults to '.')"},"bv":{"type":"boolean","description":"Force exact 64-bit bitvector (BV64) SMT encoding for all functions"},"solver":{"type":"string","description":"SMT solver to use: auto (default), z3, or cvc5"},"timeout_ms":{"type":"integer","description":"Per-VC solver timeout in milliseconds (default 5000)"},"filter":{"type":"string","description":"Verify only functions whose name contains filter"},"json":{"type":"boolean","description":"Return structured JSON verification report"}},"additionalProperties":false})JSON";
+}
+
+template <>
+inline auto parse_input<VerifyInput>(const JsonVal& obj) -> std::expected<VerifyInput, cfire::Error> {
+    VerifyInput out;
+    auto c = get_opt_str(obj, "code");
+    if (!c) return std::unexpected(c.error());
+    if (*c) out.code = std::move(**c);
+    auto p = get_opt_str(obj, "path");
+    if (!p) return std::unexpected(p.error());
+    if (*p) out.path = std::move(**p);
+    auto bv = get_opt_bool(obj, "bv");
+    if (!bv) return std::unexpected(bv.error());
+    if (*bv) out.bv = **bv;
+    auto s = get_opt_str(obj, "solver");
+    if (!s) return std::unexpected(s.error());
+    if (*s) out.solver = std::move(**s);
+    auto tm = get_opt_i64(obj, "timeout_ms");
+    if (!tm) return std::unexpected(tm.error());
+    if (*tm) out.timeout_ms = static_cast<int>(**tm);
+    auto f = get_opt_str(obj, "filter");
+    if (!f) return std::unexpected(f.error());
+    if (*f) out.filter = std::move(**f);
+    auto j = get_opt_bool(obj, "json");
+    if (!j) return std::unexpected(j.error());
+    if (*j) out.json = **j;
     return out;
 }
 
@@ -929,6 +971,31 @@ struct McpOptions {
                 return cfire::make_error("cfire_test timed out after 60 seconds");
             }
             return output;
+        }
+    );
+
+    srv.register_tool<VerifyInput>(
+        "cfire_verify",
+        "Statically prove pure cfire (.cf) contracts (requires, ensures, invariant, div-zero, bounds) using optional z3/cvc5 SMT solver with auto-hybrid Int/BV64 encoding.",
+        [runtime_dir, mcp_opts](VerifyInput in) -> std::expected<std::string, cfire::Error> {
+            cfire::verify::VerifyOptions opts;
+            opts.force_bv = in.bv;
+            opts.solver = in.solver.empty() ? "auto" : in.solver;
+            opts.timeout_ms = in.timeout_ms > 0 ? in.timeout_ms : 5000;
+            opts.filter = in.filter;
+            opts.json_mode = in.json;
+
+            cfire::verify::VerifyReport report;
+            if (!in.code.empty()) {
+                report = cfire::verify::verify_source("verify_snippet.cf", in.code, runtime_dir, opts);
+            } else {
+                auto confined = resolve_in_root(mcp_opts, in.path.empty() ? "." : in.path);
+                if (!confined) return std::unexpected(confined.error());
+                report = cfire::verify::verify_path(*confined, runtime_dir, opts);
+            }
+            return opts.json_mode
+                ? cfire::verify::format_verify_report_json(report)
+                : cfire::verify::format_verify_report_text(report);
         }
     );
 

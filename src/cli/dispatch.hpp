@@ -17,5 +17,6 @@ auto run_project_commands(std::string_view sub, int argc, char** argv, const std
 auto run_dev_server_command(const std::filesystem::path& root, int port, bool open_browser, const std::string& explicit_entry = "") -> int;
 auto run_check_commands(std::string_view sub, int argc, char** argv, const std::filesystem::path& runtime_dir) -> int;
 auto run_build_commands(std::string_view sub, int argc, char** argv, const std::filesystem::path& runtime_dir) -> int;
+auto run_verify_command(int argc, char** argv, const std::filesystem::path& runtime_dir) -> int;
 
 } // namespace cfire::cli
