@@ -788,6 +788,16 @@ private:
                 if (auto it = env.find(ex.name); it != env.end()) return it->second;
                 unsupported_ = std::format("unknown local '{}'", ex.name);
                 return std::nullopt;
+            } else if constexpr (std::is_same_v<T, ir::IrGlobalRef>) {
+                for (const auto& gv : prog_.globals) {
+                    if (gv.ast.is_mut) continue;
+                    if (gv.cpp_symbol == ex.cpp_symbol ||
+                        (gv.ast.name == ex.name && (ex.package_name.empty() || gv.ast.package_name == ex.package_name))) {
+                        if (gv.value) return encode_ir_expr(gv.value, env, pc);
+                    }
+                }
+                unsupported_ = std::format("unsupported global '{}'", ex.name);
+                return std::nullopt;
             } else if constexpr (std::is_same_v<T, ir::IrFieldAccess>) {
                 if (ex.is_str_or_slice_len) {
                     auto obj = encode_ir_expr(ex.object, env, pc);

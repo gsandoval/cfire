@@ -607,6 +607,62 @@ fn main() {
         auto r_llvm = run_cfire(std::format("run --no-cache --backend=llvm --contracts=enforce \"{}\"", f_llvm.string()));
         require(r_llvm.exit_code == 0, "LLVM backend contracts failed: " + r_llvm.output);
         r_llvm.assert_contains("LLVM_OK", "LLVM contracts ok");
+
+        // 6j. Regression: multi-package sharded C++23 codegen with struct invariants & synthesized [auto] contract fuzz tests
+        // (Previously, ast.functions/ast.tests indexing vs prog_->functions/prog_->tests shifted every shard TU by num_invariant_checkers.)
+        auto shard_dir = tmp.path / "sharded_inv";
+        (void)tmp.file("sharded_inv/pkg/model/model.cf", R"(package model
+pub type Box struct {
+    w: i32
+    h: i32
+
+    invariant |self| self.w > 0, self.h > 0
+}
+pub fn make_box(w: i32, h: i32) -> Box
+    requires w > 0, h > 0
+    ensures |b| b.w == w, b.h == h
+{
+    return Box{w: w, h: h}
+}
+)");
+        (void)tmp.file("sharded_inv/pkg/util/util.cf", R"(package util
+pub fn scale_pos(v: i32) -> i32
+    requires v >= 0
+    ensures |r| r >= v
+{
+    if v > 100000 { return v }
+    return v * 2
+}
+)");
+        auto f_shard_main = tmp.file("sharded_inv/main.cf", R"(package main
+import "./pkg/model"
+import "./pkg/util"
+
+test "sharded invariants and fuzz" {
+    b := model.make_box(3, 4)
+    assert_eq(b.w * b.h, 12)
+    assert_eq(util.scale_pos(5), 10)
+}
+
+fn main() {
+    b := model.make_box(3, 4)
+    println("SHARD_INV_OK {} {}", b.w, util.scale_pos(b.h))
+}
+)");
+        auto r_sh_test = run_cfire(std::format("test --no-cache --backend=cpp \"{}\"", f_shard_main.string()));
+        require(r_sh_test.exit_code == 0, "sharded multi-pkg contracts test failed: " + r_sh_test.output);
+        r_sh_test.assert_contains("[auto] contract: make_box", "sharded auto fuzz test for pub make_box");
+        r_sh_test.assert_contains("[auto] contract: scale_pos", "sharded auto fuzz test for pub scale_pos");
+
+        auto sh_bin = shard_dir / "sharded_inv_app";
+        auto r_sh_build = run_cfire(std::format("build --no-cache --backend=cpp --contracts=enforce \"{}\" -o \"{}\"",
+            f_shard_main.string(), sh_bin.string()));
+        require(r_sh_build.exit_code == 0, "sharded multi-pkg contracts build failed: " + r_sh_build.output);
+        int sh_rc = 0;
+        std::string sh_out = cfire::bridge::run_command_capture(
+            cfire::bridge::shell_quote(sh_bin.string()) + " 2>&1", sh_rc);
+        require(sh_rc == 0 && sh_out.contains("SHARD_INV_OK 3 8"),
+            std::format("sharded multi-pkg contracts run failed (rc={}): {}", sh_rc, sh_out));
     }
 
     std::println("--- PASS: test_contracts_tier1");

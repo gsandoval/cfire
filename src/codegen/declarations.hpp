@@ -714,7 +714,7 @@ namespace cfire::frontend {
         for (const auto& fn : prog_->functions) if (fn.ast.is_stdlib) stdlib_pkgs.insert(item_pkg(fn.ast.package_name));
         for (const auto& fn : prog_->functions) add_pkg_dfs(add_pkg_dfs, item_pkg(fn.ast.package_name));
         for (const auto& td : prog_->tests) add_pkg_dfs(add_pkg_dfs, item_pkg(td.ast.package_name));
-        if (test_mode_ || !ast.tests.empty() || has_user_main) add_pkg_dfs(add_pkg_dfs, entry_pkg);
+        if (test_mode_ || !prog_->tests.empty() || has_user_main) add_pkg_dfs(add_pkg_dfs, entry_pkg);
         if (pkg_header_order.empty()) add_pkg_dfs(add_pkg_dfs, default_pkg);
 
         // Compute per-package direct core modules, preprocessor defines, and C++ headers
@@ -791,8 +791,8 @@ namespace cfire::frontend {
             return idx;
         };
 
-        for (std::size_t i = 0; i < ast.functions.size(); ++i) {
-            const auto& fn = ast.functions[i];
+        for (std::size_t i = 0; i < prog_->functions.size(); ++i) {
+            const auto& fn = prog_->functions[i].ast;
             if (fn.name == "main" && !fn.receiver && test_mode_) {
                 continue;
             }
@@ -802,8 +802,8 @@ namespace cfire::frontend {
             std::size_t gidx = ensure_unit_group(item_pkg(fn.package_name), fn.source_path);
             unit_groups[gidx].fn_indices.push_back(i);
         }
-        for (std::size_t i = 0; i < ast.tests.size(); ++i) {
-            const auto& td = ast.tests[i];
+        for (std::size_t i = 0; i < prog_->tests.size(); ++i) {
+            const auto& td = prog_->tests[i].ast;
             std::size_t gidx = ensure_unit_group(item_pkg(td.package_name), td.source_path);
             unit_groups[gidx].test_indices.push_back(i);
         }
@@ -859,12 +859,12 @@ namespace cfire::frontend {
         };
 
         sharded_non_inline_ = true;
-        emit_arbitrary_reflection_ = (test_mode_ || !ast.tests.empty());
+        emit_arbitrary_reflection_ = (test_mode_ || !prog_->tests.empty());
         json_needed_types_ = json_support::compute_json_needed_types(cf_);
 
         // Step 2: Emit 1:1 per-file concrete translation unit bodies (and per-file test runners) first
         // so `used_core_` and `pkg_core` capture any implicit stdlib usages before emitting headers.
-        std::vector<ShardedTestEntry> sharded_test_entries(ast.tests.size());
+        std::vector<ShardedTestEntry> sharded_test_entries(prog_->tests.size());
         std::unordered_set<std::string> used_unit_ids;
         suppress_line_directives_ = false;
         for (std::size_t gidx = 0; gidx < unit_groups.size(); ++gidx) {

@@ -2819,6 +2819,7 @@ private:
 
         IrFnDecl d;
         d.ast.name = sym;
+        d.ast.is_pub = true;
         d.ast.package_name = st.package_name;
         d.ast.source_path = st.source_path;
         d.ast.line = st.line;
@@ -2935,6 +2936,7 @@ private:
     void synthesize_contract_fuzz_tests(IrProgram& prog) {
         for (const auto& fn : cf_.ast.functions) {
             if (fn.is_stdlib || fn.is_extern_c || fn.body_stripped || fn.receiver || !fn.type_params.empty()) continue;
+            if (!fn.package_name.empty() && fn.package_name != default_pkg_ && !fn.is_pub) continue;
             if (fn.name == "main" || fn.name.starts_with("__cfire_")) continue;
             if (fn.requires_clauses.empty() && fn.ensures_clauses.empty()) continue;
             bool all_gen = true;
@@ -2978,9 +2980,25 @@ private:
                 const auto& p = fn.params[pi];
                 std::string pname = std::format("__cfire_fp_{}", pi);
                 frontend::TypeId ptid = resolve_typeref_in_pkg(p.type, fn.package_name);
+                auto gen_expr = make_fuzz_gen_expr(p.type, iter_var, pi, fn_seed, fn.line);
+                if (gen_expr && gen_expr->type != ptid && !p.type.is_slice &&
+                    (p.type.name == "i32" || p.type.name == "i16" || p.type.name == "i8" ||
+                     p.type.name == "u64" || p.type.name == "u32" || p.type.name == "u16" ||
+                     p.type.name == "u8" || p.type.name == "byte")) {
+                    IrBuiltinCall cast_bc;
+                    cast_bc.op = IrBuiltinOp::WrappingAs;
+                    cast_bc.op_name = "wrapping_as";
+                    cast_bc.receiver = std::move(gen_expr);
+                    cast_bc.type_args.push_back(p.type);
+                    auto cast_ex = std::make_unique<IrExpr>();
+                    cast_ex->span = span;
+                    cast_ex->type = ptid;
+                    cast_ex->node = std::move(cast_bc);
+                    gen_expr = std::move(cast_ex);
+                }
                 auto vd = std::make_unique<IrStmt>();
                 vd->span = span;
-                vd->node = IrVarDecl{pname, pname, false, ptid, std::nullopt, make_fuzz_gen_expr(p.type, iter_var, pi, fn_seed, fn.line)};
+                vd->node = IrVarDecl{pname, pname, false, ptid, std::nullopt, std::move(gen_expr)};
                 loop.body.push_back(std::move(vd));
                 ident_alias_[p.name] = pname;
                 ident_alias_type_[p.name] = ptid;

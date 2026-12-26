@@ -65,7 +65,10 @@ pub fn hypot(x: f64, y: f64) -> f64 {
 /// ```cf
 /// g := math.gcd(12, 18)
 /// ```
-pub fn gcd(a: i64, b: i64) -> i64 {
+pub fn gcd(a: i64, b: i64) -> i64
+    requires a != i64.MIN, b != i64.MIN
+    ensures |g| g >= 0
+{
     if a == i64.MIN || b == i64.MIN {
         panic("'math.gcd' of the minimum value overflows")
     }
@@ -77,7 +80,7 @@ pub fn gcd(a: i64, b: i64) -> i64 {
     if y < 0 {
         y = -y
     }
-    for y != 0 {
+    for y != 0 decreases y {
         rem := x % y
         x = y
         y = rem
@@ -89,7 +92,9 @@ pub fn gcd(a: i64, b: i64) -> i64 {
 /// ```cf
 /// l := math.lcm(4, 6)
 /// ```
-pub fn lcm(a: i64, b: i64) -> i64 {
+pub fn lcm(a: i64, b: i64) -> i64
+    ensures |l| l >= 0
+{
     g := gcd(a, b)
     if g == 0 {
         return 0
@@ -130,7 +135,9 @@ pub fn inv_lerp[T: Float](a: T, b: T, v: T) -> T {
 /// ```cf
 /// s := math.smoothstep(0.0, 1.0, 0.5)
 /// ```
-pub fn smoothstep[T: Float](edge0: T, edge1: T, x: T) -> T {
+pub fn smoothstep[T: Float](edge0: T, edge1: T, x: T) -> T
+    ensures |s| s >= 0.0 && s <= 1.0
+{
     if edge0 == edge1 {
         if x >= edge0 {
             return 1.0
