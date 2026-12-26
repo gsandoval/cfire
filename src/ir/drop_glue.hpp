@@ -631,8 +631,10 @@ private:
             }
             std::vector<std::size_t> worklist;
             std::vector<std::uint8_t> in_wl(num_blocks, 0);
+            std::vector<std::uint8_t> visited(num_blocks, 0);
             worklist.push_back(0);
             in_wl[0] = 1;
+            visited[0] = 1;
             std::vector<std::uint64_t> cur(words, 0);
             while (!worklist.empty()) {
                 std::size_t bi = worklist.back();
@@ -688,7 +690,8 @@ private:
                     auto it = bb_idx.find(succ_id);
                     if (it == bb_idx.end()) return;
                     std::size_t si = it->second;
-                    bool changed = false;
+                    bool changed = !visited[si];
+                    visited[si] = 1;
                     for (std::size_t w = 0; w < words; ++w) {
                         std::uint64_t next = may_init_in[si][w] | cur[w];
                         if (next != may_init_in[si][w]) {

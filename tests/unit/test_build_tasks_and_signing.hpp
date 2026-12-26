@@ -101,7 +101,8 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "build.Workspace members parsed");
         require(parsed->executables.size() == 1, "one executable parsed");
         const auto& exe = parsed->executables[0];
-        require(exe.link_libs.size() == 1 && exe.link_libs[0].ends_with("vendor/libfoo.a"),
+        require(exe.link_libs.size() == 1 &&
+                std::filesystem::path(exe.link_libs[0]).generic_string().ends_with("vendor/libfoo.a"),
             "link_libs resolved relative to build.cf");
         require(exe.sign_identity == "-" && exe.sign_identifier == "dev.cfire.demo" &&
                 exe.has_sign_required && exe.sign_required,
@@ -120,7 +121,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         require(smoke.name == "smoke" && smoke.description == "Run demo", "task metadata parsed");
         require(smoke.depends_on.size() == 1 && smoke.depends_on[0] == "app", "task depends_on parsed");
         require(smoke.steps.size() == 2 &&
-                smoke.steps[0].command.ends_with("demo") &&
+                (smoke.steps[0].command.ends_with("demo") || smoke.steps[0].command.ends_with("demo.exe")) &&
                 !smoke.steps[1].command.empty() &&
                 !smoke.steps[0].command.contains('\x1f') &&
                 !smoke.steps[1].command.contains('\x1f'),
@@ -546,11 +547,11 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
                 parsed->tasks[0].env[4].second));
         require(parsed->tests.size() == 1 &&
                 parsed->tests[0].args.size() == 1 &&
-                parsed->tests[0].args[0].ends_with("parityapp") &&
-                parsed->tests[0].env[1].second.ends_with("parityapp"),
+                (parsed->tests[0].args[0].ends_with("parityapp") || parsed->tests[0].args[0].ends_with("parityapp.exe")) &&
+                (parsed->tests[0].env[1].second.ends_with("parityapp") || parsed->tests[0].env[1].second.ends_with("parityapp.exe")),
             "build.out(app) resolves inside build.Test args and env");
         require(parsed->tasks[1].steps.size() == 2 &&
-                parsed->tasks[1].steps[0].command.ends_with("parityapp"),
+                (parsed->tasks[1].steps[0].command.ends_with("parityapp") || parsed->tasks[1].steps[0].command.ends_with("parityapp.exe")),
             "build.out(app) resolves inside build.Step");
 
         auto chk = run_process({cfire, "check", bcf.string()}, sema_tmp.path, 30);
@@ -690,6 +691,36 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             require(drop_calls < 1500,
                 std::format("drop-glue regression: expected <1500 cfire_drop_ occurrences, got {}", drop_calls));
         }
+
+        // Regression: CFG worklist in drop_glue.hpp must still visit successor blocks when bb0 has zero may-init bits.
+        auto z_cf = dg_tmp.file("zero_entry_match.cf",
+            "package main\n"
+            "fn pick_match(word: str, idx: i64) -> str {\n"
+            "    m := match idx {\n"
+            "        0 => word[0..4],\n"
+            "        _ => \"{word}!\"\n"
+            "    }\n"
+            "    return \"{m}\"\n"
+            "}\n"
+            "fn main() { println(\"{}\", pick_match(\"abcd\", 1)) }\n"
+        );
+        auto mir_out = run_process({cfire, "emit-ir", "--stage=mir", z_cf.string()}, dg_tmp.path, 60);
+        require(mir_out.exit_code == 0,
+            std::format("zero_entry_match emit-ir failed (rc={}, out={}, err={})", mir_out.exit_code, mir_out.out, mir_out.err));
+        const auto pm_pos = mir_out.out.find("fn @pick_match");
+        require(pm_pos != std::string::npos, "zero_entry_match MIR must contain @pick_match");
+        const auto pm_end = mir_out.out.find("\n  fn @", pm_pos + 1);
+        const std::string pm_mir = mir_out.out.substr(pm_pos, pm_end == std::string::npos ? 2048 : pm_end - pm_pos);
+        require(pm_mir.contains("Drop(%") && pm_mir.contains("fn=@__cfire_drop_"),
+            std::format("pick_match join/exit block must drop arm-allocated locals:\n{}", pm_mir));
+        auto fmt_buf_drop_count = [&]() {
+            std::size_t n = 0;
+            std::size_t p = 0;
+            while ((p = pm_mir.find("Drop(%", p)) != std::string::npos) { ++n; p += 6; }
+            return n;
+        }();
+        require(fmt_buf_drop_count >= 3,
+            std::format("pick_match must drop return fmt buf, arm fmt buf, and arm str (>=3 drops, got {}):\n{}", fmt_buf_drop_count, pm_mir));
     }
 
     // 10. build.cf v2 strict regressions: schema parity, explicit deps/pre_build scoping, and RETIRED-API matrix
