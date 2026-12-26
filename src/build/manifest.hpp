@@ -1,7 +1,9 @@
 #pragma once
-// src/build/manifest.hpp — `build.cf` & `CMakeLists.txt` Manifest Parsing & Target Resolution
+// src/build/manifest.hpp — `build.cf` v2 & `CMakeLists.txt` Manifest Parsing & Target Resolution
 
+#include "schema.hpp"
 #include "toolchain_layout.hpp"
+#include <functional>
 #include <unordered_set>
 
 #ifndef CFIRE_INFRA_INLINE
@@ -14,9 +16,13 @@
 
 namespace cfire::build {
 
+inline constexpr std::string_view kBuildCfireBinMarker = "\x1f" "CFIRE_BIN" "\x1f";
+inline constexpr std::string_view kBuildOutMarkerPrefix = "\x1f" "CFIRE_OUT:";
+inline constexpr std::string_view kBuildOutMarkerSuffix = "\x1f";
+
 struct ExternalDepSpec {
     std::string name{};
-    std::string driver{}; // "CMake", "CC", "Autotools", "Git", "Archive"
+    std::string driver{}; // "CC", "CMake", "Make", "Ninja", "Autotools"
     std::string source{};
     std::string target{};
     std::filesystem::path base_dir{}; // Directory of the build.cf that declared this dependency
@@ -27,8 +33,9 @@ struct ExternalDepSpec {
     std::string swift_bridging_header{};
     std::string built_archive{}; // Path to compiled .a or shared (.so / .dylib) library
     bool is_shared{false};
+    bool static_link{false};
 
-    // Remote fetching & pinning fields (BS-EXT-01)
+    // Remote fetching & pinning fields
     std::string fetch_kind{}; // "git" | "archive"
     std::string url{};
     std::string ref{};       // branch, tag, or commit
@@ -44,15 +51,6 @@ struct LockedPackage {
     std::string commit;
     std::string sha256;
     std::string driver;
-};
-
-struct PreBuildCommandSpec {
-    std::string var_name{};
-    std::string command{};
-    std::vector<std::string> args{};
-    std::vector<std::string> inputs{};
-    std::vector<std::string> outputs{};
-    std::string work_dir{};
 };
 
 struct TaskStepSpec {
@@ -76,6 +74,41 @@ struct TaskSpec {
     std::vector<std::string> outputs{};
 };
 
+struct RunSpec {
+    std::vector<std::string> args{};
+    std::vector<std::pair<std::string, std::string>> env{};
+    std::string work_dir{};
+};
+
+struct SignSpec {
+    std::string identity{};
+    std::string identifier{};
+    bool required{false};
+    bool has_required{false};
+    std::string team_id{};
+    std::string entitlements{};
+    std::string provisioning_profile{};
+};
+
+struct AppleSpec {
+    std::string bundle_id{};
+    std::string app_name{};
+    std::string build_number{};
+    std::string macos_min{};
+    std::string ios_min{};
+    std::vector<int> device_family{};
+    std::vector<std::string> orientations{};
+    std::vector<std::string> url_schemes{};
+    std::string privacy_manifest{};
+    std::string scene_delegate{};
+    std::vector<std::pair<std::string, std::string>> info_plist_extras{};
+    std::unordered_set<std::string> info_plist_bool_keys{};
+};
+
+struct WebSpec {
+    std::string profile{"auto"};
+};
+
 struct ExecutableSpec {
     std::string var_name{};
     std::string name{};
@@ -88,6 +121,9 @@ struct ExecutableSpec {
     std::string out_dir{};
     std::string web_profile{"auto"};
     std::string backend{};
+    std::vector<std::string> deps{};
+    std::vector<std::string> pre_build{};
+    std::vector<std::string> post_build{};
     std::vector<std::string> frameworks{};
     std::vector<std::string> libraries{};
     std::vector<std::string> link_libs{};
@@ -105,7 +141,6 @@ struct ExecutableSpec {
     std::vector<std::pair<std::string, std::string>> run_env{};
     std::vector<std::string> run_args{};
     std::string run_work_dir{};
-    std::vector<std::string> post_build{};
     bool portable{false};
     bool static_link{false};
     bool universal{false};
@@ -135,9 +170,12 @@ struct TestSpec {
     std::vector<std::string> args{};
     std::vector<std::pair<std::string, std::vector<std::string>>> params{};
     std::vector<std::pair<std::string, std::string>> env{};
+    std::string work_dir{};
     std::vector<std::string> inputs{};
     std::string filter{};
     std::string backend{};
+    std::vector<std::string> deps{};
+    std::vector<std::string> pre_build{};
     std::uint64_t fuzz_runs{0};
     std::uint64_t seed{0};
     std::uint64_t bench_time_ms{0};
@@ -154,6 +192,7 @@ struct TestSpec {
     std::vector<std::string> cflags{};
     std::vector<std::string> ldflags{};
     std::vector<std::string> sources{};
+    std::string swift_bridging_header{};
 };
 
 struct TestTargetResolution {
@@ -164,11 +203,12 @@ struct TestTargetResolution {
 
 struct ParsedBuildCf {
     std::vector<ExternalDepSpec> external_deps{};
-    std::vector<PreBuildCommandSpec> pre_build_commands{};
     std::vector<ExecutableSpec> executables{};
     std::vector<TestSpec> tests{};
     std::vector<TaskSpec> tasks{};
     std::vector<std::string> workspace_members{};
+    std::vector<std::string> deps{};
+    std::vector<std::string> pre_build{};
     std::vector<std::string> pkg_config{};
     std::vector<std::string> libraries{};
     std::vector<std::string> link_libs{};
@@ -201,7 +241,7 @@ struct BuildPlan {
     std::vector<std::string> ldflags{};
     std::unordered_map<std::string, bridge::HeaderIndex> cpp_headers{};
     std::vector<ExternalDepSpec> external_deps{};
-    std::vector<PreBuildCommandSpec> pre_build_commands{};
+    std::vector<TaskSpec> pre_build_tasks{};
     bool used_pch = false;
     bool sanitized = false;
     std::string target_triple{};
@@ -283,6 +323,121 @@ struct TargetResolution {
     bool has_native_target = false;
     bool has_wasm_target = false;
 };
+
+[[nodiscard]] inline auto replace_build_markers(
+    std::string_view input,
+    std::string_view cfire_bin,
+    const std::unordered_map<std::string, std::string>& target_outputs
+) -> std::string {
+    if (input.find('\x1f') == std::string_view::npos) return std::string(input);
+    std::string out;
+    out.reserve(input.size() + 16);
+    std::size_t i = 0;
+    while (i < input.size()) {
+        if (input.substr(i).starts_with(kBuildCfireBinMarker)) {
+            out += cfire_bin;
+            i += kBuildCfireBinMarker.size();
+            continue;
+        }
+        if (input.substr(i).starts_with(kBuildOutMarkerPrefix)) {
+            std::size_t name_start = i + kBuildOutMarkerPrefix.size();
+            std::size_t end = input.find(kBuildOutMarkerSuffix, name_start);
+            if (end != std::string_view::npos) {
+                std::string tname(input.substr(name_start, end - name_start));
+                if (auto it = target_outputs.find(tname); it != target_outputs.end()) {
+                    out += it->second;
+                    i = end + kBuildOutMarkerSuffix.size();
+                    continue;
+                }
+            }
+        }
+        out.push_back(input[i++]);
+    }
+    return out;
+}
+
+[[nodiscard]] inline auto resolve_exe_output_path(
+    const std::filesystem::path& manifest_dir,
+    const ExecutableSpec& exe,
+    std::string_view target_triple
+) -> std::filesystem::path {
+    std::string tgt = !target_triple.empty()
+        ? std::string(target_triple)
+        : (!exe.targets.empty() ? exe.targets.front() : std::string("native"));
+    bool is_wasm_standalone = (tgt == "wasm32-unknown-unknown" || tgt == "wasm-standalone");
+    bool is_wasm = is_wasm_standalone || (tgt == "wasm" || tgt == "web" || tgt.starts_with("wasm32"));
+    std::filesystem::path base_out = exe.out_dir.empty() ? manifest_dir : (manifest_dir / exe.out_dir);
+    if (is_wasm_standalone) return base_out / (exe.name + ".wasm");
+    if (is_wasm) return base_out / (exe.name + ".html");
+    std::error_code ec;
+    auto cand = base_out / exe.name;
+    std::filesystem::path out_p = std::filesystem::is_directory(cand, ec) ? (cand / exe.name) : cand;
+    bool is_win = (tgt.find("windows") != std::string::npos || tgt.find("win32") != std::string::npos || tgt.find("mingw") != std::string::npos);
+#if defined(_WIN32)
+    if (tgt.empty() || tgt == "native") is_win = true;
+#endif
+    if (is_win && out_p.extension() != ".exe") out_p += ".exe";
+    return out_p;
+}
+
+[[nodiscard]] inline auto resolve_self_cfire_binary_for_manifest(const std::filesystem::path& runtime_dir) -> std::filesystem::path {
+    std::error_code ec;
+#if defined(__APPLE__)
+    char ep[4096];
+    std::uint32_t sz = sizeof(ep);
+    if (_NSGetExecutablePath(ep, &sz) == 0) {
+        std::filesystem::path p(ep);
+        auto canon = std::filesystem::weakly_canonical(p, ec);
+        if (!ec && !canon.empty() && std::filesystem::is_regular_file(canon, ec)) return canon;
+        if (std::filesystem::is_regular_file(p, ec)) return p;
+    }
+#elif defined(__linux__)
+    char ep[4096];
+    ssize_t len = ::readlink("/proc/self/exe", ep, sizeof(ep) - 1);
+    if (len > 0) {
+        ep[len] = '\0';
+        std::filesystem::path p(ep);
+        if (std::filesystem::is_regular_file(p, ec)) return p;
+    }
+#elif defined(_WIN32)
+    wchar_t wep[4096];
+    DWORD wlen = ::GetModuleFileNameW(nullptr, wep, 4096);
+    if (wlen > 0 && wlen < 4096) {
+        std::filesystem::path p(std::wstring_view(wep, wlen));
+        if (std::filesystem::is_regular_file(p, ec)) return p;
+    }
+#endif
+    if (!runtime_dir.empty()) {
+        auto cand = runtime_dir.parent_path() /
+#if defined(_WIN32)
+            "cfire.exe";
+#else
+            "cfire";
+#endif
+        if (std::filesystem::is_regular_file(cand, ec)) return cand;
+    }
+    return std::filesystem::path("cfire");
+}
+
+[[nodiscard]] inline auto collect_selected_external_deps(
+    const ParsedBuildCf& parsed,
+    const std::vector<std::string>& pkg_deps,
+    const std::vector<std::string>& target_deps
+) -> std::vector<ExternalDepSpec> {
+    std::vector<ExternalDepSpec> out;
+    std::unordered_set<std::string> seen;
+    auto add_ref = [&](std::string_view ref) {
+        for (const auto& dep : parsed.external_deps) {
+            if (dep.name == ref && seen.insert(dep.name).second) {
+                out.push_back(dep);
+                return;
+            }
+        }
+    };
+    for (const auto& r : pkg_deps) add_ref(r);
+    for (const auto& r : target_deps) add_ref(r);
+    return out;
+}
 
 [[nodiscard]] CFIRE_INFRA_INLINE auto parse_build_cf(
     const std::filesystem::path& build_cf_path,
@@ -419,20 +574,134 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     }
 
     struct ManifestVal {
-        enum class Kind { Bool, Str, List, Map };
+        enum class Kind { Bool, Str, List, Map, SubStruct, TargetRef };
         Kind kind = Kind::Str;
         bool b = false;
         std::string s{};
         std::vector<std::string> list{};
         std::vector<std::pair<std::string, std::pair<bool, std::string>>> map_entries{}; // key -> (is_bool, str_or_bool_val)
+        std::string sub_type{}; // "Run", "Sign", "Apple", "Web", "Step"
+        RunSpec run{};
+        SignSpec sign{};
+        AppleSpec apple{};
+        WebSpec web{};
+        TaskStepSpec step{};
     };
     std::unordered_map<std::string, ManifestVal> env;
 
     auto invalid_val = [&](int line, std::string_view msg) -> std::unexpected<std::string> {
         return std::unexpected(std::format("{}:{}: {} (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), line, msg));
     };
+    auto retired_api = [&](int line, std::string_view msg) -> std::unexpected<std::string> {
+        return std::unexpected(std::format("{}:{}: {} (cfire/RETIRED-API)", build_cf_path.string(), line, msg));
+    };
 
-    auto eval_expr = [&](auto& self, const frontend::Expr& expr) -> std::expected<ManifestVal, std::string> {
+    auto strip_build_type = [](std::string_view tname) -> std::string_view {
+        if (tname.starts_with("build.")) return tname.substr(6);
+        if (tname.starts_with("build::")) return tname.substr(7);
+        return {};
+    };
+
+    auto validate_struct_fields = [&](std::string_view struct_name, const frontend::StructLitExpr& st_lit) -> std::expected<void, std::string> {
+        const auto* spec = schema::find_build_struct(struct_name);
+        if (!spec) {
+            return invalid_val(st_lit.fields.empty() ? 1 : (st_lit.fields.front().value ? st_lit.fields.front().value->line : 1),
+                std::format("unknown build manifest struct 'build.{}'", struct_name));
+        }
+        for (const auto& fld : st_lit.fields) {
+            int fline = fld.value ? fld.value->line : 1;
+            if (schema::find_build_field(struct_name, fld.name)) continue;
+            if (auto hint = schema::retired_build_field_hint(struct_name, fld.name); !hint.empty()) {
+                return retired_api(fline, std::format("field '{}' on 'build.{}' has been retired; {}", fld.name, struct_name, hint));
+            }
+            return invalid_val(fline, std::format("unknown field '{}' on 'build.{}' (allowed: {})",
+                fld.name, struct_name, schema::allowed_fields_csv(*spec)));
+        }
+        return {};
+    };
+
+    auto is_likely_build_interp = [](std::string_view sv, const frontend::InterpPlaceholder& ph) -> bool {
+        if (ph.start_pos + 1 >= sv.size()) return false;
+        char first_raw = sv[ph.start_pos + 1];
+        if (std::isspace(static_cast<unsigned char>(first_raw))) return false;
+        if (!(std::isalnum(static_cast<unsigned char>(first_raw)) || first_raw == '_' || first_raw == '(' || first_raw == '*')) {
+            return false;
+        }
+        bool in_q = false;
+        for (std::size_t i = 0; i < ph.expr_text.size(); ++i) {
+            char c = ph.expr_text[i];
+            if (c == '"' && (i == 0 || ph.expr_text[i - 1] != '\\')) in_q = !in_q;
+            else if (!in_q) {
+                if (c == ';') return false;
+                if (c == ':') {
+                    bool is_dcol = (i + 1 < ph.expr_text.size() && ph.expr_text[i + 1] == ':') ||
+                                   (i > 0 && ph.expr_text[i - 1] == ':');
+                    if (!is_dcol) return false;
+                }
+            }
+        }
+        bool all_digits = !ph.expr_text.empty() && std::ranges::all_of(ph.expr_text, [](unsigned char c) {
+            return std::isdigit(c) || c == ',';
+        });
+        return !all_digits;
+    };
+
+    auto unescape_braces = [](std::string_view seg) -> std::string {
+        std::string out;
+        out.reserve(seg.size());
+        for (std::size_t i = 0; i < seg.size(); ++i) {
+            if (seg[i] == '\\' && i + 1 < seg.size() && (seg[i + 1] == '{' || seg[i + 1] == '}')) {
+                out.push_back(seg[i + 1]);
+                ++i;
+            } else {
+                out.push_back(seg[i]);
+            }
+        }
+        return out;
+    };
+
+    // Forward declarations of recursive sub-struct parsers
+    std::function<std::expected<ManifestVal, std::string>(const frontend::Expr&)> eval_expr;
+    std::function<std::expected<RunSpec, std::string>(const frontend::StructLitExpr&, int)> parse_run_spec;
+    std::function<std::expected<SignSpec, std::string>(const frontend::StructLitExpr&, int)> parse_sign_spec;
+    std::function<std::expected<AppleSpec, std::string>(const frontend::StructLitExpr&, int)> parse_apple_spec;
+    std::function<std::expected<WebSpec, std::string>(const frontend::StructLitExpr&, int)> parse_web_spec;
+    std::function<std::expected<TaskStepSpec, std::string>(const frontend::StructLitExpr&, int)> parse_step_spec;
+
+    auto eval_interp_string = [&](int line, std::string_view sv) -> std::expected<std::string, std::string> {
+        if (sv.find('{') == std::string_view::npos && sv.find('}') == std::string_view::npos) {
+            return std::string(sv);
+        }
+        auto phs = frontend::scan_interpolation_placeholders(sv);
+        std::string out;
+        std::size_t cursor = 0;
+        for (const auto& ph : phs) {
+            if (!is_likely_build_interp(sv, ph)) continue;
+            if (ph.start_pos > cursor) {
+                out += unescape_braces(sv.substr(cursor, ph.start_pos - cursor));
+            }
+            auto parsed_snip = frontend::parse_expr_snippet("<build-interp>", ph.expr_text, line, 1);
+            if (!parsed_snip || !parsed_snip->expr) {
+                return invalid_val(line, std::format("invalid expression '{}' in build.cf string interpolation", ph.expr_text));
+            }
+            auto ev = eval_expr(*parsed_snip->expr);
+            if (!ev) return std::unexpected(ev.error());
+            if (ev->kind == ManifestVal::Kind::Str) {
+                out += ev->s;
+            } else if (ev->kind == ManifestVal::Kind::Bool) {
+                out += ev->b ? "true" : "false";
+            } else {
+                return invalid_val(line, std::format("interpolated expression '{}' in build.cf must evaluate to string or bool", ph.expr_text));
+            }
+            cursor = ph.end_pos + 1;
+        }
+        if (cursor < sv.size()) {
+            out += unescape_braces(sv.substr(cursor));
+        }
+        return out;
+    };
+
+    eval_expr = [&](const frontend::Expr& expr) -> std::expected<ManifestVal, std::string> {
         if (const auto* lit = std::get_if<frontend::LiteralExpr>(&expr.node)) {
             if (lit->kind == frontend::TokenKind::KwTrue) {
                 return ManifestVal{ManifestVal::Kind::Bool, true, "true", {}, {}};
@@ -440,8 +709,20 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             if (lit->kind == frontend::TokenKind::KwFalse) {
                 return ManifestVal{ManifestVal::Kind::Bool, false, "false", {}, {}};
             }
-            if (lit->kind == frontend::TokenKind::String || lit->kind == frontend::TokenKind::RawString ||
-                lit->kind == frontend::TokenKind::Int || lit->kind == frontend::TokenKind::Float ||
+            if (lit->kind == frontend::TokenKind::String) {
+                auto interp = eval_interp_string(expr.line, lit->value);
+                if (!interp) return std::unexpected(interp.error());
+                return ManifestVal{ManifestVal::Kind::Str, false, std::move(*interp), {}, {}};
+            }
+            if (lit->kind == frontend::TokenKind::RawString) {
+                if (schema::contains_retired_build_placeholder(lit->value)) {
+                    return retired_api(expr.line,
+                        "backtick `${...}` placeholders in build.cf have been retired; "
+                        "use `build.env(...)`, `build.out(...)`, `build.manifest_dir()`, or `build.cfire_bin()` with native `\"{expr}\"` string interpolation");
+                }
+                return ManifestVal{ManifestVal::Kind::Str, false, lit->value, {}, {}};
+            }
+            if (lit->kind == frontend::TokenKind::Int || lit->kind == frontend::TokenKind::Float ||
                 lit->kind == frontend::TokenKind::Char || lit->kind == frontend::TokenKind::Byte) {
                 return ManifestVal{ManifestVal::Kind::Str, false, lit->value, {}, {}};
             }
@@ -456,7 +737,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         if (const auto* un = std::get_if<frontend::UnaryExpr>(&expr.node)) {
             if (!un->operand) return invalid_val(expr.line, "missing unary operand in build.cf");
-            auto ov = self(self, *un->operand);
+            auto ov = eval_expr(*un->operand);
             if (!ov) return ov;
             if (un->op == "!") {
                 if (ov->kind != ManifestVal::Kind::Bool) {
@@ -477,48 +758,44 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 if (const auto* mem = std::get_if<frontend::MemberExpr>(&call->callee->node)) {
                     if (mem->object) {
                         if (const auto* obj_id = std::get_if<frontend::IdentExpr>(&mem->object->node)) {
-                            if (obj_id->name == "build" && call->args.empty()) {
-                                if (mem->field == "os") {
-                                    return ManifestVal{ManifestVal::Kind::Str, false, target_os, {}, {}};
-                                }
-                                if (mem->field == "arch") {
-                                    return ManifestVal{ManifestVal::Kind::Str, false, target_arch, {}, {}};
-                                }
-                                if (mem->field == "manifest_dir") {
-                                    return ManifestVal{ManifestVal::Kind::Str, false, bcf_dir.string(), {}, {}};
-                                }
-                                if (mem->field == "cfire_bin") {
-                                    return ManifestVal{ManifestVal::Kind::Str, false, "${cfire_bin}", {}, {}};
-                                }
-                            }
-                            if (obj_id->name == "build" && mem->field == "env" && !call->args.empty() && call->args[0].value) {
-                                auto kr = self(self, *call->args[0].value);
-                                if (!kr) return kr;
-                                if (kr->kind != ManifestVal::Kind::Str) {
-                                    return invalid_val(expr.line, "build.env key must be a string");
-                                }
-                                std::string def_val;
-                                if (call->args.size() >= 2 && call->args[1].value) {
-                                    auto dr = self(self, *call->args[1].value);
-                                    if (!dr) return dr;
-                                    def_val = dr->s;
-                                }
-                                const char* ev = std::getenv(kr->s.c_str());
-                                return ManifestVal{ManifestVal::Kind::Str, false, ev ? std::string(ev) : def_val, {}, {}};
-                            }
-                            if (obj_id->name == "build" && mem->field == "out" && call->args.size() == 1 && call->args[0].value) {
-                                std::string tname;
-                                if (const auto* tid = std::get_if<frontend::IdentExpr>(&call->args[0].value->node)) {
-                                    tname = tid->name;
-                                } else {
-                                    auto tr = self(self, *call->args[0].value);
-                                    if (!tr) return tr;
-                                    tname = tr->s;
-                                }
-                                return ManifestVal{ManifestVal::Kind::Str, false, "${target." + tname + ".out}", {}, {}};
-                            }
                             if (obj_id->name == "build") {
-                                return invalid_val(expr.line, std::format("unknown build manifest builder or helper 'build.{}'", mem->field));
+                                if (auto rh = schema::retired_build_call_hint(mem->field); !rh.empty()) {
+                                    return retired_api(expr.line, std::format("'build.{}(...)' has been retired; {}", mem->field, rh));
+                                }
+                                if (call->args.empty()) {
+                                    if (mem->field == "os") return ManifestVal{ManifestVal::Kind::Str, false, target_os, {}, {}};
+                                    if (mem->field == "arch") return ManifestVal{ManifestVal::Kind::Str, false, target_arch, {}, {}};
+                                    if (mem->field == "manifest_dir") return ManifestVal{ManifestVal::Kind::Str, false, bcf_dir.string(), {}, {}};
+                                    if (mem->field == "cfire_bin") return ManifestVal{ManifestVal::Kind::Str, false, std::string(kBuildCfireBinMarker), {}, {}};
+                                }
+                                if (mem->field == "env" && !call->args.empty() && call->args[0].value) {
+                                    auto kr = eval_expr(*call->args[0].value);
+                                    if (!kr) return kr;
+                                    if (kr->kind != ManifestVal::Kind::Str) {
+                                        return invalid_val(expr.line, "build.env key must be a string");
+                                    }
+                                    std::string def_val;
+                                    if (call->args.size() >= 2 && call->args[1].value) {
+                                        auto dr = eval_expr(*call->args[1].value);
+                                        if (!dr) return dr;
+                                        def_val = dr->s;
+                                    }
+                                    const char* ev = std::getenv(kr->s.c_str());
+                                    return ManifestVal{ManifestVal::Kind::Str, false, ev ? std::string(ev) : def_val, {}, {}};
+                                }
+                                if (mem->field == "out" && call->args.size() == 1 && call->args[0].value) {
+                                    std::string tname;
+                                    if (const auto* tid = std::get_if<frontend::IdentExpr>(&call->args[0].value->node)) {
+                                        tname = tid->name;
+                                    } else {
+                                        auto tr = eval_expr(*call->args[0].value);
+                                        if (!tr) return tr;
+                                        tname = tr->s;
+                                    }
+                                    return ManifestVal{ManifestVal::Kind::Str, false,
+                                        std::format("{}{}{}", kBuildOutMarkerPrefix, tname, kBuildOutMarkerSuffix), {}, {}};
+                                }
+                                return invalid_val(expr.line, std::format("unknown build helper 'build.{}'", mem->field));
                             }
                         }
                     }
@@ -530,12 +807,12 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             if (!bin->left || !bin->right) {
                 return invalid_val(expr.line, "incomplete binary expression in build.cf");
             }
-            auto lv = self(self, *bin->left);
+            auto lv = eval_expr(*bin->left);
             if (!lv) return lv;
             if (bin->op == "&&") {
                 if (lv->kind != ManifestVal::Kind::Bool) return invalid_val(expr.line, "'&&' requires bool operands in build.cf");
                 if (!lv->b) return ManifestVal{ManifestVal::Kind::Bool, false, "false", {}, {}};
-                auto rv = self(self, *bin->right);
+                auto rv = eval_expr(*bin->right);
                 if (!rv) return rv;
                 if (rv->kind != ManifestVal::Kind::Bool) return invalid_val(expr.line, "'&&' requires bool operands in build.cf");
                 return rv;
@@ -543,12 +820,12 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             if (bin->op == "||") {
                 if (lv->kind != ManifestVal::Kind::Bool) return invalid_val(expr.line, "'||' requires bool operands in build.cf");
                 if (lv->b) return ManifestVal{ManifestVal::Kind::Bool, true, "true", {}, {}};
-                auto rv = self(self, *bin->right);
+                auto rv = eval_expr(*bin->right);
                 if (!rv) return rv;
                 if (rv->kind != ManifestVal::Kind::Bool) return invalid_val(expr.line, "'||' requires bool operands in build.cf");
                 return rv;
             }
-            auto rv = self(self, *bin->right);
+            auto rv = eval_expr(*bin->right);
             if (!rv) return rv;
             if (bin->op == "==" || bin->op == "!=") {
                 if (lv->kind != rv->kind) {
@@ -558,7 +835,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                 if (lv->kind == ManifestVal::Kind::Str) eq = (lv->s == rv->s);
                 else if (lv->kind == ManifestVal::Kind::Bool) eq = (lv->b == rv->b);
                 else if (lv->kind == ManifestVal::Kind::List) eq = (lv->list == rv->list);
-                else return invalid_val(expr.line, "maps cannot be compared in build.cf");
+                else return invalid_val(expr.line, "maps/structs cannot be compared in build.cf");
                 bool res = (bin->op == "==") ? eq : !eq;
                 return ManifestVal{ManifestVal::Kind::Bool, res, res ? "true" : "false", {}, {}};
             }
@@ -580,7 +857,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             items.reserve(arr->elements.size());
             for (const auto& el : arr->elements) {
                 if (!el) continue;
-                auto ev = self(self, *el);
+                auto ev = eval_expr(*el);
                 if (!ev) return ev;
                 if (ev->kind != ManifestVal::Kind::Str) {
                     return invalid_val(el->line, "list elements in build.cf must evaluate to constant strings");
@@ -591,6 +868,45 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&expr.node)) {
             if (!st_lit->type_name.empty()) {
+                std::string_view short_t = strip_build_type(st_lit->type_name);
+                if (!short_t.empty()) {
+                    if (auto rh = schema::retired_build_type_hint(short_t); !rh.empty()) {
+                        return retired_api(expr.line, std::format("'build.{}' has been retired; {}", short_t, rh));
+                    }
+                    ManifestVal mv;
+                    mv.kind = ManifestVal::Kind::SubStruct;
+                    mv.sub_type = std::string(short_t);
+                    if (short_t == "Run") {
+                        auto r = parse_run_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.run = std::move(*r);
+                        return mv;
+                    }
+                    if (short_t == "Sign") {
+                        auto r = parse_sign_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.sign = std::move(*r);
+                        return mv;
+                    }
+                    if (short_t == "Apple") {
+                        auto r = parse_apple_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.apple = std::move(*r);
+                        return mv;
+                    }
+                    if (short_t == "Web") {
+                        auto r = parse_web_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.web = std::move(*r);
+                        return mv;
+                    }
+                    if (short_t == "Step") {
+                        auto r = parse_step_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.step = std::move(*r);
+                        return mv;
+                    }
+                }
                 return invalid_val(expr.line, std::format("struct literal '{}' cannot be used as a field value in build.cf", st_lit->type_name));
             }
             ManifestVal mv;
@@ -600,7 +916,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     mv.map_entries.emplace_back(mf.name, std::pair<bool, std::string>{true, "true"});
                     continue;
                 }
-                auto fv = self(self, *mf.value);
+                auto fv = eval_expr(*mf.value);
                 if (!fv) return fv;
                 if (fv->kind == ManifestVal::Kind::Bool) {
                     mv.map_entries.emplace_back(mf.name, std::pair<bool, std::string>{true, fv->b ? "true" : "false"});
@@ -619,14 +935,14 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     return invalid_val(expr.line, "conditional branch in build.cf must contain a single expression");
                 }
                 if (const auto* es = std::get_if<frontend::ExprStmt>(&body[0]->node); es && es->expr) {
-                    return self(self, *es->expr);
+                    return eval_expr(*es->expr);
                 }
                 if (const auto* rs = std::get_if<frontend::ReturnStmt>(&body[0]->node); rs && rs->value) {
-                    return self(self, *rs->value);
+                    return eval_expr(*rs->value);
                 }
                 return invalid_val(body[0]->line, "conditional branch statement cannot be evaluated at compile time in build.cf");
             };
-            auto tv = self(self, *me->target);
+            auto tv = eval_expr(*me->target);
             if (!tv) return tv;
             if (me->is_if) {
                 if (tv->kind != ManifestVal::Kind::Bool) {
@@ -681,11 +997,8 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     std::string eval_err;
     auto eval_str = [&](const frontend::Expr& expr) -> std::string {
         if (!eval_err.empty()) return {};
-        auto r = eval_expr(eval_expr, expr);
-        if (!r) {
-            eval_err = r.error();
-            return {};
-        }
+        auto r = eval_expr(expr);
+        if (!r) { eval_err = r.error(); return {}; }
         if (r->kind != ManifestVal::Kind::Str) {
             eval_err = invalid_val(expr.line, "expected constant string value in build.cf").error();
             return {};
@@ -694,288 +1007,14 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     };
     auto eval_bool = [&](const frontend::Expr& expr) -> bool {
         if (!eval_err.empty()) return false;
-        auto r = eval_expr(eval_expr, expr);
-        if (!r) {
-            eval_err = r.error();
-            return false;
-        }
+        auto r = eval_expr(expr);
+        if (!r) { eval_err = r.error(); return false; }
         if (r->kind != ManifestVal::Kind::Bool) {
             eval_err = invalid_val(expr.line, "expected constant bool value in build.cf").error();
             return false;
         }
         return r->b;
     };
-    auto collect_str_or_arr = [&](const frontend::Expr& expr, std::vector<std::string>& out, bool clear_arr = false) {
-        if (!eval_err.empty()) return;
-        auto r = eval_expr(eval_expr, expr);
-        if (!r) {
-            eval_err = r.error();
-            return;
-        }
-        if (r->kind == ManifestVal::Kind::List) {
-            if (clear_arr) out = r->list;
-            else out.insert(out.end(), r->list.begin(), r->list.end());
-        } else if (r->kind == ManifestVal::Kind::Str) {
-            if (clear_arr) out = {r->s};
-            else out.push_back(r->s);
-        } else {
-            eval_err = invalid_val(expr.line, "expected constant string or string list in build.cf").error();
-        }
-    };
-
-    std::string def_err;
-    auto push_define_raw = [&](std::vector<std::string>& out, std::string_view spec) {
-        if (!def_err.empty()) return;
-        auto norm = normalize_define_spec(spec);
-        if (!norm) {
-            def_err = norm.error();
-            return;
-        }
-        if (std::find(out.begin(), out.end(), *norm) == out.end()) {
-            out.push_back(std::move(*norm));
-        }
-    };
-    auto collect_defines_expr = [&](const frontend::Expr& expr, std::vector<std::string>& out) {
-        if (!eval_err.empty() || !def_err.empty()) return;
-        auto r = eval_expr(eval_expr, expr);
-        if (!r) {
-            eval_err = r.error();
-            return;
-        }
-        if (r->kind == ManifestVal::Kind::Map) {
-            for (const auto& [k, val_pair] : r->map_entries) {
-                if (!def_err.empty()) return;
-                if (!is_valid_c_macro_ident(k)) {
-                    def_err = std::format(
-                        "invalid C macro identifier '{}' in build.cf Defines (expected [A-Za-z_][A-Za-z0-9_]*)", k);
-                    return;
-                }
-                if (val_pair.first) {
-                    if (val_pair.second == "true") push_define_raw(out, k);
-                } else {
-                    push_define_raw(out, std::format("{}={}", k, val_pair.second));
-                }
-            }
-        } else if (r->kind == ManifestVal::Kind::List) {
-            for (const auto& item : r->list) {
-                push_define_raw(out, item);
-            }
-        } else if (r->kind == ManifestVal::Kind::Str) {
-            push_define_raw(out, r->s);
-        } else {
-            eval_err = invalid_val(expr.line, "Defines field must be a map, string list, or string in build.cf").error();
-        }
-    };
-
-    auto collect_link_libs_expr = [&](const frontend::Expr& expr, std::vector<std::string>& out) {
-        std::vector<std::string> raw;
-        collect_str_or_arr(expr, raw);
-        for (const auto& p : raw) {
-            if (p.empty()) continue;
-            std::filesystem::path lp(p);
-            if (lp.is_relative() && !bcf_dir.empty()) lp = (bcf_dir / lp).lexically_normal();
-            out.push_back(lp.string());
-        }
-    };
-
-    auto populate_pkg_fields = [&](const frontend::StructLitExpr& st_lit,
-                                   std::vector<std::string>& pkg_config,
-                                   std::vector<std::string>& libraries,
-                                   std::vector<std::string>& frameworks,
-                                   std::vector<std::string>& includes,
-                                   std::vector<std::string>& defines,
-                                   std::vector<std::string>& cflags,
-                                   std::vector<std::string>& ldflags,
-                                   std::vector<std::string>& sources) {
-        for (const auto& fld : st_lit.fields) {
-            if (!fld.value) continue;
-            if (fld.name == "Frameworks" || fld.name == "frameworks") {
-                collect_str_or_arr(*fld.value, frameworks);
-            } else if (fld.name == "Libraries" || fld.name == "libraries" || fld.name == "Libs" || fld.name == "libs") {
-                collect_str_or_arr(*fld.value, libraries);
-            } else if (fld.name == "PkgConfig" || fld.name == "pkg_config") {
-                collect_str_or_arr(*fld.value, pkg_config);
-            } else if (fld.name == "Includes" || fld.name == "includes") {
-                collect_str_or_arr(*fld.value, includes);
-            } else if (fld.name == "Defines" || fld.name == "defines") {
-                collect_defines_expr(*fld.value, defines);
-            } else if (fld.name == "CFlags" || fld.name == "cflags" || fld.name == "Flags" || fld.name == "flags") {
-                collect_str_or_arr(*fld.value, cflags);
-            } else if (fld.name == "LDFlags" || fld.name == "ldflags") {
-                collect_str_or_arr(*fld.value, ldflags);
-            } else if (fld.name == "Sources" || fld.name == "sources") {
-                collect_str_or_arr(*fld.value, sources);
-            }
-        }
-    };
-
-    auto populate_exe_fields = [&](ExecutableSpec& exe_spec, const frontend::StructLitExpr& st_lit) {
-        populate_pkg_fields(
-            st_lit, exe_spec.pkg_config, exe_spec.libraries, exe_spec.frameworks,
-            exe_spec.includes, exe_spec.defines, exe_spec.cflags, exe_spec.ldflags, exe_spec.sources);
-        for (const auto& fld : st_lit.fields) {
-            if (!fld.value) continue;
-            if (fld.name == "Entry" || fld.name == "entry") {
-                exe_spec.entry = eval_str(*fld.value);
-            } else if (fld.name == "Subsystem" || fld.name == "subsystem") {
-                exe_spec.subsystem = eval_str(*fld.value);
-            } else if (fld.name == "Name" || fld.name == "name") {
-                std::string nm = eval_str(*fld.value);
-                if (exe_spec.name.empty()) exe_spec.name = nm;
-                if (exe_spec.app_name.empty()) exe_spec.app_name = nm;
-            } else if (fld.name == "AppName" || fld.name == "app_name") {
-                exe_spec.app_name = eval_str(*fld.value);
-            } else if (fld.name == "BundleId" || fld.name == "BundleID" || fld.name == "Identifier" || fld.name == "bundle_id") {
-                exe_spec.bundle_id = eval_str(*fld.value);
-            } else if (fld.name == "Icon" || fld.name == "icon") {
-                exe_spec.icon = eval_str(*fld.value);
-            } else if (fld.name == "Targets" || fld.name == "targets") {
-                collect_str_or_arr(*fld.value, exe_spec.targets, true);
-            } else if (fld.name == "OutDir" || fld.name == "out_dir") {
-                exe_spec.out_dir = eval_str(*fld.value);
-            } else if (fld.name == "WebProfile" || fld.name == "web_profile") {
-                exe_spec.web_profile = eval_str(*fld.value);
-            } else if (fld.name == "Backend" || fld.name == "backend") {
-                std::string bm = eval_str(*fld.value);
-                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
-                    eval_err = invalid_val(fld.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm)).error();
-                    return;
-                }
-                exe_spec.backend = std::move(bm);
-            } else if (fld.name == "UrlSchemes" || fld.name == "url_schemes") {
-                collect_str_or_arr(*fld.value, exe_spec.url_schemes);
-            } else if (fld.name == "LinkLibs" || fld.name == "link_libs") {
-                collect_link_libs_expr(*fld.value, exe_spec.link_libs);
-            } else if (fld.name == "SignIdentity" || fld.name == "sign_identity") {
-                exe_spec.sign_identity = eval_str(*fld.value);
-            } else if (fld.name == "SignIdentifier" || fld.name == "sign_identifier") {
-                exe_spec.sign_identifier = eval_str(*fld.value);
-            } else if (fld.name == "SignRequired" || fld.name == "sign_required") {
-                exe_spec.sign_required = eval_bool(*fld.value);
-                exe_spec.has_sign_required = true;
-            } else if (fld.name == "RunArgs" || fld.name == "run_args") {
-                collect_str_or_arr(*fld.value, exe_spec.run_args, true);
-            } else if (fld.name == "RunWorkDir" || fld.name == "run_work_dir") {
-                std::string wd = eval_str(*fld.value);
-                if (!wd.empty()) {
-                    std::filesystem::path wp(wd);
-                    if (wp.is_relative() && !bcf_dir.empty()) wp = (bcf_dir / wp).lexically_normal();
-                    exe_spec.run_work_dir = wp.string();
-                }
-            } else if (fld.name == "RunEnv" || fld.name == "run_env") {
-                auto r = eval_expr(eval_expr, *fld.value);
-                if (!r) { eval_err = r.error(); return; }
-                if (r->kind != ManifestVal::Kind::Map) {
-                    eval_err = invalid_val(fld.value->line, "RunEnv field in build.Executable must be a map literal").error();
-                    return;
-                }
-                for (const auto& [k, vp] : r->map_entries) {
-                    exe_spec.run_env.emplace_back(k, vp.second);
-                }
-            } else if (fld.name == "PostBuild" || fld.name == "post_build") {
-                auto collect_ref_list = [&](const frontend::Expr& ex, std::vector<std::string>& out) {
-                    if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&ex.node)) {
-                        for (const auto& el : arr->elements) {
-                            if (!el) continue;
-                            if (const auto* id = std::get_if<frontend::IdentExpr>(&el->node)) out.push_back(id->name);
-                            else out.push_back(eval_str(*el));
-                        }
-                    } else if (const auto* id = std::get_if<frontend::IdentExpr>(&ex.node)) {
-                        out.push_back(id->name);
-                    } else {
-                        out.push_back(eval_str(ex));
-                    }
-                };
-                collect_ref_list(*fld.value, exe_spec.post_build);
-            } else if (fld.name == "Portable" || fld.name == "portable") {
-                exe_spec.portable = eval_bool(*fld.value);
-            } else if (fld.name == "Static" || fld.name == "static" || fld.name == "static_link") {
-                exe_spec.static_link = eval_bool(*fld.value);
-            } else if (fld.name == "Universal" || fld.name == "universal") {
-                exe_spec.universal = eval_bool(*fld.value);
-            } else if (fld.name == "MacosMin" || fld.name == "macos_min") {
-                exe_spec.macos_min = eval_str(*fld.value);
-            } else if (fld.name == "Version" || fld.name == "version") {
-                exe_spec.version = eval_str(*fld.value);
-            } else if (fld.name == "BuildNumber" || fld.name == "build_number") {
-                exe_spec.build_number = eval_str(*fld.value);
-            } else if (fld.name == "Resources" || fld.name == "resources") {
-                collect_str_or_arr(*fld.value, exe_spec.resources, true);
-                exe_spec.has_explicit_resources = true;
-            } else if (fld.name == "IosMin" || fld.name == "ios_min") {
-                exe_spec.ios_min = eval_str(*fld.value);
-            } else if (fld.name == "IosOrientations" || fld.name == "ios_orientations") {
-                collect_str_or_arr(*fld.value, exe_spec.ios_orientations, true);
-            } else if (fld.name == "IosDeviceFamily" || fld.name == "ios_device_family") {
-                auto add_family = [&](std::string_view raw_fam) {
-                    if (raw_fam == "1" || raw_fam == "iphone" || raw_fam == "iPhone") {
-                        exe_spec.ios_device_family.push_back(1);
-                    } else if (raw_fam == "2" || raw_fam == "ipad" || raw_fam == "iPad") {
-                        exe_spec.ios_device_family.push_back(2);
-                    }
-                };
-                exe_spec.ios_device_family.clear();
-                std::vector<std::string> fam_items;
-                collect_str_or_arr(*fld.value, fam_items, true);
-                for (const auto& item : fam_items) add_family(item);
-            } else if (fld.name == "TeamId" || fld.name == "TeamID" || fld.name == "team_id") {
-                exe_spec.team_id = eval_str(*fld.value);
-            } else if (fld.name == "ProvisioningProfile" || fld.name == "provisioning_profile") {
-                exe_spec.provisioning_profile = eval_str(*fld.value);
-            } else if (fld.name == "Entitlements" || fld.name == "entitlements") {
-                exe_spec.entitlements = eval_str(*fld.value);
-            } else if (fld.name == "PrivacyManifest" || fld.name == "privacy_manifest") {
-                exe_spec.privacy_manifest = eval_str(*fld.value);
-            } else if (fld.name == "SceneDelegate" || fld.name == "scene_delegate") {
-                exe_spec.scene_delegate = eval_str(*fld.value);
-            } else if (fld.name == "SwiftBridgingHeader" || fld.name == "swift_bridging_header") {
-                exe_spec.swift_bridging_header = eval_str(*fld.value);
-            } else if (fld.name == "InfoPlist" || fld.name == "info_plist") {
-                auto r = eval_expr(eval_expr, *fld.value);
-                if (!r) {
-                    eval_err = r.error();
-                    return;
-                }
-                if (r->kind != ManifestVal::Kind::Map) {
-                    eval_err = invalid_val(fld.value->line, "InfoPlist must be a map literal in build.cf").error();
-                    return;
-                }
-                auto upsert_plist = [&](const std::string& k, std::string v, bool is_bool) {
-                    for (auto& kv : exe_spec.info_plist_extras) {
-                        if (kv.first == k) {
-                            kv.second = std::move(v);
-                            if (is_bool) exe_spec.info_plist_bool_keys.insert(k);
-                            else exe_spec.info_plist_bool_keys.erase(k);
-                            return;
-                        }
-                    }
-                    exe_spec.info_plist_extras.emplace_back(k, std::move(v));
-                    if (is_bool) exe_spec.info_plist_bool_keys.insert(k);
-                };
-                for (const auto& [k, val_pair] : r->map_entries) {
-                    upsert_plist(k, val_pair.second, val_pair.first);
-                }
-            }
-        }
-    };
-
-    auto populate_step_fields = [&](PreBuildCommandSpec& cmd_spec, const frontend::StructLitExpr& st_lit) {
-        for (const auto& fld : st_lit.fields) {
-            if (!fld.value) continue;
-            if (fld.name == "Command" || fld.name == "command") {
-                cmd_spec.command = eval_str(*fld.value);
-            } else if (fld.name == "Args" || fld.name == "args") {
-                collect_str_or_arr(*fld.value, cmd_spec.args);
-            } else if (fld.name == "Inputs" || fld.name == "inputs") {
-                collect_str_or_arr(*fld.value, cmd_spec.inputs);
-            } else if (fld.name == "Outputs" || fld.name == "outputs") {
-                collect_str_or_arr(*fld.value, cmd_spec.outputs);
-            } else if (fld.name == "WorkDir" || fld.name == "work_dir") {
-                cmd_spec.work_dir = eval_str(*fld.value);
-            }
-        }
-    };
-
     auto eval_u64 = [&](const frontend::Expr& expr, std::string_view field_name) -> std::uint64_t {
         if (!eval_err.empty()) return 0;
         std::string s = eval_str(expr);
@@ -988,636 +1027,632 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         return out_v;
     };
-
-    auto populate_test_fields = [&](TestSpec& ts, const frontend::StructLitExpr& st_lit) {
-        static const std::unordered_set<std::string_view> kPkgFields = {
-            "Frameworks", "frameworks", "Libraries", "libraries", "Libs", "libs",
-            "PkgConfig", "pkg_config", "Includes", "includes", "Defines", "defines",
-            "CFlags", "cflags", "Flags", "flags", "LDFlags", "ldflags", "Sources", "sources"
-        };
-        populate_pkg_fields(
-            st_lit, ts.pkg_config, ts.libraries, ts.frameworks,
-            ts.includes, ts.defines, ts.cflags, ts.ldflags, ts.sources);
-        if (!eval_err.empty() || !def_err.empty()) return;
-        for (const auto& fld : st_lit.fields) {
-            if (!fld.value) continue;
-            if (kPkgFields.contains(fld.name)) continue;
-            if (fld.name == "LinkLibs" || fld.name == "link_libs") {
-                collect_link_libs_expr(*fld.value, ts.link_libs);
-            } else if (fld.name == "Name" || fld.name == "name") {
-                std::string nm = eval_str(*fld.value);
-                if (!nm.empty()) ts.name = nm;
-            } else if (fld.name == "Entry" || fld.name == "entry") {
-                ts.entry = eval_str(*fld.value);
-            } else if (fld.name == "Args" || fld.name == "args") {
-                collect_str_or_arr(*fld.value, ts.args, true);
-            } else if (fld.name == "Inputs" || fld.name == "inputs") {
-                collect_str_or_arr(*fld.value, ts.inputs);
-            } else if (fld.name == "Filter" || fld.name == "filter") {
-                ts.filter = eval_str(*fld.value);
-            } else if (fld.name == "Backend" || fld.name == "backend") {
-                std::string bm = eval_str(*fld.value);
-                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
-                    eval_err = invalid_val(fld.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm)).error();
-                    return;
-                }
-                ts.backend = std::move(bm);
-            } else if (fld.name == "FuzzRuns" || fld.name == "fuzz_runs") {
-                ts.fuzz_runs = eval_u64(*fld.value, fld.name);
-            } else if (fld.name == "Seed" || fld.name == "seed") {
-                ts.seed = eval_u64(*fld.value, fld.name);
-            } else if (fld.name == "BenchTime" || fld.name == "bench_time") {
-                ts.bench_time_ms = eval_u64(*fld.value, fld.name);
-            } else if (fld.name == "Release" || fld.name == "release") {
-                ts.release = eval_bool(*fld.value);
-            } else if (fld.name == "Sanitize" || fld.name == "sanitize") {
-                ts.sanitize = eval_bool(*fld.value);
-            } else if (fld.name == "Timeout" || fld.name == "timeout") {
-                ts.timeout_sec = eval_u64(*fld.value, fld.name);
-            } else if (fld.name == "MemLimit" || fld.name == "mem_limit") {
-                ts.mem_limit_mb = eval_u64(*fld.value, fld.name);
-            } else if (fld.name == "Env" || fld.name == "env") {
-                auto r = eval_expr(eval_expr, *fld.value);
-                if (!r) { eval_err = r.error(); return; }
-                if (r->kind != ManifestVal::Kind::Map) {
-                    eval_err = invalid_val(fld.value->line, "Env field in build.Test must be a map literal").error();
-                    return;
-                }
-                for (const auto& [k, vp] : r->map_entries) {
-                    ts.env.emplace_back(k, vp.second);
-                }
-            } else if (fld.name == "Params" || fld.name == "params") {
-                const auto* pst = std::get_if<frontend::StructLitExpr>(&fld.value->node);
-                if (!pst || !pst->type_name.empty()) {
-                    eval_err = invalid_val(fld.value->line, "Params field in build.Test must be an anonymous key-value map literal").error();
-                    return;
-                }
-                for (const auto& mf : pst->fields) {
-                    if (!mf.value) continue;
-                    std::vector<std::string> vals;
-                    if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&mf.value->node)) {
-                        for (const auto& el : arr->elements) {
-                            if (!el) continue;
-                            auto ev = eval_expr(eval_expr, *el);
-                            if (!ev) { eval_err = ev.error(); return; }
-                            if (ev->kind == ManifestVal::Kind::Bool) vals.push_back(ev->b ? "true" : "false");
-                            else if (ev->kind == ManifestVal::Kind::Str) vals.push_back(std::move(ev->s));
-                            else {
-                                eval_err = invalid_val(el->line, std::format("Params['{}'] list elements in build.Test must be scalars", mf.name)).error();
-                                return;
-                            }
-                        }
-                    } else {
-                        auto fv = eval_expr(eval_expr, *mf.value);
-                        if (!fv) { eval_err = fv.error(); return; }
-                        if (fv->kind == ManifestVal::Kind::Bool) vals.push_back(fv->b ? "true" : "false");
-                        else if (fv->kind == ManifestVal::Kind::Str) vals.push_back(std::move(fv->s));
-                        else if (fv->kind == ManifestVal::Kind::List) vals = std::move(fv->list);
-                        else {
-                            eval_err = invalid_val(mf.value->line, std::format("Params['{}'] in build.Test must be a scalar or list of scalars", mf.name)).error();
-                            return;
-                        }
-                    }
-                    ts.params.emplace_back(mf.name, std::move(vals));
-                }
-            } else {
-                eval_err = invalid_val(fld.value->line,
-                    std::format("unknown field '{}' in build.Test (allowed: Name, Entry, Args, Params, Env, Inputs, Filter, FuzzRuns, Seed, BenchTime, Timeout, MemLimit, Release, Sanitize, PkgConfig, Libraries, Frameworks, Includes, Defines, Flags, LDFlags, Sources)",
-                        fld.name)).error();
-                return;
+    auto collect_str_or_arr = [&](const frontend::Expr& expr, std::vector<std::string>& out, bool clear_arr = false) {
+        if (!eval_err.empty()) return;
+        auto r = eval_expr(expr);
+        if (!r) { eval_err = r.error(); return; }
+        if (r->kind == ManifestVal::Kind::List) {
+            if (clear_arr) out = r->list;
+            else out.insert(out.end(), r->list.begin(), r->list.end());
+        } else if (r->kind == ManifestVal::Kind::Str) {
+            if (clear_arr) out = {r->s};
+            else out.push_back(r->s);
+        } else {
+            eval_err = invalid_val(expr.line, "expected constant string or string list in build.cf").error();
+        }
+    };
+    auto collect_env_map = [&](const frontend::Expr& expr, std::vector<std::pair<std::string, std::string>>& out, std::string_view ctx_label) {
+        if (!eval_err.empty()) return;
+        auto r = eval_expr(expr);
+        if (!r) { eval_err = r.error(); return; }
+        if (r->kind != ManifestVal::Kind::Map) {
+            eval_err = invalid_val(expr.line, std::format("field '{}' in {} must be a map literal", "env", ctx_label)).error();
+            return;
+        }
+        for (const auto& [k, vp] : r->map_entries) {
+            out.emplace_back(k, vp.second);
+        }
+    };
+    auto collect_ref_list = [&](const frontend::Expr& ex, std::vector<std::string>& out) {
+        if (!eval_err.empty()) return;
+        if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&ex.node)) {
+            for (const auto& el : arr->elements) {
+                if (!el) continue;
+                if (const auto* id = std::get_if<frontend::IdentExpr>(&el->node)) out.push_back(id->name);
+                else out.push_back(eval_str(*el));
             }
-            if (!eval_err.empty() || !def_err.empty()) return;
+        } else if (const auto* id = std::get_if<frontend::IdentExpr>(&ex.node)) {
+            out.push_back(id->name);
+        } else {
+            out.push_back(eval_str(ex));
         }
     };
 
-    auto is_manifest_builder_call = [](const frontend::Expr& expr, std::string& field_out) -> const frontend::CallExpr* {
-        const auto* call = std::get_if<frontend::CallExpr>(&expr.node);
-        if (!call || !call->callee) return nullptr;
-        const auto* mem = std::get_if<frontend::MemberExpr>(&call->callee->node);
-        if (!mem) return nullptr;
-        static const std::unordered_set<std::string_view> kKnownBuilders = {
-            "Package", "Backend", "PkgConfig", "Link", "Libraries", "LinkLibs", "link_libs",
-            "Include", "Includes", "Frameworks", "CFlags", "Flags", "LDFlags", "Define", "Defines",
-            "Executable", "App", "Library", "Test", "Command", "Step", "Workspace", "Task",
-            "CC", "CMake", "Make", "Ninja", "Autotools", "Git", "Archive"
-        };
-        if (mem->object) {
-            if (const auto* id = std::get_if<frontend::IdentExpr>(&mem->object->node)) {
-                if (id->name == "build" && !kKnownBuilders.contains(mem->field)) {
-                    return nullptr; // value helper (`build.env`, `build.os`, `build.out`, etc.) or unknown helper -> eval_expr
+    std::string def_err;
+    auto push_define_raw = [&](std::vector<std::string>& out, std::string_view spec) {
+        if (!def_err.empty()) return;
+        auto norm = normalize_define_spec(spec);
+        if (!norm) { def_err = norm.error(); return; }
+        if (std::find(out.begin(), out.end(), *norm) == out.end()) out.push_back(std::move(*norm));
+    };
+    auto collect_defines_expr = [&](const frontend::Expr& expr, std::vector<std::string>& out) {
+        if (!eval_err.empty() || !def_err.empty()) return;
+        auto r = eval_expr(expr);
+        if (!r) { eval_err = r.error(); return; }
+        if (r->kind == ManifestVal::Kind::Map) {
+            for (const auto& [k, val_pair] : r->map_entries) {
+                if (!def_err.empty()) return;
+                if (!is_valid_c_macro_ident(k)) {
+                    def_err = std::format("invalid C macro identifier '{}' in build.cf defines (expected [A-Za-z_][A-Za-z0-9_]*)", k);
+                    return;
+                }
+                if (val_pair.first) {
+                    if (val_pair.second == "true") push_define_raw(out, k);
+                } else {
+                    push_define_raw(out, std::format("{}={}", k, val_pair.second));
                 }
             }
+        } else if (r->kind == ManifestVal::Kind::List) {
+            for (const auto& item : r->list) push_define_raw(out, item);
+        } else if (r->kind == ManifestVal::Kind::Str) {
+            push_define_raw(out, r->s);
+        } else {
+            eval_err = invalid_val(expr.line, "defines field must be a map, string list, or string in build.cf").error();
         }
-        field_out = mem->field;
-        return call;
+    };
+    auto collect_link_libs_expr = [&](const frontend::Expr& expr, std::vector<std::string>& out) {
+        std::vector<std::string> raw;
+        collect_str_or_arr(expr, raw);
+        for (const auto& p : raw) {
+            if (p.empty()) continue;
+            std::filesystem::path lp(p);
+            if (lp.is_relative() && !bcf_dir.empty()) lp = (bcf_dir / lp).lexically_normal();
+            out.push_back(lp.string());
+        }
+    };
+    auto validate_backend = [&](const frontend::Expr& expr) -> std::string {
+        std::string bm = eval_str(expr);
+        if (!eval_err.empty()) return {};
+        if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
+            eval_err = invalid_val(expr.line, std::format("invalid backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm)).error();
+            return {};
+        }
+        return bm;
+    };
+
+    parse_run_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<RunSpec, std::string> {
+        if (auto vr = validate_struct_fields("Run", st_lit); !vr) return std::unexpected(vr.error());
+        RunSpec rs;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "args") collect_str_or_arr(*fld.value, rs.args, true);
+            else if (fld.name == "env") collect_env_map(*fld.value, rs.env, "build.Run");
+            else if (fld.name == "work_dir") {
+                std::string wd = eval_str(*fld.value);
+                if (!wd.empty()) {
+                    std::filesystem::path wp(wd);
+                    if (wp.is_relative() && !bcf_dir.empty()) wp = (bcf_dir / wp).lexically_normal();
+                    rs.work_dir = wp.string();
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+        }
+        return rs;
+    };
+
+    parse_sign_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<SignSpec, std::string> {
+        if (auto vr = validate_struct_fields("Sign", st_lit); !vr) return std::unexpected(vr.error());
+        SignSpec ss;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "identity") ss.identity = eval_str(*fld.value);
+            else if (fld.name == "identifier") ss.identifier = eval_str(*fld.value);
+            else if (fld.name == "required") { ss.required = eval_bool(*fld.value); ss.has_required = true; }
+            else if (fld.name == "team_id") ss.team_id = eval_str(*fld.value);
+            else if (fld.name == "entitlements") ss.entitlements = eval_str(*fld.value);
+            else if (fld.name == "provisioning_profile") ss.provisioning_profile = eval_str(*fld.value);
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+        }
+        return ss;
+    };
+
+    parse_apple_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<AppleSpec, std::string> {
+        if (auto vr = validate_struct_fields("Apple", st_lit); !vr) return std::unexpected(vr.error());
+        AppleSpec as;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "bundle_id") as.bundle_id = eval_str(*fld.value);
+            else if (fld.name == "app_name") as.app_name = eval_str(*fld.value);
+            else if (fld.name == "build_number") as.build_number = eval_str(*fld.value);
+            else if (fld.name == "macos_min") as.macos_min = eval_str(*fld.value);
+            else if (fld.name == "ios_min") as.ios_min = eval_str(*fld.value);
+            else if (fld.name == "orientations") collect_str_or_arr(*fld.value, as.orientations, true);
+            else if (fld.name == "url_schemes") collect_str_or_arr(*fld.value, as.url_schemes);
+            else if (fld.name == "privacy_manifest") as.privacy_manifest = eval_str(*fld.value);
+            else if (fld.name == "scene_delegate") as.scene_delegate = eval_str(*fld.value);
+            else if (fld.name == "device_family") {
+                std::vector<std::string> fam_items;
+                collect_str_or_arr(*fld.value, fam_items, true);
+                for (const auto& item : fam_items) {
+                    if (item == "1" || item == "iphone" || item == "iPhone") as.device_family.push_back(1);
+                    else if (item == "2" || item == "ipad" || item == "iPad") as.device_family.push_back(2);
+                }
+            } else if (fld.name == "info_plist") {
+                auto r = eval_expr(*fld.value);
+                if (!r) return std::unexpected(r.error());
+                if (r->kind != ManifestVal::Kind::Map) {
+                    return invalid_val(fld.value->line, "info_plist in build.Apple must be a map literal");
+                }
+                for (const auto& [k, vp] : r->map_entries) {
+                    bool updated = false;
+                    for (auto& kv : as.info_plist_extras) {
+                        if (kv.first == k) {
+                            kv.second = vp.second;
+                            if (vp.first) as.info_plist_bool_keys.insert(k);
+                            else as.info_plist_bool_keys.erase(k);
+                            updated = true;
+                            break;
+                        }
+                    }
+                    if (!updated) {
+                        as.info_plist_extras.emplace_back(k, vp.second);
+                        if (vp.first) as.info_plist_bool_keys.insert(k);
+                    }
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+        }
+        return as;
+    };
+
+    parse_web_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<WebSpec, std::string> {
+        if (auto vr = validate_struct_fields("Web", st_lit); !vr) return std::unexpected(vr.error());
+        WebSpec ws;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "profile") ws.profile = eval_str(*fld.value);
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+        }
+        return ws;
+    };
+
+    parse_step_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<TaskStepSpec, std::string> {
+        if (auto vr = validate_struct_fields("Step", st_lit); !vr) return std::unexpected(vr.error());
+        TaskStepSpec st;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "command") st.command = eval_str(*fld.value);
+            else if (fld.name == "args") collect_str_or_arr(*fld.value, st.args);
+            else if (fld.name == "work_dir") st.work_dir = eval_str(*fld.value);
+            else if (fld.name == "env") collect_env_map(*fld.value, st.env, "build.Step");
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+        }
+        return st;
+    };
+
+    auto apply_shared_native_field = [&](const frontend::StructLitField& fld,
+                                         std::string& backend,
+                                         std::vector<std::string>& deps,
+                                         std::vector<std::string>& pre_build,
+                                         std::vector<std::string>& sources,
+                                         std::vector<std::string>& includes,
+                                         std::vector<std::string>& defines,
+                                         std::vector<std::string>& cflags,
+                                         std::vector<std::string>& ldflags,
+                                         std::vector<std::string>& pkg_config,
+                                         std::vector<std::string>& libraries,
+                                         std::vector<std::string>& link_libs,
+                                         std::vector<std::string>& frameworks,
+                                         std::string& swift_bridging_header) -> bool {
+        if (!fld.value) return false;
+        if (fld.name == "backend") { backend = validate_backend(*fld.value); return true; }
+        if (fld.name == "deps") { collect_ref_list(*fld.value, deps); return true; }
+        if (fld.name == "pre_build") { collect_ref_list(*fld.value, pre_build); return true; }
+        if (fld.name == "sources") { collect_str_or_arr(*fld.value, sources); return true; }
+        if (fld.name == "includes") { collect_str_or_arr(*fld.value, includes); return true; }
+        if (fld.name == "defines") { collect_defines_expr(*fld.value, defines); return true; }
+        if (fld.name == "cflags") { collect_str_or_arr(*fld.value, cflags); return true; }
+        if (fld.name == "ldflags") { collect_str_or_arr(*fld.value, ldflags); return true; }
+        if (fld.name == "pkg_config") { collect_str_or_arr(*fld.value, pkg_config); return true; }
+        if (fld.name == "libraries") { collect_str_or_arr(*fld.value, libraries); return true; }
+        if (fld.name == "link_libs") { collect_link_libs_expr(*fld.value, link_libs); return true; }
+        if (fld.name == "frameworks") { collect_str_or_arr(*fld.value, frameworks); return true; }
+        if (fld.name == "swift_bridging_header") { swift_bridging_header = eval_str(*fld.value); return true; }
+        return false;
+    };
+
+    auto eval_substruct = [&](const frontend::Expr& expr, std::string_view expect_type) -> std::expected<ManifestVal, std::string> {
+        auto r = eval_expr(expr);
+        if (!r) return std::unexpected(r.error());
+        if (r->kind != ManifestVal::Kind::SubStruct || r->sub_type != expect_type) {
+            return invalid_val(expr.line, std::format("expected 'build.{}' struct literal", expect_type));
+        }
+        return r;
     };
 
     ParsedBuildCf parsed;
     for (const auto& gv : ast->global_vars) {
         if (!gv.value) continue;
+
         if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&gv.value->node)) {
-            if (st_lit->type_name == "Package" || st_lit->type_name == "build.Package") {
-                populate_pkg_fields(
-                    *st_lit, parsed.pkg_config, parsed.libraries, parsed.frameworks,
-                    parsed.includes, parsed.defines, parsed.cflags, parsed.ldflags, parsed.sources);
-                if (!eval_err.empty()) return std::unexpected(eval_err);
-                continue;
+            std::string_view short_t = strip_build_type(st_lit->type_name);
+            if (short_t.empty() && !st_lit->type_name.empty()) {
+                if (auto rh = schema::retired_build_type_hint(st_lit->type_name); !rh.empty()) {
+                    return retired_api(gv.line, std::format("'{}' has been retired; {}", st_lit->type_name, rh));
+                }
+                if (schema::find_build_struct(st_lit->type_name)) {
+                    return retired_api(gv.line, std::format("qualify manifest struct as 'build.{}'", st_lit->type_name));
+                }
             }
-            if (st_lit->type_name == "Executable" || st_lit->type_name == "App" ||
-                st_lit->type_name == "build.Executable" || st_lit->type_name == "build.App") {
-                ExecutableSpec exe_spec;
-                exe_spec.var_name = gv.name;
-                populate_exe_fields(exe_spec, *st_lit);
-                if (!eval_err.empty()) return std::unexpected(eval_err);
-                if (exe_spec.name.empty()) exe_spec.name = gv.name;
-                if (exe_spec.targets.empty()) exe_spec.targets.push_back("native");
-                if (exe_spec.app_name.empty()) exe_spec.app_name = exe_spec.name;
-                if (exe_spec.bundle_id.empty()) exe_spec.bundle_id = "com.cfire." + exe_spec.name;
-                parsed.executables.push_back(std::move(exe_spec));
-                continue;
-            }
-            if (st_lit->type_name == "Test" || st_lit->type_name == "build.Test") {
-                TestSpec ts;
-                ts.var_name = gv.name;
-                populate_test_fields(ts, *st_lit);
-                if (!eval_err.empty()) return std::unexpected(eval_err);
-                if (ts.name.empty()) ts.name = gv.name;
-                if (ts.entry.empty()) ts.entry = ".";
-                parsed.tests.push_back(std::move(ts));
-                continue;
-            }
-            if (st_lit->type_name == "Step" || st_lit->type_name == "build.Step" ||
-                st_lit->type_name == "Command" || st_lit->type_name == "build.Command") {
-                PreBuildCommandSpec cmd_spec;
-                populate_step_fields(cmd_spec, *st_lit);
-                if (!eval_err.empty()) return std::unexpected(eval_err);
-                parsed.pre_build_commands.push_back(std::move(cmd_spec));
-                continue;
-            }
-        }
+            if (!short_t.empty()) {
+                if (auto rh = schema::retired_build_type_hint(short_t); !rh.empty()) {
+                    return retired_api(gv.line, std::format("'build.{}' has been retired; {}", short_t, rh));
+                }
+                if (auto vr = validate_struct_fields(short_t, *st_lit); !vr) return std::unexpected(vr.error());
 
-        std::string builder_field;
-        const auto* call = is_manifest_builder_call(*gv.value, builder_field);
-        if (!call) {
-            // Top-level constant manifest binding (e.g., `is_mac := build.os() == "macos"` or `flags := if ...`)
-            auto val_res = eval_expr(eval_expr, *gv.value);
-            if (!val_res) return std::unexpected(val_res.error());
-            if (!gv.name.empty() && gv.name != "_") {
-                env[gv.name] = std::move(*val_res);
-            }
-            continue;
-        }
-
-        if (builder_field == "Package") {
-            for (const auto& arg : call->args) {
-                if (!arg.value) continue;
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&arg.value->node)) {
-                    populate_pkg_fields(
-                        *st_lit, parsed.pkg_config, parsed.libraries, parsed.frameworks,
-                        parsed.includes, parsed.defines, parsed.cflags, parsed.ldflags, parsed.sources);
+                if (short_t == "Package") {
                     for (const auto& fld : st_lit->fields) {
-                        if (fld.value && (fld.name == "LinkLibs" || fld.name == "link_libs")) {
-                            collect_link_libs_expr(*fld.value, parsed.link_libs);
-                        }
+                        apply_shared_native_field(fld,
+                            parsed.backend, parsed.deps, parsed.pre_build,
+                            parsed.sources, parsed.includes, parsed.defines,
+                            parsed.cflags, parsed.ldflags, parsed.pkg_config,
+                            parsed.libraries, parsed.link_libs, parsed.frameworks,
+                            parsed.swift_bridging_header);
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
+                        if (!def_err.empty()) return std::unexpected(def_err);
                     }
-                } else {
-                    return invalid_val(arg.value->line, "build.Package expects a configuration struct literal");
+                    continue;
                 }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Backend") {
-            for (const auto& arg : call->args) {
-                if (!arg.value) continue;
-                std::string bm = eval_str(*arg.value);
-                if (!bm.empty() && bm != "auto" && bm != "c" && bm != "llvm" && bm != "cpp") {
-                    return invalid_val(arg.value->line, std::format("invalid Backend '{}' in build.cf (expected auto, c, llvm, or cpp)", bm));
-                }
-                parsed.backend = std::move(bm);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "PkgConfig") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.pkg_config);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Link" || builder_field == "Libraries") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.libraries);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "LinkLibs" || builder_field == "link_libs") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_link_libs_expr(*arg.value, parsed.link_libs);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Include" || builder_field == "Includes") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.includes);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Frameworks") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.frameworks);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "CFlags" || builder_field == "Flags") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.cflags);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "LDFlags") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_str_or_arr(*arg.value, parsed.ldflags);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Define") {
-            if (call->args.size() == 1 && call->args[0].value) {
-                collect_defines_expr(*call->args[0].value, parsed.defines);
-            } else if (call->args.size() >= 2 && call->args[0].value && call->args[1].value) {
-                std::string key = eval_str(*call->args[0].value);
-                if (!eval_err.empty()) return std::unexpected(eval_err);
-                if (!is_valid_c_macro_ident(key)) {
-                    def_err = std::format(
-                        "invalid C macro identifier '{}' in build.Define (expected [A-Za-z_][A-Za-z0-9_]*)", key);
-                } else {
-                    auto vr = eval_expr(eval_expr, *call->args[1].value);
-                    if (!vr) return std::unexpected(vr.error());
-                    if (vr->kind == ManifestVal::Kind::Bool) {
-                        if (vr->b) push_define_raw(parsed.defines, key);
-                    } else if (vr->kind == ManifestVal::Kind::Str) {
-                        push_define_raw(parsed.defines, std::format("{}={}", key, vr->s));
-                    } else {
-                        return invalid_val(call->args[1].value->line, "build.Define value must be a constant bool or string");
-                    }
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
-        if (builder_field == "Defines") {
-            for (const auto& arg : call->args) {
-                if (arg.value) collect_defines_expr(*arg.value, parsed.defines);
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
 
-        if (builder_field == "Executable" || builder_field == "App") {
-            ExecutableSpec exe_spec;
-            exe_spec.var_name = gv.name;
-            if (!call->args.empty() && call->args[0].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
-                    populate_exe_fields(exe_spec, *st_lit);
-                } else {
-                    exe_spec.name = eval_str(*call->args[0].value);
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (exe_spec.name.empty()) {
-                exe_spec.name = gv.name;
-            }
-            if (call->args.size() > 1 && call->args[1].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
-                    populate_exe_fields(exe_spec, *st_lit);
-                } else {
-                    return invalid_val(call->args[1].value->line, "expected configuration struct literal as second argument");
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (exe_spec.targets.empty()) {
-                exe_spec.targets.push_back("native");
-            }
-            if (exe_spec.app_name.empty()) {
-                exe_spec.app_name = exe_spec.name;
-            }
-            if (exe_spec.bundle_id.empty()) {
-                exe_spec.bundle_id = "com.cfire." + exe_spec.name;
-            }
-            parsed.executables.push_back(std::move(exe_spec));
-            continue;
-        }
-
-        if (builder_field == "Test") {
-            TestSpec ts;
-            ts.var_name = gv.name;
-            if (!call->args.empty() && call->args[0].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
-                    populate_test_fields(ts, *st_lit);
-                } else {
-                    ts.name = eval_str(*call->args[0].value);
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (ts.name.empty()) ts.name = gv.name;
-            if (call->args.size() > 1 && call->args[1].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
-                    populate_test_fields(ts, *st_lit);
-                } else {
-                    return invalid_val(call->args[1].value->line, "expected configuration struct literal as second argument to build.Test");
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (ts.entry.empty()) ts.entry = ".";
-            parsed.tests.push_back(std::move(ts));
-            continue;
-        }
-
-        if (builder_field == "Command" || builder_field == "Step") {
-            PreBuildCommandSpec cmd_spec;
-            cmd_spec.var_name = gv.name;
-            if (!call->args.empty() && call->args[0].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
-                    populate_step_fields(cmd_spec, *st_lit);
-                } else {
-                    cmd_spec.command = eval_str(*call->args[0].value);
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (call->args.size() > 1 && call->args[1].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
-                    std::string step_or_cmd = cmd_spec.command;
-                    cmd_spec.command.clear();
-                    populate_step_fields(cmd_spec, *st_lit);
-                    if (cmd_spec.command.empty()) cmd_spec.command = std::move(step_or_cmd);
-                } else {
-                    return invalid_val(call->args[1].value->line, "build.Step/Command expects a configuration struct literal");
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            parsed.pre_build_commands.push_back(std::move(cmd_spec));
-            continue;
-        }
-
-        if (builder_field == "Workspace") {
-            for (const auto& arg : call->args) {
-                if (!arg.value) continue;
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&arg.value->node)) {
+                if (short_t == "Workspace") {
                     for (const auto& fld : st_lit->fields) {
-                        if (fld.value && (fld.name == "Members" || fld.name == "members")) {
+                        if (fld.value && fld.name == "members") {
                             collect_str_or_arr(*fld.value, parsed.workspace_members, true);
                         }
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
                     }
-                } else {
-                    collect_str_or_arr(*arg.value, parsed.workspace_members, true);
+                    continue;
                 }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            continue;
-        }
 
-        if (builder_field == "Task") {
-            TaskSpec task;
-            task.var_name = gv.name;
-            auto collect_task_refs = [&](const frontend::Expr& ex, std::vector<std::string>& out) {
-                if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&ex.node)) {
-                    for (const auto& el : arr->elements) {
-                        if (!el) continue;
-                        if (const auto* id = std::get_if<frontend::IdentExpr>(&el->node)) out.push_back(id->name);
-                        else out.push_back(eval_str(*el));
+                if (short_t == "Executable") {
+                    ExecutableSpec exe;
+                    exe.var_name = gv.name;
+                    for (const auto& fld : st_lit->fields) {
+                        if (!fld.value) continue;
+                        if (apply_shared_native_field(fld,
+                                exe.backend, exe.deps, exe.pre_build,
+                                exe.sources, exe.includes, exe.defines,
+                                exe.cflags, exe.ldflags, exe.pkg_config,
+                                exe.libraries, exe.link_libs, exe.frameworks,
+                                exe.swift_bridging_header)) {
+                            // handled
+                        } else if (fld.name == "name") exe.name = eval_str(*fld.value);
+                        else if (fld.name == "entry") exe.entry = eval_str(*fld.value);
+                        else if (fld.name == "out_dir") exe.out_dir = eval_str(*fld.value);
+                        else if (fld.name == "targets") collect_str_or_arr(*fld.value, exe.targets, true);
+                        else if (fld.name == "subsystem") exe.subsystem = eval_str(*fld.value);
+                        else if (fld.name == "icon") exe.icon = eval_str(*fld.value);
+                        else if (fld.name == "version") exe.version = eval_str(*fld.value);
+                        else if (fld.name == "resources") { collect_str_or_arr(*fld.value, exe.resources, true); exe.has_explicit_resources = true; }
+                        else if (fld.name == "portable") exe.portable = eval_bool(*fld.value);
+                        else if (fld.name == "static_link") exe.static_link = eval_bool(*fld.value);
+                        else if (fld.name == "universal") exe.universal = eval_bool(*fld.value);
+                        else if (fld.name == "post_build") collect_ref_list(*fld.value, exe.post_build);
+                        else if (fld.name == "run") {
+                            auto sub = eval_substruct(*fld.value, "Run");
+                            if (!sub) return std::unexpected(sub.error());
+                            exe.run_args = std::move(sub->run.args);
+                            exe.run_env = std::move(sub->run.env);
+                            exe.run_work_dir = std::move(sub->run.work_dir);
+                        } else if (fld.name == "sign") {
+                            auto sub = eval_substruct(*fld.value, "Sign");
+                            if (!sub) return std::unexpected(sub.error());
+                            exe.sign_identity = std::move(sub->sign.identity);
+                            exe.sign_identifier = std::move(sub->sign.identifier);
+                            if (sub->sign.has_required) { exe.sign_required = sub->sign.required; exe.has_sign_required = true; }
+                            exe.team_id = std::move(sub->sign.team_id);
+                            exe.entitlements = std::move(sub->sign.entitlements);
+                            exe.provisioning_profile = std::move(sub->sign.provisioning_profile);
+                        } else if (fld.name == "apple") {
+                            auto sub = eval_substruct(*fld.value, "Apple");
+                            if (!sub) return std::unexpected(sub.error());
+                            exe.bundle_id = std::move(sub->apple.bundle_id);
+                            exe.app_name = std::move(sub->apple.app_name);
+                            exe.build_number = std::move(sub->apple.build_number);
+                            exe.macos_min = std::move(sub->apple.macos_min);
+                            exe.ios_min = std::move(sub->apple.ios_min);
+                            exe.ios_device_family = std::move(sub->apple.device_family);
+                            exe.ios_orientations = std::move(sub->apple.orientations);
+                            exe.url_schemes = std::move(sub->apple.url_schemes);
+                            exe.privacy_manifest = std::move(sub->apple.privacy_manifest);
+                            exe.scene_delegate = std::move(sub->apple.scene_delegate);
+                            exe.info_plist_extras = std::move(sub->apple.info_plist_extras);
+                            exe.info_plist_bool_keys = std::move(sub->apple.info_plist_bool_keys);
+                        } else if (fld.name == "web") {
+                            auto sub = eval_substruct(*fld.value, "Web");
+                            if (!sub) return std::unexpected(sub.error());
+                            if (!sub->web.profile.empty()) exe.web_profile = std::move(sub->web.profile);
+                        }
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
+                        if (!def_err.empty()) return std::unexpected(def_err);
                     }
-                } else if (const auto* id = std::get_if<frontend::IdentExpr>(&ex.node)) {
-                    out.push_back(id->name);
-                } else {
-                    out.push_back(eval_str(ex));
-                }
-            };
-            auto populate_task_step = [&](TaskStepSpec& step, const frontend::StructLitExpr& st_lit) {
-                for (const auto& fld : st_lit.fields) {
-                    if (!fld.value) continue;
-                    if (fld.name == "Command" || fld.name == "command") {
-                        step.command = eval_str(*fld.value);
-                    } else if (fld.name == "Args" || fld.name == "args") {
-                        collect_str_or_arr(*fld.value, step.args);
-                    } else if (fld.name == "WorkDir" || fld.name == "work_dir") {
-                        step.work_dir = eval_str(*fld.value);
-                    } else if (fld.name == "Env" || fld.name == "env") {
-                        auto r = eval_expr(eval_expr, *fld.value);
-                        if (!r) { eval_err = r.error(); return; }
-                        if (r->kind != ManifestVal::Kind::Map) {
-                            eval_err = invalid_val(fld.value->line, "Env field in build.Task step must be a map literal").error();
-                            return;
-                        }
-                        for (const auto& [k, vp] : r->map_entries) {
-                            step.env.emplace_back(k, vp.second);
-                        }
+                    if (exe.name.empty()) exe.name = gv.name;
+                    if (exe.targets.empty()) exe.targets.push_back("native");
+                    if (exe.app_name.empty()) exe.app_name = exe.name;
+                    if (exe.bundle_id.empty()) exe.bundle_id = "com.cfire." + exe.name;
+                    if (!gv.name.empty() && gv.name != "_") {
+                        env[gv.name] = ManifestVal{ManifestVal::Kind::TargetRef, false, exe.name, {}, {}};
                     }
+                    parsed.executables.push_back(std::move(exe));
+                    continue;
                 }
-            };
-            auto populate_task_fields = [&](const frontend::StructLitExpr& st_lit) {
-                for (const auto& fld : st_lit.fields) {
-                    if (!fld.value) continue;
-                    if (fld.name == "Name" || fld.name == "name") {
-                        std::string nm = eval_str(*fld.value);
-                        if (!nm.empty()) task.name = nm;
-                    } else if (fld.name == "Description" || fld.name == "description" || fld.name == "Desc" || fld.name == "desc") {
-                        task.description = eval_str(*fld.value);
-                    } else if (fld.name == "DependsOn" || fld.name == "depends_on") {
-                        collect_task_refs(*fld.value, task.depends_on);
-                    } else if (fld.name == "Command" || fld.name == "command") {
-                        task.command = eval_str(*fld.value);
-                    } else if (fld.name == "Args" || fld.name == "args") {
-                        collect_str_or_arr(*fld.value, task.args);
-                    } else if (fld.name == "WorkDir" || fld.name == "work_dir") {
-                        task.work_dir = eval_str(*fld.value);
-                    } else if (fld.name == "Inputs" || fld.name == "inputs") {
-                        collect_str_or_arr(*fld.value, task.inputs);
-                    } else if (fld.name == "Outputs" || fld.name == "outputs") {
-                        collect_str_or_arr(*fld.value, task.outputs);
-                    } else if (fld.name == "Env" || fld.name == "env") {
-                        auto r = eval_expr(eval_expr, *fld.value);
-                        if (!r) { eval_err = r.error(); return; }
-                        if (r->kind != ManifestVal::Kind::Map) {
-                            eval_err = invalid_val(fld.value->line, "Env field in build.Task must be a map literal").error();
-                            return;
+
+                if (short_t == "Test") {
+                    TestSpec ts;
+                    ts.var_name = gv.name;
+                    for (const auto& fld : st_lit->fields) {
+                        if (!fld.value) continue;
+                        if (apply_shared_native_field(fld,
+                                ts.backend, ts.deps, ts.pre_build,
+                                ts.sources, ts.includes, ts.defines,
+                                ts.cflags, ts.ldflags, ts.pkg_config,
+                                ts.libraries, ts.link_libs, ts.frameworks,
+                                ts.swift_bridging_header)) {
+                            // handled
+                        } else if (fld.name == "name") ts.name = eval_str(*fld.value);
+                        else if (fld.name == "entry") ts.entry = eval_str(*fld.value);
+                        else if (fld.name == "args") collect_str_or_arr(*fld.value, ts.args, true);
+                        else if (fld.name == "work_dir") ts.work_dir = eval_str(*fld.value);
+                        else if (fld.name == "inputs") collect_str_or_arr(*fld.value, ts.inputs);
+                        else if (fld.name == "filter") ts.filter = eval_str(*fld.value);
+                        else if (fld.name == "fuzz_runs") ts.fuzz_runs = eval_u64(*fld.value, fld.name);
+                        else if (fld.name == "seed") ts.seed = eval_u64(*fld.value, fld.name);
+                        else if (fld.name == "bench_time") ts.bench_time_ms = eval_u64(*fld.value, fld.name);
+                        else if (fld.name == "timeout") ts.timeout_sec = eval_u64(*fld.value, fld.name);
+                        else if (fld.name == "mem_limit") ts.mem_limit_mb = eval_u64(*fld.value, fld.name);
+                        else if (fld.name == "release") ts.release = eval_bool(*fld.value);
+                        else if (fld.name == "sanitize") ts.sanitize = eval_bool(*fld.value);
+                        else if (fld.name == "env") collect_env_map(*fld.value, ts.env, "build.Test");
+                        else if (fld.name == "params") {
+                            const auto* pst = std::get_if<frontend::StructLitExpr>(&fld.value->node);
+                            if (!pst || !pst->type_name.empty()) {
+                                return invalid_val(fld.value->line, "params field in build.Test must be an anonymous key-value map literal");
+                            }
+                            for (const auto& mf : pst->fields) {
+                                if (!mf.value) continue;
+                                std::vector<std::string> vals;
+                                if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&mf.value->node)) {
+                                    for (const auto& el : arr->elements) {
+                                        if (!el) continue;
+                                        auto ev = eval_expr(*el);
+                                        if (!ev) return std::unexpected(ev.error());
+                                        if (ev->kind == ManifestVal::Kind::Bool) vals.push_back(ev->b ? "true" : "false");
+                                        else if (ev->kind == ManifestVal::Kind::Str) vals.push_back(std::move(ev->s));
+                                        else return invalid_val(el->line, std::format("params['{}'] list elements in build.Test must be scalars", mf.name));
+                                    }
+                                } else {
+                                    auto fv = eval_expr(*mf.value);
+                                    if (!fv) return std::unexpected(fv.error());
+                                    if (fv->kind == ManifestVal::Kind::Bool) vals.push_back(fv->b ? "true" : "false");
+                                    else if (fv->kind == ManifestVal::Kind::Str) vals.push_back(std::move(fv->s));
+                                    else if (fv->kind == ManifestVal::Kind::List) vals = std::move(fv->list);
+                                    else return invalid_val(mf.value->line, std::format("params['{}'] in build.Test must be a scalar or list of scalars", mf.name));
+                                }
+                                ts.params.emplace_back(mf.name, std::move(vals));
+                            }
                         }
-                        for (const auto& [k, vp] : r->map_entries) {
-                            task.env.emplace_back(k, vp.second);
-                        }
-                    } else if (fld.name == "Steps" || fld.name == "steps") {
-                        if (const auto* arr = std::get_if<frontend::ArrayLitExpr>(&fld.value->node)) {
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
+                        if (!def_err.empty()) return std::unexpected(def_err);
+                    }
+                    if (ts.name.empty()) ts.name = gv.name;
+                    if (ts.entry.empty()) ts.entry = ".";
+                    if (!gv.name.empty() && gv.name != "_") {
+                        env[gv.name] = ManifestVal{ManifestVal::Kind::TargetRef, false, ts.name, {}, {}};
+                    }
+                    parsed.tests.push_back(std::move(ts));
+                    continue;
+                }
+
+                if (short_t == "Task") {
+                    TaskSpec task;
+                    task.var_name = gv.name;
+                    for (const auto& fld : st_lit->fields) {
+                        if (!fld.value) continue;
+                        if (fld.name == "name") task.name = eval_str(*fld.value);
+                        else if (fld.name == "description") task.description = eval_str(*fld.value);
+                        else if (fld.name == "depends_on") collect_ref_list(*fld.value, task.depends_on);
+                        else if (fld.name == "command") task.command = eval_str(*fld.value);
+                        else if (fld.name == "args") collect_str_or_arr(*fld.value, task.args);
+                        else if (fld.name == "work_dir") task.work_dir = eval_str(*fld.value);
+                        else if (fld.name == "inputs") collect_str_or_arr(*fld.value, task.inputs);
+                        else if (fld.name == "outputs") collect_str_or_arr(*fld.value, task.outputs);
+                        else if (fld.name == "env") collect_env_map(*fld.value, task.env, "build.Task");
+                        else if (fld.name == "steps") {
+                            const auto* arr = std::get_if<frontend::ArrayLitExpr>(&fld.value->node);
+                            if (!arr) return invalid_val(fld.value->line, "build.Task steps field must be a list of build.Step literals");
                             for (const auto& el : arr->elements) {
                                 if (!el) continue;
-                                if (const auto* sst = std::get_if<frontend::StructLitExpr>(&el->node)) {
-                                    TaskStepSpec st;
-                                    populate_task_step(st, *sst);
-                                    if (!eval_err.empty()) return;
-                                    task.steps.push_back(std::move(st));
-                                } else {
-                                    eval_err = invalid_val(el->line, "build.Task Steps elements must be struct literals { Command, Args, WorkDir, Env }").error();
-                                    return;
+                                if (const auto* sst = std::get_if<frontend::StructLitExpr>(&el->node); sst && sst->type_name.empty()) {
+                                    return retired_api(el->line, "anonymous struct literals in build.Task steps have been retired; use `build.Step{ command: \"...\", ... }`");
                                 }
-                            }
-                        } else {
-                            eval_err = invalid_val(fld.value->line, "build.Task Steps field must be a list").error();
-                            return;
-                        }
-                    }
-                }
-            };
-            if (!call->args.empty() && call->args[0].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
-                    populate_task_fields(*st_lit);
-                } else {
-                    task.name = eval_str(*call->args[0].value);
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            if (task.name.empty()) task.name = gv.name;
-            if (call->args.size() > 1 && call->args[1].value) {
-                if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
-                    populate_task_fields(*st_lit);
-                } else {
-                    return invalid_val(call->args[1].value->line, "expected configuration struct literal as second argument to build.Task");
-                }
-            }
-            if (!eval_err.empty()) return std::unexpected(eval_err);
-            parsed.tasks.push_back(std::move(task));
-            continue;
-        }
-
-        static const std::unordered_set<std::string_view> kKnownDepDrivers = {
-            "CC", "CMake", "Make", "Ninja", "Autotools", "Git", "Archive"
-        };
-        if (!kKnownDepDrivers.contains(builder_field)) {
-            return invalid_val(gv.line, std::format("unknown build manifest builder 'build.{}'", builder_field));
-        }
-
-        ExternalDepSpec spec;
-        spec.name = gv.name;
-        spec.driver = builder_field;
-        spec.base_dir = bcf_dir;
-        if (builder_field == "Git") {
-            spec.fetch_kind = "git";
-            spec.is_remote = true;
-            spec.driver = "CC";
-        } else if (builder_field == "Archive") {
-            spec.fetch_kind = "archive";
-            spec.is_remote = true;
-            spec.driver = "CC";
-        }
-        auto populate_dep_fields = [&](const frontend::StructLitExpr& st_lit) {
-            for (const auto& fld : st_lit.fields) {
-                if (!fld.value) continue;
-                if (fld.name == "Target") {
-                    spec.target = eval_str(*fld.value);
-                } else if (fld.name == "Sources") {
-                    collect_str_or_arr(*fld.value, spec.sources);
-                } else if (fld.name == "Includes") {
-                    collect_str_or_arr(*fld.value, spec.includes);
-                } else if (fld.name == "Defines" || fld.name == "defines" || fld.name == "Flags") {
-                    const bool validate_keys = (fld.name == "Defines" || fld.name == "defines");
-                    auto record_dep_def = [&](std::string_view key, std::string val) {
-                        if (validate_keys && !is_valid_c_macro_ident(key)) {
-                            def_err = std::format(
-                                "invalid C macro identifier '{}' in build.cf Defines (expected [A-Za-z_][A-Za-z0-9_]*)",
-                                key);
-                            return;
-                        }
-                        spec.defines[std::string(key)] = std::move(val);
-                    };
-                    auto dr = eval_expr(eval_expr, *fld.value);
-                    if (!dr) {
-                        eval_err = dr.error();
-                        return;
-                    }
-                    if (dr->kind == ManifestVal::Kind::Map) {
-                        for (const auto& [k, val_pair] : dr->map_entries) {
-                            if (val_pair.first) {
-                                if (val_pair.second == "true") record_dep_def(k, "1");
-                            } else {
-                                record_dep_def(k, val_pair.second);
+                                auto sub = eval_substruct(*el, "Step");
+                                if (!sub) return std::unexpected(sub.error());
+                                task.steps.push_back(std::move(sub->step));
                             }
                         }
-                    } else if (validate_keys && (dr->kind == ManifestVal::Kind::List || dr->kind == ManifestVal::Kind::Str)) {
-                        std::vector<std::string> items = (dr->kind == ManifestVal::Kind::List)
-                            ? dr->list
-                            : std::vector<std::string>{dr->s};
-                        for (const auto& d : items) {
-                            auto eq = d.find('=');
-                            if (eq == std::string::npos) record_dep_def(d, "1");
-                            else record_dep_def(std::string_view(d).substr(0, eq), d.substr(eq + 1));
-                        }
-                    } else if (validate_keys) {
-                        eval_err = invalid_val(fld.value->line, "Defines must evaluate to a map, string list, or string").error();
-                        return;
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
                     }
-                } else if (fld.name == "Url" || fld.name == "URL") {
-                    spec.url = eval_str(*fld.value);
-                    spec.is_remote = true;
-                } else if (fld.name == "Tag" || fld.name == "Ref" || fld.name == "Commit" || fld.name == "Branch") {
-                    spec.ref = eval_str(*fld.value);
-                } else if (fld.name == "Sha256" || fld.name == "Hash" || fld.name == "Checksum") {
-                    spec.sha256 = eval_str(*fld.value);
-                } else if (fld.name == "Policy") {
-                    spec.policy = eval_str(*fld.value);
-                } else if (fld.name == "Driver") {
-                    spec.driver = eval_str(*fld.value);
-                } else if (fld.name == "SwiftBridgingHeader" || fld.name == "swift_bridging_header") {
-                    spec.swift_bridging_header = eval_str(*fld.value);
-                } else if (fld.name == "Static") {
-                    (void)eval_bool(*fld.value);
+                    if (task.name.empty()) task.name = gv.name;
+                    if (!gv.name.empty() && gv.name != "_") {
+                        env[gv.name] = ManifestVal{ManifestVal::Kind::TargetRef, false, task.name, {}, {}};
+                    }
+                    parsed.tasks.push_back(std::move(task));
+                    continue;
                 }
-            }
-        };
-        if (!call->args.empty() && call->args[0].value) {
-            if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[0].value->node)) {
-                populate_dep_fields(*st_lit);
-            } else {
-                spec.source = eval_str(*call->args[0].value);
-            }
-        }
-        if (!eval_err.empty()) return std::unexpected(eval_err);
-        if (call->args.size() > 1 && call->args[1].value) {
-            if (const auto* st_lit = std::get_if<frontend::StructLitExpr>(&call->args[1].value->node)) {
-                populate_dep_fields(*st_lit);
-            } else {
-                return invalid_val(call->args[1].value->line, "expected configuration struct literal for dependency");
-            }
-        }
-        if (!eval_err.empty()) return std::unexpected(eval_err);
-        if (spec.fetch_kind == "git" || spec.fetch_kind == "archive" ||
-            builder_field == "Git" || builder_field == "Archive" ||
-            spec.source.starts_with("https://") || spec.source.starts_with("http://") ||
-            spec.source.ends_with(".git") || spec.source.starts_with("git@") ||
-            !spec.url.empty()) {
-            spec.is_remote = true;
-            if (spec.url.empty()) spec.url = spec.source;
-            if (spec.fetch_kind.empty()) {
-                if (builder_field == "Git" || spec.url.ends_with(".git") || spec.url.starts_with("git@")) {
-                    spec.fetch_kind = "git";
-                    if (spec.driver == "Git") spec.driver = "CC";
-                } else if (builder_field == "Archive" || spec.url.ends_with(".zip") || spec.url.ends_with(".tar.gz") || spec.url.ends_with(".tgz") || spec.url.ends_with(".tar.xz")) {
-                    spec.fetch_kind = "archive";
-                    if (spec.driver == "Archive") spec.driver = "CC";
+
+                if (schema::is_dep_driver(short_t)) {
+                    ExternalDepSpec spec;
+                    spec.name = gv.name;
+                    spec.driver = std::string(short_t);
+                    spec.base_dir = bcf_dir;
+                    if (short_t == "Git") { spec.fetch_kind = "git"; spec.is_remote = true; spec.driver = "CC"; }
+                    else if (short_t == "Archive") { spec.fetch_kind = "archive"; spec.is_remote = true; spec.driver = "CC"; }
+                    for (const auto& fld : st_lit->fields) {
+                        if (!fld.value) continue;
+                        if (fld.name == "dir") spec.source = eval_str(*fld.value);
+                        else if (fld.name == "url") { spec.url = eval_str(*fld.value); spec.is_remote = true; }
+                        else if (fld.name == "ref") spec.ref = eval_str(*fld.value);
+                        else if (fld.name == "sha256") spec.sha256 = eval_str(*fld.value);
+                        else if (fld.name == "policy") spec.policy = eval_str(*fld.value);
+                        else if (fld.name == "driver") spec.driver = eval_str(*fld.value);
+                        else if (fld.name == "target") spec.target = eval_str(*fld.value);
+                        else if (fld.name == "sources") collect_str_or_arr(*fld.value, spec.sources);
+                        else if (fld.name == "includes") collect_str_or_arr(*fld.value, spec.includes);
+                        else if (fld.name == "cflags") collect_str_or_arr(*fld.value, spec.extra_cflags);
+                        else if (fld.name == "swift_bridging_header") spec.swift_bridging_header = eval_str(*fld.value);
+                        else if (fld.name == "static_link") spec.static_link = eval_bool(*fld.value);
+                        else if (fld.name == "defines") {
+                            std::vector<std::string> defs_list;
+                            collect_defines_expr(*fld.value, defs_list);
+                            for (const auto& d : defs_list) {
+                                auto eq = d.find('=');
+                                if (eq == std::string::npos) spec.defines[d] = "1";
+                                else spec.defines[d.substr(0, eq)] = d.substr(eq + 1);
+                            }
+                        }
+                        if (!eval_err.empty()) return std::unexpected(eval_err);
+                        if (!def_err.empty()) return std::unexpected(def_err);
+                    }
+                    if (spec.is_remote && spec.source.empty()) spec.source = spec.url;
+                    if (!spec.is_remote && spec.source.empty()) spec.source = ".";
+                    if (spec.is_remote && spec.fetch_kind.empty()) {
+                        if (spec.url.ends_with(".git") || spec.url.starts_with("git@")) spec.fetch_kind = "git";
+                        else if (spec.url.ends_with(".zip") || spec.url.ends_with(".tar.gz") || spec.url.ends_with(".tgz") || spec.url.ends_with(".tar.xz")) spec.fetch_kind = "archive";
+                    }
+                    if (!gv.name.empty() && gv.name != "_") {
+                        env[gv.name] = ManifestVal{ManifestVal::Kind::TargetRef, false, spec.name, {}, {}};
+                    }
+                    parsed.external_deps.push_back(std::move(spec));
+                    continue;
                 }
+                // Fall through for reusable sub-structs (build.Run, build.Sign, build.Apple, build.Web, build.Step)
             }
         }
-        parsed.external_deps.push_back(std::move(spec));
+
+        // Constant value bindings & reusable sub-structs (`home := build.env("HOME")`, `is_ios := build.os() == "ios"`, etc.)
+        auto val_res = eval_expr(*gv.value);
+        if (!val_res) return std::unexpected(val_res.error());
+        if (!gv.name.empty() && gv.name != "_") {
+            env[gv.name] = std::move(*val_res);
+        }
     }
-    if (!eval_err.empty()) {
-        return std::unexpected(eval_err);
+    if (!eval_err.empty()) return std::unexpected(eval_err);
+    if (!def_err.empty()) return std::unexpected(def_err);
+
+    // Post-pass 1: resolve `build.cfire_bin()` and `build.out(target)` markers uniformly across ALL fields.
+    std::unordered_map<std::string, std::string> target_outputs;
+    for (const auto& exe : parsed.executables) {
+        auto out_p = resolve_exe_output_path(bcf_dir, exe, target_triple).string();
+        if (!exe.name.empty()) target_outputs[exe.name] = out_p;
+        if (!exe.var_name.empty()) target_outputs[exe.var_name] = out_p;
     }
-    if (!def_err.empty()) {
-        return std::unexpected(def_err);
+    const std::string self_bin = resolve_self_cfire_binary_for_manifest({}).string();
+    std::string marker_err;
+    auto resolve_markers = [&](std::string& s) {
+        if (!marker_err.empty() || s.find('\x1f') == std::string::npos) return;
+        s = replace_build_markers(s, self_bin, target_outputs);
+        auto p = s.find(kBuildOutMarkerPrefix);
+        if (p != std::string::npos) {
+            auto ns = p + kBuildOutMarkerPrefix.size();
+            auto e = s.find(kBuildOutMarkerSuffix, ns);
+            if (e != std::string::npos) {
+                std::string missing_tgt = s.substr(ns, e - ns);
+                marker_err = std::format("{}:1: unknown executable target '{}' in build.out(...) (cfire/INVALID-BUILD-VALUE)",
+                    build_cf_path.string(), missing_tgt);
+            }
+        }
+    };
+    auto resolve_markers_vec = [&](std::vector<std::string>& v) {
+        for (auto& s : v) resolve_markers(s);
+    };
+    auto resolve_markers_env = [&](std::vector<std::pair<std::string, std::string>>& e) {
+        for (auto& [_, v] : e) resolve_markers(v);
+    };
+    for (auto& exe : parsed.executables) {
+        resolve_markers_vec(exe.run_args);
+        resolve_markers_env(exe.run_env);
+        resolve_markers(exe.run_work_dir);
     }
+    for (auto& ts : parsed.tests) {
+        resolve_markers_vec(ts.args);
+        resolve_markers_env(ts.env);
+        resolve_markers(ts.work_dir);
+    }
+    for (auto& t : parsed.tasks) {
+        resolve_markers(t.command);
+        resolve_markers_vec(t.args);
+        resolve_markers(t.work_dir);
+        resolve_markers_env(t.env);
+        resolve_markers_vec(t.inputs);
+        resolve_markers_vec(t.outputs);
+        for (auto& st : t.steps) {
+            resolve_markers(st.command);
+            resolve_markers_vec(st.args);
+            resolve_markers(st.work_dir);
+            resolve_markers_env(st.env);
+        }
+    }
+    if (!marker_err.empty()) return std::unexpected(marker_err);
+
+    // Post-pass 2: validate explicit `deps`, `pre_build`, and `post_build` references exist.
+    auto has_dep = [&](std::string_view ref) {
+        for (const auto& d : parsed.external_deps) if (d.name == ref) return true;
+        return false;
+    };
+    auto has_task = [&](std::string_view ref) {
+        for (const auto& t : parsed.tasks) if (t.name == ref || t.var_name == ref) return true;
+        return false;
+    };
+    for (const auto& r : parsed.deps) {
+        if (!has_dep(r)) {
+            return std::unexpected(std::format("{}:1: unknown dependency '{}' in build.Package.deps (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r));
+        }
+    }
+    for (const auto& r : parsed.pre_build) {
+        if (!has_task(r)) {
+            return std::unexpected(std::format("{}:1: unknown task '{}' in build.Package.pre_build (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r));
+        }
+    }
+    for (const auto& exe : parsed.executables) {
+        for (const auto& r : exe.deps) {
+            if (!has_dep(r)) {
+                return std::unexpected(std::format("{}:1: unknown dependency '{}' in build.Executable '{}'.deps (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r, exe.name));
+            }
+        }
+        for (const auto& r : exe.pre_build) {
+            if (!has_task(r)) {
+                return std::unexpected(std::format("{}:1: unknown task '{}' in build.Executable '{}'.pre_build (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r, exe.name));
+            }
+        }
+        for (const auto& r : exe.post_build) {
+            if (!has_task(r)) {
+                return std::unexpected(std::format("{}:1: unknown task '{}' in build.Executable '{}'.post_build (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r, exe.name));
+            }
+        }
+    }
+    for (const auto& ts : parsed.tests) {
+        for (const auto& r : ts.deps) {
+            if (!has_dep(r)) {
+                return std::unexpected(std::format("{}:1: unknown dependency '{}' in build.Test '{}'.deps (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r, ts.name));
+            }
+        }
+        for (const auto& r : ts.pre_build) {
+            if (!has_task(r)) {
+                return std::unexpected(std::format("{}:1: unknown task '{}' in build.Test '{}'.pre_build (cfire/INVALID-BUILD-VALUE)", build_cf_path.string(), r, ts.name));
+            }
+        }
+    }
+
     return parsed;
 }
 
@@ -1627,50 +1662,32 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     bool prefer_wasm) -> std::optional<TargetResolution> {
     std::filesystem::path bcf = base_dir_or_build_cf;
     std::error_code ec;
-    if (std::filesystem::is_directory(bcf, ec)) {
-        bcf = bcf / "build.cf";
-    }
-    if (!std::filesystem::exists(bcf, ec)) {
-        return std::nullopt;
-    }
+    if (std::filesystem::is_directory(bcf, ec)) bcf = bcf / "build.cf";
+    if (!std::filesystem::exists(bcf, ec)) return std::nullopt;
     auto parsed = parse_build_cf(bcf);
-    if (!parsed || parsed->executables.empty()) {
-        return std::nullopt;
-    }
+    if (!parsed || parsed->executables.empty()) return std::nullopt;
 
     const ExecutableSpec* chosen = nullptr;
     if (!target_name.empty() && target_name != "all" && target_name != ".") {
         for (const auto& exe : parsed->executables) {
-            if (exe.var_name == target_name) {
-                chosen = &exe;
-                break;
-            }
+            if (exe.var_name == target_name) { chosen = &exe; break; }
         }
         if (!chosen) {
             for (const auto& exe : parsed->executables) {
-                if (exe.name == target_name || exe.app_name == target_name) {
-                    chosen = &exe;
-                    break;
-                }
+                if (exe.name == target_name || exe.app_name == target_name) { chosen = &exe; break; }
             }
         }
     } else {
         if (prefer_wasm) {
             for (const auto& exe : parsed->executables) {
                 for (const auto& t : exe.targets) {
-                    if (t == "wasm" || t == "web" || t.starts_with("wasm32")) {
-                        chosen = &exe;
-                        break;
-                    }
+                    if (t == "wasm" || t == "web" || t.starts_with("wasm32")) { chosen = &exe; break; }
                 }
                 if (chosen) break;
             }
         }
-        if (!chosen && !parsed->executables.empty()) {
-            chosen = &parsed->executables.front();
-        }
+        if (!chosen && !parsed->executables.empty()) chosen = &parsed->executables.front();
     }
-
     if (!chosen) return std::nullopt;
 
     TargetResolution res;
@@ -1678,40 +1695,21 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     res.exe = *chosen;
     res.build_cf_path = std::filesystem::canonical(bcf, ec);
     auto proj_root = res.build_cf_path.parent_path();
-
     res.entry_file = chosen->entry;
-    if (res.entry_file.is_relative()) {
-        res.entry_file = proj_root / res.entry_file;
-    }
-
+    if (res.entry_file.is_relative()) res.entry_file = proj_root / res.entry_file;
     res.base_out_dir = chosen->out_dir.empty() ? proj_root : (proj_root / chosen->out_dir);
-
     for (const auto& t : chosen->targets) {
-        if (t == "wasm" || t == "web" || t.starts_with("wasm32")) {
-            res.has_wasm_target = true;
-        }
-        if (t == "native" || (!t.starts_with("wasm") && t != "web")) {
-            res.has_native_target = true;
-        }
+        if (t == "wasm" || t == "web" || t.starts_with("wasm32")) res.has_wasm_target = true;
+        if (t == "native" || (!t.starts_with("wasm") && t != "web")) res.has_native_target = true;
     }
-
-    // WASM paths
     res.wasm_html = res.base_out_dir / (chosen->name + ".html");
     res.wasm_js = res.base_out_dir / (chosen->name + ".js");
     res.wasm_wasm = res.base_out_dir / (chosen->name + ".wasm");
-
-    // Native paths
     auto candidate = res.base_out_dir / chosen->name;
-    if (std::filesystem::is_directory(candidate, ec)) {
-        res.native_bin = candidate / chosen->name;
-    } else {
-        res.native_bin = candidate;
-    }
-
+    res.native_bin = std::filesystem::is_directory(candidate, ec) ? (candidate / chosen->name) : candidate;
     if (chosen->subsystem == "gui" || chosen->subsystem == "auto") {
         res.macos_app_bundle = res.native_bin.parent_path() / (chosen->name + ".app");
     }
-
     return res;
 }
 
@@ -1722,29 +1720,21 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
 ) -> std::optional<TestTargetResolution> {
     std::filesystem::path bcf = base_dir_or_build_cf;
     std::error_code ec;
-    if (std::filesystem::is_directory(bcf, ec)) {
-        bcf = bcf / "build.cf";
-    }
-    if (!std::filesystem::exists(bcf, ec)) {
-        return std::nullopt;
-    }
+    if (std::filesystem::is_directory(bcf, ec)) bcf = bcf / "build.cf";
+    if (!std::filesystem::exists(bcf, ec)) return std::nullopt;
     auto parsed = parse_build_cf(bcf);
     if (!parsed) {
         if (out_err) *out_err = parsed.error();
         return std::nullopt;
     }
-    if (parsed->tests.empty()) {
-        return std::nullopt;
-    }
+    if (parsed->tests.empty()) return std::nullopt;
     TestTargetResolution res;
     auto canon = std::filesystem::canonical(bcf, ec);
     res.build_cf_path = (!ec && !canon.empty()) ? canon : std::filesystem::absolute(bcf, ec);
     res.manifest_dir = res.build_cf_path.parent_path();
     if (!target_name.empty() && target_name != "all" && target_name != ".") {
         for (const auto& ts : parsed->tests) {
-            if (ts.var_name == target_name || ts.name == target_name) {
-                res.tests.push_back(ts);
-            }
+            if (ts.var_name == target_name || ts.name == target_name) res.tests.push_back(ts);
         }
         if (res.tests.empty()) return std::nullopt;
     } else {
@@ -1760,7 +1750,6 @@ CFIRE_INFRA_INLINE void parse_cmake_manifest(
     auto txt = read_file_text(cmake_lists);
     if (!txt) return;
     std::string content = *txt;
-
     auto extract_cmd_args = [&](std::string_view cmd_name) -> std::vector<std::string> {
         std::vector<std::string> args;
         std::size_t pos = content.find(cmd_name);
@@ -1779,7 +1768,6 @@ CFIRE_INFRA_INLINE void parse_cmake_manifest(
         }
         return args;
     };
-
     if (dep.sources.empty()) {
         auto lib_args = extract_cmd_args("add_library");
         for (std::size_t i = 1; i < lib_args.size(); ++i) {
@@ -1830,12 +1818,8 @@ CFIRE_INFRA_INLINE void apply_manifest_pkg_fields(
     const bool is_wasm = (plan.target_triple == "wasm" || plan.target_triple == "web" ||
                           plan.target_triple.find("wasm") != std::string::npos);
 
-    for (const auto& pc : pkg_configs) {
-        add_unique(plan.pkg_config_deps, pc);
-    }
-    for (const auto& def : defines) {
-        add_unique(plan.defines, def);
-    }
+    for (const auto& pc : pkg_configs) add_unique(plan.pkg_config_deps, pc);
+    for (const auto& def : defines) add_unique(plan.defines, def);
     for (const auto& inc : includes) {
         if (inc.empty()) continue;
         std::filesystem::path ip(inc);
@@ -1899,17 +1883,11 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         vec.push_back(item);
     };
-    for (const auto& epc : plan.extra_pkg_configs) {
-        add_unique(plan.pkg_config_deps, epc);
-    }
-    if (!pc_override.empty()) {
-        add_unique(plan.pkg_config_deps, pc_override);
-    }
-
+    for (const auto& epc : plan.extra_pkg_configs) add_unique(plan.pkg_config_deps, epc);
+    if (!pc_override.empty()) add_unique(plan.pkg_config_deps, pc_override);
     const bool is_wasm = (plan.target_triple == "wasm" || plan.target_triple == "web" ||
                           plan.target_triple.find("wasm") != std::string::npos);
     if (is_wasm) return {};
-
     bool is_win = (plan.target_triple.find("windows") != std::string::npos ||
                    plan.target_triple.find("win32") != std::string::npos ||
                    plan.target_triple.find("mingw") != std::string::npos);
@@ -1918,7 +1896,6 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
 #endif
     const bool prefer_static = plan.static_link || plan.portable || is_win;
     const auto install_root = runtime_dir.empty() ? std::filesystem::path{} : derive_install_root(runtime_dir);
-
     const std::vector<std::string> snapshot = plan.pkg_config_deps;
     for (const auto& pc : snapshot) {
         if (pc.empty()) continue;
@@ -1927,11 +1904,8 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         }
         plan.queried_pkg_configs.push_back(pc);
         if (plan.is_ios) {
-            if (pc == "sqlite3") {
-                add_unique(plan.ldflags, "-lsqlite3");
-            } else if (pc == "libzstd") {
-                add_unique(plan.ldflags, "-lcompression");
-            }
+            if (pc == "sqlite3") add_unique(plan.ldflags, "-lsqlite3");
+            else if (pc == "libzstd") add_unique(plan.ldflags, "-lcompression");
             continue;
         }
         if (auto qr = query_pkg_config(pc, plan.cflags, plan.ldflags, install_root, prefer_static, strict_missing); !qr) {
@@ -1949,9 +1923,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         if (!norm) return std::unexpected(norm.error());
         auto eq = norm->find('=');
         std::string_view key = (eq == std::string::npos) ? std::string_view(*norm) : std::string_view(*norm).substr(0, eq);
-        if (key.contains("IMPLEMENTATION")) {
-            plan.has_impl_define = true;
-        }
+        if (key.contains("IMPLEMENTATION")) plan.has_impl_define = true;
         std::string flag = "-D" + *norm;
         if (std::find(plan.cflags.begin(), plan.cflags.end(), flag) == plan.cflags.end()) {
             plan.cflags.push_back(std::move(flag));

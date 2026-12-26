@@ -12,6 +12,11 @@
     if (ns == "build" && !in_build_manifest) {
         return std::format("'build.{}' exists only in a build.cf manifest; a program cannot use the build module's types", name);
     }
+    if (ns == "build") {
+        if (auto rh = cfire::build::schema::retired_build_type_hint(name); !rh.empty()) {
+            return std::format("'build.{}' has been retired; {}", name, rh);
+        }
+    }
     if (!idx.find_ns_const_type(ns, name).empty()) {
         return std::format("'{}.{}' is a constant in '{}', not a type", ns, name, import_path);
     }

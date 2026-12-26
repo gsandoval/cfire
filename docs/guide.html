@@ -2783,76 +2783,86 @@ cfire new --template tako tool # Local AWS-compatible cloud service workflow (ex
 
 import &quot;core:build&quot;
 
-// 1. Pre-build code generation hook (runs only when Inputs are newer than Outputs)
-GenTables := build.Command(&quot;python3&quot;, {
-    Args:    [&quot;scripts/gen_tables.py&quot;],
-    Inputs:  [&quot;scripts/schema.json&quot;],
-    Outputs: [&quot;src/generated_tables.cf&quot;],
-})
+// 1. Pre-build code generation task (runs only when inputs are newer than outputs)
+gen_tables := build.Task{
+    name:    &quot;gen-tables&quot;,
+    command: &quot;python3&quot;,
+    args:    [&quot;scripts/gen_tables.py&quot;],
+    inputs:  [&quot;scripts/schema.json&quot;],
+    outputs: [&quot;src/generated_tables.cf&quot;],
+}
 
 // 2. Native C/C++ sources compiled into a cached static archive (.a)
-CSupport := build.CC(&quot;./vendor/fastcrc&quot;, {
-    Sources:  [&quot;fastcrc.c&quot;],
-    Includes: [&quot;.&quot;],
-    Defines:  {&quot;FASTCRC_SEED&quot;: 42},
-})
+c_support := build.CC{
+    dir:      &quot;./vendor/fastcrc&quot;,
+    sources:  [&quot;fastcrc.c&quot;],
+    includes: [&quot;.&quot;],
+    defines:  { FASTCRC_SEED: &quot;42&quot; },
+}
 
-// 3. External CMake subproject built and linked automatically
-KVStore := build.CMake(&quot;./vendor/libkv_cmake&quot;, {
-    Target:   &quot;kvstore&quot;,
-    Includes: [&quot;include&quot;],
-    Defines:  {&quot;KV_SALT&quot;: 42},
-})
+// 3. External CMake subproject built and linked automatically when listed in deps
+kv_store := build.CMake{
+    dir:      &quot;./vendor/libkv_cmake&quot;,
+    target:   &quot;kvstore&quot;,
+    includes: [&quot;include&quot;],
+    defines:  { KV_SALT: &quot;42&quot; },
+}
 
 // 4. Remote Git repository dependency (pinned in cfire.lock)
-RemoteEngine := build.Git(&quot;https://github.com/example/engine.git&quot;, {
-    Tag:      &quot;v1.2.0&quot;,
-    Driver:   &quot;CMake&quot;,
-    Target:   &quot;engine_core&quot;,
-    Includes: [&quot;include&quot;],
-})
+remote_engine := build.Git{
+    url:      &quot;https://github.com/example/engine.git&quot;,
+    ref:      &quot;v1.2.0&quot;,
+    driver:   &quot;CMake&quot;,
+    target:   &quot;engine_core&quot;,
+    includes: [&quot;include&quot;],
+}
 
 // 5. Multi-target application executable definition
-App := build.Executable(&quot;service-app&quot;, {
-    Entry:      &quot;src/main.cf&quot;,
-    Subsystem:  &quot;cli&quot;,
-    Name:       &quot;ServiceApp&quot;,
-    BundleId:   &quot;com.example.serviceapp&quot;,
-    Icon:       &quot;assets/icon.png&quot;,
-    Targets:    [&quot;native&quot;, &quot;wasm&quot;, &quot;ios-sim&quot;],
-    OutDir:     &quot;build&quot;,
-    WebProfile: &quot;auto&quot;,
-})
+app := build.Executable{
+    name:      &quot;service-app&quot;,
+    entry:     &quot;src/main.cf&quot;,
+    subsystem: &quot;cli&quot;,
+    out_dir:   &quot;build&quot;,
+    targets:   [&quot;native&quot;, &quot;wasm&quot;, &quot;ios-sim&quot;],
+    icon:      &quot;assets/icon.png&quot;,
+    deps:      [c_support, kv_store, remote_engine],
+    pre_build: [gen_tables],
+    apple: build.Apple{
+        app_name:  &quot;ServiceApp&quot;,
+        bundle_id: &quot;com.example.serviceapp&quot;,
+    },
+    web: build.Web{
+        profile: &quot;auto&quot;,
+    },
+}
 </code></pre>
 <h4 id="ch3-buildexecutable-dependency-builder-reference"><code>build.Executable</code> &amp; Dependency Builder Reference</h4>
+<p>Every <code>build.cf</code> v2 declaration is a typed struct literal with <code>snake_case</code> fields. Native linkage fields (<code>backend</code>, <code>deps</code>, <code>pre_build</code>, <code>sources</code>, <code>includes</code>, <code>defines</code>, <code>cflags</code>, <code>ldflags</code>, <code>pkg_config</code>, <code>libraries</code>, <code>link_libs</code>, <code>frameworks</code>, <code>swift_bridging_header</code>) are shared identically across <code>build.Package</code>, <code>build.Executable</code>, and <code>build.Test</code>.</p>
 <div class="table-wrap">
   <div class="table-scroll-cue">Scroll table &rarr;</div>
   <table>
     <thead>
-      <tr><th>Field / Builder</th><th>Type / Signature</th><th>Default / Config</th><th>Purpose</th></tr>
+      <tr><th>Field / Struct</th><th>Type</th><th>Default</th><th>Purpose</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Entry</code></td><td><code>str</code></td><td><code>&quot;main.cf&quot;</code></td><td>Entry <code>.cf</code> file containing <code>fn main()</code>.</td></tr>
-      <tr><td><code>Subsystem</code></td><td><code>str</code></td><td><code>&quot;auto&quot;</code></td><td><code>&quot;cli&quot;</code> (command-line binary) or <code>&quot;gui&quot;</code> (creates a macOS <code>.app</code> bundle and suppresses terminal console on Windows). Auto-switches to <code>&quot;gui&quot;</code> when <code>ext:webui</code> is imported.</td></tr>
-      <tr><td><code>OutDir</code></td><td><code>str</code></td><td><code>&quot;.&quot;</code> (project root)</td><td>Output directory where built binaries, <code>.app</code> bundles, and <code>.wasm</code> assets are written.</td></tr>
-      <tr><td><code>Name</code> / <code>AppName</code> &amp; <code>BundleId</code></td><td><code>str</code></td><td><code>&lt;target&gt;</code>, <code>&quot;com.cfire.&lt;name&gt;&quot;</code></td><td>Target binary/display name (<code>AppName</code>) and reverse-DNS <code>CFBundleIdentifier</code> for Apple bundle signing and Simulator launch.</td></tr>
-      <tr><td><code>Icon</code></td><td><code>str</code></td><td><code>&quot;&quot;</code></td><td>Path to a <code>.png</code>, <code>.svg</code>, <code>.icns</code>, or <code>.ico</code> icon; auto-generates <code>.icns</code> on macOS, <code>AppIcon60x60@2x.png</code> on iOS, and <code>.rc</code> resource icons on Windows.</td></tr>
-      <tr><td><code>Targets</code> &amp; <code>WebProfile</code></td><td><code>[]str</code>, <code>str</code></td><td><code>[&quot;native&quot;]</code>, <code>&quot;auto&quot;</code></td><td>Target triples (<code>&quot;native&quot;</code>, <code>&quot;wasm&quot;</code>, <code>&quot;ios-sim&quot;</code>, <code>&quot;ios&quot;</code>) and WASM shell profile (<code>&quot;canvas&quot;</code> or <code>&quot;cli&quot;</code>).</td></tr>
-      <tr><td><code>Sources</code>, <code>Includes</code>, <code>Defines</code>, <code>Flags</code></td><td><code>[]str</code> / <code>map</code></td><td><code>[]</code></td><td>Native C/C++ translation units compiled with the target, <code>-I</code> header directories forwarded to <code>import cpp</code>, <code>-D</code> macros, and extra compiler flags.</td></tr>
-      <tr><td><code>PkgConfig</code>, <code>Libraries</code>, <code>LinkLibs</code>, <code>Frameworks</code></td><td><code>str</code> / <code>[]str</code></td><td><code>[]</code></td><td><code>pkg-config</code> packages, <code>-l</code> linker libraries, path-based static archives (<code>.a</code> / <code>.lib</code>, mirroring CLI <code>--link-lib</code>, with <code>libtako</code> auto-detection), and Apple-only <code>-framework</code> flags (<code>Frameworks</code> is ignored on Linux and Windows targets).</td></tr>
-      <tr><td><code>Portable</code>, <code>Static</code>, <code>Universal</code>, <code>MacosMin</code>, <code>Backend</code></td><td><code>bool</code> / <code>str</code></td><td><code>false</code>, <code>&quot;&quot;</code>, <code>&quot;auto&quot;</code></td><td>Prefer static <code>.a</code> libs + rpath (<code>Portable</code>), strict static link (<code>Static</code>), macOS <code>arm64+x86_64</code> fat binary (<code>Universal</code>), minimum macOS deployment target (<code>&gt;= &quot;13.3&quot;</code>), and backend pin (<code>&quot;c&quot;</code>, <code>&quot;llvm&quot;</code>, <code>&quot;cpp&quot;</code>, or <code>&quot;auto&quot;</code>) for <code>build</code>/<code>test</code>.</td></tr>
-      <tr><td><code>UrlSchemes</code>, <code>SignIdentity</code>, <code>SignIdentifier</code>, <code>SignRequired</code>, <code>Entitlements</code></td><td><code>[]str</code>, <code>str</code>, <code>bool</code></td><td><code>[]</code>, <code>&quot;&quot;</code>, <code>false</code></td><td>Custom <code>CFBundleURLSchemes</code> entries, Apple <code>codesign</code> identity (<code>&quot;-&quot;</code> for ad-hoc), fixed Mach-O <code>--identifier</code> for standalone CLI binaries (falls back to <code>BundleId</code> then target name), strict vs soft-warning failure control (defaults to hard-fail under <code>--release</code> or explicit <code>--sign</code>), and <code>.entitlements</code> plist path.</td></tr>
-      <tr><td><code>RunEnv</code>, <code>RunArgs</code>, <code>RunWorkDir</code></td><td><code>map</code>, <code>[]str</code>, <code>str</code></td><td><code>{}</code>, <code>[]</code>, <code>&quot;&quot;</code></td><td>Default environment variables (process env takes precedence), default CLI arguments (replaced when <code>-- &lt;args&gt;</code> or empty <code>--</code> is passed), and working directory relative to <code>build.cf</code> for <code>cfire run</code>.</td></tr>
-      <tr><td><code>PostBuild</code></td><td><code>[]ref</code></td><td><code>[]</code></td><td>List of <code>build.Task</code> or <code>build.Step</code> hooks executed post-materialization after linking and signing an executable during <code>cfire build</code>.</td></tr>
-      <tr><td><code>build.Test(name, cfg)</code></td><td>Target</td><td><code>Entry</code>, <code>Backend</code>, <code>LinkLibs</code>, <code>Args</code>, <code>Params</code>, <code>Env</code>, <code>Inputs</code>, <code>Filter</code>, <code>Timeout</code>, <code>MemLimit</code>, <code>Release</code></td><td>Configures a parameterized test/benchmark target (<code>cfire test &lt;name&gt;</code> / <code>cfire bench &lt;name&gt;</code>); <code>Backend</code> pins the backend, <code>LinkLibs</code> links static archives by path, and <code>Inputs</code> tracks data files/directories/globs for result caching (<code>embed_bytes</code>/<code>embed_str</code> files are also tracked automatically).</td></tr>
-      <tr><td><code>build.Task(name, cfg)</code></td><td>Task</td><td><code>Description</code>, <code>DependsOn</code>, <code>Command</code>, <code>Args</code>, <code>Steps</code>, <code>WorkDir</code>, <code>Env</code>, <code>Inputs</code>, <code>Outputs</code></td><td>Declares an on-demand runnable task (<code>cfire task &lt;name&gt;</code>) with cycle-checked <code>DependsOn</code> (tasks, executables, tests, or <code>member:target</code> workspace targets), direct <code>argv</code> execution (no implicit shell), and optional <code>Inputs</code>/<code>Outputs</code> freshness skip (bypassed with <code>--force</code>).</td></tr>
-      <tr><td><code>build.Workspace(cfg)</code></td><td>Workspace</td><td><code>Members</code></td><td>Declares a root monorepo workspace listing explicit member project directories (<code>cfire check</code>, <code>test</code>, <code>build</code>, <code>fmt</code>, and <code>clean</code> fan out across members; filter with repeatable <code>--member</code>).</td></tr>
-      <tr><td><code>build.env(key [, def])</code>, <code>build.out(Target)</code>, <code>build.manifest_dir()</code>, <code>build.cfire_bin()</code></td><td>Helpers</td><td>—</td><td>Native manifest helpers returning env values, target output placeholders (<code>${target.&lt;Name&gt;.out}</code>), the <code>build.cf</code> directory, and the running <code>cfire</code> binary path without colliding with <code>cfire</code> string interpolation. Raw strings (backticks <code></code> <code>...</code> <code></code>) also expand <code>${manifest_dir}</code>, <code>${out_dir}</code>, <code>${target.&lt;Name&gt;.out}</code>, <code>${os}</code>, <code>${arch}</code>, <code>${cfire_bin}</code>, and <code>${env.&lt;VAR&gt;}</code> at task runtime.</td></tr>
-      <tr><td><code>build.CC(dir, cfg)</code></td><td>Builder</td><td><code>Sources</code>, <code>Includes</code>, <code>Defines</code></td><td>Compiles C/C++ sources into a SHA-256-cached static archive (<code>lib&lt;name&gt;.a</code>) and feeds <code>Includes</code> to the Clang AST bridge.</td></tr>
-      <tr><td><code>build.CMake(dir, cfg)</code></td><td>Builder</td><td><code>Target</code>, <code>Includes</code>, <code>Defines</code></td><td>Configures and builds a CMake subproject in <code>.cfire/cache/deps/</code> and links the target archive.</td></tr>
-      <tr><td><code>build.Make(dir, cfg)</code></td><td>Builder</td><td><code>Target</code>, <code>Includes</code>, <code>Defines</code></td><td>Runs <code>make -C &lt;dir&gt;</code> and links <code>lib&lt;Target&gt;.a</code>.</td></tr>
-      <tr><td><code>build.Git(url, cfg)</code> / <code>build.Archive</code></td><td>Builder</td><td><code>Tag</code>/<code>Commit</code>/<code>Sha256</code>, <code>Driver</code></td><td>Fetches remote dependency, pins cryptographic hashes in <code>cfire.lock</code>, and builds via <code>Driver</code> (vendor offline with <code>cfire vendor</code>).</td></tr>
-      <tr><td><code>build.Step(name, cfg)</code> / <code>build.Command</code></td><td>Step</td><td><code>Command</code>, <code>Args</code>, <code>Inputs</code>, <code>Outputs</code></td><td>Runs a custom pre-build command whenever <code>Inputs</code> are newer than <code>Outputs</code>.</td></tr>
+      <tr><td><code>name</code>, <code>entry</code>, <code>out_dir</code></td><td><code>str</code></td><td>binding name, <code>&quot;&quot;</code>, <code>&quot;.&quot;</code></td><td>Target binary name, entry <code>.cf</code> file containing <code>fn main()</code>, and output directory relative to <code>build.cf</code>.</td></tr>
+      <tr><td><code>subsystem</code>, <code>targets</code>, <code>backend</code></td><td><code>str</code>, <code>[]str</code>, <code>str</code></td><td><code>&quot;auto&quot;</code>, <code>[&quot;native&quot;]</code>, <code>&quot;auto&quot;</code></td><td><code>&quot;cli&quot;</code> / <code>&quot;gui&quot;</code> (auto-switches to <code>&quot;gui&quot;</code> for <code>ext:webui</code>), target list (<code>&quot;native&quot;</code>, <code>&quot;wasm&quot;</code>, <code>&quot;ios-sim&quot;</code>, <code>&quot;ios&quot;</code>, or triple), and backend pin (<code>&quot;c&quot;</code>, <code>&quot;llvm&quot;</code>, <code>&quot;cpp&quot;</code>, <code>&quot;auto&quot;</code>).</td></tr>
+      <tr><td><code>icon</code>, <code>version</code>, <code>resources</code></td><td><code>str</code>, <code>str</code>, <code>[]str</code></td><td><code>&quot;&quot;</code>, <code>&quot;&quot;</code>, <code>[]</code></td><td>Icon path (<code>.png</code>/<code>.svg</code>/<code>.icns</code>/<code>.ico</code>), semantic version string, and bundled resource files/directories.</td></tr>
+      <tr><td><code>portable</code>, <code>static_link</code>, <code>universal</code></td><td><code>bool</code></td><td><code>false</code></td><td>Prefer static <code>.a</code> libs + rpath, strict static link, or macOS <code>arm64+x86_64</code> fat binary.</td></tr>
+      <tr><td><code>deps</code>, <code>pre_build</code>, <code>post_build</code></td><td><code>[]ref</code></td><td><code>[]</code></td><td>Explicit <code>build.CC</code>/<code>CMake</code>/<code>Make</code>/<code>Ninja</code>/<code>Autotools</code>/<code>Git</code>/<code>Archive</code> deps and <code>build.Task</code> hooks (no implicit file-wide side effects; use <code>build.Package</code> for manifest-wide defaults).</td></tr>
+      <tr><td><code>sources</code>, <code>includes</code>, <code>defines</code>, <code>cflags</code>, <code>ldflags</code></td><td><code>[]str</code> / <code>map</code></td><td><code>[]</code> / <code>{}</code></td><td>Native C/C++/ObjC/Swift sources, <code>-I</code> dirs, <code>-D</code> macros, and extra compiler/linker flags.</td></tr>
+      <tr><td><code>pkg_config</code>, <code>libraries</code>, <code>link_libs</code>, <code>frameworks</code>, <code>swift_bridging_header</code></td><td><code>[]str</code> / <code>str</code></td><td><code>[]</code> / <code>&quot;&quot;</code></td><td><code>pkg-config</code> packages, <code>-l</code> libraries, path-based static archives (<code>.a</code> / <code>.lib</code>), Apple-only <code>-framework</code> flags, and Swift Objective-C bridging header.</td></tr>
+      <tr><td><code>run: build.Run{ args, env, work_dir }</code></td><td><code>build.Run</code></td><td>empty</td><td>Default CLI arguments, environment variables (process env takes precedence), and working directory for <code>cfire run</code>.</td></tr>
+      <tr><td><code>sign: build.Sign{ identity, identifier, required, team_id, entitlements, provisioning_profile }</code></td><td><code>build.Sign</code></td><td>empty</td><td>Apple <code>codesign</code> identity (<code>&quot;-&quot;</code> for ad-hoc), fixed Mach-O <code>--identifier</code>, strict failure flag, Team ID, entitlements plist, and provisioning profile.</td></tr>
+      <tr><td><code>apple: build.Apple{ bundle_id, app_name, build_number, macos_min, ios_min, device_family, orientations, url_schemes, privacy_manifest, scene_delegate, info_plist }</code></td><td><code>build.Apple</code></td><td>empty</td><td>macOS/iOS app bundle metadata (<code>CFBundleIdentifier</code>, display name, min OS versions, orientations, device family, URL schemes, and extra <code>Info.plist</code> keys).</td></tr>
+      <tr><td><code>web: build.Web{ profile }</code></td><td><code>build.Web</code></td><td><code>&quot;auto&quot;</code></td><td>WASM shell profile (<code>&quot;auto&quot;</code>, <code>&quot;canvas&quot;</code>, or <code>&quot;cli&quot;</code>).</td></tr>
+      <tr><td><code>build.Package{ ... }</code></td><td>Struct</td><td>empty</td><td>Manifest-wide defaults for <code>backend</code>, <code>deps</code>, <code>pre_build</code>, and all native linkage fields.</td></tr>
+      <tr><td><code>build.Workspace{ members }</code></td><td>Struct</td><td><code>[]</code></td><td>Declares a root monorepo workspace listing member project directories (<code>cfire check</code>, <code>test</code>, <code>build</code>, <code>fmt</code>, and <code>clean</code> fan out; filter with repeatable <code>--member</code>).</td></tr>
+      <tr><td><code>build.Test{ ... }</code></td><td>Struct</td><td><code>entry: &quot;.&quot;</code></td><td>Parameterized test/benchmark target (<code>name</code>, <code>entry</code>, <code>args</code>, <code>params</code>, <code>env</code>, <code>work_dir</code>, <code>inputs</code>, <code>filter</code>, <code>fuzz_runs</code>, <code>seed</code>, <code>bench_time</code>, <code>timeout</code>, <code>mem_limit</code>, <code>release</code>, <code>sanitize</code>, plus shared native fields).</td></tr>
+      <tr><td><code>build.Task{ ... }</code> / <code>build.Step{ ... }</code></td><td>Struct</td><td>empty</td><td>Runnable task (<code>name</code>, <code>description</code>, <code>depends_on</code>, <code>command</code>, <code>args</code>, <code>steps: [build.Step{ command, args, work_dir, env }]</code>, <code>work_dir</code>, <code>env</code>, <code>inputs</code>, <code>outputs</code>) executed directly without an implicit shell.</td></tr>
+      <tr><td><code>build.CC</code> / <code>build.CMake</code> / <code>build.Make</code> / <code>build.Ninja</code> / <code>build.Autotools</code></td><td>Struct</td><td>empty</td><td>Local native dependency (<code>dir</code>, <code>target</code>, <code>sources</code>, <code>includes</code>, <code>defines</code>, <code>cflags</code>, <code>swift_bridging_header</code>, <code>static_link</code>, optional <code>url</code>/<code>ref</code>/<code>sha256</code>/<code>policy</code>).</td></tr>
+      <tr><td><code>build.Git</code> / <code>build.Archive</code></td><td>Struct</td><td>empty</td><td>Remote pinned dependency (<code>url</code>, <code>ref</code>, <code>sha256</code>, <code>policy</code>, <code>driver</code>, <code>target</code>, <code>sources</code>, <code>includes</code>, <code>defines</code>, <code>cflags</code>, <code>swift_bridging_header</code>, <code>static_link</code>).</td></tr>
+      <tr><td><code>build.os()</code>, <code>build.arch()</code>, <code>build.env(key [, def])</code>, <code>build.out(target)</code>, <code>build.manifest_dir()</code>, <code>build.cfire_bin()</code></td><td>Helpers</td><td>—</td><td>Uniform manifest helpers (<code>build.arch()</code> returns <code>&quot;arm64&quot;</code>, <code>&quot;x86_64&quot;</code>, or <code>&quot;wasm32&quot;</code>). Combine directly with native <code>&quot;{expr}&quot;</code> string interpolation (backtick strings are strictly literal).</td></tr>
     </tbody>
   </table>
 </div>
@@ -4939,33 +4949,38 @@ using ContextHandle = ForeignContext*;
   </section>
   <section class="guide-topic" id="topic-ch11-orchestrating-c-cmake-make-libraries-in-buildcf" data-topic-id="ch11-orchestrating-c-cmake-make-libraries-in-buildcf" data-topic-title="Orchestrating C, CMake &amp; Make Libraries in build.cf" data-short-title="11.5 Native Libraries">
 <h3 class="guide-heading" id="ch11-orchestrating-c-cmake-make-libraries-in-buildcf"><span class="heading-hash">#</span><span class="heading-text">Orchestrating C, CMake &amp; Make Libraries in <code>build.cf</code></span></h3>
-<p>When your project combines <code>.cf</code> code with local C files (<code>build.CC</code>), a CMake subproject (<code>build.CMake</code>), or a Makefile archive (<code>build.Make</code>), declare them in <code>build.cf</code>. The build driver compiles each native dependency into <code>.cfire/cache/deps/</code>, forwards its <code>Includes</code> and <code>Defines</code> to the Clang AST bridge, and links the resulting static archives automatically:</p>
+<p>When your project combines <code>.cf</code> code with local C files (<code>build.CC</code>), a CMake subproject (<code>build.CMake</code>), or a Makefile archive (<code>build.Make</code>), declare them in <code>build.cf</code> and attach them via <code>deps</code>. The build driver compiles each native dependency into <code>.cfire/cache/deps/</code>, forwards its <code>includes</code> and <code>defines</code> to the Clang AST bridge, and links the resulting static archives automatically:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><code>package build
 
 import &quot;core:build&quot;
 
-FastCRC := build.CC(&quot;./c_deps/fastcrc&quot;, {
-    Sources:  [&quot;fastcrc.c&quot;],
-    Includes: [&quot;.&quot;],
-    Defines:  {&quot;FASTCRC_SEED&quot;: 42},
-})
+fast_crc := build.CC{
+    dir:      &quot;./c_deps/fastcrc&quot;,
+    sources:  [&quot;fastcrc.c&quot;],
+    includes: [&quot;.&quot;],
+    defines:  { FASTCRC_SEED: &quot;42&quot; },
+}
 
-KVStore := build.CMake(&quot;./vendor/libkv_cmake&quot;, {
-    Target:   &quot;kvstore&quot;,
-    Includes: [&quot;include&quot;],
-    Defines:  {&quot;KV_SALT&quot;: 42},
-})
+kv_store := build.CMake{
+    dir:      &quot;./vendor/libkv_cmake&quot;,
+    target:   &quot;kvstore&quot;,
+    includes: [&quot;include&quot;],
+    defines:  { KV_SALT: &quot;42&quot; },
+}
 
-VecMath := build.Make(&quot;./vendor/libmath_make&quot;, {
-    Target:   &quot;vecmath&quot;,
-    Includes: [&quot;include&quot;],
-    Defines:  {&quot;MATH_SCALE_BIAS&quot;: 1.0},
-})
+vec_math := build.Make{
+    dir:      &quot;./vendor/libmath_make&quot;,
+    target:   &quot;vecmath&quot;,
+    includes: [&quot;include&quot;],
+    defines:  { MATH_SCALE_BIAS: &quot;1.0&quot; },
+}
 
-App := build.Executable(&quot;hybrid-build-demo&quot;, {
-    Entry: &quot;main.cf&quot;,
-})
+app := build.Executable{
+    name:  &quot;hybrid-build-demo&quot;,
+    entry: &quot;main.cf&quot;,
+    deps:  [fast_crc, kv_store, vec_math],
+}
 </code></pre>
 <p>In <code>main.cf</code>, import all three headers directly via <code>import cpp</code>:</p>
 <div class="code-header"><span class="tag-cf">cfire (.cf)</span><button class="code-copy-btn" onclick="copyCode(this)">Copy</button></div>

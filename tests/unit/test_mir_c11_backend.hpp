@@ -2193,14 +2193,17 @@ void acc_free(void* h) { delete static_cast<Accumulator*>(h); }
         dir.file("cpp_bridge_app/build.cf", R"CF(package build
 import "core:build"
 
-CppBridge := build.CC("./c_deps/cppbridge", {
-    Sources: ["cpp_bridge.cpp"],
-    Includes: ["."],
-})
+cpp_bridge := build.CC{
+    dir: "./c_deps/cppbridge",
+    sources: ["cpp_bridge.cpp"],
+    includes: ["."],
+}
 
-App := build.Executable("cpp-bridge-demo", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name: "cpp-bridge-demo",
+    entry: "main.cf",
+    deps: [cpp_bridge],
+}
 )CF");
         auto cf_18b = dir.file("cpp_bridge_app/main.cf", R"CF(package main
 import c "cpp_bridge.h" as acc
@@ -2231,8 +2234,8 @@ fn main() {
             require(ej.has_value() && *ej == "c",
                 std::format("wave7b eject must select C11: {}", ej ? *ej : ej.error()));
             require(std::filesystem::exists(ej_dir / "main.c"), "wave7b eject writes main.c");
-            require(std::filesystem::exists(ej_dir / "vendor" / "CppBridge" / "cpp_bridge.cpp"),
-                "wave7b eject copies vendor/CppBridge/cpp_bridge.cpp");
+            require(std::filesystem::exists(ej_dir / "vendor" / "cpp_bridge" / "cpp_bridge.cpp"),
+                "wave7b eject copies vendor/cpp_bridge/cpp_bridge.cpp");
             int cmake_check = 0;
             (void)cfire::bridge::run_command_capture("which cmake", cmake_check);
             if (cmake_check == 0) {
@@ -2273,16 +2276,18 @@ extern "C" int32_t ns_upper_len(const char* s) {
         dir.file("apple_bridge_app/build.cf", R"CF(package build
 import "core:build"
 
-AppleBridge := build.CC("./c_deps/applebridge", {
-    Sources: ["apple_bridge.mm"],
-    Includes: ["."],
-    Frameworks: ["Foundation"],
-})
+apple_bridge := build.CC{
+    dir: "./c_deps/applebridge",
+    sources: ["apple_bridge.mm"],
+    includes: ["."],
+}
 
-App := build.Executable("apple-bridge-demo", {
-    Entry: "main.cf",
-    Frameworks: ["Foundation"],
-})
+app := build.Executable{
+    name: "apple-bridge-demo",
+    entry: "main.cf",
+    deps: [apple_bridge],
+    frameworks: ["Foundation"],
+}
 )CF");
         auto cf_18c = dir.file("apple_bridge_app/main.cf", R"CF(package main
 import c "apple_bridge.h" as macbr

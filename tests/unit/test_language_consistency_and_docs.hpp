@@ -92,13 +92,13 @@ fn main() {}
     }
     {
         ScopedTempDir dir("define_bad_manifest");
-        dir.file("build.cf", R"CF(package main
+        dir.file("build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name:    "bad_def",
-    Entry:   "main.cf",
-    Defines: { "1BAD_MACRO": "1" },
+    name:    "bad_def",
+    entry:   "main.cf",
+    defines: { "1BAD_MACRO": "1" },
 }
 )CF");
         dir.file("main.cf", "package main\nfn main() {}\n");
@@ -122,16 +122,18 @@ static inline int cfire_define_probe(void) { return CFIRE_SHARD_VAL + CFIRE_TOP_
 static inline int cfire_define_probe(void) { return 0; }
 #endif
 )H");
-        dir.file("build.cf", R"CF(package main
+        dir.file("build.cf", R"CF(package build
 import "core:build"
 
-top_def := build.Define("CFIRE_TOP_VAL", "10")
+pkg := build.Package{
+    defines: { CFIRE_TOP_VAL: "10" },
+}
 
 app := build.Executable{
-    Name:     "def_shard",
-    Entry:    "main.cf",
-    Includes: ["inc"],
-    Defines:  { CFIRE_SHARD_DEF: true, CFIRE_SHARD_VAL: 30 },
+    name:     "def_shard",
+    entry:    "main.cf",
+    includes: ["inc"],
+    defines:  { CFIRE_SHARD_DEF: true, CFIRE_SHARD_VAL: "30" },
 }
 )CF");
         dir.file("helper/helper.cf", R"CF(package helper
@@ -175,14 +177,14 @@ int cfire_impl_fn(void) { return 88; }
 #endif
 #endif
 )H");
-        dir.file("build.cf", R"CF(package main
+        dir.file("build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name:     "impl_app",
-    Entry:    "main.cf",
-    Includes: ["inc"],
-    Defines:  ["CFIRE_TEST_IMPLEMENTATION"],
+    name:     "impl_app",
+    entry:    "main.cf",
+    includes: ["inc"],
+    defines:  ["CFIRE_TEST_IMPLEMENTATION"],
 }
 )CF");
         dir.file("helper/helper.cf", R"CF(package helper
@@ -209,14 +211,16 @@ fn main() {
         dir.file("inc/custom_inc.h", R"H(#pragma once
 static inline int custom_inc_val(void) { return 77; }
 )H");
-        dir.file("build.cf", R"CF(package main
+        dir.file("build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name:     "inc_app",
-    Entry:    "main.cf",
-    AppName:  "Inc App",
-    Includes: ["inc"],
+    name:     "inc_app",
+    entry:    "main.cf",
+    includes: ["inc"],
+    apple: build.Apple{
+        app_name: "Inc App",
+    },
 }
 )CF");
         dir.file("main.cf", R"CF(package main
@@ -379,13 +383,13 @@ fn main() {
     {
         ScopedTempDir dir("hdr_cache");
         dir.file("inc/ver.h", "#pragma once\nstatic inline int hdr_ver(void) { return 10; }\n");
-        dir.file("build.cf", R"CF(package main
+        dir.file("build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name:     "hdr_cache",
-    Entry:    "main.cf",
-    Includes: ["inc"],
+    name:     "hdr_cache",
+    entry:    "main.cf",
+    includes: ["inc"],
 }
 )CF");
         dir.file("main.cf", R"CF(package main

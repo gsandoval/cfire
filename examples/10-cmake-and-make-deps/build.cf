@@ -2,18 +2,22 @@ package build
 
 import "core:build"
 
-KVStore := build.CMake("./vendor/libkv_cmake", {
-    Target: "kvstore",
-    Includes: ["include"],
-    Defines: {"KV_SALT": 42},
-})
+kv_store := build.CMake{
+    dir: "./vendor/libkv_cmake",
+    target: "kvstore",
+    includes: ["include"],
+    defines: {KV_SALT: "42"},
+}
 
-VecMath := build.Make("./vendor/libmath_make", {
-    Target: "vecmath",
-    Includes: ["include"],
-    Defines: {"MATH_SCALE_BIAS": 1.0},
-})
+vec_math := build.Make{
+    dir: "./vendor/libmath_make",
+    target: "vecmath",
+    includes: ["include"],
+    defines: {MATH_SCALE_BIAS: "1.0"},
+}
 
-App := build.Executable("hybrid-build-demo", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name: "hybrid-build-demo",
+    entry: "main.cf",
+    deps: [kv_store, vec_math],
+}

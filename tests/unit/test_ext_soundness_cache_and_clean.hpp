@@ -267,8 +267,8 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
         test_ext_soundness_detail::write_file_checked(proj / "build.cf",
             "package build\n"
             "import \"core:build\"\n"
-            "Cli := build.Executable(\"mycli\", { Entry: \"cli/main.cf\", OutDir: \".\" })\n"
-            "Gui := build.Executable(\"MyApp\", { Entry: \"src/drivers/gui/main.cf\", OutDir: \".\", Subsystem: \"gui\" })\n"
+            "cli := build.Executable{ name: \"mycli\", entry: \"cli/main.cf\", out_dir: \".\" }\n"
+            "gui := build.Executable{ name: \"MyApp\", entry: \"src/drivers/gui/main.cf\", out_dir: \".\", subsystem: \"gui\" }\n"
         );
         test_ext_soundness_detail::write_file_checked(proj / "cli" / "main.cf", "package main\nfn main() {}\n");
         test_ext_soundness_detail::write_file_checked(proj / "src" / "drivers" / "gui" / "main.cf", "package main\nfn main() {}\n");
@@ -368,7 +368,7 @@ void test_ext_soundness_cache_and_clean(const std::filesystem::path& rt_dir) {
         test_ext_soundness_detail::write_file_checked(mcp_ws.path / "build.cf",
             "package build\n"
             "import \"core:build\"\n"
-            "Pkg := build.Package({ Name: \"mcp_probe\", Includes: [\"inc\"], Defines: [\"ENABLE_MCP_PROBE=1\"] })\n"
+            "pkg := build.Package{ includes: [\"inc\"], defines: [\"ENABLE_MCP_PROBE=1\"] }\n"
         );
         test_ext_soundness_detail::write_file_checked(mcp_ws.path / "inc" / "probe_hdr.h",
             "#pragma once\n"

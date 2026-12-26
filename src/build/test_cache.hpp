@@ -91,7 +91,7 @@ struct TestSuiteDeps {
     auto ast = frontend::parse_source(suite_file.string(), *raw);
     if (!ast) return std::unexpected(ast.error());
 
-    // Pass non-null empty overlay map so package_loader skips side-effectful pre_build_commands during cache probing.
+    // Pass non-null empty overlay map so package_loader skips side-effectful pre_build tasks during cache probing.
     const std::unordered_map<std::string, std::string> dry_overlays;
     if (auto r = resolve_local_cf_imports(dir, *ast, plan, runtime_dir, /*test_mode=*/true, &dry_overlays); !r) {
         return std::unexpected(r.error());

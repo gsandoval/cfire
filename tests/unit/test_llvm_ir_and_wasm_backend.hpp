@@ -477,14 +477,17 @@ const char* mb_greeting(void) {
         tmp.file("c_bridge/build.cf", R"CF(package build
 import "core:build"
 
-MathBridge := build.CC(".", {
-    Sources: ["math_bridge.cpp"],
-    Includes: ["."],
-})
+math_bridge := build.CC{
+    dir: ".",
+    sources: ["math_bridge.cpp"],
+    includes: ["."],
+}
 
-App := build.Executable("math-bridge-demo", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name: "math-bridge-demo",
+    entry: "main.cf",
+    deps: [math_bridge],
+}
 )CF");
         auto main_cf = tmp.file("c_bridge/main.cf", R"CF(package main
 

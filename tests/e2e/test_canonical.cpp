@@ -240,7 +240,9 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
         }
 
         if (tc.name == "05-cmake-interop") {
-            require(plan->external_deps.size() == 2, "expected 2 external_deps from build.cf");
+            auto parsed_05 = cfire::build::parse_build_cf("examples/05-cmake-interop/build.cf");
+            require(parsed_05.has_value() && parsed_05->external_deps.size() == 2,
+                "expected 2 declared external_deps in examples/05-cmake-interop/build.cf");
             auto it = plan->cpp_headers.find("zstd.h");
             require(it != plan->cpp_headers.end(), "expected Clang AST index for zstd.h");
             if (it != plan->cpp_headers.end()) {
@@ -252,8 +254,8 @@ void test_end_to_end_canonical_examples(const std::filesystem::path& rt_dir) {
         if (tc.name == "08-multi-pkg-cc-build") {
             require(plan->local_cf_packages.size() == 1 && plan->local_cf_packages[0] == "./pkg/checksum",
                 "expected ./pkg/checksum in local_cf_packages");
-            require(plan->external_deps.size() == 1 && plan->external_deps[0].built_archive.ends_with("libFastCRC.a"),
-                "expected built static archive libFastCRC.a");
+            require(plan->external_deps.size() == 1 && plan->external_deps[0].built_archive.ends_with("libfast_crc.a"),
+                "expected built static archive libfast_crc.a");
             require(plan->cpp_headers.contains("fastcrc.h") &&
                     plan->cpp_headers["fastcrc.h"].symbols.contains("fastcrc_compute"),
                 "expected fastcrc_compute in Clang AST index for fastcrc.h");
@@ -351,7 +353,7 @@ void test_cinterop_codegen_and_eject(const std::filesystem::path& rt_dir) {
     require(ej_cc.has_value(), "eject_cmake(08-multi-pkg-cc-build)");
     auto cmake_cc_txt = cfire::build::read_file_text(eject_cc_dir / "CMakeLists.txt");
     require(cmake_cc_txt.has_value() &&
-            cmake_cc_txt->contains("add_library(FastCRC STATIC") &&
+            cmake_cc_txt->contains("add_library(fast_crc STATIC") &&
             cmake_cc_txt->contains("FASTCRC_SEED=42"),
         "ejected CMakeLists.txt build.CC static library check");
     std::filesystem::remove_all(eject_cc_dir);

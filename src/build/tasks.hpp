@@ -50,42 +50,7 @@ struct TaskExpandContext {
 };
 
 [[nodiscard]] inline auto resolve_self_cfire_binary(const std::filesystem::path& runtime_dir) -> std::filesystem::path {
-    std::error_code ec;
-#if defined(__APPLE__)
-    char ep[4096];
-    std::uint32_t sz = sizeof(ep);
-    if (_NSGetExecutablePath(ep, &sz) == 0) {
-        std::filesystem::path p(ep);
-        auto canon = std::filesystem::weakly_canonical(p, ec);
-        if (!ec && !canon.empty() && std::filesystem::is_regular_file(canon, ec)) return canon;
-        if (std::filesystem::is_regular_file(p, ec)) return p;
-    }
-#elif defined(__linux__)
-    char ep[4096];
-    ssize_t len = ::readlink("/proc/self/exe", ep, sizeof(ep) - 1);
-    if (len > 0) {
-        ep[len] = '\0';
-        std::filesystem::path p(ep);
-        if (std::filesystem::is_regular_file(p, ec)) return p;
-    }
-#elif defined(_WIN32)
-    wchar_t wep[4096];
-    DWORD wlen = ::GetModuleFileNameW(nullptr, wep, 4096);
-    if (wlen > 0 && wlen < 4096) {
-        std::filesystem::path p(std::wstring_view(wep, wlen));
-        if (std::filesystem::is_regular_file(p, ec)) return p;
-    }
-#endif
-    if (!runtime_dir.empty()) {
-        auto cand = runtime_dir.parent_path() /
-#if defined(_WIN32)
-            "cfire.exe";
-#else
-            "cfire";
-#endif
-        if (std::filesystem::is_regular_file(cand, ec)) return cand;
-    }
-    return std::filesystem::path("cfire");
+    return resolve_self_cfire_binary_for_manifest(runtime_dir);
 }
 
 #if defined(_WIN32)
@@ -236,82 +201,7 @@ struct TaskExpandContext {
     std::string_view input,
     const TaskExpandContext& ctx
 ) -> std::string {
-    std::string out;
-    out.reserve(input.size() + 16);
-    std::size_t i = 0;
-    while (i < input.size()) {
-        if (input[i] == '$' && i + 1 < input.size() && input[i + 1] == '{') {
-            auto end = input.find('}', i + 2);
-            if (end != std::string_view::npos) {
-                std::string_view key = input.substr(i + 2, end - (i + 2));
-                if (key == "manifest_dir") {
-                    out += ctx.manifest_dir;
-                    i = end + 1;
-                    continue;
-                }
-                if (key == "out_dir") {
-                    out += ctx.out_dir;
-                    i = end + 1;
-                    continue;
-                }
-                if (key == "os") {
-                    out += ctx.os;
-                    i = end + 1;
-                    continue;
-                }
-                if (key == "arch") {
-                    out += ctx.arch;
-                    i = end + 1;
-                    continue;
-                }
-                if (key == "cfire_bin") {
-                    out += ctx.cfire_bin;
-                    i = end + 1;
-                    continue;
-                }
-                if (key.starts_with("env.")) {
-                    std::string var(key.substr(4));
-                    if (const char* ev = std::getenv(var.c_str())) out += ev;
-                    i = end + 1;
-                    continue;
-                }
-                if (key.starts_with("target.") && key.ends_with(".out") && key.size() > 11) {
-                    std::string tname(key.substr(7, key.size() - 11));
-                    if (auto it = ctx.target_outputs.find(tname); it != ctx.target_outputs.end()) {
-                        out += it->second;
-                        i = end + 1;
-                        continue;
-                    }
-                }
-            }
-        }
-        out.push_back(input[i++]);
-    }
-    return out;
-}
-
-[[nodiscard]] inline auto resolve_exe_output_path(
-    const std::filesystem::path& manifest_dir,
-    const ExecutableSpec& exe,
-    const std::string& target_triple
-) -> std::filesystem::path {
-    std::string tgt = !target_triple.empty()
-        ? target_triple
-        : (!exe.targets.empty() ? exe.targets.front() : std::string("native"));
-    bool is_wasm_standalone = (tgt == "wasm32-unknown-unknown" || tgt == "wasm-standalone");
-    bool is_wasm = is_wasm_standalone || (tgt == "wasm" || tgt == "web" || tgt.starts_with("wasm32"));
-    std::filesystem::path base_out = exe.out_dir.empty() ? manifest_dir : (manifest_dir / exe.out_dir);
-    if (is_wasm_standalone) return base_out / (exe.name + ".wasm");
-    if (is_wasm) return base_out / (exe.name + ".html");
-    std::error_code ec;
-    auto cand = base_out / exe.name;
-    std::filesystem::path out_p = std::filesystem::is_directory(cand, ec) ? (cand / exe.name) : cand;
-    bool is_win = (tgt.find("windows") != std::string::npos || tgt.find("win32") != std::string::npos || tgt.find("mingw") != std::string::npos);
-#if defined(_WIN32)
-    if (tgt.empty() || tgt == "native") is_win = true;
-#endif
-    if (is_win && out_p.extension() != ".exe") out_p += ".exe";
-    return out_p;
+    return replace_build_markers(input, ctx.cfire_bin, ctx.target_outputs);
 }
 
 [[nodiscard]] inline auto make_task_expand_context(
@@ -332,7 +222,7 @@ struct TaskExpandContext {
 #elif defined(__APPLE__)
     os_name = "macos";
 #endif
-    std::string arch_name = "x64";
+    std::string arch_name = "x86_64";
 #if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
     arch_name = "arm64";
 #endif
@@ -493,6 +383,20 @@ inline void print_dry_run_step(
     std::error_code ec;
     auto abs_bin = std::filesystem::weakly_canonical(built_bin, ec);
     const std::string bin_s = (!ec && !abs_bin.empty()) ? abs_bin.string() : built_bin.string();
+    const std::string default_out = resolve_exe_output_path(manifest_dir, exe, target_triple).string();
+    auto abs_def = std::filesystem::weakly_canonical(default_out, ec);
+    const std::string def_s = (!ec && !abs_def.empty()) ? abs_def.string() : default_out;
+    auto rewrite_out = [&](std::string& s) {
+        if (bin_s == def_s) return;
+        for (const std::string* needle : {&def_s, &default_out}) {
+            if (needle->empty()) continue;
+            std::size_t pos = 0;
+            while ((pos = s.find(*needle, pos)) != std::string::npos) {
+                s.replace(pos, needle->size(), bin_s);
+                pos += bin_s.size();
+            }
+        }
+    };
     if (!exe.name.empty()) ctx.target_outputs[exe.name] = bin_s;
     if (!exe.var_name.empty()) ctx.target_outputs[exe.var_name] = bin_s;
 
@@ -505,39 +409,73 @@ inline void print_dry_run_step(
             }
         }
         if (matched_task) {
-            if (auto r = execute_single_task(*matched_task, ctx, manifest_dir, {}, dry_run, /*force=*/false); !r) {
+            TaskSpec eff_task = *matched_task;
+            if (bin_s != def_s) {
+                rewrite_out(eff_task.command);
+                for (auto& a : eff_task.args) rewrite_out(a);
+                rewrite_out(eff_task.work_dir);
+                for (auto& [_, v] : eff_task.env) rewrite_out(v);
+                for (auto& st : eff_task.steps) {
+                    rewrite_out(st.command);
+                    for (auto& a : st.args) rewrite_out(a);
+                    rewrite_out(st.work_dir);
+                    for (auto& [_, v] : st.env) rewrite_out(v);
+                }
+            }
+            if (auto r = execute_single_task(eff_task, ctx, manifest_dir, {}, dry_run, /*force=*/false); !r) {
                 return r;
             }
             continue;
         }
-        const PreBuildCommandSpec* matched_step = nullptr;
-        for (const auto& pb : parsed.pre_build_commands) {
-            if (pb.var_name == ref || pb.command == ref) {
-                matched_step = &pb;
-                break;
+        return std::unexpected(std::format("error: unknown post_build task '{}' on executable '{}'", ref, exe.name));
+    }
+    return {};
+}
+
+[[nodiscard]] inline auto run_pre_build_tasks(
+    const ParsedBuildCf& parsed,
+    const std::vector<std::string>& task_refs,
+    const std::filesystem::path& manifest_dir,
+    const std::filesystem::path& runtime_dir,
+    const std::string& target_triple,
+    std::vector<TaskSpec>* out_executed = nullptr
+) -> std::expected<void, std::string> {
+    if (task_refs.empty()) return {};
+    auto ctx = make_task_expand_context(parsed, manifest_dir, runtime_dir, target_triple);
+    auto find_task = [&](std::string_view ref) -> const TaskSpec* {
+        for (const auto& t : parsed.tasks) {
+            if (t.var_name == ref || t.name == ref) return &t;
+        }
+        return nullptr;
+    };
+    std::unordered_set<std::string> done;
+    std::vector<std::string> active;
+    auto visit = [&](auto& self, const TaskSpec& t) -> std::expected<void, std::string> {
+        const std::string label = !t.name.empty() ? t.name : t.var_name;
+        if (done.contains(label)) return {};
+        if (auto it = std::find(active.begin(), active.end(), label); it != active.end()) {
+            return std::unexpected(std::format("error: cyclic pre_build task dependency involving '{}'", label));
+        }
+        active.push_back(label);
+        for (const auto& dep_ref : t.depends_on) {
+            if (const auto* dt = find_task(dep_ref)) {
+                if (auto r = self(self, *dt); !r) { active.pop_back(); return r; }
             }
         }
-        if (matched_step) {
-            std::vector<std::string> argv;
-            argv.push_back(expand_task_placeholders(matched_step->command, ctx));
-            for (const auto& a : matched_step->args) argv.push_back(expand_task_placeholders(a, ctx));
-            std::filesystem::path wd = manifest_dir;
-            if (!matched_step->work_dir.empty()) {
-                wd = expand_task_placeholders(matched_step->work_dir, ctx);
-                if (wd.is_relative()) wd = manifest_dir / wd;
-            }
-            if (dry_run) {
-                std::println("[dry-run] PostBuild '{}':", ref);
-                print_dry_run_step(argv, wd, {});
-                continue;
-            }
-            int rc = run_direct_argv_live(argv, wd, {});
-            if (rc != 0) {
-                return std::unexpected(std::format("error: PostBuild hook '{}' exited with code {}", ref, rc));
-            }
-            continue;
+        active.pop_back();
+        done.insert(label);
+        if (auto r = execute_single_task(t, ctx, manifest_dir, {}, /*dry_run=*/false, /*force=*/false); !r) {
+            return r;
         }
-        return std::unexpected(std::format("error: unknown PostBuild hook '{}' on executable '{}'", ref, exe.name));
+        if (out_executed) out_executed->push_back(t);
+        return {};
+    };
+    for (const auto& ref : task_refs) {
+        const TaskSpec* t = find_task(ref);
+        if (!t) {
+            return std::unexpected(std::format("error: unknown pre_build task '{}'", ref));
+        }
+        if (auto r = visit(visit, *t); !r) return r;
     }
     return {};
 }

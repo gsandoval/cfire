@@ -503,29 +503,33 @@ inline void write_valid_rgba_png(const std::filesystem::path& path, uint32_t w, 
 
 inline void check_packaging_manifest_and_helpers([[maybe_unused]] const std::filesystem::path& rt_dir) {
     ScopedTempDir tmp("cfire_pkg_meta_unit");
-    auto bcf = tmp.file("full_manifest/build.cf", R"CF(package main
+    auto bcf = tmp.file("full_manifest/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "demo",
-    Entry: "main.cf",
-    AppName: "Demo & <App>",
-    BundleId: "com.example.demo",
-    Version: "2.4.1",
-    BuildNumber: "42",
-    Resources: ["assets", "config.json"],
-    IosMin: "16.4",
-    IosOrientations: ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeRight"],
-    IosDeviceFamily: [1],
-    ProvisioningProfile: "dev.mobileprovision",
-    Entitlements: "app.entitlements",
-    PrivacyManifest: "CustomPrivacy.xcprivacy",
-    SignIdentity: "Apple Development: Test",
-    InfoPlist: {
-        "NSCameraUsageDescription": "Scan cards & <QR>",
-        "UIStatusBarHidden": true,
-        "ITSAppUsesNonExemptEncryption": false
-    }
+    name: "demo",
+    entry: "main.cf",
+    version: "2.4.1",
+    resources: ["assets", "config.json"],
+    sign: build.Sign{
+        identity: "Apple Development: Test",
+        entitlements: "app.entitlements",
+        provisioning_profile: "dev.mobileprovision",
+    },
+    apple: build.Apple{
+        app_name: "Demo & <App>",
+        bundle_id: "com.example.demo",
+        build_number: "42",
+        ios_min: "16.4",
+        orientations: ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeRight"],
+        device_family: ["1"],
+        privacy_manifest: "CustomPrivacy.xcprivacy",
+        info_plist: {
+            "NSCameraUsageDescription": "Scan cards & <QR>",
+            "UIStatusBarHidden": true,
+            "ITSAppUsesNonExemptEncryption": false
+        },
+    },
 }
 )CF");
 
@@ -557,13 +561,13 @@ app := build.Executable{
     }
 
     // Empty explicit resources distinguishes `Resources: []` from omitted
-    auto empty_res_bcf = tmp.file("empty_res/build.cf", R"CF(package main
+    auto empty_res_bcf = tmp.file("empty_res/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "emptyres",
-    Entry: "main.cf",
-    Resources: []
+    name: "emptyres",
+    entry: "main.cf",
+    resources: []
 }
 )CF");
     auto parsed_empty = cfire::build::parse_build_cf(empty_res_bcf);
@@ -738,12 +742,12 @@ app := build.Executable{
 #if defined(__APPLE__)
     if (cfire::build::resolve_ios_sdk_path(true).has_value()) {
         auto kc_dir = tmp.subpath("kc_warn_proj");
-        (void)tmp.file("kc_warn_proj/build.cf", R"CF(package main
+        (void)tmp.file("kc_warn_proj/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "kcapp",
-    Entry: "main.cf"
+    name: "kcapp",
+    entry: "main.cf"
 }
 )CF");
         auto kc_cf = tmp.file("kc_warn_proj/main.cf", R"CF(package main
@@ -760,13 +764,15 @@ fn main() {
             require(has_faceid_warn, "core:keychain on iOS warns when NSFaceIDUsageDescription is unset");
         }
 
-        (void)tmp.file("kc_ok_proj/build.cf", R"CF(package main
+        (void)tmp.file("kc_ok_proj/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "kcok",
-    Entry: "main.cf",
-    InfoPlist: { "NSFaceIDUsageDescription": "Authenticate user" }
+    name: "kcok",
+    entry: "main.cf",
+    apple: build.Apple{
+        info_plist: { "NSFaceIDUsageDescription": "Authenticate user" },
+    },
 }
 )CF");
         auto kc_ok_cf = tmp.file("kc_ok_proj/main.cf", R"CF(package main
@@ -836,7 +842,7 @@ inline void check_cli_packaging_flags() {
 
     auto r_dev_nosign = run_cfire(std::format("run \"{}\" --ios-device 2>&1", cf.string()));
     require(r_dev_nosign.exit_code != 0 &&
-            (r_dev_nosign.output.contains("SignIdentity") || r_dev_nosign.output.contains("non-adhoc")),
+            (r_dev_nosign.output.contains("sign.identity") || r_dev_nosign.output.contains("SignIdentity") || r_dev_nosign.output.contains("non-adhoc")),
         std::format("cfire run --ios-device without signing identity fails fast (rc={}, out='{}')",
             r_dev_nosign.exit_code, r_dev_nosign.output));
 
@@ -851,13 +857,13 @@ inline void check_cli_packaging_flags() {
             "invalid --entitlements path fails cleanly");
 
         auto bad_res_dir = tmp.subpath("missing_res_proj");
-        (void)tmp.file("missing_res_proj/build.cf", R"CF(package main
+        (void)tmp.file("missing_res_proj/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "badres",
-    Entry: "main.cf",
-    Resources: ["does_not_exist_dir"]
+    name: "badres",
+    entry: "main.cf",
+    resources: ["does_not_exist_dir"]
 }
 )CF");
         auto bad_res_cf = tmp.file("missing_res_proj/main.cf", "package main\nfn main() { println(\"x\") }\n");
@@ -882,22 +888,24 @@ inline void check_apple_bundle_packaging_and_signing([[maybe_unused]] const std:
     auto spaced = tmp.subpath("App With Spaces");
     write_valid_rgba_png(spaced / "app_icon.png", 64, 64);
     (void)tmp.file("App With Spaces/assets/hello.txt", "bundle asset ok\n");
-    (void)tmp.file("App With Spaces/build.cf", R"CF(package main
+    (void)tmp.file("App With Spaces/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "SpaceApp",
-    Entry: "main.cf",
-    AppName: "Space & App",
-    BundleId: "com.cfire.spaceapp",
-    Version: "2.1.0",
-    BuildNumber: "77",
-    Icon: "app_icon.png",
-    Resources: ["assets"],
-    IosMin: "16.4",
-    IosOrientations: ["UIInterfaceOrientationPortrait"],
-    IosDeviceFamily: [1],
-    InfoPlist: { "NSFaceIDUsageDescription": "Sign in cleanly" }
+    name: "SpaceApp",
+    entry: "main.cf",
+    version: "2.1.0",
+    icon: "app_icon.png",
+    resources: ["assets"],
+    apple: build.Apple{
+        app_name: "Space & App",
+        bundle_id: "com.cfire.spaceapp",
+        build_number: "77",
+        ios_min: "16.4",
+        orientations: ["UIInterfaceOrientationPortrait"],
+        device_family: ["1"],
+        info_plist: { "NSFaceIDUsageDescription": "Sign in cleanly" },
+    },
 }
 )CF");
     auto spaced_cf = tmp.file("App With Spaces/main.cf", R"CF(package main
@@ -1087,15 +1095,17 @@ inline void check_windows_versioninfo_packaging([[maybe_unused]] const std::file
     auto cache_dir = ios_shared_cache_or(tmp);
     ScopedEnvGuard cache_guard("CFIRE_CACHE_DIR", cache_dir.string());
 
-    (void)tmp.file("build.cf", R"CF(package main
+    (void)tmp.file("build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "winmeta",
-    Entry: "main.cf",
-    AppName: "CfireWinMeta",
-    Version: "2.4.1",
-    BuildNumber: "42"
+    name: "winmeta",
+    entry: "main.cf",
+    version: "2.4.1",
+    apple: build.Apple{
+        app_name: "CfireWinMeta",
+        build_number: "42",
+    },
 }
 )CF");
     auto win_cf = tmp.file("main.cf", "package main\nfn main() {\n    println(\"winmeta-ok\")\n}\n");
@@ -1141,33 +1151,36 @@ os_tag := match build.os() {
 extra_libs := if is_linux && !is_win { ["m"] } else { [] }
 plat_cflags := if is_mac && is_arm { ["-DARCH_MAC_ARM=1"] } else { ["-DARCH_OTHER=1"] }
 
-GenStep := build.Step("gen_hdr", {
-    Command: "sh",
-    Args: ["-c", "echo '#define STEP_GENERATED 77' > step_gen.h"],
-    Outputs: ["step_gen.h"]
-})
+gen_step := build.Task{
+    name: "gen_hdr",
+    command: "sh",
+    args: ["-c", "echo '#define STEP_GENERATED 77' > step_gen.h"],
+    outputs: ["step_gen.h"],
+}
 
-App := build.Executable("condapp", {
-    Entry: "main.cf",
-    Includes: ["csrc"],
-    Sources: ["csrc/helper.c"],
-    Defines: [os_tag],
-    Frameworks: if is_mac { ["Foundation"] } else { [] },
-    Libraries: extra_libs + if is_win { ["ws2_32"] } else { [] },
-    CFlags: plat_cflags,
-    LDFlags: if is_linux { ["-Wl,--as-needed"] } else { [] },
-})
+app := build.Executable{
+    name: "condapp",
+    entry: "main.cf",
+    pre_build: [gen_step],
+    includes: ["csrc"],
+    sources: ["csrc/helper.c"],
+    defines: [os_tag],
+    frameworks: if is_mac { ["Foundation"] } else { [] },
+    libraries: extra_libs + if is_win { ["ws2_32"] } else { [] },
+    cflags: plat_cflags,
+    ldflags: if is_linux { ["-Wl,--as-needed"] } else { [] },
+}
 )CF");
 
     // 1. Target-triple conditional evaluation across macOS/Linux/Windows
     {
         auto pm = cfire::build::parse_build_cf(bcf, "arm64-apple-macos");
-        require(pm.has_value() && pm->executables.size() == 1 && pm->pre_build_commands.size() == 1,
+        require(pm.has_value() && pm->executables.size() == 1 && pm->tasks.size() == 1,
             std::format("CF-268: parse_build_cf(arm64-apple-macos) ok: {}", pm ? "" : pm.error()));
-        if (pm && !pm->executables.empty() && !pm->pre_build_commands.empty()) {
-            const auto& st = pm->pre_build_commands[0];
+        if (pm && !pm->executables.empty() && !pm->tasks.empty()) {
+            const auto& st = pm->tasks[0];
             require(st.command == "sh" && st.outputs.size() == 1 && st.outputs[0] == "step_gen.h",
-                "CF-268: build.Step parses Command/Args/Outputs identically to build.Command");
+                "CF-268: build.Task parses command/args/outputs cleanly");
             const auto& ex = pm->executables[0];
             require(ex.defines.size() == 1 && ex.defines[0] == "MAC_TARGET=1",
                 "CF-268: match build.os() evaluates arm64-apple-macos");
@@ -1206,10 +1219,11 @@ App := build.Executable("condapp", {
     {
         auto bad_bcf = tmp.file("bad/build.cf", R"CF(package build
 import "core:build"
-App := build.Executable("bad", {
-    Entry: "main.cf",
-    Libraries: [unknown_helper()],
-})
+app := build.Executable{
+    name: "bad",
+    entry: "main.cf",
+    libraries: [unknown_helper()],
+}
 )CF");
         auto bad_res = cfire::build::parse_build_cf(bad_bcf);
         require(!bad_res.has_value() && bad_res.error().contains("cfire/INVALID-BUILD-VALUE"),
@@ -1224,18 +1238,21 @@ App := build.Executable("bad", {
         (void)tmp.file("csrc/helper.h", "int helper_val(void);\n");
         auto bcf_e2e = tmp.file("e2e/build.cf", R"CF(package build
 import "core:build"
-Gen := build.Step("gen_hdr", {
-    Command: "/bin/sh",
-    Args: ["-c", "echo '#define STEP_GENERATED 77' > step_gen.h"],
-    Outputs: ["step_gen.h"]
-})
-App := build.Executable("cond_e2e", {
-    Entry: "main.cf",
-    Includes: ["csrc"],
-    Sources: ["csrc/helper.c"],
-    Defines: {"ARCH_NUM": if build.os() == "macos" || build.os() == "linux" { 10 } else { 0 }},
-    CFlags: ["-DCF_COND_CFLAG=3"],
-})
+gen := build.Task{
+    name: "gen_hdr",
+    command: "/bin/sh",
+    args: ["-c", "echo '#define STEP_GENERATED 77' > step_gen.h"],
+    outputs: ["step_gen.h"],
+}
+app := build.Executable{
+    name: "cond_e2e",
+    entry: "main.cf",
+    pre_build: [gen],
+    includes: ["csrc"],
+    sources: ["csrc/helper.c"],
+    defines: { ARCH_NUM: if build.os() == "macos" || build.os() == "linux" { "10" } else { "0" } },
+    cflags: ["-DCF_COND_CFLAG=3"],
+}
 )CF");
         (void)tmp.file("e2e/csrc/helper.h", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint helper_val(void);\n#ifdef __cplusplus\n}\n#endif\n");
         (void)tmp.file("e2e/csrc/helper.c", "#include \"../step_gen.h\"\nint helper_val(void) { return STEP_GENERATED + ARCH_NUM + CF_COND_CFLAG; }\n");
@@ -1279,13 +1296,14 @@ inline void check_swift_sources_haptics_icon_pch_and_ios_ai([[maybe_unused]] con
         (void)tmp.file("sw_app/build.cf", R"CF(package build
 import "core:build"
 
-App := build.Executable("sw_icon_test", {
-    Entry: "main.cf",
-    Icon: "assets/icon.svg",
-    SwiftBridgingHeader: "native/bridge.h",
-    Includes: ["native"],
-    Sources: ["native/math.swift", "native/helper.swift"],
-})
+app := build.Executable{
+    name: "sw_icon_test",
+    entry: "main.cf",
+    icon: "assets/icon.svg",
+    swift_bridging_header: "native/bridge.h",
+    includes: ["native"],
+    sources: ["native/math.swift", "native/helper.swift"],
+}
 )CF");
         auto main_cf = tmp.file("sw_app/main.cf", R"CF(package main
 import cpp "bridge.h"
@@ -1453,16 +1471,18 @@ inline void check_phase1_foundations(const std::filesystem::path& rt_dir) {
 inline const char* p1_cstr_valid() { return "hello_cstr"; }
 inline const char* p1_cstr_null() { return nullptr; }
 )H");
-    (void)p1_tmp.file("p1_app/build.cf", R"CF(package main
+    (void)p1_tmp.file("p1_app/build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "p1_app",
-    Entry: "main.cf",
-    Version: "3.2.1",
-    BuildNumber: "98",
-    SceneDelegate: "CustomScene",
-    Resources: ["res_data"]
+    name: "p1_app",
+    entry: "main.cf",
+    version: "3.2.1",
+    resources: ["res_data"],
+    apple: build.Apple{
+        build_number: "98",
+        scene_delegate: "CustomScene",
+    },
 }
 )CF");
     auto p1_cf = p1_tmp.file("p1_app/main.cf", R"CF(package main

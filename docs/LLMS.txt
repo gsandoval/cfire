@@ -11,7 +11,7 @@
   - Domain Extensions: `import "ext:<module>"` (e.g. `import "ext:ai"`, `import "ext:audio"`, `import "ext:compress/zstd"`, `import "ext:crypto/sodium"`, `import "ext:db/sqlite"`, `import "ext:net/ssh"`, `import "ext:tako"`, `import "ext:webui"`)
   - Note on Builtin Operations: Methods and associated items on `str`, numeric types, slices (`[]T`), and arrays (`[N]T`) live directly on values/types (`s.trim()`, `s.split(",")`, `xs.sort()`, `i32.parse(s)`, `i32.MAX`). Hash/sorted sets and maps live in `core:collections` (`collections.Set`, `collections.Map`, `collections.SortedSet`, `collections.SortedMap`). Legacy `import "core:str"` and `import "core:sort"` are retired (`cfire/RETIRED-API`).
   - Local package: `import "./path/to/pkg"`
-  - Foreign C/C++: `import c "header.h"` / `import c "header.h" as alias` (C11 AST bridge, stays on Flat-C11 `PureBackend`; wrap C++ `.cpp` or ObjC++ `.mm` libraries behind thin `extern "C"` headers compiled via `build.CC`) and `import cpp "header.hpp"` / `import cpp "header.hpp" as alias` (explicit `--backend=cpp` opt-in). Preprocessor defines and native linkage (`Defines`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `UrlSchemes`, and `SignIdentity`) belong declaratively in `build.cf` via `build.Executable`/`build.Package`/`build.Define`, or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`. Legacy `@pkg` and `@define` import attributes are retired via `cfire/RETIRED-API`.
+  - Foreign C/C++: `import c "header.h"` / `import c "header.h" as alias` (C11 AST bridge, stays on Flat-C11 `PureBackend`; wrap C++ `.cpp` or ObjC++ `.mm` libraries behind thin `extern "C"` headers compiled via `build.CC`) and `import cpp "header.hpp"` / `import cpp "header.hpp" as alias` (explicit `--backend=cpp` opt-in). Preprocessor defines and native linkage (`defines`, `pkg_config`, `libraries`, `link_libs`, `frameworks`, `includes`, `apple: build.Apple{ ... }`, and `sign: build.Sign{ ... }`) belong declaratively in `build.cf` via `build.Package{ ... }` or `build.Executable{ ... }`, or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`. Legacy `@pkg` and `@define` import attributes are retired via `cfire/RETIRED-API`.
 - Variable Declarations & Naming Conventions:
   - Immutable binding (including top-level constants): `x := 42`, `name: str = "cfire"` (no `const` keyword)
   - Mutable binding: `mut y := 10`, `mut count: i64 = 0`
@@ -62,7 +62,7 @@
   - Unit test blocks: `test "description" { ... }` (and parameterized `test "name" |x in expr| { ... }` or `|path: str = "./sample.txt"| { ... }`)
   - Property-based fuzz blocks: `fuzz "description" |x: i64, s: str| { ... }` (also accepts `|mode in expr, x: i64|` variations): runs dictionary seeds + deterministic PRNG iterations (`--fuzz-runs <N>`, `--seed <S>`) with automatic counterexample shrinking.
   - Statistical benchmarks: `bench "description" { black_box(work()) }` and parameterized `bench "name" |size in [64, 1024, 16384]| { ... }` or `|k in 1..=4|` or `|path in try get_inputs()|` or `|size: i64 = 64|`.
-  - Typed parameters (`|key: T [= default]|`) across `test`, `bench`, and `fuzz` bind from CLI (`--arg key=val` or `-- args...`) or `build.Test` `Params` / `Args` in `build.cf`.
+  - Typed parameters (`|key: T [= default]|`) across `test`, `bench`, and `fuzz` bind from CLI (`--arg key=val` or `-- args...`) or `build.Test{ params: ..., args: ... }` in `build.cf`.
   - Executable doc-tests & checks: fenced ` ```cf ` blocks inside `///` doc-comments with `assert(...)` / `assert_eq(...)`, open FD leak canary, and `[auto] json round-trip: <StructName>` tests.
 - Error (`T!`) & Optional (`T?`) Handling:
   - `val := try fallible()` (early return error on failure)
@@ -76,7 +76,7 @@
   - View & Loan Tracking (`cfire/USE-AFTER-FREE`, `cfire/DANGLING-RETURN`, `cfire/DANGLING-TEMPORARY`, `cfire/ITERATOR-INVALIDATION`): Mutating, reallocating, or moving a container while a view borrows from it or while iterating over it, or returning a view into a local/temporary, is rejected at compile time.
   - Type & Boundary Checks (`cfire/RECURSIVE-TYPE`, `cfire/UNSATISFIED-CONSTRAINT`, `cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`, `cfire/RETIRED-API`, `cfire/NULL-DEREF`): Direct or optional self-recursive value structs without `own[T]`/`shared[T]`/`[]T` indirection, non-matching interface constraints, pure-`.cf` raw pointers or `&T` references, and unguarded pointer dereferences are rejected at compile time.
   - Bounds, Arithmetic, Tags & Injection (`cfire/INDEX-OUT-OF-BOUNDS`, `cfire/DIVIDE-BY-ZERO`, `cfire/INVALID-STRUCT-TAG`, `cfire/SQL-INJECTION-RISK`, `cfire/SHELL-INJECTION-RISK`): Constant OOB indexing, div-by-zero, duplicate struct tags, and string-concatenated SQL/shell calls are diagnosed at compile time.
-- Foreign C/C++: `import c "hdr.h" [as alias]` (C11 `PureBackend`; pair with `build.CC` `.c`/`.cpp`/`.mm` `extern "C"` shims), `import cpp "hdr.hpp" [as alias]` (`--backend=cpp`) (defines in `build.cf` `Defines` or CLI `-DK=V`)
+- Foreign C/C++: `import c "hdr.h" [as alias]` (C11 `PureBackend`; pair with `build.CC{ ... }` `.c`/`.cpp`/`.mm` `extern "C"` shims), `import cpp "hdr.hpp" [as alias]` (`--backend=cpp`) (defines in `build.cf` `defines` or CLI `-DK=V`)
 - CLI Tooling:
   - `cfire init [--template cli|tako|webui] [--name <pkg>]` / `cfire new <dir> [--template cli|tako|webui]`: Scaffold a new `cfire` project (`build.cf`, `main.cf`, `main_test.cf`, `.gitignore`)
   - `cfire run [--web] [--ios] [--pkg-config <name>] [target]`: Run native binary, iOS Simulator (`--ios`), or WebAssembly app (`--web`)
@@ -308,74 +308,36 @@ Functions & Methods:
 - `fn (o: own[T]) release() -> *mut T`: Gives up ownership for C interop: returns the raw pointer and moves `o`, so any later use is `cfire/USE-AFTER-MOVE`. Not available on `shared[T]`.
 
 ### `import "core:build"` (alias: `build`)
-Declarative build manifest module (`build.cf`) for configuring packages (`build.Package`),
-native/GUI/WebAssembly/iOS executables (`build.Executable`, `build.App`), static/shared libraries
-(`build.Library`), pre-build codegen steps (`build.Step`, `build.Command`), C/C++ source targets
-(`build.CC`), external CMake/Make/Ninja/Git/Archive dependencies (`build.CMake`, `build.Make`,
-`build.Ninja`, `build.Git`, `build.Archive`), native pkg-config/library/include/define/framework
-settings (`build.PkgConfig`, `build.Link`, `build.Libraries`, `build.Include`, `build.Includes`,
-`build.Define`, `build.Defines`, `build.Frameworks`), and compile-time host/target queries
-(`build.os()`, `build.arch()`).
+Declarative `build.cf` v2 manifest module. Every declaration is a typed struct literal with
+`snake_case` fields (`build.Package`, `build.Workspace`, `build.Executable`, `build.Test`,
+`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.Apple`, `build.Web`, `build.CC`,
+`build.CMake`, `build.Make`, `build.Ninja`, `build.Autotools`, `build.Git`, `build.Archive`).
+Six helper functions (`build.os()`, `build.arch()`, `build.env()`, `build.out()`,
+`build.manifest_dir()`, `build.cfire_bin()`) work uniformly with native `"{expr}"` string
+interpolation across all manifest fields and execution contexts.
 Types:
-- `Package`: In `build.cf`: declares package metadata and manifest-level `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, and `Defines`.
-- `Executable`: In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`).
-- `App`: In `build.cf`: alias for `build.Executable(...)`.
-- `Library`: In `build.cf`: declares a static or shared library target.
-- `Task`: In `build.cf`: declares a named runnable workflow task (`build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })`).
-- `Workspace`: In `build.cf`: declares a multi-project monorepo workspace (`build.Workspace({ Members: [...] })`).
-- `TaskTarget`: In `build.cf`: what `build.Task` returns.
-- `WorkspaceTarget`: In `build.cf`: what `build.Workspace` returns.
-- `Test`: In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`).
-- `Step`: In `build.cf`: a code-generation step run when its inputs are newer than its outputs.
-- `CC`: In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`).
-- `CMake`: In `build.cf`: an external CMake project built as a dependency.
-- `Make`: In `build.cf`: an external Make project built as a dependency.
-- `Ninja`: In `build.cf`: an external Ninja project built as a dependency.
-- `Git`: In `build.cf`: a dependency fetched from a Git repository at a pinned revision.
-- `Archive`: In `build.cf`: a dependency fetched as a checksummed archive.
-- `Command`: In `build.cf`: a command run as part of the build.
-- `PkgConfig`: In `build.cf`: links one or more libraries found through pkg-config.
-- `Link`: In `build.cf`: links a library by name.
-- `Include`: In `build.cf`: adds a header search directory.
-- `Define`: In `build.cf`: adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`).
-- `Defines`: In `build.cf`: adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map).
-- `Libraries`: In `build.cf`: links one or more libraries by name.
-- `Includes`: In `build.cf`: adds one or more header search directories.
-- `Frameworks`: In `build.cf`: adds one or more Apple frameworks.
-- `Target`: In `build.cf`: what `build.Executable` and `build.Library` return.
-- `TestTarget`: In `build.cf`: what `build.Test` returns.
-- `StepTarget`: In `build.cf`: what `build.Step` and `build.Command` return.
-- `DepTarget`: In `build.cf`: what `build.CC`, `build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, and `build.Archive` return.
-- `PackageTarget`: In `build.cf`: what `build.Package` returns.
+- `Package`: Package-level manifest defaults in `build.cf` (`build.Package{ ... }`).
+- `Workspace`: Monorepo workspace configuration in `build.cf` (`build.Workspace{ members: [...] }`).
+- `Run`: Default runtime profile nested inside `build.Executable.run`.
+- `Sign`: Code signing configuration nested inside `build.Executable.sign`.
+- `Apple`: macOS/iOS app bundle configuration nested inside `build.Executable.apple`.
+- `Web`: WebAssembly shell configuration nested inside `build.Executable.web`.
+- `Step`: Typed command step inside `build.Task.steps` (`build.Step{ command: ..., args: [...] }`).
+- `Executable`: Executable target configuration in `build.cf` (`build.Executable{ ... }`).
+- `Test`: Test/benchmark suite configuration in `build.cf` (`build.Test{ ... }`).
+- `Task`: Runnable workflow task and pre/post-build hook in `build.cf` (`build.Task{ ... }`).
+- `CC`: C/C++/ObjC/Swift source dependency compiled to a static archive (`build.CC{ dir: ..., sources: [...] }`).
+- `CMake`: External CMake dependency (`build.CMake{ dir: ..., target: ... }`).
+- `Make`: External Make dependency (`build.Make{ dir: ..., target: ... }`).
+- `Ninja`: External Ninja dependency (`build.Ninja{ dir: ..., target: ... }`).
+- `Autotools`: External Autotools dependency (`build.Autotools{ dir: ..., target: ... }`).
+- `Git`: External pinned Git repository dependency (`build.Git{ url: ..., ref: ..., driver: ... }`).
+- `Archive`: External checksummed source archive dependency (`build.Archive{ url: ..., sha256: ..., driver: ... }`).
 Functions & Methods:
-- `fn Package(cfg: any, extra: any = none) -> PackageTarget` (call: `build.Package`): Declares package metadata and manifest-level native defaults (`Name`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `Defines`, `Entry`, `OutDir`). Parameters: `cfg: any` () `extra: any` ()
-- `fn Executable(name_or_cfg: any, cfg: any = none) -> Target` (call: `build.Executable`): Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Version`, `BuildNumber`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Resources`, `SceneDelegate`, `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn App(name_or_cfg: any, cfg: any = none) -> Target` (call: `build.App`): Alias for `build.Executable` declaring an application executable target. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Library(name_or_cfg: any, cfg: any = none) -> Target` (call: `build.Library`): Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Test(name_or_cfg: any, cfg: any = none) -> TestTarget` (call: `build.Test`): Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Step(name_or_cfg: any, cfg: any = none) -> StepTarget` (call: `build.Step`): Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn CC(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.CC`): Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn CMake(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.CMake`): Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`). Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Make(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.Make`): Declares an external GNU Make dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`). Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Ninja(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.Ninja`): Declares an external Ninja dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`). Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Git(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.Git`): Fetches a pinned Git dependency (`Url`, `Commit`/`Branch`/`Tag`, `Driver`, `Target`, `Includes`, `Flags`). Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Archive(name_or_cfg: any, cfg: any = none) -> DepTarget` (call: `build.Archive`): Fetches and verifies a source archive dependency (`Url`, `Sha256`, `Driver`, `Includes`, `Flags`). Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Command(name_or_cfg: any, cfg: any = none) -> StepTarget` (call: `build.Command`): Alias for `build.Step` declaring a custom pre-build command step. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Link(lib: str)` (call: `build.Link`): Adds a system library (`"sqlite3"`) or Apple framework (`"-framework Security"`) to the linker flags. Parameters: `lib: str` ()
-- `fn Include(dir: str)` (call: `build.Include`): Adds a relative or absolute header search directory (`-I<dir>`) for `import cpp` headers. Parameters: `dir: str` ()
-- `fn Define(key: str, value: any = "")` (call: `build.Define`): Adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`) for `import cpp` headers and native C/C++ sources. Parameters: `key: str` () `value: any` ()
-- `fn Defines(defs: any)` (call: `build.Defines`): Adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map) for `import cpp` headers and native targets. Parameters: `defs: any` ()
-- `fn PkgConfig(pkg: any)` (call: `build.PkgConfig`): Queries `pkg-config --cflags --libs` for a package name or list of package names (`str` or `[]str`) and links the resolved flags into the build. Parameters: `pkg: any` ()
-- `fn Libraries(libs: any)` (call: `build.Libraries`): Adds one or more native libraries (`str` or `[]str`) to the linker flags. Parameters: `libs: any` ()
-- `fn LinkLibs(paths: any)` (call: `build.LinkLibs`): Adds one or more explicit static/shared archive file paths (`str` or `[]str`, mirroring CLI `--link-lib`). Parameters: `paths: any` ()
-- `fn Includes(dirs: any)` (call: `build.Includes`): Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers. Parameters: `dirs: any` ()
-- `fn Frameworks(frameworks: any)` (call: `build.Frameworks`): Adds one or more Apple frameworks (`str` or `[]str`) on macOS/iOS builds. Parameters: `frameworks: any` ()
 - `fn os() -> str` (call: `build.os`): Returns the target operating system identifier (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`).
 - `fn arch() -> str` (call: `build.arch`): Returns the target CPU architecture identifier (`"arm64"`, `"x86_64"`, `"wasm32"`).
-- `fn Task(name_or_cfg: any, cfg: any = none) -> TaskTarget` (call: `build.Task`): Declares a named runnable task (`cfire task <name>`) with `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, and `Outputs`. Parameters: `name_or_cfg: any` () `cfg: any` ()
-- `fn Workspace(cfg: any) -> WorkspaceTarget` (call: `build.Workspace`): Declares a monorepo workspace listing member project directories (`Members: ["engine", "web"]`). Parameters: `cfg: any` ()
 - `fn env(key: str, default_val: str = "") -> str` (call: `build.env`): Reads an environment variable at manifest evaluation time (returning `default_val` when unset). Parameters: `key: str` () `default_val: str` ()
-- `fn out(target: any) -> str` (call: `build.out`): Returns the output binary path placeholder for a declared `Executable` target (resolved by `cfire task`). Parameters: `target: any` ()
+- `fn out(target: any) -> str` (call: `build.out`): Returns the output binary path for a declared `build.Executable` target across `Task`, `pre_build`, `post_build`, `run`, and `Test`. Parameters: `target: any` ()
 - `fn manifest_dir() -> str` (call: `build.manifest_dir`): Returns the directory containing the current `build.cf` manifest.
 - `fn cfire_bin() -> str` (call: `build.cfire_bin`): Returns the path of the running `cfire` compiler binary.
 

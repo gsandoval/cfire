@@ -486,9 +486,9 @@ private:
 import "core:build"
 
 app := build.Executable{
-    Name:     "cipher_raii_demo",
-    Entry:    "main.cf",
-    Includes: ["csrc"],
+    name:     "cipher_raii_demo",
+    entry:    "main.cf",
+    includes: ["csrc"],
 }
 )CF");
         dir.file("main.cf", R"CF(package main

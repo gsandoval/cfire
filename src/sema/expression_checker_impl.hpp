@@ -2454,6 +2454,12 @@
                     const ResolvedQualifier rq = resolve_qualifier_sema(qual);
                     const std::string rest = st->type_name.substr(dot + 1);
                     if (!rq.stdlib_ns.empty()) {
+                        if (rq.stdlib_ns == "build") {
+                            if (auto rh = cfire::build::schema::retired_build_type_hint(rest); !rh.empty()) {
+                                return finalize(emit_error(diag_at(e->line, e->col, "cfire/RETIRED-API",
+                                    std::format("'build.{}' has been retired; {}", rest, rh))));
+                            }
+                        }
                         const bool manifest = std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build";
                         if (std::string why = stdlib_type_name_problem(rq.stdlib_ns, rest, manifest); !why.empty()) {
                             return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNKNOWN-STDLIB-TYPE", why)));
@@ -2778,6 +2784,13 @@
 
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::check_literal_expr(const LiteralExpr& lit, int line, int col) -> std::expected<void, std::string> {
+        if (lit.kind == TokenKind::RawString &&
+            (std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build") &&
+            cfire::build::schema::contains_retired_build_placeholder(lit.value)) {
+            return emit_error(diag_at(line, col, "cfire/RETIRED-API",
+                "backtick `${...}` placeholders in build.cf have been retired; "
+                "use `build.env(...)`, `build.out(...)`, `build.manifest_dir()`, or `build.cfire_bin()` with native `\"{expr}\"` string interpolation"));
+        }
         if (lit.kind == TokenKind::String && lit.value.contains('{')) {
             lit.interp_snippets.clear();
             auto placeholders = scan_interpolation_placeholders(lit.value);
@@ -3435,6 +3448,13 @@
         for (const auto& f : st.fields) {
             auto fit = std::find_if(fields.begin(), fields.end(), [&](const StdlibStructField& sf) { return sf.name == f.name; });
             if (fit == fields.end()) {
+                if (sst.ns == "build") {
+                    if (auto rh = cfire::build::schema::retired_build_field_hint(sst.name, f.name); !rh.empty()) {
+                        if (auto r = emit_error(diag_at(f.value ? f.value->line : line, f.value ? f.value->col : col, "cfire/RETIRED-API",
+                            std::format("field '{}' on 'build.{}' has been retired; {}", f.name, sst.name, rh), {{"field", f.name}})); !r) return r;
+                        continue;
+                    }
+                }
                 std::string names;
                 for (const auto& sf : fields) names += (names.empty() ? "" : ", ") + std::string(sf.name);
                 if (auto r = emit_error(diag_at(f.value ? f.value->line : line, f.value ? f.value->col : col, "cfire/UNKNOWN-FIELD", std::format("struct '{}.{}' has no field '{}'; fields: {}", sst.ns, sst.name, f.name, names), {{"field", f.name}})); !r) return r;

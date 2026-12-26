@@ -141,7 +141,7 @@ CFIRE_LSP_FEAT_INLINE auto Server::compute_hover(const std::string& uri, int lin
         if (line >= 0 && static_cast<std::size_t>(line) < lines.size() && lines[static_cast<std::size_t>(line)].contains("@define")) {
             return "### Retired Attribute `@define(\"<KEY>\"[, \"<VAL>\"])`\n"
                    "`@define(...)` on `import` has been retired (`cfire/RETIRED-API`).\n\n"
-                   "Declare C/C++ preprocessor macro definitions declaratively in `build.cf` (`Defines: { KEY: \"VAL\" }`, `Defines: [\"KEY\"]`, or `build.Define(\"KEY\", \"VAL\")`) or pass `--define KEY=VAL` (`-DKEY=VAL`) for single-file builds.\n\n"
+                   "Declare C/C++ preprocessor macro definitions declaratively in `build.cf` (`defines: { KEY: \"VAL\" }`, `defines: [\"KEY\"]` inside `build.Package{ ... }` or `build.Executable{ ... }`) or pass `--define KEY=VAL` (`-DKEY=VAL`) for single-file builds.\n\n"
                    "**Example (`build.cf`):**\n```cf\nDefines: { STB_IMAGE_IMPLEMENTATION: true }\n```";
         }
     }

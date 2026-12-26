@@ -373,73 +373,84 @@ package build
 
 import "core:build"
 
-// 1. Pre-build code generation hook (runs only when Inputs are newer than Outputs)
-GenTables := build.Command("python3", {
-    Args:    ["scripts/gen_tables.py"],
-    Inputs:  ["scripts/schema.json"],
-    Outputs: ["src/generated_tables.cf"],
-})
+// 1. Pre-build code generation task (runs only when inputs are newer than outputs)
+gen_tables := build.Task{
+    name:    "gen-tables",
+    command: "python3",
+    args:    ["scripts/gen_tables.py"],
+    inputs:  ["scripts/schema.json"],
+    outputs: ["src/generated_tables.cf"],
+}
 
 // 2. Native C/C++ sources compiled into a cached static archive (.a)
-CSupport := build.CC("./vendor/fastcrc", {
-    Sources:  ["fastcrc.c"],
-    Includes: ["."],
-    Defines:  {"FASTCRC_SEED": 42},
-})
+c_support := build.CC{
+    dir:      "./vendor/fastcrc",
+    sources:  ["fastcrc.c"],
+    includes: ["."],
+    defines:  { FASTCRC_SEED: "42" },
+}
 
-// 3. External CMake subproject built and linked automatically
-KVStore := build.CMake("./vendor/libkv_cmake", {
-    Target:   "kvstore",
-    Includes: ["include"],
-    Defines:  {"KV_SALT": 42},
-})
+// 3. External CMake subproject built and linked automatically when listed in deps
+kv_store := build.CMake{
+    dir:      "./vendor/libkv_cmake",
+    target:   "kvstore",
+    includes: ["include"],
+    defines:  { KV_SALT: "42" },
+}
 
 // 4. Remote Git repository dependency (pinned in cfire.lock)
-RemoteEngine := build.Git("https://github.com/example/engine.git", {
-    Tag:      "v1.2.0",
-    Driver:   "CMake",
-    Target:   "engine_core",
-    Includes: ["include"],
-})
+remote_engine := build.Git{
+    url:      "https://github.com/example/engine.git",
+    ref:      "v1.2.0",
+    driver:   "CMake",
+    target:   "engine_core",
+    includes: ["include"],
+}
 
 // 5. Multi-target application executable definition
-App := build.Executable("service-app", {
-    Entry:      "src/main.cf",
-    Subsystem:  "cli",
-    Name:       "ServiceApp",
-    BundleId:   "com.example.serviceapp",
-    Icon:       "assets/icon.png",
-    Targets:    ["native", "wasm", "ios-sim"],
-    OutDir:     "build",
-    WebProfile: "auto",
-})
+app := build.Executable{
+    name:      "service-app",
+    entry:     "src/main.cf",
+    subsystem: "cli",
+    out_dir:   "build",
+    targets:   ["native", "wasm", "ios-sim"],
+    icon:      "assets/icon.png",
+    deps:      [c_support, kv_store, remote_engine],
+    pre_build: [gen_tables],
+    apple: build.Apple{
+        app_name:  "ServiceApp",
+        bundle_id: "com.example.serviceapp",
+    },
+    web: build.Web{
+        profile: "auto",
+    },
+}
 ```
 
 #### `build.Executable` & Dependency Builder Reference
 
-| Field / Builder | Type / Signature | Default / Config | Purpose |
+Every `build.cf` v2 declaration is a typed struct literal with `snake_case` fields. Native linkage fields (`backend`, `deps`, `pre_build`, `sources`, `includes`, `defines`, `cflags`, `ldflags`, `pkg_config`, `libraries`, `link_libs`, `frameworks`, `swift_bridging_header`) are shared identically across `build.Package`, `build.Executable`, and `build.Test`.
+
+| Field / Struct | Type | Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `Entry` | `str` | `"main.cf"` | Entry `.cf` file containing `fn main()`. |
-| `Subsystem` | `str` | `"auto"` | `"cli"` (command-line binary) or `"gui"` (creates a macOS `.app` bundle and suppresses terminal console on Windows). Auto-switches to `"gui"` when `ext:webui` is imported. |
-| `OutDir` | `str` | `"."` (project root) | Output directory where built binaries, `.app` bundles, and `.wasm` assets are written. |
-| `Name` / `AppName` & `BundleId` | `str` | `<target>`, `"com.cfire.<name>"` | Target binary/display name (`AppName`) and reverse-DNS `CFBundleIdentifier` for Apple bundle signing and Simulator launch. |
-| `Icon` | `str` | `""` | Path to a `.png`, `.svg`, `.icns`, or `.ico` icon; auto-generates `.icns` on macOS, `AppIcon60x60@2x.png` on iOS, and `.rc` resource icons on Windows. |
-| `Targets` & `WebProfile` | `[]str`, `str` | `["native"]`, `"auto"` | Target triples (`"native"`, `"wasm"`, `"ios-sim"`, `"ios"`) and WASM shell profile (`"canvas"` or `"cli"`). |
-| `Sources`, `Includes`, `Defines`, `Flags` | `[]str` / `map` | `[]` | Native C/C++ translation units compiled with the target, `-I` header directories forwarded to `import cpp`, `-D` macros, and extra compiler flags. |
-| `PkgConfig`, `Libraries`, `LinkLibs`, `Frameworks` | `str` / `[]str` | `[]` | `pkg-config` packages, `-l` linker libraries, path-based static archives (`.a` / `.lib`, mirroring CLI `--link-lib`, with `libtako` auto-detection), and Apple-only `-framework` flags (`Frameworks` is ignored on Linux and Windows targets). |
-| `Portable`, `Static`, `Universal`, `MacosMin`, `Backend` | `bool` / `str` | `false`, `""`, `"auto"` | Prefer static `.a` libs + rpath (`Portable`), strict static link (`Static`), macOS `arm64+x86_64` fat binary (`Universal`), minimum macOS deployment target (`>= "13.3"`), and backend pin (`"c"`, `"llvm"`, `"cpp"`, or `"auto"`) for `build`/`test`. |
-| `UrlSchemes`, `SignIdentity`, `SignIdentifier`, `SignRequired`, `Entitlements` | `[]str`, `str`, `bool` | `[]`, `""`, `false` | Custom `CFBundleURLSchemes` entries, Apple `codesign` identity (`"-"` for ad-hoc), fixed Mach-O `--identifier` for standalone CLI binaries (falls back to `BundleId` then target name), strict vs soft-warning failure control (defaults to hard-fail under `--release` or explicit `--sign`), and `.entitlements` plist path. |
-| `RunEnv`, `RunArgs`, `RunWorkDir` | `map`, `[]str`, `str` | `{}`, `[]`, `""` | Default environment variables (process env takes precedence), default CLI arguments (replaced when `-- <args>` or empty `--` is passed), and working directory relative to `build.cf` for `cfire run`. |
-| `PostBuild` | `[]ref` | `[]` | List of `build.Task` or `build.Step` hooks executed post-materialization after linking and signing an executable during `cfire build`. |
-| `build.Test(name, cfg)` | Target | `Entry`, `Backend`, `LinkLibs`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `Timeout`, `MemLimit`, `Release` | Configures a parameterized test/benchmark target (`cfire test <name>` / `cfire bench <name>`); `Backend` pins the backend, `LinkLibs` links static archives by path, and `Inputs` tracks data files/directories/globs for result caching (`embed_bytes`/`embed_str` files are also tracked automatically). |
-| `build.Task(name, cfg)` | Task | `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, `Outputs` | Declares an on-demand runnable task (`cfire task <name>`) with cycle-checked `DependsOn` (tasks, executables, tests, or `member:target` workspace targets), direct `argv` execution (no implicit shell), and optional `Inputs`/`Outputs` freshness skip (bypassed with `--force`). |
-| `build.Workspace(cfg)` | Workspace | `Members` | Declares a root monorepo workspace listing explicit member project directories (`cfire check`, `test`, `build`, `fmt`, and `clean` fan out across members; filter with repeatable `--member`). |
-| `build.env(key [, def])`, `build.out(Target)`, `build.manifest_dir()`, `build.cfire_bin()` | Helpers | — | Native manifest helpers returning env values, target output placeholders (`${target.<Name>.out}`), the `build.cf` directory, and the running `cfire` binary path without colliding with `cfire` string interpolation. Raw strings (backticks `` `...` ``) also expand `${manifest_dir}`, `${out_dir}`, `${target.<Name>.out}`, `${os}`, `${arch}`, `${cfire_bin}`, and `${env.<VAR>}` at task runtime. |
-| `build.CC(dir, cfg)` | Builder | `Sources`, `Includes`, `Defines` | Compiles C/C++ sources into a SHA-256-cached static archive (`lib<name>.a`) and feeds `Includes` to the Clang AST bridge. |
-| `build.CMake(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Configures and builds a CMake subproject in `.cfire/cache/deps/` and links the target archive. |
-| `build.Make(dir, cfg)` | Builder | `Target`, `Includes`, `Defines` | Runs `make -C <dir>` and links `lib<Target>.a`. |
-| `build.Git(url, cfg)` / `build.Archive` | Builder | `Tag`/`Commit`/`Sha256`, `Driver` | Fetches remote dependency, pins cryptographic hashes in `cfire.lock`, and builds via `Driver` (vendor offline with `cfire vendor`). |
-| `build.Step(name, cfg)` / `build.Command` | Step | `Command`, `Args`, `Inputs`, `Outputs` | Runs a custom pre-build command whenever `Inputs` are newer than `Outputs`. |
+| `name`, `entry`, `out_dir` | `str` | binding name, `""`, `"."` | Target binary name, entry `.cf` file containing `fn main()`, and output directory relative to `build.cf`. |
+| `subsystem`, `targets`, `backend` | `str`, `[]str`, `str` | `"auto"`, `["native"]`, `"auto"` | `"cli"` / `"gui"` (auto-switches to `"gui"` for `ext:webui`), target list (`"native"`, `"wasm"`, `"ios-sim"`, `"ios"`, or triple), and backend pin (`"c"`, `"llvm"`, `"cpp"`, `"auto"`). |
+| `icon`, `version`, `resources` | `str`, `str`, `[]str` | `""`, `""`, `[]` | Icon path (`.png`/`.svg`/`.icns`/`.ico`), semantic version string, and bundled resource files/directories. |
+| `portable`, `static_link`, `universal` | `bool` | `false` | Prefer static `.a` libs + rpath, strict static link, or macOS `arm64+x86_64` fat binary. |
+| `deps`, `pre_build`, `post_build` | `[]ref` | `[]` | Explicit `build.CC`/`CMake`/`Make`/`Ninja`/`Autotools`/`Git`/`Archive` deps and `build.Task` hooks (no implicit file-wide side effects; use `build.Package` for manifest-wide defaults). |
+| `sources`, `includes`, `defines`, `cflags`, `ldflags` | `[]str` / `map` | `[]` / `{}` | Native C/C++/ObjC/Swift sources, `-I` dirs, `-D` macros, and extra compiler/linker flags. |
+| `pkg_config`, `libraries`, `link_libs`, `frameworks`, `swift_bridging_header` | `[]str` / `str` | `[]` / `""` | `pkg-config` packages, `-l` libraries, path-based static archives (`.a` / `.lib`), Apple-only `-framework` flags, and Swift Objective-C bridging header. |
+| `run: build.Run{ args, env, work_dir }` | `build.Run` | empty | Default CLI arguments, environment variables (process env takes precedence), and working directory for `cfire run`. |
+| `sign: build.Sign{ identity, identifier, required, team_id, entitlements, provisioning_profile }` | `build.Sign` | empty | Apple `codesign` identity (`"-"` for ad-hoc), fixed Mach-O `--identifier`, strict failure flag, Team ID, entitlements plist, and provisioning profile. |
+| `apple: build.Apple{ bundle_id, app_name, build_number, macos_min, ios_min, device_family, orientations, url_schemes, privacy_manifest, scene_delegate, info_plist }` | `build.Apple` | empty | macOS/iOS app bundle metadata (`CFBundleIdentifier`, display name, min OS versions, orientations, device family, URL schemes, and extra `Info.plist` keys). |
+| `web: build.Web{ profile }` | `build.Web` | `"auto"` | WASM shell profile (`"auto"`, `"canvas"`, or `"cli"`). |
+| `build.Package{ ... }` | Struct | empty | Manifest-wide defaults for `backend`, `deps`, `pre_build`, and all native linkage fields. |
+| `build.Workspace{ members }` | Struct | `[]` | Declares a root monorepo workspace listing member project directories (`cfire check`, `test`, `build`, `fmt`, and `clean` fan out; filter with repeatable `--member`). |
+| `build.Test{ ... }` | Struct | `entry: "."` | Parameterized test/benchmark target (`name`, `entry`, `args`, `params`, `env`, `work_dir`, `inputs`, `filter`, `fuzz_runs`, `seed`, `bench_time`, `timeout`, `mem_limit`, `release`, `sanitize`, plus shared native fields). |
+| `build.Task{ ... }` / `build.Step{ ... }` | Struct | empty | Runnable task (`name`, `description`, `depends_on`, `command`, `args`, `steps: [build.Step{ command, args, work_dir, env }]`, `work_dir`, `env`, `inputs`, `outputs`) executed directly without an implicit shell. |
+| `build.CC` / `build.CMake` / `build.Make` / `build.Ninja` / `build.Autotools` | Struct | empty | Local native dependency (`dir`, `target`, `sources`, `includes`, `defines`, `cflags`, `swift_bridging_header`, `static_link`, optional `url`/`ref`/`sha256`/`policy`). |
+| `build.Git` / `build.Archive` | Struct | empty | Remote pinned dependency (`url`, `ref`, `sha256`, `policy`, `driver`, `target`, `sources`, `includes`, `defines`, `cflags`, `swift_bridging_header`, `static_link`). |
+| `build.os()`, `build.arch()`, `build.env(key [, def])`, `build.out(target)`, `build.manifest_dir()`, `build.cfire_bin()` | Helpers | — | Uniform manifest helpers (`build.arch()` returns `"arm64"`, `"x86_64"`, or `"wasm32"`). Combine directly with native `"{expr}"` string interpolation (backtick strings are strictly literal). |
 
 ### Complete CLI Command Reference
 Every tool in the `cfire` workflow lives inside the single `cfire` binary:
@@ -1914,34 +1925,39 @@ using ContextHandle = ForeignContext*;
 Because `import cpp "opaque_handle.hpp"` imports `ContextHandle` as a nominal value handle, `.cf` code can hold and pass `h: cpp.ContextHandle` directly without introducing raw pointer syntax into `.cf`.
 
 ### Orchestrating C, CMake & Make Libraries in `build.cf`
-When your project combines `.cf` code with local C files (`build.CC`), a CMake subproject (`build.CMake`), or a Makefile archive (`build.Make`), declare them in `build.cf`. The build driver compiles each native dependency into `.cfire/cache/deps/`, forwards its `Includes` and `Defines` to the Clang AST bridge, and links the resulting static archives automatically:
+When your project combines `.cf` code with local C files (`build.CC`), a CMake subproject (`build.CMake`), or a Makefile archive (`build.Make`), declare them in `build.cf` and attach them via `deps`. The build driver compiles each native dependency into `.cfire/cache/deps/`, forwards its `includes` and `defines` to the Clang AST bridge, and links the resulting static archives automatically:
 
 ```cfire
 package build
 
 import "core:build"
 
-FastCRC := build.CC("./c_deps/fastcrc", {
-    Sources:  ["fastcrc.c"],
-    Includes: ["."],
-    Defines:  {"FASTCRC_SEED": 42},
-})
+fast_crc := build.CC{
+    dir:      "./c_deps/fastcrc",
+    sources:  ["fastcrc.c"],
+    includes: ["."],
+    defines:  { FASTCRC_SEED: "42" },
+}
 
-KVStore := build.CMake("./vendor/libkv_cmake", {
-    Target:   "kvstore",
-    Includes: ["include"],
-    Defines:  {"KV_SALT": 42},
-})
+kv_store := build.CMake{
+    dir:      "./vendor/libkv_cmake",
+    target:   "kvstore",
+    includes: ["include"],
+    defines:  { KV_SALT: "42" },
+}
 
-VecMath := build.Make("./vendor/libmath_make", {
-    Target:   "vecmath",
-    Includes: ["include"],
-    Defines:  {"MATH_SCALE_BIAS": 1.0},
-})
+vec_math := build.Make{
+    dir:      "./vendor/libmath_make",
+    target:   "vecmath",
+    includes: ["include"],
+    defines:  { MATH_SCALE_BIAS: "1.0" },
+}
 
-App := build.Executable("hybrid-build-demo", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name:  "hybrid-build-demo",
+    entry: "main.cf",
+    deps:  [fast_crc, kv_store, vec_math],
+}
 ```
 
 In `main.cf`, import all three headers directly via `import cpp`:

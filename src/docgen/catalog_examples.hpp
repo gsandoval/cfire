@@ -7,22 +7,21 @@ namespace cfire::doc::detail {
 
 [[nodiscard]] inline auto module_practical_example(std::string_view mod) -> std::string_view {
     if (mod == "core:build") {
-        return R"CF(package main
+        return R"CF(package build
 
 import "core:build"
 
 // Declarative desktop GUI & CLI build manifest (`build.cf`)
-app := build.Executable("Flint", {
-    Entry: "src/main.cf",
-    Subsystem: "gui",
-    OutDir: "build",
-    BundleId: "dev.flint.app",
-    Icon: "assets/icon.png",
-    Targets: ["native"]
-})
-
-fn main() {
-    println("Target OS: {}, Arch: {}", build.os(), build.arch())
+app := build.Executable{
+    name:      "flint",
+    entry:     "src/main.cf",
+    subsystem: "gui",
+    out_dir:   "build",
+    icon:      "assets/icon.png",
+    targets:   ["native"],
+    apple: build.Apple{
+        bundle_id: "dev.flint.app",
+    },
 })CF";
     }
     if (mod == "core:fs") {

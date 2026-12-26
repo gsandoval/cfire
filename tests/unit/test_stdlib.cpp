@@ -125,14 +125,17 @@ void test_buildsys_incremental_caching([[maybe_unused]] const std::filesystem::p
 
 import "core:build"
 
-DemoApp := build.Executable("demo-desktop", {
-    Entry: "src/main.cf",
-    Subsystem: "gui",
-    Name: "Demo App",
-    BundleId: "com.example.demo",
-    Icon: "assets/icon.png",
-    Targets: ["native", "wasm"],
-})
+demo_app := build.Executable{
+    name: "demo-desktop",
+    entry: "src/main.cf",
+    subsystem: "gui",
+    icon: "assets/icon.png",
+    targets: ["native", "wasm"],
+    apple: build.Apple{
+        app_name: "Demo App",
+        bundle_id: "com.example.demo",
+    },
+}
 )";
     }
     auto parsed_bcf = cfire::build::parse_build_cf(build_cf_path);
@@ -802,10 +805,10 @@ void test_relocatable_cmake_ejection([[maybe_unused]] const std::filesystem::pat
     std::filesystem::remove_all(tmp_eject);
     auto ej = cfire::build::eject_cmake("examples/08-multi-pkg-cc-build/main.cf", rt_dir, tmp_eject);
     require(ej.has_value(), "eject_cmake for 08-multi-pkg-cc-build");
-    require(std::filesystem::exists(tmp_eject / "vendor" / "FastCRC" / "fastcrc.c"),
-        "vendor companion tree FastCRC mirrored into ejected folder");
+    require(std::filesystem::exists(tmp_eject / "vendor" / "fast_crc" / "fastcrc.c"),
+        "vendor companion tree fast_crc mirrored into ejected folder");
     auto cmake_content = cfire::build::read_file_text(tmp_eject / "CMakeLists.txt");
-    require(cmake_content.has_value() && cmake_content->contains("vendor/FastCRC/fastcrc.c"),
+    require(cmake_content.has_value() && cmake_content->contains("vendor/fast_crc/fastcrc.c"),
         "CMakeLists.txt references relocatable vendor relative path");
 
     // Test CMake configure if cmake binary exists on system
@@ -1485,9 +1488,14 @@ void test_recursive_package_resolution([[maybe_unused]] const std::filesystem::p
 pub fn helper_b() -> i32 { return 42 }
 )");
     tmp_ws.file("pkg_b/build.cf", R"(package build
-helper_lib := build.CC("helper_c", {
-Sources: ["helper.c"]
-})
+import "core:build"
+helper_lib := build.CC{
+    dir: "helper_c",
+    sources: ["helper.c"],
+}
+pkg := build.Package{
+    deps: [helper_lib],
+}
 )");
     tmp_ws.file("pkg_b/helper.c", "int helper_c_fn() { return 100; }\n");
 
@@ -1520,12 +1528,17 @@ void test_pre_build_codegen_hooks([[maybe_unused]] const std::filesystem::path& 
     std::println("=== RUN   test_pre_build_codegen_hooks");
     ScopedTempDir tmp_hook_ws("cfire_prebuild_hook");
 
-    // build.cf declaring pre-build Command
+    // build.cf declaring pre_build Task
     tmp_hook_ws.file("build.cf", R"(package build
-gen_hook := build.Command("/bin/sh", {
-Args: ["-c", "echo 'package main' > generated.cf && echo 'fn gen_code() -> i32 { return 777 }' >> generated.cf"],
-Outputs: ["generated.cf"]
-})
+import "core:build"
+gen_hook := build.Task{
+    command: "/bin/sh",
+    args: ["-c", "echo 'package main' > generated.cf && echo 'fn gen_code() -> i32 { return 777 }' >> generated.cf"],
+    outputs: ["generated.cf"],
+}
+pkg := build.Package{
+    pre_build: [gen_hook],
+}
 )");
 
     auto main_cf = tmp_hook_ws.file("main.cf", R"(package main

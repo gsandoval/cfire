@@ -18,6 +18,7 @@
 #include "codegen/c11_emitter.hpp"
 #include "codegen/llvm_emitter.hpp"
 #include "build/deps.hpp"
+#include "build/tasks.hpp"
 #include "build/lib_cache.hpp"
 #include "build/package_loader.hpp"
 #include "build/wasm_shell.hpp"
@@ -398,11 +399,11 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     const bool is_workspace_only =
         !parsed->workspace_members.empty() &&
         parsed->executables.empty() && parsed->tests.empty() &&
+        parsed->deps.empty() && parsed->pre_build.empty() &&
         parsed->pkg_config.empty() && parsed->libraries.empty() && parsed->link_libs.empty() &&
         parsed->frameworks.empty() && parsed->includes.empty() && parsed->defines.empty() &&
         parsed->cflags.empty() && parsed->ldflags.empty() && parsed->sources.empty() &&
-        parsed->external_deps.empty() && parsed->pre_build_commands.empty() &&
-        parsed->backend.empty();
+        parsed->external_deps.empty() && parsed->backend.empty();
     if (is_workspace_only) return {};
     auto bcf_parent = found_bcf.parent_path();
     plan.manifest_dir = bcf_parent.empty() ? std::string(".") : bcf_parent.string();
@@ -453,7 +454,10 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         parsed->cflags,
         parsed->ldflags
     );
-    add_bcf_sources_dep("__bcf_pkg_sources", parsed->sources, parsed->includes, {}, {});
+    add_bcf_sources_dep("__bcf_pkg_sources", parsed->sources, parsed->includes, {}, {}, parsed->swift_bridging_header);
+    if (plan.swift_bridging_header.empty() && !parsed->swift_bridging_header.empty()) {
+        plan.swift_bridging_header = parsed->swift_bridging_header;
+    }
     if (g_backend_mode == "auto" && !parsed->backend.empty()) {
         plan.backend_mode = parsed->backend;
     }
@@ -463,19 +467,71 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
     };
     for (const auto& lib : parsed->link_libs) add_unique_link_lib(lib);
+    std::vector<std::string> selected_dep_refs;
+    std::vector<std::string> selected_pre_build = parsed->pre_build;
+    auto add_unique_ref = [](std::vector<std::string>& vec, const std::string& r) {
+        if (!r.empty() && std::ranges::find(vec, r) == vec.end()) vec.push_back(r);
+    };
+    if (test_mode && !parsed->tests.empty()) {
+        const TestSpec* matched_test = nullptr;
+        auto cf_canon = std::filesystem::weakly_canonical(cf_file, bcf_ec);
+        if (!g_test_target_override.empty()) {
+            for (const auto& ts : parsed->tests) {
+                if (ts.var_name == g_test_target_override || ts.name == g_test_target_override) {
+                    matched_test = &ts;
+                    break;
+                }
+            }
+        }
+        if (!matched_test) {
+            for (const auto& ts : parsed->tests) {
+                if (!ts.entry.empty() && ts.entry != ".") {
+                    auto ts_canon = std::filesystem::weakly_canonical(bcf_parent / ts.entry, bcf_ec);
+                    if (!bcf_ec && ts_canon == cf_canon) {
+                        matched_test = &ts;
+                        break;
+                    }
+                }
+            }
+        }
+        if (matched_test) {
+            for (const auto& dr : matched_test->deps) add_unique_ref(selected_dep_refs, dr);
+            for (const auto& pr : matched_test->pre_build) add_unique_ref(selected_pre_build, pr);
+            apply_manifest_pkg_fields(
+                plan, bcf_parent, matched_test->pkg_config, matched_test->libraries, matched_test->frameworks,
+                matched_test->includes, matched_test->defines, matched_test->cflags, matched_test->ldflags);
+            add_bcf_sources_dep("__bcf_test_" + matched_test->name + "_sources",
+                matched_test->sources, matched_test->includes, matched_test->defines, matched_test->cflags, matched_test->swift_bridging_header);
+        }
+    }
     if (!parsed->executables.empty()) {
         const ExecutableSpec* matched_exe = &parsed->executables[0];
         bool exact_entry_match = false;
         auto cf_canon = std::filesystem::weakly_canonical(cf_file, bcf_ec);
-        for (const auto& ex : parsed->executables) {
-            if (!ex.entry.empty()) {
-                auto ex_canon = std::filesystem::weakly_canonical(bcf_parent / ex.entry, bcf_ec);
-                if (!bcf_ec && ex_canon == cf_canon) {
+        if (!g_build_exe_override.empty()) {
+            for (const auto& ex : parsed->executables) {
+                if (ex.var_name == g_build_exe_override || ex.name == g_build_exe_override) {
                     matched_exe = &ex;
                     exact_entry_match = true;
                     break;
                 }
             }
+        }
+        if (!exact_entry_match) {
+            for (const auto& ex : parsed->executables) {
+                if (!ex.entry.empty()) {
+                    auto ex_canon = std::filesystem::weakly_canonical(bcf_parent / ex.entry, bcf_ec);
+                    if (!bcf_ec && ex_canon == cf_canon) {
+                        matched_exe = &ex;
+                        exact_entry_match = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!test_mode) {
+            for (const auto& dr : matched_exe->deps) add_unique_ref(selected_dep_refs, dr);
+            for (const auto& pr : matched_exe->pre_build) add_unique_ref(selected_pre_build, pr);
         }
         if (plan.app_name.empty()) plan.app_name = matched_exe->app_name;
         if (g_backend_mode == "auto" && !matched_exe->backend.empty()) {
@@ -570,7 +626,7 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             add_bcf_sources_dep("__bcf_exe_" + matched_exe->name + "_sources", matched_exe->sources, matched_exe->includes, matched_exe->defines, matched_exe->cflags, matched_exe->swift_bridging_header);
         }
     }
-    for (auto& dep : parsed->external_deps) {
+    for (auto& dep : collect_selected_external_deps(*parsed, parsed->deps, selected_dep_refs)) {
         bool exists_already = false;
         for (const auto& ed : plan.external_deps) {
             if (ed.name == dep.name) { exists_already = true; break; }
@@ -579,14 +635,21 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             plan.external_deps.push_back(std::move(dep));
         }
     }
-    for (auto& cmd : parsed->pre_build_commands) {
-        if (cmd.work_dir.empty()) cmd.work_dir = bcf_parent.string();
+    if (!selected_pre_build.empty()) {
         if (run_pre_build) {
-            if (auto r = execute_pre_build_command(cmd, bcf_parent); !r) {
+            if (auto r = run_pre_build_tasks(*parsed, selected_pre_build, bcf_parent, {}, plan.target_triple, &plan.pre_build_tasks); !r) {
                 return std::unexpected(r.error());
             }
+        } else {
+            for (const auto& ref : selected_pre_build) {
+                for (const auto& t : parsed->tasks) {
+                    if (t.name == ref || t.var_name == ref) {
+                        plan.pre_build_tasks.push_back(t);
+                        break;
+                    }
+                }
+            }
         }
-        plan.pre_build_commands.push_back(std::move(cmd));
     }
     return {};
 }
@@ -4207,7 +4270,7 @@ inline void prune_unpinned_shard_objects(
         if (fast_check_eligible && !fast_key.empty() && plan.warnings.empty() &&
             plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
             !plan.has_explicit_resources && plan.compiled_metallib.empty() &&
-            plan.pre_build_commands.empty() && !plan.universal &&
+            plan.pre_build_tasks.empty() && !plan.universal &&
             !is_wasm && !plan.is_ios && compile_out_bin == out_bin) {
             SourceFastEntry fentry;
             fentry.bin_key = bin_cache_key;

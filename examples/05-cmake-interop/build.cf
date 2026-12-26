@@ -1,30 +1,22 @@
 package build
 
-// `build.cf` defines declarative build specifications for dependencies and executables.
-//
-// In this example:
-// 1. `ZstdCMake` and `TreeSitterCC` illustrate declaring remote Git repository dependencies.
-//    In offline or sandboxed builds without network checkouts, cfire treats remote URLs as declarative
-//    metadata.
-// 2. `App` declares direct system `pkg-config` linkage via `PkgConfig: ["libzstd"]`
-//    while `main.cf` binds the native header cleanly with `import cpp "zstd.h"`.
-// 3. For complete, hermetic multi-driver builds that actively invoke CMake (`CMakeLists.txt`)
-//    and Make (`Makefile`) from local vendor source trees on-the-fly, see:
-//       - examples/08-multi-pkg-cc-build (local build.CC)
-//       - examples/10-cmake-and-make-deps (side-by-side build.CMake and build.Make)
-
 import "core:build"
 
-ZstdCMake := build.CMake("github.com/facebook/zstd@v1.5.7", {
-    Target: "libzstd_static",
-    Static: true,
-})
+zstd_cmake := build.CMake{
+    url: "https://github.com/facebook/zstd.git",
+    ref: "v1.5.7",
+    target: "libzstd_static",
+    static_link: true,
+}
 
-TreeSitterCC := build.CC("github.com/tree-sitter/tree-sitter@v0.24.3", {
-    Target: "tree-sitter",
-})
+tree_sitter_cc := build.CC{
+    url: "https://github.com/tree-sitter/tree-sitter.git",
+    ref: "v0.24.3",
+    target: "tree-sitter",
+}
 
-App := build.Executable("cmake-interop-demo", {
-    Entry: "main.cf",
-    PkgConfig: ["libzstd"],
-})
+app := build.Executable{
+    name: "cmake-interop-demo",
+    entry: "main.cf",
+    pkg_config: ["libzstd"],
+}

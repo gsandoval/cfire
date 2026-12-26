@@ -172,6 +172,7 @@ struct MergedTestConfig {
     std::vector<std::string> user_args{};
     std::vector<std::pair<std::string, std::string>> named_args{};
     std::vector<std::pair<std::string, std::string>> env{};
+    std::string work_dir{};
     std::vector<std::string> inputs{};
     std::vector<std::string> extra_link_libs{};
     std::vector<std::string> extra_includes{};
@@ -256,6 +257,10 @@ struct MergedTestConfig {
             for (const auto& v : vals) cfg.named_args.emplace_back(k, v);
         }
         cfg.env = spec->env;
+        if (!spec->work_dir.empty()) {
+            std::filesystem::path wp(spec->work_dir);
+            cfg.work_dir = (wp.is_relative() && !cfg.manifest_dir.empty()) ? (cfg.manifest_dir / wp).lexically_normal().string() : spec->work_dir;
+        }
         cfg.inputs = spec->inputs;
         cfg.extra_link_libs.insert(cfg.extra_link_libs.end(), spec->libraries.begin(), spec->libraries.end());
         cfg.extra_link_libs.insert(cfg.extra_link_libs.end(), spec->link_libs.begin(), spec->link_libs.end());
@@ -530,24 +535,30 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     std::error_code ec;
                     std::filesystem::create_directories(out_bin_path.parent_path(), ec);
 
-                    auto plan = cfire::build::build_native(
-                        entry_file,
-                        runtime_dir,
-                        out_bin_path,
-                        false,
-                        args.sanitize,
-                        effective_triple,
-                        args.sysroot,
-                        args.extra_link_libs,
-                        args.extra_includes,
-                        effective_profile,
-                        effective_subsystem,
-                        effective_app_name,
-                        effective_bundle_id,
-                        effective_icon,
-                        args.extra_pkg_configs,
-                        args.extra_defines
-                    );
+                    auto plan = [&]() {
+                        const std::string saved_exe_ovr = cfire::build::g_build_exe_override;
+                        cfire::build::g_build_exe_override = exe.var_name.empty() ? exe.name : exe.var_name;
+                        auto p = cfire::build::build_native(
+                            entry_file,
+                            runtime_dir,
+                            out_bin_path,
+                            false,
+                            args.sanitize,
+                            effective_triple,
+                            args.sysroot,
+                            args.extra_link_libs,
+                            args.extra_includes,
+                            effective_profile,
+                            effective_subsystem,
+                            effective_app_name,
+                            effective_bundle_id,
+                            effective_icon,
+                            args.extra_pkg_configs,
+                            args.extra_defines
+                        );
+                        cfire::build::g_build_exe_override = saved_exe_ovr;
+                        return p;
+                    }();
                     if (!plan) {
                         std::println(stderr, "error building target '{}' for executable '{}':\n{}",
                             tgt, exe.name, plan.error());
@@ -947,15 +958,18 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     cfire::detail::SecureTempDir suite_dir("cfire-test");
                     auto tmp_bin = suite_dir.file(std::format("suite-{}{}", idx, bin_ext));
                     const std::string saved_cfg_backend = cfire::build::g_backend_mode;
+                    const std::string saved_test_ovr = cfire::build::g_test_target_override;
                     if (saved_cfg_backend == "auto" && !cfg.backend.empty()) {
                         cfire::build::g_backend_mode = cfg.backend;
                     }
+                    cfire::build::g_test_target_override = cfg.spec_name;
                     auto plan = cfire::build::build_native(
                         cfg.suite_file, runtime_dir, tmp_bin, true, cfg.sanitize, eff_test_triple,
                         args.sysroot, cfg.extra_link_libs, cfg.extra_includes, args.web_profile, args.subsystem,
                         args.app_name_override, args.bundle_id_override, args.icon_path_override, cfg.extra_pkg_configs, cfg.extra_defines
                     );
                     cfire::build::g_backend_mode = saved_cfg_backend;
+                    cfire::build::g_test_target_override = saved_test_ovr;
                     if (!plan) {
                         ++suite_failures;
                         if (!args.json_mode) {
@@ -969,6 +983,12 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     bool already_streamed = false;
                     {
                         ScopedProcessEnvGuard env_guard(cfg.env);
+                        ScopedCwdGuard test_cwd_guard;
+                        if (auto cwdr = test_cwd_guard.enter(cfg.work_dir); !cwdr) {
+                            ++suite_failures;
+                            if (!args.json_mode) std::println(stderr, "{}", cwdr.error());
+                            continue;
+                        }
                         if (is_ios_test) {
                             auto sim_res = cfire::build::run_ios_simulator_test(tmp_bin, exec_args, out, args.ios_device_override);
                             if (!sim_res) {
@@ -1063,7 +1083,7 @@ auto run_build_commands(std::string_view sub, int argc, char** argv, const std::
                     if (eff_sign.empty() || eff_sign == "-") {
                         std::println(stderr,
                             "error: running on a physical iOS device (`--ios-device`) requires a non-adhoc Apple signing identity "
-                            "(`SignIdentity: \"Apple Development: ...\"` in build.cf or `--sign <identity>`)");
+                            "(`sign: build.Sign{{ identity: \"Apple Development: ...\" }}` in build.cf or `--sign <identity>`)");
                         return 1;
                     }
                 }

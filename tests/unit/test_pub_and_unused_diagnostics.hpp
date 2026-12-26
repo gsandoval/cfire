@@ -231,9 +231,9 @@ pub fn main() { println("{}", VAL) }
         require(count_diag(red_diags, "cfire/REDUNDANT-PUB") >= 2,
             "expected cfire/REDUNDANT-PUB warnings on pub decls in package main");
 
-        auto build_cf_path = ws.file("build.cf", R"CF(package main
+        auto build_cf_path = ws.file("build.cf", R"CF(package build
 import "core:build"
-pub app := build.Executable{Name: "app", Entry: "main.cf"}
+pub app := build.Executable{ name: "app", entry: "main.cf" }
 )CF");
         auto build_diags = cfire::analysis::check_source(build_cf_path.string(),
             cfire::fs::read_text(build_cf_path).value_or(""), copts);

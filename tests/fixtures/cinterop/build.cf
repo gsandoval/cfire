@@ -2,11 +2,14 @@ package build
 
 import "core:build"
 
-Geom := build.CC("./c_deps/geom", {
-    Sources: ["geom.c"],
-    Includes: ["."],
-})
+geom := build.CC{
+    dir: "./c_deps/geom",
+    sources: ["geom.c"],
+    includes: ["."],
+}
 
-App := build.Executable("cinterop-fixture", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name: "cinterop-fixture",
+    entry: "main.cf",
+    deps: [geom],
+}

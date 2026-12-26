@@ -700,12 +700,13 @@ fn main() {
         auto guide_path = docs_dir / "GUIDE.md";
         auto guide_txt = cfire::build::read_file_text(guide_path);
         require(guide_txt.has_value() &&
-                guide_txt->contains("build.CC(") &&
-                guide_txt->contains("KVStore := build.CMake(") &&
+                guide_txt->contains("build.CC{") &&
+                guide_txt->contains("kv_store := build.CMake{") &&
                 guide_txt->contains("build.Make") &&
-                guide_txt->contains("build.Git") &&
+                guide_txt->contains("build.Git{") &&
                 guide_txt->contains("build.Archive") &&
-                guide_txt->contains("build.Command") &&
+                guide_txt->contains("build.Task{") &&
+                guide_txt->contains("build.Step{") &&
                 guide_txt->contains("--target=wasm"),
             "docs/GUIDE.md Build System reconciliation");
 

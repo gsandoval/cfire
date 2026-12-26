@@ -1,7 +1,7 @@
 #pragma once
-// tests/unit/test_build_tasks_and_signing.hpp — Regression tests for CF-278 through CF-283:
-// build.Task + PostBuild, standalone CLI codesigning, RunEnv/RunArgs/RunWorkDir,
-// build.Workspace fan-out, and path-based LinkLibs.
+// tests/unit/test_build_tasks_and_signing.hpp — Regression tests for build.cf v2,
+// build.Task + pre_build/post_build, standalone CLI codesigning, build.Run/Sign/Apple/Web,
+// build.Workspace fan-out, LinkLibs, explicit deps scoping, native interpolation, and drop-glue scale.
 
 #include "../test_harness.hpp"
 #include "../../src/build/tasks.hpp"
@@ -44,10 +44,10 @@ private:
 } // namespace test_build_tasks_and_signing_detail
 
 void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
-    std::println("--- Running build.Task, CLI signing, Run profiles, Workspace & LinkLibs tests (CF-278..CF-283) ---");
+    std::println("--- Running build.cf v2, Task, signing, Run profile, Workspace, LinkLibs & drop-glue tests ---");
     const std::string cfire = std::filesystem::absolute(cfire_exe()).string();
 
-    // 1. Manifest parsing for CF-278..CF-283 + build.env/build.out/build.manifest_dir/build.cfire_bin
+    // 1. Manifest parsing for build.cf v2 + build.env/build.out/build.manifest_dir/build.cfire_bin
     {
         test_build_tasks_and_signing_detail::ScopedTestEnv ev("CFIRE_BT_TEST_ENV", "hello-env");
         ScopedTempDir parse_tmp("cfire_manifest_bt");
@@ -55,37 +55,43 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "package build\n"
             "import \"core:build\"\n"
             "\n"
-            "WS := build.Workspace({ Members: [\"apps/a\", \"apps/b\"] })\n"
+            "ws := build.Workspace{ members: [\"apps/a\", \"apps/b\"] }\n"
             "\n"
-            "After := build.Task(\"after\", {\n"
-            "    Description: \"Post-build hook\",\n"
-            "    Command: \"true\",\n"
-            "})\n"
+            "after := build.Task{\n"
+            "    name: \"after\",\n"
+            "    description: \"Post-build hook\",\n"
+            "    command: \"true\",\n"
+            "}\n"
             "\n"
-            "App := build.Executable({\n"
-            "    Name: \"demo\",\n"
-            "    Entry: \"main.cf\",\n"
-            "    Subsystem: \"cli\",\n"
-            "    LinkLibs: [\"vendor/libfoo.a\"],\n"
-            "    SignIdentity: \"-\",\n"
-            "    SignIdentifier: \"dev.cfire.demo\",\n"
-            "    SignRequired: true,\n"
-            "    RunEnv: { GREET: \"hi\", FROM_ENV: build.env(\"CFIRE_BT_TEST_ENV\", \"fb\") },\n"
-            "    RunArgs: [\"--flag\", \"val\"],\n"
-            "    RunWorkDir: \"sub\",\n"
-            "    PostBuild: [After],\n"
-            "})\n"
+            "app := build.Executable{\n"
+            "    name: \"demo\",\n"
+            "    entry: \"main.cf\",\n"
+            "    subsystem: \"cli\",\n"
+            "    link_libs: [\"vendor/libfoo.a\"],\n"
+            "    post_build: [after],\n"
+            "    sign: build.Sign{\n"
+            "        identity: \"-\",\n"
+            "        identifier: \"dev.cfire.demo\",\n"
+            "        required: true,\n"
+            "    },\n"
+            "    run: build.Run{\n"
+            "        env: { GREET: \"hi\", FROM_ENV: build.env(\"CFIRE_BT_TEST_ENV\", \"fb\") },\n"
+            "        args: [\"--flag\", \"val\"],\n"
+            "        work_dir: \"sub\",\n"
+            "    },\n"
+            "}\n"
             "\n"
-            "Smoke := build.Task(\"smoke\", {\n"
-            "    Description: \"Run demo\",\n"
-            "    DependsOn: [App],\n"
-            "    Steps: [\n"
-            "        { Command: build.out(App), Args: [\"--one\"], Env: { K: build.manifest_dir() } },\n"
-            "        { Command: build.cfire_bin(), Args: [\"version\"] },\n"
+            "smoke := build.Task{\n"
+            "    name: \"smoke\",\n"
+            "    description: \"Run demo\",\n"
+            "    depends_on: [app],\n"
+            "    steps: [\n"
+            "        build.Step{ command: build.out(app), args: [\"--one\"], env: { K: build.manifest_dir() } },\n"
+            "        build.Step{ command: build.cfire_bin(), args: [\"version\"] },\n"
             "    ],\n"
-            "    Inputs: [\"in.txt\"],\n"
-            "    Outputs: [\"out.txt\"],\n"
-            "})\n"
+            "    inputs: [\"in.txt\"],\n"
+            "    outputs: [\"out.txt\"],\n"
+            "}\n"
         );
         auto parsed = cfire::build::parse_build_cf(bcf);
         require(parsed.has_value(), std::format("parse_build_cf failed: {}", parsed ? "" : parsed.error()));
@@ -96,46 +102,44 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         require(parsed->executables.size() == 1, "one executable parsed");
         const auto& exe = parsed->executables[0];
         require(exe.link_libs.size() == 1 && exe.link_libs[0].ends_with("vendor/libfoo.a"),
-            "LinkLibs resolved relative to build.cf");
+            "link_libs resolved relative to build.cf");
         require(exe.sign_identity == "-" && exe.sign_identifier == "dev.cfire.demo" &&
                 exe.has_sign_required && exe.sign_required,
-            "SignIdentity / SignIdentifier / SignRequired parsed");
+            "sign.identity / sign.identifier / sign.required parsed");
         require(exe.run_args.size() == 2 && exe.run_args[0] == "--flag" && exe.run_args[1] == "val",
-            "RunArgs parsed");
+            "run.args parsed");
         require(!exe.run_work_dir.empty() && exe.run_work_dir.ends_with("sub"),
-            "RunWorkDir resolved relative to build.cf");
+            "run.work_dir resolved relative to build.cf");
         require(exe.run_env.size() == 2 &&
                 exe.run_env[1].first == "FROM_ENV" && exe.run_env[1].second == "hello-env",
-            "RunEnv + build.env() parsed");
-        require(exe.post_build.size() == 1 && exe.post_build[0] == "After",
-            "PostBuild target reference parsed");
+            "run.env + build.env() parsed");
+        require(exe.post_build.size() == 1 && exe.post_build[0] == "after",
+            "post_build target reference parsed");
         require(parsed->tasks.size() == 2, "two tasks parsed");
         const auto& smoke = parsed->tasks[1];
         require(smoke.name == "smoke" && smoke.description == "Run demo", "task metadata parsed");
-        require(smoke.depends_on.size() == 1 && smoke.depends_on[0] == "App", "task DependsOn parsed");
+        require(smoke.depends_on.size() == 1 && smoke.depends_on[0] == "app", "task depends_on parsed");
         require(smoke.steps.size() == 2 &&
-                smoke.steps[0].command == "${target.App.out}" &&
-                smoke.steps[1].command == "${cfire_bin}",
-            "build.out() and build.cfire_bin() lowered to placeholders");
-        require(smoke.inputs.size() == 1 && smoke.outputs.size() == 1, "task Inputs/Outputs parsed");
+                smoke.steps[0].command.ends_with("demo") &&
+                !smoke.steps[1].command.empty() &&
+                !smoke.steps[0].command.contains('\x1f') &&
+                !smoke.steps[1].command.contains('\x1f'),
+            "build.out() and build.cfire_bin() resolved directly during parse");
+        require(smoke.inputs.size() == 1 && smoke.outputs.size() == 1, "task inputs/outputs parsed");
     }
 
-    // 2. Placeholder expansion unit check
+    // 2. Internal marker expansion & arch consistency unit check
     {
         cfire::build::TaskExpandContext ctx;
-        ctx.manifest_dir = "/proj";
-        ctx.out_dir = "/proj/out";
-        ctx.os = "macos";
-        ctx.arch = "arm64";
         ctx.cfire_bin = "/usr/bin/cfire";
-        ctx.target_outputs["App"] = "/proj/out/myapp";
+        ctx.target_outputs["app"] = "/proj/out/myapp";
         std::string exp = cfire::build::expand_task_placeholders(
-            "${manifest_dir}|${out_dir}|${target.App.out}|${os}|${arch}|${cfire_bin}", ctx);
-        require(exp == "/proj|/proj/out|/proj/out/myapp|macos|arm64|/usr/bin/cfire",
-            std::format("expand_task_placeholders mismatch: {}", exp));
+            "\x1f" "CFIRE_OUT:app" "\x1f|\x1f" "CFIRE_BIN" "\x1f|${arch}", ctx);
+        require(exp == "/proj/out/myapp|/usr/bin/cfire|${arch}",
+            std::format("expand_task_placeholders expands internal markers only (got '{}')", exp));
     }
 
-    // 3. CF-278: cfire task --list, --dry-run, cycle detection, freshness skip & PostBuild
+    // 3. cfire task --list, --dry-run, cycle detection, freshness skip & post_build (with -o override)
     {
         ScopedTempDir task_tmp("cfire_tasks_e2e");
 #if !defined(_WIN32)
@@ -143,36 +147,39 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "package build\n"
             "import \"core:build\"\n"
             "\n"
-            "After := build.Task(\"after\", {\n"
-            "    Description: \"PostBuild marker\",\n"
-            "    Command: \"sh\",\n"
-            "    Args: [\"-c\", `echo pb:${target.App.out} > postbuild.txt`],\n"
-            "})\n"
+            "app := build.Executable{\n"
+            "    name: \"taskapp\",\n"
+            "    entry: \"main.cf\",\n"
+            "    post_build: [\"after\"],\n"
+            "}\n"
             "\n"
-            "App := build.Executable({\n"
-            "    Name: \"taskapp\",\n"
-            "    Entry: \"main.cf\",\n"
-            "    PostBuild: [After],\n"
-            "})\n"
+            "after := build.Task{\n"
+            "    name: \"after\",\n"
+            "    description: \"PostBuild marker\",\n"
+            "    command: \"sh\",\n"
+            "    args: [\"-c\", \"echo pb:{build.out(app)} > postbuild.txt\"],\n"
+            "}\n"
             "\n"
-            "Gen := build.Task(\"gen\", {\n"
-            "    Description: \"Freshness test\",\n"
-            "    Inputs: [\"in.txt\"],\n"
-            "    Outputs: [\"out.txt\"],\n"
-            "    Command: \"sh\",\n"
-            "    Args: [\"-c\", \"echo run >> gen_count.txt && cp in.txt out.txt\"],\n"
-            "})\n"
+            "gen := build.Task{\n"
+            "    name: \"gen\",\n"
+            "    description: \"Freshness test\",\n"
+            "    inputs: [\"in.txt\"],\n"
+            "    outputs: [\"out.txt\"],\n"
+            "    command: \"sh\",\n"
+            "    args: [\"-c\", \"echo run >> gen_count.txt && cp in.txt out.txt\"],\n"
+            "}\n"
             "\n"
-            "Smoke := build.Task(\"smoke\", {\n"
-            "    Description: \"Build and run\",\n"
-            "    DependsOn: [App],\n"
-            "    Command: build.out(App),\n"
-            "    Args: [\"def\"],\n"
-            "    Env: { TASK_MSG: \"from-task\" },\n"
-            "})\n"
+            "smoke := build.Task{\n"
+            "    name: \"smoke\",\n"
+            "    description: \"Build and run\",\n"
+            "    depends_on: [app],\n"
+            "    command: build.out(app),\n"
+            "    args: [\"def\"],\n"
+            "    env: { TASK_MSG: \"from-task\" },\n"
+            "}\n"
             "\n"
-            "CycA := build.Task(\"cyc-a\", { DependsOn: [\"cyc-b\"], Command: \"true\" })\n"
-            "CycB := build.Task(\"cyc-b\", { DependsOn: [\"cyc-a\"], Command: \"true\" })\n"
+            "cyc_a := build.Task{ name: \"cyc-a\", depends_on: [\"cyc-b\"], command: \"true\" }\n"
+            "cyc_b := build.Task{ name: \"cyc-b\", depends_on: [\"cyc-a\"], command: \"true\" }\n"
         );
         task_tmp.file("main.cf",
             "package main\n"
@@ -204,17 +211,25 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
 
         auto sm = run_process({cfire, "task", "smoke", "--", "extra1"}, task_tmp.path, 120);
         require(sm.exit_code == 0 && sm.out.contains("APP msg=from-task args=[def,extra1]"),
-            std::format("cfire task smoke builds DependsOn, passes Env + -- args (rc={}, out={}, err={})",
+            std::format("cfire task smoke builds depends_on, passes env + -- args (rc={}, out={}, err={})",
                 sm.exit_code, sm.out, sm.err));
         auto pb = cfire::fs::read_text(task_tmp.path / "postbuild.txt").value_or("");
         require(pb.contains("pb:") && pb.contains("taskapp"),
-            std::format("PostBuild hook executed with target.App.out (got '{}')", pb));
+            std::format("post_build hook executed with build.out(app) (got '{}')", pb));
+
+        // Verify -o override updates build.out(app) inside post_build hook
+        auto custom_out = task_tmp.path / "custom_taskapp";
+        auto cb = run_process({cfire, "build", "taskapp", "-o", custom_out.string()}, task_tmp.path, 120);
+        require(cb.exit_code == 0, std::format("custom -o build failed: {}{}", cb.out, cb.err));
+        auto pb_custom = cfire::fs::read_text(task_tmp.path / "postbuild.txt").value_or("");
+        require(pb_custom.contains("custom_taskapp"),
+            std::format("post_build hook reflects -o override path (got '{}')", pb_custom));
 
         auto g1 = run_process({cfire, "task", "gen"}, task_tmp.path, 30);
         require(g1.exit_code == 0, "first gen task run succeeds");
         auto g2 = run_process({cfire, "task", "gen"}, task_tmp.path, 30);
         require(g2.exit_code == 0 && g2.out.contains("skipping task 'gen'"),
-            "second gen task run skips when Outputs are up to date");
+            "second gen task run skips when outputs are up to date");
         auto g3 = run_process({cfire, "task", "gen", "--force"}, task_tmp.path, 30);
         require(g3.exit_code == 0 && !g3.out.contains("skipping task 'gen'"),
             "cfire task --force bypasses freshness skip");
@@ -224,7 +239,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
 #endif
     }
 
-    // 4. CF-279 & CF-280: standalone CLI codesigning (macOS) + RunEnv/RunArgs/RunWorkDir
+    // 4. Standalone CLI codesigning (macOS) + build.Run{ args, env, work_dir }
     {
         ScopedTempDir run_tmp("cfire_sign_run");
         std::error_code ec;
@@ -233,31 +248,39 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "package build\n"
             "import \"core:build\"\n"
             "\n"
-            "Cli := build.Executable({\n"
-            "    Name: \"signcli\",\n"
-            "    Entry: \"main.cf\",\n"
-            "    Subsystem: \"cli\",\n"
-            "    SignIdentity: \"-\",\n"
-            "    SignIdentifier: \"dev.cfire.unittest\",\n"
-            "    RunEnv: { GREET: \"default-hi\" },\n"
-            "    RunArgs: [\"--def\"],\n"
-            "    RunWorkDir: \"sub\",\n"
-            "})\n"
+            "cli := build.Executable{\n"
+            "    name: \"signcli\",\n"
+            "    entry: \"main.cf\",\n"
+            "    subsystem: \"cli\",\n"
+            "    sign: build.Sign{\n"
+            "        identity: \"-\",\n"
+            "        identifier: \"dev.cfire.unittest\",\n"
+            "    },\n"
+            "    run: build.Run{\n"
+            "        env: { GREET: \"default-hi\" },\n"
+            "        args: [\"--def\"],\n"
+            "        work_dir: \"sub\",\n"
+            "    },\n"
+            "}\n"
             "\n"
-            "Missing := build.Executable({\n"
-            "    Name: \"misscli\",\n"
-            "    Entry: \"other.cf\",\n"
-            "    Subsystem: \"cli\",\n"
-            "    SignIdentity: \"NonExistentIdentityCfireTest\",\n"
-            "})\n"
+            "missing := build.Executable{\n"
+            "    name: \"misscli\",\n"
+            "    entry: \"other.cf\",\n"
+            "    subsystem: \"cli\",\n"
+            "    sign: build.Sign{\n"
+            "        identity: \"NonExistentIdentityCfireTest\",\n"
+            "    },\n"
+            "}\n"
             "\n"
-            "ReqMissing := build.Executable({\n"
-            "    Name: \"reqmisscli\",\n"
-            "    Entry: \"other.cf\",\n"
-            "    Subsystem: \"cli\",\n"
-            "    SignIdentity: \"NonExistentIdentityCfireTest\",\n"
-            "    SignRequired: true,\n"
-            "})\n"
+            "req_missing := build.Executable{\n"
+            "    name: \"reqmisscli\",\n"
+            "    entry: \"other.cf\",\n"
+            "    subsystem: \"cli\",\n"
+            "    sign: build.Sign{\n"
+            "        identity: \"NonExistentIdentityCfireTest\",\n"
+            "        required: true,\n"
+            "    },\n"
+            "}\n"
         );
         run_tmp.file("main.cf",
             "package main\n"
@@ -281,7 +304,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         require(b1.exit_code == 0, std::format("build signcli failed: {}{}", b1.out, b1.err));
         auto dv1 = run_process({"codesign", "-dvv", (run_tmp.path / "signcli").string()}, run_tmp.path, 30);
         require((dv1.out + dv1.err).contains("Identifier=dev.cfire.unittest"),
-            "codesign sets SignIdentifier on standalone CLI binary");
+            "codesign sets sign.identifier on standalone CLI binary");
         auto v1 = run_process({"codesign", "--verify", "--strict", (run_tmp.path / "signcli").string()}, run_tmp.path, 30);
         require(v1.exit_code == 0, "codesign --verify --strict passes");
 
@@ -289,7 +312,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         require(b2.exit_code == 0, "build signcli --sign-identifier succeeds (even on cache hit)");
         auto dv2 = run_process({"codesign", "-dvv", (run_tmp.path / "signcli").string()}, run_tmp.path, 30);
         require((dv2.out + dv2.err).contains("Identifier=dev.cfire.override"),
-            "--sign-identifier overrides manifest SignIdentifier");
+            "--sign-identifier overrides manifest sign.identifier");
 
         auto m_soft = run_process({cfire, "build", "misscli"}, run_tmp.path, 120);
         require(m_soft.exit_code == 0 && (m_soft.out + m_soft.err).contains("skipping codesign"),
@@ -297,28 +320,28 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         auto m_rel = run_process({cfire, "build", "misscli", "--release"}, run_tmp.path, 120);
         require(m_rel.exit_code != 0, "missing cert hard-fails under --release");
         auto m_req = run_process({cfire, "build", "reqmisscli"}, run_tmp.path, 120);
-        require(m_req.exit_code != 0, "missing cert hard-fails under SignRequired: true");
+        require(m_req.exit_code != 0, "missing cert hard-fails under sign.required: true");
 #endif
 
         auto r_def = run_process({cfire, "run", "signcli"}, run_tmp.path, 120);
         require(r_def.exit_code == 0 && r_def.out.contains("GREET=default-hi") &&
                 r_def.out.contains("ARGS=[--def]") && r_def.out.contains("sub"),
-            std::format("cfire run applies RunEnv/RunArgs/RunWorkDir (got '{}')", r_def.out));
+            std::format("cfire run applies run.env/args/work_dir (got '{}')", r_def.out));
         {
             test_build_tasks_and_signing_detail::ScopedTestEnv g("GREET", "env-override");
             auto r_env = run_process({cfire, "run", "signcli"}, run_tmp.path, 120);
             require(r_env.exit_code == 0 && r_env.out.contains("GREET=env-override"),
-                "process env overrides RunEnv default");
+                "process env overrides run.env default");
         }
         auto r_args = run_process({cfire, "run", "signcli", "--", "custom"}, run_tmp.path, 120);
         require(r_args.exit_code == 0 && r_args.out.contains("ARGS=[custom]"),
-            "trailing -- args replace RunArgs");
+            "trailing -- args replace run.args");
         auto r_empty = run_process({cfire, "run", "signcli", "--"}, run_tmp.path, 120);
         require(r_empty.exit_code == 0 && r_empty.out.contains("ARGS=[]"),
-            "bare trailing -- suppresses RunArgs");
+            "bare trailing -- suppresses run.args");
     }
 
-    // 5. CF-281: build.Workspace fan-out and --member filter
+    // 5. build.Workspace fan-out and --member filter
     {
         ScopedTempDir ws_tmp("cfire_ws_e2e");
         std::error_code ec;
@@ -327,7 +350,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         ws_tmp.file("build.cf",
             "package build\n"
             "import \"core:build\"\n"
-            "WS := build.Workspace({ Members: [\"apps/a\", \"apps/b\"] })\n"
+            "ws := build.Workspace{ members: [\"apps/a\", \"apps/b\"] }\n"
         );
         for (std::string_view m : {"a", "b"}) {
             ws_tmp.file(std::format("apps/{}/build.cf", m),
@@ -335,14 +358,13 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
                     "package build\n"
                     "import \"core:build\"\n"
                     "\n"
-                    "App := build.Executable({{\n"
-                    "    Name: \"app_{}\",\n"
-                    "    Entry: \"main.cf\",\n"
-                    "}})\n", m));
+                    "app := build.Executable{{\n"
+                    "    name: \"app_{}\",\n"
+                    "    entry: \"main.cf\",\n"
+                    "}}\n", m));
             ws_tmp.file(std::format("apps/{}/main.cf", m),
                 std::format("package main\n\nfn main() {{\n    println(\"ws {} ok\")\n}}\n", m));
         }
-        // CF-286: workspace member test reading relative ./fixture.txt must run with cwd = member dir
         ws_tmp.file("apps/a/fixture.txt", "member-cwd-ok\n");
         ws_tmp.file("apps/a/main_test.cf",
             "package main\n"
@@ -380,7 +402,7 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "unknown --member returns clear error");
     }
 
-    // 6. CF-283: Path-based LinkLibs static archive in build.Executable and build.Test
+    // 6. Path-based link_libs static archive in build.Executable and build.Test
 #if !defined(_WIN32)
     {
         ScopedTempDir ll_tmp("cfire_linklibs_e2e");
@@ -396,22 +418,22 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         ll_tmp.file("build.cf",
             "package build\n"
             "import \"core:build\"\n"
-            "App := build.Executable({ Name: \"llapp\", Entry: \"main.cf\", LinkLibs: [\"vendor/libfoo.a\"], Includes: [\"vendor\"] })\n"
-            "T := build.Test({ Name: \"lltest\", Entry: \"main_test.cf\", LinkLibs: [\"vendor/libfoo.a\"], Includes: [\"vendor\"] })\n"
+            "app := build.Executable{ name: \"llapp\", entry: \"main.cf\", link_libs: [\"vendor/libfoo.a\"], includes: [\"vendor\"] }\n"
+            "t := build.Test{ name: \"lltest\", entry: \"main_test.cf\", link_libs: [\"vendor/libfoo.a\"], includes: [\"vendor\"] }\n"
         );
         ll_tmp.file("main.cf", "package main\nimport c \"foo.h\"\nfn main() { println(\"sum={c.foo_add(19, 23)}\") }\n");
         ll_tmp.file("main_test.cf", "package main\nimport c \"foo.h\"\ntest \"ll\" { assert_eq(c.foo_add(19, 23), 42) }\n");
 
         auto lb = run_process({cfire, "build"}, ll_tmp.path, 120);
-        require(lb.exit_code == 0, std::format("LinkLibs cfire build failed: {}{}", lb.out, lb.err));
+        require(lb.exit_code == 0, std::format("link_libs cfire build failed: {}{}", lb.out, lb.err));
         auto lr = run_process({(ll_tmp.path / "llapp").string()}, ll_tmp.path, 30);
-        require(lr.exit_code == 0 && lr.out.contains("sum=42"), "LinkLibs binary runs and returns 42");
+        require(lr.exit_code == 0 && lr.out.contains("sum=42"), "link_libs binary runs and returns 42");
         auto lt = run_process({cfire, "test", "--no-cache"}, ll_tmp.path, 120);
-        require(lt.exit_code == 0 && lt.out.contains("PASS"), "LinkLibs cfire test passes");
+        require(lt.exit_code == 0 && lt.out.contains("PASS"), "link_libs cfire test passes");
     }
 #endif
 
-    // 7. CF-284 & CF-287: Sema manifest parity + heterogeneous DependsOn/PostBuild + top-level build.* helpers
+    // 7. Sema manifest parity + grouped sub-structs + top-level build.* helpers + native interpolation
     {
         test_build_tasks_and_signing_detail::ScopedTestEnv ev("CFIRE_TOP_ENV", "top-val");
         ScopedTempDir sema_tmp("cfire_manifest_sema_parity");
@@ -424,96 +446,129 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             "top_arch := build.arch()\n"
             "top_dir := build.manifest_dir()\n"
             "top_cfire := build.cfire_bin()\n"
+            "joined := \"{top_env}/\\{lit\\}/{top_arch}\"\n"
+            "raw_lit := `${LITERAL_NOT_EXPANDED}`\n"
             "\n"
-            "Pkg := build.Package({\n"
-            "    LinkLibs: [\"vendor/a.a\"],\n"
-            "    Backend: \"c\",\n"
-            "    SwiftBridgingHeader: \"Bridge.h\",\n"
-            "})\n"
+            "pkg := build.Package{\n"
+            "    link_libs: [\"vendor/a.a\"],\n"
+            "    backend: \"c\",\n"
+            "    swift_bridging_header: \"Bridge.h\",\n"
+            "}\n"
             "\n"
-            "WS := build.Workspace({ Members: [\"apps/a\"] })\n"
+            "ws := build.Workspace{ members: [\"apps/a\"] }\n"
             "\n"
-            "After := build.Task(\"after\", {\n"
-            "    Description: \"Post hook\",\n"
-            "    Command: top_cfire,\n"
-            "    Args: [\"version\"],\n"
-            "    Env: { K: top_env, OS: top_os, ARCH: top_arch, DIR: top_dir },\n"
-            "})\n"
+            "after := build.Task{\n"
+            "    name: \"after\",\n"
+            "    description: \"Post hook\",\n"
+            "    command: top_cfire,\n"
+            "    args: [\"version\"],\n"
+            "    env: { K: top_env, OS: top_os, ARCH: top_arch, DIR: top_dir, J: joined },\n"
+            "}\n"
             "\n"
-            "App := build.Executable({\n"
-            "    Name: \"parityapp\",\n"
-            "    Entry: \"main.cf\",\n"
-            "    Backend: \"c\",\n"
-            "    LinkLibs: [\"vendor/a.a\"],\n"
-            "    SignIdentity: \"-\",\n"
-            "    SignIdentifier: \"dev.cfire.parity\",\n"
-            "    SignRequired: false,\n"
-            "    RunEnv: { K: top_env },\n"
-            "    RunArgs: [\"--x\"],\n"
-            "    RunWorkDir: \".\",\n"
-            "    PostBuild: [After, \"after\"],\n"
-            "    Entitlements: \"ent.plist\",\n"
-            "    ProvisioningProfile: \"dev.mobileprovision\",\n"
-            "    PrivacyManifest: \"PrivacyInfo.xcprivacy\",\n"
-            "    SceneDelegate: \"Scene.swift\",\n"
-            "    SwiftBridgingHeader: \"Bridge.h\",\n"
-            "    Version: \"1.0.0\",\n"
-            "    BuildNumber: \"42\",\n"
-            "    Resources: [\"res\"],\n"
-            "    IosMin: \"17.0\",\n"
-            "    IosOrientations: [\"portrait\"],\n"
-            "    IosDeviceFamily: [1, 2],\n"
-            "    InfoPlist: { NSHumanReadableCopyright: \"demo\" },\n"
-            "})\n"
+            "app := build.Executable{\n"
+            "    name: \"parityapp\",\n"
+            "    entry: \"main.cf\",\n"
+            "    backend: \"c\",\n"
+            "    link_libs: [\"vendor/a.a\"],\n"
+            "    swift_bridging_header: \"Bridge.h\",\n"
+            "    version: \"1.0.0\",\n"
+            "    resources: [\"res\"],\n"
+            "    post_build: [after, \"after\"],\n"
+            "    run: build.Run{\n"
+            "        env: { K: top_env },\n"
+            "        args: [\"--x\"],\n"
+            "        work_dir: \".\",\n"
+            "    },\n"
+            "    sign: build.Sign{\n"
+            "        identity: \"-\",\n"
+            "        identifier: \"dev.cfire.parity\",\n"
+            "        required: false,\n"
+            "        team_id: \"TEAM123\",\n"
+            "        entitlements: \"ent.plist\",\n"
+            "        provisioning_profile: \"dev.mobileprovision\",\n"
+            "    },\n"
+            "    apple: build.Apple{\n"
+            "        bundle_id: \"dev.cfire.parity\",\n"
+            "        app_name: \"Parity\",\n"
+            "        build_number: \"42\",\n"
+            "        ios_min: \"17.0\",\n"
+            "        macos_min: \"14.0\",\n"
+            "        orientations: [\"portrait\"],\n"
+            "        device_family: [\"iphone\", \"ipad\"],\n"
+            "        privacy_manifest: \"PrivacyInfo.xcprivacy\",\n"
+            "        scene_delegate: \"Scene.swift\",\n"
+            "        url_schemes: [\"cfire\"],\n"
+            "        info_plist: { NSHumanReadableCopyright: \"demo\" },\n"
+            "    },\n"
+            "    web: build.Web{\n"
+            "        profile: \"canvas\",\n"
+            "    },\n"
+            "}\n"
             "\n"
-            "top_out := build.out(App)\n"
+            "top_out := build.out(app)\n"
             "\n"
-            "T := build.Test({\n"
-            "    Name: \"paritytest\",\n"
-            "    Entry: \"main_test.cf\",\n"
-            "    Backend: \"c\",\n"
-            "    LinkLibs: [\"vendor/a.a\"],\n"
-            "    Timeout: 30,\n"
-            "    MemLimit: 512,\n"
-            "    Env: { K: top_env },\n"
-            "})\n"
+            "t := build.Test{\n"
+            "    name: \"paritytest\",\n"
+            "    entry: \"main_test.cf\",\n"
+            "    backend: \"c\",\n"
+            "    link_libs: [\"vendor/a.a\"],\n"
+            "    timeout: 30,\n"
+            "    mem_limit: 512,\n"
+            "    work_dir: \".\",\n"
+            "    args: [top_out],\n"
+            "    env: { K: top_env, OUT: top_out },\n"
+            "}\n"
             "\n"
-            "Smoke := build.Task(\"smoke\", {\n"
-            "    Description: \"Mixed DependsOn and Steps\",\n"
-            "    DependsOn: [App, \"../studio/engine:mechadrop\"],\n"
-            "    Steps: [\n"
-            "        { Command: top_out, Args: [\"a\"] },\n"
-            "        { Command: top_cfire, Args: [\"version\"] },\n"
+            "smoke := build.Task{\n"
+            "    name: \"smoke\",\n"
+            "    description: \"Mixed depends_on and typed steps\",\n"
+            "    depends_on: [app, \"../studio/engine:mechadrop\"],\n"
+            "    steps: [\n"
+            "        build.Step{ command: top_out, args: [\"a\"] },\n"
+            "        build.Step{ command: top_cfire, args: [\"version\"] },\n"
             "    ],\n"
-            "    Inputs: [\"in.txt\"],\n"
-            "    Outputs: [\"out.txt\"],\n"
-            "})\n"
+            "    inputs: [\"in.txt\"],\n"
+            "    outputs: [\"out.txt\"],\n"
+            "}\n"
         );
         auto parsed = cfire::build::parse_build_cf(bcf);
-        require(parsed.has_value(), std::format("CF-287 parse_build_cf failed: {}", parsed ? "" : parsed.error()));
+        require(parsed.has_value(), std::format("v2 parse_build_cf failed: {}", parsed ? "" : parsed.error()));
+        require(parsed->backend == "c" &&
+                parsed->link_libs.size() == 1 &&
+                parsed->swift_bridging_header == "Bridge.h",
+            "build.Package honors backend, link_libs, swift_bridging_header");
         require(parsed->tasks.size() == 2 &&
-                parsed->tasks[0].env.size() == 4 &&
-                parsed->tasks[0].env[0].second == "top-val" &&
-                parsed->tasks[1].steps.size() == 2 &&
-                parsed->tasks[1].steps[0].command == "${target.App.out}",
-            "CF-287 top-level build.env/os/arch/manifest_dir/cfire_bin/out bindings reused cleanly");
+                parsed->tasks[0].env[2].second != "x64" &&
+                (parsed->tasks[0].env[2].second == "arm64" || parsed->tasks[0].env[2].second == "x86_64" || parsed->tasks[0].env[2].second == "wasm32"),
+            "build.arch() returns canonical arm64/x86_64/wasm32 (never x64)");
+        require(parsed->tasks[0].env[4].second == std::format("top-val/{{lit}}/{}", parsed->tasks[0].env[2].second),
+            std::format("native string interpolation + escaped braces work in build.cf (got '{}')",
+                parsed->tasks[0].env[4].second));
+        require(parsed->tests.size() == 1 &&
+                parsed->tests[0].args.size() == 1 &&
+                parsed->tests[0].args[0].ends_with("parityapp") &&
+                parsed->tests[0].env[1].second.ends_with("parityapp"),
+            "build.out(app) resolves inside build.Test args and env");
+        require(parsed->tasks[1].steps.size() == 2 &&
+                parsed->tasks[1].steps[0].command.ends_with("parityapp"),
+            "build.out(app) resolves inside build.Step");
 
         auto chk = run_process({cfire, "check", bcf.string()}, sema_tmp.path, 30);
         require(chk.exit_code == 0,
-            std::format("CF-284 cfire check build.cf failed (rc={}, out={}, err={})", chk.exit_code, chk.out, chk.err));
+            std::format("v2 cfire check build.cf failed (rc={}, out={}, err={})", chk.exit_code, chk.out, chk.err));
 
-        auto bad_bcf = sema_tmp.file("bad_build.cf",
+        // Explicit raw-string non-placeholder backtick text stays strictly literal
+        auto raw_ok_bcf = sema_tmp.file("raw_ok.cf",
             "package build\n"
             "import \"core:build\"\n"
-            "Bad := build.NotARealThing()\n"
+            "t := build.Task{ name: \"r\", command: `echo ${FOO}` }\n"
         );
-        auto bad_parsed = cfire::build::parse_build_cf(bad_bcf);
-        require(!bad_parsed.has_value() && bad_parsed.error().contains("INVALID-BUILD-VALUE"),
-            "CF-287 typo'd top-level build.* call still rejected with INVALID-BUILD-VALUE");
+        auto raw_ok = cfire::build::parse_build_cf(raw_ok_bcf);
+        require(raw_ok.has_value() && raw_ok->tasks[0].command == "echo ${FOO}",
+            "raw backtick strings without retired build placeholders stay strictly literal");
     }
 
-    // 8. CF-285: Flat-C11 sharded codegen must not leak user method types into unrelated stdlib shards
-    //    and must include matching ABI headers whenever a shard transitively wraps runtime handles.
+    // 8. Flat-C11 sharded codegen must not leak user method types into unrelated stdlib shards
     {
         ScopedTempDir ws_time_tmp("cfire_c11_shard_ws_time");
         ws_time_tmp.file("main.cf",
@@ -555,19 +610,19 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
         );
         auto r = run_process({cfire, "build", "--backend", "c", "-o", "ws_time_app", "main.cf"}, ws_time_tmp.path, 120);
         require(r.exit_code == 0,
-            std::format("CF-285 Flat-C11 build with websocket.Conn + core:time failed (rc={}, out={}, err={})",
+            std::format("Flat-C11 build with websocket.Conn + core:time failed (rc={}, out={}, err={})",
                 r.exit_code, r.out, r.err));
         auto run_r = run_process({(ws_time_tmp.path / "ws_time_app").string()}, ws_time_tmp.path, 30);
-        require(run_r.exit_code == 0 && run_r.out.contains("shard-iso-ok"), "CF-285 binary executes cleanly");
+        require(run_r.exit_code == 0 && run_r.out.contains("shard-iso-ok"), "shard isolation binary executes cleanly");
         auto time_shard = ws_time_tmp.path / ".cfire" / "gen" / "shards" / "main" / "std_core_time.c";
         if (std::filesystem::exists(time_shard)) {
             auto ts_src = cfire::fs::read_text(time_shard).value_or("");
             require(!ts_src.contains("FakeClient") && !ts_src.contains("cfire_ws_conn_destroy"),
-                "CF-285 std_core_time.c shard must not pull in unrelated FakeClient or cfire_ws_conn_destroy");
+                "std_core_time.c shard must not pull in unrelated FakeClient or cfire_ws_conn_destroy");
         }
     }
 
-    // 9. CF-288: Drop-glue O(Exits * Locals) explosion guard across Flat-C11 and LLVM + defer cleanup accuracy
+    // 9. Drop-glue O(Exits * Locals) explosion guard across Flat-C11 and LLVM + defer cleanup accuracy
     {
         ScopedTempDir dg_tmp("cfire_drop_glue_scale");
         std::string src =
@@ -615,12 +670,11 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
             std::string out_name = std::format("dg_{}", backend);
             auto b = run_process({cfire, "build", "--backend", std::string(backend), "-o", out_name, "main.cf"}, dg_tmp.path, 120);
             require(b.exit_code == 0,
-                std::format("CF-288 build --backend {} failed (rc={}, out={}, err={})", backend, b.exit_code, b.out, b.err));
+                std::format("drop-glue build --backend {} failed (rc={}, out={}, err={})", backend, b.exit_code, b.out, b.err));
             auto rr = run_process({(dg_tmp.path / out_name).string()}, dg_tmp.path, 30);
             require(rr.exit_code == 0 && rr.out.contains("drop-glue-scale-ok"),
-                std::format("CF-288 run --backend {} failed (rc={}, out={}, err={})", backend, rr.exit_code, rr.out, rr.err));
+                std::format("drop-glue run --backend {} failed (rc={}, out={}, err={})", backend, rr.exit_code, rr.out, rr.err));
         }
-        // Assert Flat-C11 emitted linear shared cleanup drops instead of O(Exits * Locals)
         auto gen_c = dg_tmp.path / ".cfire" / "gen" / "main.c";
         if (!std::filesystem::exists(gen_c)) {
             gen_c = dg_tmp.path / ".cfire" / "gen" / "shards" / "main" / "main.c";
@@ -634,8 +688,132 @@ void test_build_tasks_and_signing(const std::filesystem::path& /*rt_dir*/) {
                 pos += 11;
             }
             require(drop_calls < 1500,
-                std::format("CF-288 drop-glue regression: expected <1500 cfire_drop_ occurrences, got {}", drop_calls));
+                std::format("drop-glue regression: expected <1500 cfire_drop_ occurrences, got {}", drop_calls));
         }
+    }
+
+    // 10. build.cf v2 strict regressions: schema parity, explicit deps/pre_build scoping, and RETIRED-API matrix
+    {
+        // 10a. Single-source-of-truth parity: schema.hpp <-> builtin_methods.hpp <-> runtime/std/core/build/build.cf
+        const auto build_cf_std = cfire::fs::read_text("runtime/std/core/build/build.cf").value_or("");
+        for (const auto& s : cfire::build::schema::kStructs) {
+            const auto* ss = cfire::frontend::find_stdlib_struct("build", s.name);
+            require(ss != nullptr, std::format("builtin_methods missing build.{}", s.name));
+            const auto sfields = cfire::frontend::stdlib_struct_fields(*ss);
+            require(sfields.size() == s.fields.size(),
+                std::format("field count drift on build.{}", s.name));
+            require(build_cf_std.contains(std::format("pub type {} struct", s.name)),
+                std::format("runtime/std/core/build/build.cf missing type {}", s.name));
+            for (const auto& f : s.fields) {
+                require(build_cf_std.contains(std::format("{}: ", f.name)),
+                    std::format("runtime/std/core/build/build.cf missing field {}.{}", s.name, f.name));
+            }
+        }
+        for (auto h : cfire::build::schema::kHelperFns) {
+            require(build_cf_std.contains(std::format("pub fn {}(", h)),
+                std::format("runtime/std/core/build/build.cf missing helper {}", h));
+        }
+
+        // 10b. Explicit deps and pre_build scoping (no invisible global leakage across targets)
+#if !defined(_WIN32)
+        {
+            ScopedTempDir sc_tmp("cfire_explicit_scoping");
+            sc_tmp.file("dep_a/a.h", "#pragma once\nint dep_a_val(void);\n");
+            sc_tmp.file("dep_a/a.c", "int dep_a_val(void) { return 11; }\n");
+            sc_tmp.file("build.cf",
+                "package build\n"
+                "import \"core:build\"\n"
+                "\n"
+                "dep_a := build.CC{ dir: \"./dep_a\", sources: [\"a.c\"], includes: [\".\"] }\n"
+                "gen_a := build.Task{\n"
+                "    name: \"gen-a\",\n"
+                "    command: \"sh\",\n"
+                "    args: [\"-c\", \"touch gen_a.marker\"],\n"
+                "}\n"
+                "app_a := build.Executable{\n"
+                "    name: \"app_a\",\n"
+                "    entry: \"a.cf\",\n"
+                "    deps: [dep_a],\n"
+                "    pre_build: [gen_a],\n"
+                "}\n"
+                "app_b := build.Executable{\n"
+                "    name: \"app_b\",\n"
+                "    entry: \"b.cf\",\n"
+                "}\n"
+            );
+            sc_tmp.file("a.cf", "package main\nimport c \"a.h\"\nfn main() { println(\"a={c.dep_a_val()}\") }\n");
+            sc_tmp.file("b.cf", "package main\nfn main() { println(\"b=ok\") }\n");
+
+            auto bb = run_process({cfire, "build", "app_b"}, sc_tmp.path, 120);
+            require(bb.exit_code == 0, std::format("build app_b failed: {}{}", bb.out, bb.err));
+            require(!std::filesystem::exists(sc_tmp.path / "gen_a.marker"),
+                "app_a pre_build task must NOT run when building app_b");
+
+            auto ba = run_process({cfire, "build", "app_a"}, sc_tmp.path, 120);
+            require(ba.exit_code == 0, std::format("build app_a failed: {}{}", ba.out, ba.err));
+            require(std::filesystem::exists(sc_tmp.path / "gen_a.marker"),
+                "app_a pre_build task MUST run when building app_a");
+            auto ra = run_process({(sc_tmp.path / "app_a").string()}, sc_tmp.path, 30);
+            require(ra.exit_code == 0 && ra.out.contains("a=11"), "app_a links dep_a cleanly");
+        }
+#endif
+
+        // 10c. cfire/RETIRED-API matrix in BOTH parse_build_cf AND cfire check build.cf
+        ScopedTempDir ret_tmp("cfire_build_v2_retired");
+        struct RetiredCase {
+            const char* label;
+            const char* src;
+            const char* expect_code;
+        };
+        const RetiredCase cases[] = {
+            {"call_syntax", "package build\nimport \"core:build\"\na := build.Executable(\"x\", { entry: \"main.cf\" })\n", "RETIRED-API"},
+            {"pascal_field", "package build\nimport \"core:build\"\na := build.Executable{ Entry: \"main.cf\" }\n", "RETIRED-API"},
+            {"flat_sign_identity", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", SignIdentity: \"-\" }\n", "RETIRED-API"},
+            {"flat_run_args", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", RunArgs: [\"-v\"] }\n", "RETIRED-API"},
+            {"flat_bundle_id", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", BundleId: \"a.b\" }\n", "RETIRED-API"},
+            {"flat_web_profile", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", WebProfile: \"canvas\" }\n", "RETIRED-API"},
+            {"synonym_libs", "package build\nimport \"core:build\"\np := build.Package{ Libs: [\"z\"] }\n", "RETIRED-API"},
+            {"synonym_flags", "package build\nimport \"core:build\"\np := build.Package{ Flags: [\"-O2\"] }\n", "RETIRED-API"},
+            {"synonym_tag", "package build\nimport \"core:build\"\ng := build.Git{ url: \"https://example.com/a.git\", Tag: \"v1\" }\n", "RETIRED-API"},
+            {"synonym_static", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", Static: true }\n", "RETIRED-API"},
+            {"retired_app", "package build\nimport \"core:build\"\na := build.App{ entry: \"main.cf\" }\n", "RETIRED-API"},
+            {"retired_library", "package build\nimport \"core:build\"\na := build.Library{ sources: [\"a.c\"] }\n", "RETIRED-API"},
+            {"retired_command", "package build\nimport \"core:build\"\na := build.Command{ command: \"true\" }\n", "RETIRED-API"},
+            {"retired_link_call", "package build\nimport \"core:build\"\n_ := build.Link(\"z\")\n", "RETIRED-API"},
+            {"retired_define_call", "package build\nimport \"core:build\"\n_ := build.Define(\"FOO\", \"1\")\n", "RETIRED-API"},
+            {"retired_placeholder_env", "package build\nimport \"core:build\"\nt := build.Task{ command: `${env.HOME}/bin` }\n", "RETIRED-API"},
+            {"retired_placeholder_out", "package build\nimport \"core:build\"\nt := build.Task{ command: `${target.app.out}` }\n", "RETIRED-API"},
+            {"unknown_field_exe", "package build\nimport \"core:build\"\na := build.Executable{ entry: \"main.cf\", bogus_xyz: true }\n", "INVALID-BUILD-VALUE"},
+            {"unknown_field_pkg", "package build\nimport \"core:build\"\np := build.Package{ bogus_xyz: true }\n", "INVALID-BUILD-VALUE"},
+        };
+        for (const auto& c : cases) {
+            auto p = ret_tmp.file(std::format("case_{}/build.cf", c.label), c.src);
+            auto pr = cfire::build::parse_build_cf(p);
+            require(!pr.has_value() && pr.error().contains(c.expect_code),
+                std::format("parse_build_cf case '{}' expected {}, got: {}",
+                    c.label, c.expect_code, pr ? "<ok>" : pr.error()));
+            auto cr = run_process({cfire, "check", p.string()}, p.parent_path(), 30);
+            std::string expect_sema = (std::string_view(c.expect_code) == "INVALID-BUILD-VALUE")
+                ? "UNKNOWN-FIELD"
+                : c.expect_code;
+            require(cr.exit_code != 0 && (cr.out + cr.err).contains(expect_sema),
+                std::format("cfire check case '{}' expected {}, got rc={} out={} err={}",
+                    c.label, expect_sema, cr.exit_code, cr.out, cr.err));
+        }
+
+        // Anonymous step literal rejected by parse_build_cf
+        auto anon_p = ret_tmp.file("case_anon_step/build.cf",
+            "package build\nimport \"core:build\"\nt := build.Task{ steps: [{ command: \"true\" }] }\n");
+        auto anon_r = cfire::build::parse_build_cf(anon_p);
+        require(!anon_r.has_value() && anon_r.error().contains("RETIRED-API"),
+            std::format("anonymous build.Task steps literal rejected (got: {})", anon_r ? "<ok>" : anon_r.error()));
+
+        // Unknown build.out() target rejected cleanly
+        auto bad_out_p = ret_tmp.file("case_bad_out/build.cf",
+            "package build\nimport \"core:build\"\nt := build.Task{ command: build.out(\"missing_app\") }\n");
+        auto bad_out_r = cfire::build::parse_build_cf(bad_out_p);
+        require(!bad_out_r.has_value() && bad_out_r.error().contains("INVALID-BUILD-VALUE"),
+            std::format("unknown build.out() target rejected (got: {})", bad_out_r ? "<ok>" : bad_out_r.error()));
     }
 
     std::println("--- PASS: test_build_tasks_and_signing");

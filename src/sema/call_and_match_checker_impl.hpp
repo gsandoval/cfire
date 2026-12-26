@@ -824,13 +824,18 @@
             if (!target_sig && obj_id) {
                 std::string resolved_ns = resolve_stdlib_ns_sema(obj_id->name);
                 if (!resolved_ns.empty() && catalog_idx.has_namespace(resolved_ns) && !is_ident_in_scope_sema(obj_id->name)) {
+                    if (resolved_ns == "build") {
+                        if (auto rh = cfire::build::schema::retired_build_call_hint(mem->field); !rh.empty()) {
+                            retired_call_reported = true;
+                            if (auto r = emit_error(diag_at(line, col, "cfire/RETIRED-API",
+                                std::format("'build.{}(...)' has been retired; {}", mem->field, rh))); !r) return r;
+                        }
+                    }
                     std_sig = catalog_idx.find_ns_fn(resolved_ns, mem->field);
                     if (std_sig && resolved_ns == "build" && mem->field != "os" && mem->field != "arch") {
                         const bool manifest = std::filesystem::path(cf_.ast.path).filename() == "build.cf" || cf_.ast.package_name == "build";
                         if (!manifest) {
                             if (auto r = emit_error(diag_at(line, col, "cfire/UNKNOWN-STDLIB-FN", std::format("'{}.{}' is a build.cf manifest function and cannot be called in a program; only 'build.os()' and 'build.arch()' are available outside build.cf", obj_id->name, mem->field))); !r) return r;
-                        } else {
-                            build_cfg_st = find_stdlib_struct("build", mem->field);
                         }
                     }
                     if (!std_sig && !retired_call_reported && !is_vendor_alias_sema(obj_id->name) && obj_id->name != "cpp" && !is_cpp_qualifier_sema(obj_id->name) &&

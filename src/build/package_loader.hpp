@@ -2,6 +2,7 @@
 // src/build/package_loader.hpp — Multi-Package `.cf` Import Resolution & iOS Target Triples
 
 #include "deps.hpp"
+#include "tasks.hpp"
 #include "../stdlib_registry.hpp"
 #include <deque>
 #include <unordered_map>
@@ -429,6 +430,14 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
                         parsed->ldflags
                     );
                     add_sub_sources_dep("__bcf_sub_pkg_sources_" + candidate_dir.filename().string(), parsed->sources, parsed->includes, {}, {});
+                    if (plan.swift_bridging_header.empty() && !parsed->swift_bridging_header.empty()) {
+                        plan.swift_bridging_header = parsed->swift_bridging_header;
+                    }
+                    for (const auto& lib : parsed->link_libs) {
+                        if (!lib.empty() && std::ranges::find(plan.extra_link_libs, lib) == plan.extra_link_libs.end()) {
+                            plan.extra_link_libs.push_back(lib);
+                        }
+                    }
                     for (const auto& ex : parsed->executables) {
                         apply_manifest_pkg_fields(
                             plan,
@@ -443,7 +452,11 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
                         );
                         add_sub_sources_dep("__bcf_sub_exe_" + ex.name + "_sources", ex.sources, ex.includes, ex.defines, ex.cflags);
                     }
-                    for (auto& dep : parsed->external_deps) {
+                    std::vector<std::string> sub_dep_refs = parsed->deps;
+                    if (!parsed->executables.empty() && parsed->deps.empty()) {
+                        // Subpackages imported as libraries inherit package-level deps only; executable-only deps stay scoped.
+                    }
+                    for (auto& dep : collect_selected_external_deps(*parsed, sub_dep_refs, {})) {
                         bool exists_already = false;
                         for (const auto& ed : plan.external_deps) {
                             if (ed.name == dep.name) { exists_already = true; break; }
@@ -452,14 +465,19 @@ inline auto body_stripped_ast_cache() -> std::unordered_map<std::string, BodyStr
                             plan.external_deps.push_back(std::move(dep));
                         }
                     }
-                    for (auto& cmd : parsed->pre_build_commands) {
-                        if (cmd.work_dir.empty()) cmd.work_dir = candidate_dir.string();
-                        if (!source_overlays) {
-                            if (auto r = execute_pre_build_command(cmd, candidate_dir); !r) {
-                                return std::unexpected(r.error());
+                    if (!source_overlays && !parsed->pre_build.empty()) {
+                        if (auto r = run_pre_build_tasks(*parsed, parsed->pre_build, candidate_dir, runtime_dir, plan.target_triple, &plan.pre_build_tasks); !r) {
+                            return std::unexpected(r.error());
+                        }
+                    } else if (!parsed->pre_build.empty()) {
+                        for (const auto& ref : parsed->pre_build) {
+                            for (const auto& t : parsed->tasks) {
+                                if (t.name == ref || t.var_name == ref) {
+                                    plan.pre_build_tasks.push_back(t);
+                                    break;
+                                }
                             }
                         }
-                        plan.pre_build_commands.push_back(std::move(cmd));
                     }
                 }
             }

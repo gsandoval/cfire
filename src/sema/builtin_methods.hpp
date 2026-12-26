@@ -5,6 +5,7 @@
 // with a runtime name to `cfire::bm::<name>(receiver, args...)` (runtime/core/builtin_methods.hpp); docgen
 // renders it as the builtin-method reference. Adding a method means one row here plus its runtime overload.
 
+#include "../build/schema.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -586,160 +587,7 @@ inline constexpr std::array kStdlibStructs = {
     StdlibStruct{"ipc", "PeerCred", "cfire::ipc::PeerCred",
         "pid: i64 = -1; same_user: bool = false; uid: i64 = -1",
         "OS-verified peer process and user credentials returned by `conn.peer_credentials()`."},
-    // declarative build.cf manifest configuration structs (`build.Executable`, `build.Package`, etc.)
-    StdlibStruct{"build", "Package", "cfire::build::PackageSpec",
-        "Name: str = \"\"; name: str = \"\"; Entry: str = \"\"; entry: str = \"\"; OutDir: str = \"\"; out_dir: str = \"\"; "
-        "Backend: str = \"\"; backend: str = \"\"; SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; "
-        "LinkLibs: any = \"\"; link_libs: any = \"\"; "
-        "Libs: any = \"\"; libs: any = \"\"; Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
-        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
-        "Flags: any = \"\"; flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
-        "Package-level manifest metadata and default native `PkgConfig`, `Libraries`, `LinkLibs`, `Frameworks`, `Includes`, `Sources`, `Defines`, `CFlags`, `LDFlags`, and `Backend` in `build.cf`."},
-    StdlibStruct{"build", "Executable", "cfire::build::ExecutableSpec",
-        "Name: str = \"\"; name: str = \"\"; AppName: str = \"\"; app_name: str = \"\"; Entry: str = \"\"; entry: str = \"\"; "
-        "Subsystem: str = \"\"; subsystem: str = \"\"; OutDir: str = \"\"; out_dir: str = \"\"; "
-        "Backend: str = \"\"; backend: str = \"\"; "
-        "BundleId: str = \"\"; BundleID: str = \"\"; Identifier: str = \"\"; bundle_id: str = \"\"; "
-        "Icon: str = \"\"; icon: str = \"\"; Targets: any = \"\"; targets: any = \"\"; WebProfile: str = \"\"; web_profile: str = \"\"; "
-        "UrlSchemes: any = \"\"; url_schemes: any = \"\"; "
-        "SignIdentity: str = \"\"; sign_identity: str = \"\"; "
-        "SignIdentifier: str = \"\"; sign_identifier: str = \"\"; "
-        "SignRequired: bool = false; sign_required: bool = false; "
-        "RunArgs: any = \"\"; run_args: any = \"\"; RunWorkDir: str = \"\"; run_work_dir: str = \"\"; RunEnv: any = \"\"; run_env: any = \"\"; "
-        "PostBuild: any = \"\"; post_build: any = \"\"; "
-        "Portable: bool = false; portable: bool = false; Static: bool = false; static: bool = false; static_link: bool = false; "
-        "TeamId: str = \"\"; TeamID: str = \"\"; team_id: str = \"\"; "
-        "ProvisioningProfile: str = \"\"; provisioning_profile: str = \"\"; "
-        "Entitlements: str = \"\"; entitlements: str = \"\"; "
-        "PrivacyManifest: str = \"\"; privacy_manifest: str = \"\"; "
-        "SceneDelegate: str = \"\"; scene_delegate: str = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Version: str = \"\"; version: str = \"\"; BuildNumber: str = \"\"; build_number: str = \"\"; "
-        "Resources: any = \"\"; resources: any = \"\"; "
-        "IosMin: str = \"\"; ios_min: str = \"\"; IosOrientations: any = \"\"; ios_orientations: any = \"\"; "
-        "IosDeviceFamily: any = \"\"; ios_device_family: any = \"\"; InfoPlist: any = \"\"; info_plist: any = \"\"; "
-        "Universal: bool = false; universal: bool = false; MacosMin: str = \"\"; macos_min: str = \"\"; "
-        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; "
-        "LinkLibs: any = \"\"; link_libs: any = \"\"; Libs: any = \"\"; libs: any = \"\"; "
-        "Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
-        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
-        "Flags: any = \"\"; flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
-        "Executable target configuration in `build.cf` (`build.Executable(...)` / `build.Executable{...}`)."},
-    StdlibStruct{"build", "App", "cfire::build::ExecutableSpec",
-        "Name: str = \"\"; name: str = \"\"; AppName: str = \"\"; app_name: str = \"\"; Entry: str = \"\"; entry: str = \"\"; "
-        "Subsystem: str = \"\"; subsystem: str = \"\"; OutDir: str = \"\"; out_dir: str = \"\"; "
-        "Backend: str = \"\"; backend: str = \"\"; "
-        "BundleId: str = \"\"; BundleID: str = \"\"; Identifier: str = \"\"; bundle_id: str = \"\"; "
-        "Icon: str = \"\"; icon: str = \"\"; Targets: any = \"\"; targets: any = \"\"; WebProfile: str = \"\"; web_profile: str = \"\"; "
-        "UrlSchemes: any = \"\"; url_schemes: any = \"\"; "
-        "SignIdentity: str = \"\"; sign_identity: str = \"\"; "
-        "SignIdentifier: str = \"\"; sign_identifier: str = \"\"; "
-        "SignRequired: bool = false; sign_required: bool = false; "
-        "RunArgs: any = \"\"; run_args: any = \"\"; RunWorkDir: str = \"\"; run_work_dir: str = \"\"; RunEnv: any = \"\"; run_env: any = \"\"; "
-        "PostBuild: any = \"\"; post_build: any = \"\"; "
-        "Portable: bool = false; portable: bool = false; Static: bool = false; static: bool = false; static_link: bool = false; "
-        "TeamId: str = \"\"; TeamID: str = \"\"; team_id: str = \"\"; "
-        "ProvisioningProfile: str = \"\"; provisioning_profile: str = \"\"; "
-        "Entitlements: str = \"\"; entitlements: str = \"\"; "
-        "PrivacyManifest: str = \"\"; privacy_manifest: str = \"\"; "
-        "SceneDelegate: str = \"\"; scene_delegate: str = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Version: str = \"\"; version: str = \"\"; BuildNumber: str = \"\"; build_number: str = \"\"; "
-        "Resources: any = \"\"; resources: any = \"\"; "
-        "IosMin: str = \"\"; ios_min: str = \"\"; IosOrientations: any = \"\"; ios_orientations: any = \"\"; "
-        "IosDeviceFamily: any = \"\"; ios_device_family: any = \"\"; InfoPlist: any = \"\"; info_plist: any = \"\"; "
-        "Universal: bool = false; universal: bool = false; MacosMin: str = \"\"; macos_min: str = \"\"; "
-        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; "
-        "LinkLibs: any = \"\"; link_libs: any = \"\"; Libs: any = \"\"; libs: any = \"\"; "
-        "Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
-        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
-        "Flags: any = \"\"; flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
-        "Alias for `build.Executable` configuration in `build.cf`."},
-    StdlibStruct{"build", "Library", "cfire::build::LibrarySpec",
-        "Name: str = \"\"; name: str = \"\"; OutDir: str = \"\"; out_dir: str = \"\"; Static: bool = false; static: bool = false; "
-        "Backend: str = \"\"; backend: str = \"\"; "
-        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; "
-        "LinkLibs: any = \"\"; link_libs: any = \"\"; Libs: any = \"\"; libs: any = \"\"; "
-        "Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
-        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
-        "Flags: any = \"\"; flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
-        "Library target configuration in `build.cf`."},
-    StdlibStruct{"build", "Test", "cfire::build::TestSpec",
-        "Name: str = \"\"; name: str = \"\"; Entry: str = \"\"; entry: str = \"\"; "
-        "Backend: str = \"\"; backend: str = \"\"; "
-        "Args: any = \"\"; args: any = \"\"; Params: any = \"\"; params: any = \"\"; "
-        "Env: any = \"\"; env: any = \"\"; Inputs: any = \"\"; inputs: any = \"\"; "
-        "Filter: str = \"\"; filter: str = \"\"; "
-        "FuzzRuns: i64 = 0; fuzz_runs: i64 = 0; Seed: i64 = 0; seed: i64 = 0; BenchTime: i64 = 0; bench_time: i64 = 0; "
-        "Timeout: i64 = 0; timeout: i64 = 0; MemLimit: i64 = 0; mem_limit: i64 = 0; "
-        "Release: bool = false; release: bool = false; Sanitize: bool = false; sanitize: bool = false; "
-        "PkgConfig: any = \"\"; pkg_config: any = \"\"; Libraries: any = \"\"; libraries: any = \"\"; "
-        "LinkLibs: any = \"\"; link_libs: any = \"\"; Libs: any = \"\"; libs: any = \"\"; "
-        "Frameworks: any = \"\"; frameworks: any = \"\"; Includes: any = \"\"; includes: any = \"\"; "
-        "Sources: any = \"\"; sources: any = \"\"; Defines: any = \"\"; defines: any = \"\"; "
-        "Flags: any = \"\"; flags: any = \"\"; CFlags: any = \"\"; cflags: any = \"\"; LDFlags: any = \"\"; ldflags: any = \"\"",
-        "Test/benchmark suite configuration in `build.cf` (`build.Test(...)` / `build.Test{...}`)."},
-    StdlibStruct{"build", "Task", "cfire::build::TaskSpec",
-        "Name: str = \"\"; name: str = \"\"; Description: str = \"\"; description: str = \"\"; Desc: str = \"\"; desc: str = \"\"; "
-        "DependsOn: any = \"\"; depends_on: any = \"\"; Command: str = \"\"; command: str = \"\"; "
-        "Args: any = \"\"; args: any = \"\"; Steps: any = \"\"; steps: any = \"\"; "
-        "WorkDir: str = \"\"; work_dir: str = \"\"; Env: any = \"\"; env: any = \"\"; "
-        "Inputs: any = \"\"; inputs: any = \"\"; Outputs: any = \"\"; outputs: any = \"\"",
-        "Runnable task configuration in `build.cf` (`build.Task(...)`)."},
-    StdlibStruct{"build", "Workspace", "cfire::build::WorkspaceSpec",
-        "Members: any = \"\"; members: any = \"\"",
-        "Monorepo workspace configuration in `build.cf` (`build.Workspace(...)`)."},
-    StdlibStruct{"build", "Step", "cfire::build::CommandHook",
-        "Command: str = \"\"; command: str = \"\"; Args: any = \"\"; args: any = \"\"; "
-        "Inputs: any = \"\"; inputs: any = \"\"; Outputs: any = \"\"; outputs: any = \"\"; WorkDir: str = \"\"; work_dir: str = \"\"",
-        "Pre-build custom step configuration in `build.cf`."},
-    StdlibStruct{"build", "Command", "cfire::build::CommandHook",
-        "Command: str = \"\"; command: str = \"\"; Args: any = \"\"; args: any = \"\"; "
-        "Inputs: any = \"\"; inputs: any = \"\"; Outputs: any = \"\"; outputs: any = \"\"; WorkDir: str = \"\"; work_dir: str = \"\"",
-        "Pre-build command step configuration in `build.cf`."},
-    StdlibStruct{"build", "CC", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "C/C++ source target configuration in `build.cf` (`build.CC(...)`)."},
-    StdlibStruct{"build", "CMake", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External CMake dependency configuration in `build.cf` (`build.CMake(...)`)."},
-    StdlibStruct{"build", "Make", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External Make dependency configuration in `build.cf` (`build.Make(...)`)."},
-    StdlibStruct{"build", "Ninja", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External Ninja dependency configuration in `build.cf` (`build.Ninja(...)`)."},
-    StdlibStruct{"build", "Autotools", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External Autotools dependency configuration in `build.cf` (`build.Autotools(...)`)."},
-    StdlibStruct{"build", "Git", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External Git dependency configuration in `build.cf` (`build.Git(...)`)."},
-    StdlibStruct{"build", "Archive", "cfire::build::ExternalDepSpec",
-        "Target: str = \"\"; Sources: any = \"\"; Includes: any = \"\"; Defines: any = \"\"; defines: any = \"\"; Flags: any = \"\"; "
-        "SwiftBridgingHeader: str = \"\"; swift_bridging_header: str = \"\"; "
-        "Url: str = \"\"; URL: str = \"\"; Tag: str = \"\"; Ref: str = \"\"; Commit: str = \"\"; Branch: str = \"\"; "
-        "Sha256: str = \"\"; Hash: str = \"\"; Checksum: str = \"\"; Policy: str = \"\"; Driver: str = \"\"; Static: bool = false",
-        "External archive dependency configuration in `build.cf` (`build.Archive(...)`)."},
+    // `build.*` manifest structs are served dynamically from `src/build/schema.hpp` (single source of truth).
     StdlibStruct{"tako", "Empty", "cfire::tako::Empty", "", "Empty Tako request struct."},
     StdlibStruct{"tako", "User", "cfire::tako::User",
         "id: str = \"\"; email: str = \"\"; name: str = \"\"; provider: str = \"\"; roles: []str = []",
@@ -798,7 +646,23 @@ inline constexpr std::array kStdlibStructs = {
 };
 // clang-format on
 
-[[nodiscard]] constexpr auto find_stdlib_struct(std::string_view ns, std::string_view name) -> const StdlibStruct* {
+[[nodiscard]] inline auto find_build_stdlib_struct(std::string_view name) -> const StdlibStruct* {
+    static const auto kBuildStructs = []() {
+        std::array<StdlibStruct, cfire::build::schema::kStructs.size()> arr{};
+        for (std::size_t i = 0; i < cfire::build::schema::kStructs.size(); ++i) {
+            const auto& s = cfire::build::schema::kStructs[i];
+            arr[i] = StdlibStruct{"build", s.name, s.cpp_name, "", s.doc};
+        }
+        return arr;
+    }();
+    for (const auto& st : kBuildStructs) {
+        if (st.name == name) return &st;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] inline auto find_stdlib_struct(std::string_view ns, std::string_view name) -> const StdlibStruct* {
+    if (ns == "build") return find_build_stdlib_struct(name);
     for (const auto& st : kStdlibStructs) {
         if (st.ns == ns && st.name == name) return &st;
     }
@@ -813,6 +677,15 @@ struct StdlibStructField {
 // Splits `StdlibStruct::fields` into its entries, in declaration order.
 [[nodiscard]] inline auto stdlib_struct_fields(const StdlibStruct& st) -> std::vector<StdlibStructField> {
     std::vector<StdlibStructField> out;
+    if (st.ns == "build") {
+        if (const auto* bs = cfire::build::schema::find_build_struct(st.name)) {
+            out.reserve(bs->fields.size());
+            for (const auto& f : bs->fields) {
+                out.push_back(StdlibStructField{f.name, f.type, f.default_val});
+            }
+        }
+        return out;
+    }
     auto trim = [](std::string_view v) {
         while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
         while (!v.empty() && v.back() == ' ') v.remove_suffix(1);

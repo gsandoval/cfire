@@ -218,33 +218,31 @@
 ### `core:build` (`build`) — Declarative Project & Cross-Platform Build System (`build.cf`) (`core:build`)
 
 - **Auto-Link Flags:** `(compiler-integrated)`
-- **Overview:** Declarative build manifest module (`build.cf`) for configuring packages (`build.Package`),
-native/GUI/WebAssembly/iOS executables (`build.Executable`, `build.App`), static/shared libraries
-(`build.Library`), pre-build codegen steps (`build.Step`, `build.Command`), C/C++ source targets
-(`build.CC`), external CMake/Make/Ninja/Git/Archive dependencies (`build.CMake`, `build.Make`,
-`build.Ninja`, `build.Git`, `build.Archive`), native pkg-config/library/include/define/framework
-settings (`build.PkgConfig`, `build.Link`, `build.Libraries`, `build.Include`, `build.Includes`,
-`build.Define`, `build.Defines`, `build.Frameworks`), and compile-time host/target queries
-(`build.os()`, `build.arch()`).
+- **Overview:** Declarative `build.cf` v2 manifest module. Every declaration is a typed struct literal with
+`snake_case` fields (`build.Package`, `build.Workspace`, `build.Executable`, `build.Test`,
+`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.Apple`, `build.Web`, `build.CC`,
+`build.CMake`, `build.Make`, `build.Ninja`, `build.Autotools`, `build.Git`, `build.Archive`).
+Six helper functions (`build.os()`, `build.arch()`, `build.env()`, `build.out()`,
+`build.manifest_dir()`, `build.cfire_bin()`) work uniformly with native `"{expr}"` string
+interpolation across all manifest fields and execution contexts.
 
 **Practical Example:**
 ```cf
-package main
+package build
 
 import "core:build"
 
 // Declarative desktop GUI & CLI build manifest (`build.cf`)
-app := build.Executable("Flint", {
-    Entry: "src/main.cf",
-    Subsystem: "gui",
-    OutDir: "build",
-    BundleId: "dev.flint.app",
-    Icon: "assets/icon.png",
-    Targets: ["native"]
-})
-
-fn main() {
-    println("Target OS: {}, Arch: {}", build.os(), build.arch())
+app := build.Executable{
+    name:      "flint",
+    entry:     "src/main.cf",
+    subsystem: "gui",
+    out_dir:   "build",
+    icon:      "assets/icon.png",
+    targets:   ["native"],
+    apple: build.Apple{
+        bundle_id: "dev.flint.app",
+    },
 }
 ```
 
@@ -252,69 +250,32 @@ fn main() {
 
 | Type | Kind | Description |
 |---|---|---|
-| `build.Package` | manifest | In `build.cf`: declares package metadata and manifest-level `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, and `Defines`. |
-| `build.Executable` | manifest | In `build.cf`: declares an executable target (`build.Executable(name, { Entry: ... })`). |
-| `build.App` | manifest | In `build.cf`: alias for `build.Executable(...)`. |
-| `build.Library` | manifest | In `build.cf`: declares a static or shared library target. |
-| `build.Task` | manifest | In `build.cf`: declares a named runnable workflow task (`build.Task(name, { Command: ..., Steps: ..., DependsOn: ... })`). |
-| `build.Workspace` | manifest | In `build.cf`: declares a multi-project monorepo workspace (`build.Workspace({ Members: [...] })`). |
-| `build.TaskTarget` | manifest | In `build.cf`: what `build.Task` returns. |
-| `build.WorkspaceTarget` | manifest | In `build.cf`: what `build.Workspace` returns. |
-| `build.Test` | manifest | In `build.cf`: declares a parameterized test/benchmark suite (`Entry`, `Args`, `Params`, `Env`, `Inputs`, `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Release`, `Sanitize`). |
-| `build.Step` | manifest | In `build.cf`: a code-generation step run when its inputs are newer than its outputs. |
-| `build.CC` | manifest | In `build.cf`: compiles C or C++ sources into the project (`build.CC({ Sources: [...] })`). |
-| `build.CMake` | manifest | In `build.cf`: an external CMake project built as a dependency. |
-| `build.Make` | manifest | In `build.cf`: an external Make project built as a dependency. |
-| `build.Ninja` | manifest | In `build.cf`: an external Ninja project built as a dependency. |
-| `build.Git` | manifest | In `build.cf`: a dependency fetched from a Git repository at a pinned revision. |
-| `build.Archive` | manifest | In `build.cf`: a dependency fetched as a checksummed archive. |
-| `build.Command` | manifest | In `build.cf`: a command run as part of the build. |
-| `build.PkgConfig` | manifest | In `build.cf`: links one or more libraries found through pkg-config. |
-| `build.Link` | manifest | In `build.cf`: links a library by name. |
-| `build.Include` | manifest | In `build.cf`: adds a header search directory. |
-| `build.Define` | manifest | In `build.cf`: adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`). |
-| `build.Defines` | manifest | In `build.cf`: adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map). |
-| `build.Libraries` | manifest | In `build.cf`: links one or more libraries by name. |
-| `build.Includes` | manifest | In `build.cf`: adds one or more header search directories. |
-| `build.Frameworks` | manifest | In `build.cf`: adds one or more Apple frameworks. |
-| `build.Target` | manifest | In `build.cf`: what `build.Executable` and `build.Library` return. |
-| `build.TestTarget` | manifest | In `build.cf`: what `build.Test` returns. |
-| `build.StepTarget` | manifest | In `build.cf`: what `build.Step` and `build.Command` return. |
-| `build.DepTarget` | manifest | In `build.cf`: what `build.CC`, `build.CMake`, `build.Make`, `build.Ninja`, `build.Git`, and `build.Archive` return. |
-| `build.PackageTarget` | manifest | In `build.cf`: what `build.Package` returns. |
+| `build.Package` | manifest | Package-level manifest defaults in `build.cf` (`build.Package{ ... }`). Fields: `backend: str`, `deps: any`, `pre_build: any`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `ldflags: []str`, `pkg_config: []str`, `libraries: []str`, `link_libs: []str`, `frameworks: []str`, `swift_bridging_header: str`. |
+| `build.Workspace` | manifest | Monorepo workspace configuration in `build.cf` (`build.Workspace{ members: [...] }`). Fields: `members: []str`. |
+| `build.Run` | manifest | Default runtime profile nested inside `build.Executable.run`. Fields: `args: []str`, `env: any`, `work_dir: str`. |
+| `build.Sign` | manifest | Code signing configuration nested inside `build.Executable.sign`. Fields: `identity: str`, `identifier: str`, `required: bool`, `team_id: str`, `entitlements: str`, `provisioning_profile: str`. |
+| `build.Apple` | manifest | macOS/iOS app bundle configuration nested inside `build.Executable.apple`. Fields: `bundle_id: str`, `app_name: str`, `build_number: str`, `macos_min: str`, `ios_min: str`, `device_family: []str`, `orientations: []str`, `url_schemes: []str`, `privacy_manifest: str`, `scene_delegate: str`, `info_plist: any`. |
+| `build.Web` | manifest | WebAssembly shell configuration nested inside `build.Executable.web`. Fields: `profile: str`. |
+| `build.Step` | manifest | Typed command step inside `build.Task.steps` (`build.Step{ command: ..., args: [...] }`). Fields: `command: str`, `args: []str`, `work_dir: str`, `env: any`. |
+| `build.Executable` | manifest | Executable target configuration in `build.cf` (`build.Executable{ ... }`). Fields: `name: str`, `entry: str`, `out_dir: str`, `targets: []str`, `subsystem: str`, `backend: str`, `icon: str`, `version: str`, `resources: []str`, `portable: bool`, `static_link: bool`, `universal: bool`, `deps: any`, `pre_build: any`, `post_build: any`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `ldflags: []str`, `pkg_config: []str`, `libraries: []str`, `link_libs: []str`, `frameworks: []str`, `swift_bridging_header: str`, `run: Run`, `sign: Sign`, `apple: Apple`, `web: Web`. |
+| `build.Test` | manifest | Test/benchmark suite configuration in `build.cf` (`build.Test{ ... }`). Fields: `name: str`, `entry: str`, `args: []str`, `params: any`, `env: any`, `work_dir: str`, `inputs: []str`, `filter: str`, `fuzz_runs: i64`, `seed: i64`, `bench_time: i64`, `timeout: i64`, `mem_limit: i64`, `release: bool`, `sanitize: bool`, `backend: str`, `deps: any`, `pre_build: any`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `ldflags: []str`, `pkg_config: []str`, `libraries: []str`, `link_libs: []str`, `frameworks: []str`, `swift_bridging_header: str`. |
+| `build.Task` | manifest | Runnable workflow task and pre/post-build hook in `build.cf` (`build.Task{ ... }`). Fields: `name: str`, `description: str`, `depends_on: any`, `command: str`, `args: []str`, `steps: []Step`, `work_dir: str`, `env: any`, `inputs: []str`, `outputs: []str`. |
+| `build.CC` | manifest | C/C++/ObjC/Swift source dependency compiled to a static archive (`build.CC{ dir: ..., sources: [...] }`). Fields: `dir: str`, `url: str`, `ref: str`, `sha256: str`, `policy: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.CMake` | manifest | External CMake dependency (`build.CMake{ dir: ..., target: ... }`). Fields: `dir: str`, `url: str`, `ref: str`, `sha256: str`, `policy: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.Make` | manifest | External Make dependency (`build.Make{ dir: ..., target: ... }`). Fields: `dir: str`, `url: str`, `ref: str`, `sha256: str`, `policy: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.Ninja` | manifest | External Ninja dependency (`build.Ninja{ dir: ..., target: ... }`). Fields: `dir: str`, `url: str`, `ref: str`, `sha256: str`, `policy: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.Autotools` | manifest | External Autotools dependency (`build.Autotools{ dir: ..., target: ... }`). Fields: `dir: str`, `url: str`, `ref: str`, `sha256: str`, `policy: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.Git` | manifest | External pinned Git repository dependency (`build.Git{ url: ..., ref: ..., driver: ... }`). Fields: `url: str`, `ref: str`, `sha256: str`, `policy: str`, `driver: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
+| `build.Archive` | manifest | External checksummed source archive dependency (`build.Archive{ url: ..., sha256: ..., driver: ... }`). Fields: `url: str`, `ref: str`, `sha256: str`, `policy: str`, `driver: str`, `target: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `swift_bridging_header: str`, `static_link: bool`. |
 
 | `.cf` Signature | Lowered C++23 | Description | Example |
 |---|---|---|---|
-| `fn Package(cfg: any, extra: any = none) -> PackageTarget` | `(buildsys manifest)` | Declares package metadata and manifest-level native defaults (`Name`, `PkgConfig`, `Libraries`, `Frameworks`, `Includes`, `Defines`, `Entry`, `OutDir`). Options: `cfg: any` (required) `extra: any` (default `none`) | `build.Package({ Name: "myapp", PkgConfig: ["libzstd"] })` |
-| `fn Executable(name_or_cfg: any, cfg: any = none) -> Target` | `(buildsys manifest)` | Declares an executable build target with `Entry`, `Subsystem` (`"cli"` or `"gui"`), `OutDir`, `Targets` (`["native", "wasm", "ios-sim"]`), `WebProfile`, `BundleId`, `AppName`, `Version`, `BuildNumber`, `Icon` (`.png`/`.svg`/`.icns`/`.ico`), `Resources`, `SceneDelegate`, `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, `Frameworks`, `Portable`, `Static`, `Universal`, `UrlSchemes`, and `SignIdentity`. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `app := build.Executable("Flint", { Entry: "src/main.cf", Subsystem: "gui", BundleId: "dev.flint.app", Icon: "assets/icon.png" })` |
-| `fn App(name_or_cfg: any, cfg: any = none) -> Target` | `(buildsys manifest)` | Alias for `build.Executable` declaring an application executable target. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `app := build.App("Flint", { Entry: "src/main.cf", Subsystem: "gui" })` |
-| `fn Library(name_or_cfg: any, cfg: any = none) -> Target` | `(buildsys manifest)` | Declares a static or shared C/C++/cfire library target with `Sources`, `Includes`, `Defines`, `Flags`, `PkgConfig`, `Libraries`, and `Frameworks`. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `lib := build.Library("corelib", { Sources: ["native/bridge.cpp"], Includes: ["native"] })` |
-| `fn Test(name_or_cfg: any, cfg: any = none) -> TestTarget` | `(buildsys manifest)` | Declares a parameterized test/benchmark configuration in `build.cf` with `Entry`, `Args`, `Params`, `Env`, `Inputs` (globs/paths tracked by `cfire test` result cache), `Filter`, `FuzzRuns`, `Seed`, `BenchTime`, `Timeout`, `MemLimit`, `Release`, `Sanitize`, and native flags. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `day5 := build.Test("day5", { Entry: "day5.cf", Timeout: 10, MemLimit: 512, Params: { path: ["day5_sample.txt", "day5_input.txt"] }, Inputs: ["day5_*.txt"] })` |
-| `fn Step(name_or_cfg: any, cfg: any = none) -> StepTarget` | `(buildsys manifest)` | Declares a custom build step executing `Command` and `Args` in `WorkDir` whenever `Inputs` are newer than `Outputs`. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `gen := build.Step("assets", { Command: "python3", Args: ["scripts/bundle.py"], Inputs: ["ui/index.html"], Outputs: ["ui/bundle.js"] })` |
-| `fn CC(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Compiles C or C++ `Sources` with `Includes`, `Defines`, and `Flags` directly into the native build. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `native_c := build.CC({ Sources: ["csrc/helper.c"], Includes: ["csrc"] })` |
-| `fn CMake(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Declares an external CMake dependency (`Url`, `Commit`/`Branch`/`Tag`, `Sha256`, `Includes`, `Defines`, `Flags`, `Target`, `Static`, `Driver`). Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `dep := build.CMake("zstd", { Url: "https://github.com/facebook/zstd.git", Branch: "v1.5.6" })` |
-| `fn Make(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Declares an external GNU Make dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`). Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `dep := build.Make("lua", { Url: "https://github.com/lua/lua.git", Tag: "v5.4.6" })` |
-| `fn Ninja(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Declares an external Ninja dependency (`Url`, `Branch`/`Tag`/`Commit`, `Target`, `Includes`, `Flags`). Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `dep := build.Ninja("mydep", { Target: "all" })` |
-| `fn Git(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Fetches a pinned Git dependency (`Url`, `Commit`/`Branch`/`Tag`, `Driver`, `Target`, `Includes`, `Flags`). Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `dep := build.Git("stb", { Url: "https://github.com/nothings/stb.git", Commit: "..." })` |
-| `fn Archive(name_or_cfg: any, cfg: any = none) -> DepTarget` | `(buildsys manifest)` | Fetches and verifies a source archive dependency (`Url`, `Sha256`, `Driver`, `Includes`, `Flags`). Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `dep := build.Archive("zlib", { Url: "https://zlib.net/zlib-1.3.1.tar.gz", Sha256: "..." })` |
-| `fn Command(name_or_cfg: any, cfg: any = none) -> StepTarget` | `(buildsys manifest)` | Alias for `build.Step` declaring a custom pre-build command step. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `gen := build.Command("codegen", { Command: "python3", Args: ["gen.py"] })` |
-| `fn Link(lib: str)` | `(buildsys manifest)` | Adds a system library (`"sqlite3"`) or Apple framework (`"-framework Security"`) to the linker flags. Options: `lib: str` (required) | `build.Link("sqlite3")` |
-| `fn Include(dir: str)` | `(buildsys manifest)` | Adds a relative or absolute header search directory (`-I<dir>`) for `import cpp` headers. Options: `dir: str` (required) | `build.Include("src/native/include")` |
-| `fn Define(key: str, value: any = "")` | `(buildsys manifest)` | Adds a C/C++ preprocessor macro definition (`-DKEY` or `-DKEY=VAL`) for `import cpp` headers and native C/C++ sources. Options: `key: str` (required) `value: any` (default `""`) | `build.Define("STB_IMAGE_IMPLEMENTATION")` |
-| `fn Defines(defs: any)` | `(buildsys manifest)` | Adds one or more C/C++ preprocessor macro definitions (`str`, `[]str`, or `{ KEY: VALUE }` map) for `import cpp` headers and native targets. Options: `defs: any` (required) | `build.Defines({ STB_IMAGE_IMPLEMENTATION: true, BUFFER_SIZE: "4096" })` |
-| `fn PkgConfig(pkg: any)` | `(buildsys manifest)` | Queries `pkg-config --cflags --libs` for a package name or list of package names (`str` or `[]str`) and links the resolved flags into the build. Options: `pkg: any` (required) | `build.PkgConfig(["libssh", "libzstd"])` |
-| `fn Libraries(libs: any)` | `(buildsys manifest)` | Adds one or more native libraries (`str` or `[]str`) to the linker flags. Options: `libs: any` (required) | `build.Libraries(["sqlite3", "z"])` |
-| `fn LinkLibs(paths: any)` | `(buildsys manifest)` | Adds one or more explicit static/shared archive file paths (`str` or `[]str`, mirroring CLI `--link-lib`). Options: `paths: any` (required) | `build.LinkLibs(["vendor/libfoo.a"])` |
-| `fn Includes(dirs: any)` | `(buildsys manifest)` | Adds one or more header search directories (`str` or `[]str`) for `import cpp` headers. Options: `dirs: any` (required) | `build.Includes(["include", "third_party/inc"])` |
-| `fn Frameworks(frameworks: any)` | `(buildsys manifest)` | Adds one or more Apple frameworks (`str` or `[]str`) on macOS/iOS builds. Options: `frameworks: any` (required) | `build.Frameworks(["Cocoa", "Metal"])` |
 | `fn os() -> str` | `(compile-time constant)` | Returns the target operating system identifier (`"macos"`, `"linux"`, `"windows"`, `"ios"`, `"wasm"`). | `if build.os() == "macos" { ... }` |
 | `fn arch() -> str` | `(compile-time constant)` | Returns the target CPU architecture identifier (`"arm64"`, `"x86_64"`, `"wasm32"`). | `if build.arch() == "arm64" { ... }` |
-| `fn Task(name_or_cfg: any, cfg: any = none) -> TaskTarget` | `(buildsys manifest)` | Declares a named runnable task (`cfire task <name>`) with `Description`, `DependsOn`, `Command`, `Args`, `Steps`, `WorkDir`, `Env`, `Inputs`, and `Outputs`. Options: `name_or_cfg: any` (required) `cfg: any` (default `none`) | `smoke := build.Task("smoke", { Description: "Run smoke check", DependsOn: [App], Command: build.out(App), Args: ["smoke"] })` |
-| `fn Workspace(cfg: any) -> WorkspaceTarget` | `(buildsys manifest)` | Declares a monorepo workspace listing member project directories (`Members: ["engine", "web"]`). Options: `cfg: any` (required) | `Workspace := build.Workspace({ Members: ["engine", "web"] })` |
 | `fn env(key: str, default_val: str = "") -> str` | `(compile-time constant)` | Reads an environment variable at manifest evaluation time (returning `default_val` when unset). Options: `key: str` (required) `default_val: str` (default `""`) | `home := build.env("HOME")` |
-| `fn out(target: any) -> str` | `(compile-time constant)` | Returns the output binary path placeholder for a declared `Executable` target (resolved by `cfire task`). Options: `target: any` (required) | `Command: build.out(App)` |
+| `fn out(target: any) -> str` | `(compile-time constant)` | Returns the output binary path for a declared `build.Executable` target across `Task`, `pre_build`, `post_build`, `run`, and `Test`. Options: `target: any` (required) | `command: build.out(app)` |
 | `fn manifest_dir() -> str` | `(compile-time constant)` | Returns the directory containing the current `build.cf` manifest. | `root := build.manifest_dir()` |
-| `fn cfire_bin() -> str` | `(compile-time constant)` | Returns the path of the running `cfire` compiler binary. | `Command: build.cfire_bin()` |
+| `fn cfire_bin() -> str` | `(compile-time constant)` | Returns the path of the running `cfire` compiler binary. | `command: build.cfire_bin()` |
 
 ### `core:cli` (`cli`) — Command-Line Argument Parser & Interactive Prompts (`core:cli`)
 

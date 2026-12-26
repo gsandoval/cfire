@@ -263,18 +263,19 @@ test "deliberate fd leak" {{
 
 import "core:build"
 
-AlphaOnly := build.Test("alpha", {
-    Entry: "suite.cf",
-    Params: {
+alpha_only := build.Test{
+    name: "alpha",
+    entry: "suite.cf",
+    params: {
         path: ["alpha.txt", "beta.txt"],
     },
-    Args: ["pos-one", "pos-two"],
-    Env: {
+    args: ["pos-one", "pos-two"],
+    env: {
         AOC_MODE: "manifest",
     },
-    Inputs: ["*.txt"],
-    BenchTime: 10,
-})
+    inputs: ["*.txt"],
+    bench_time: 10,
+}
 )CF");
             auto suite_path = utemp.file("suite.cf", R"CF(package main
 
@@ -419,7 +420,7 @@ fn main() {}
             }
 
             // Invalid build.Test field rejected cleanly
-            auto bad_bcf = utemp.file("bad_build.cf", "package build\nimport \"core:build\"\nT := build.Test(\"t\", { BogusField: \"x\" })\n");
+            auto bad_bcf = utemp.file("bad_build.cf", "package build\nimport \"core:build\"\nt := build.Test{ name: \"t\", bogus_field: \"x\" }\n");
             auto bad_res = cfire::build::parse_build_cf(bad_bcf);
             require(!bad_res.has_value() && bad_res.error().contains("cfire/INVALID-BUILD-VALUE"),
                 "TEST-07l: unknown field in build.Test rejected with cfire/INVALID-BUILD-VALUE");
@@ -725,16 +726,20 @@ test "upstream language and codegen fixes " {
                 // 3. Declarative `Frameworks` and `Libraries` on `build.Executable` in `build.cf`
                 auto bcf_dir = cf_tmp.subpath("bcf_frameworks");
                 std::filesystem::create_directories(bcf_dir);
-                (void)cfire::fs::write_text(bcf_dir / "build.cf", R"CF(package main
+                (void)cfire::fs::write_text(bcf_dir / "build.cf", R"CF(package build
 import "core:build"
 
 app := build.Executable{
-    Name: "vault_app",
-    Entry: "main.cf",
-    Frameworks: ["Security", "CoreFoundation"],
-    Libraries: ["z", "sqlite3"],
-    UrlSchemes: ["ssh", "sftp"],
-    SignIdentity: "Developer ID Application: Flint",
+    name: "vault_app",
+    entry: "main.cf",
+    frameworks: ["Security", "CoreFoundation"],
+    libraries: ["z", "sqlite3"],
+    apple: build.Apple{
+        url_schemes: ["ssh", "sftp"],
+    },
+    sign: build.Sign{
+        identity: "Developer ID Application: Flint",
+    },
 }
 )CF");
                 (void)cfire::fs::write_text(bcf_dir / "main.cf", "package main\nfn main() {}\n");
@@ -867,10 +872,24 @@ fn main() {
                             std::format("E3: expected reserved keyword diagnostic for 'move := 1', got: {}", bad_move ? "ok" : bad_move.error()));
                 }
 
-                // E4 & E5: `core:build` module in stdlib_catalog and `Channel.close` mutable receiver signature
-                require(has_cat_fn("core:build", "Executable") && has_cat_fn("core:build", "Library") &&
-                        has_cat_fn("core:build", "Step") && has_cat_fn("core:build", "CMake"),
-                        "E4: core:build declarative builders documented in stdlib_catalog");
+                // E4 & E5: `core:build` v2 types/helpers in stdlib_catalog and `Channel.close` mutable receiver signature
+                {
+                    auto has_cat_type = [](std::string_view mod_path, std::string_view tname) {
+                        for (const auto& mod : cfire::doc::stdlib_catalog()) {
+                            if (mod.import_path == mod_path) {
+                                for (const auto& ty : mod.types) {
+                                    if (ty == tname || ty.starts_with(std::string(tname) + " ")) return true;
+                                }
+                            }
+                        }
+                        return false;
+                    };
+                    require(has_cat_type("core:build", "Executable") && has_cat_type("core:build", "Package") &&
+                            has_cat_type("core:build", "Task") && has_cat_type("core:build", "Step") &&
+                            has_cat_type("core:build", "CMake") && has_cat_fn("core:build", "os") &&
+                            has_cat_fn("core:build", "arch") && has_cat_fn("core:build", "out"),
+                            "E4: core:build v2 structs and helpers documented in stdlib_catalog");
+                }
                 {
                     bool found_mut_close = false;
                     for (const auto& mod : cfire::doc::stdlib_catalog()) {
@@ -1697,9 +1716,10 @@ pub fn ext_fail() -> i64! {
 
 import "core:build"
 
-App := build.Executable("app", {
-    Entry: "main.cf",
-})
+app := build.Executable{
+    name: "app",
+    entry: "main.cf",
+}
 )CF");
                             cf_tmp.file("err_proj/app/src/helper/helper.cf", R"CF(package helper
 

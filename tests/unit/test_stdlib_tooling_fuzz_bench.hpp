@@ -593,7 +593,7 @@ void test_cfire_remote_vendor(const std::filesystem::path& rt_dir) {
     std::filesystem::create_directories(app_dir);
 
     (void)cfire::fs::write_text(app_dir / "build.cf", std::format(
-        "package build\n\nCalc := build.Git(\"{}\", {{\n    Driver: \"CC\",\n    Sources: [\"calc.c\"],\n    Includes: [\".\"]\n}})\n",
+        "package build\nimport \"core:build\"\n\ncalc := build.Git{{\n    url: \"{}\",\n    driver: \"CC\",\n    sources: [\"calc.c\"],\n    includes: [\".\"],\n}}\npkg := build.Package{{\n    deps: [calc],\n}}\n",
         remote_repo.string()));
 
     (void)cfire::fs::write_text(app_dir / "main.cf",
@@ -611,7 +611,7 @@ void test_cfire_remote_vendor(const std::filesystem::path& rt_dir) {
     auto lock_txt = cfire::build::read_file_text(lock_file);
     require(lock_txt.has_value(), "build.lock is readable");
     require(lock_txt->contains("\"packages\""), "build.lock contains packages");
-    require(lock_txt->contains("\"Calc\""), "build.lock contains Calc");
+    require(lock_txt->contains("\"calc\""), "build.lock contains calc");
     require(lock_txt->contains("\"commit\""), "build.lock contains commit hash");
     require(lock_txt->contains("\"driver\": \"CC\""), "build.lock contains driver CC");
 
@@ -621,8 +621,8 @@ void test_cfire_remote_vendor(const std::filesystem::path& rt_dir) {
     std::string vendor_out = cfire::bridge::run_command_capture(vendor_cmd, rc);
     require(rc == 0, std::format("cfire vendor exit 0: {}", vendor_out));
     require(vendor_out.contains("Successfully vendored 1 package(s)"), "vendor reports 1 package vendored");
-    require(std::filesystem::exists(app_dir / "vendor" / "Calc" / "calc.h"), "vendored calc.h exists");
-    require(std::filesystem::exists(app_dir / "vendor" / "Calc" / "calc.c"), "vendored calc.c exists");
+    require(std::filesystem::exists(app_dir / "vendor" / "calc" / "calc.h"), "vendored calc.h exists");
+    require(std::filesystem::exists(app_dir / "vendor" / "calc" / "calc.c"), "vendored calc.c exists");
 
     // 3. Delete remote repo and local cache to verify offline build works strictly from vendor/
     std::filesystem::remove_all(remote_repo);

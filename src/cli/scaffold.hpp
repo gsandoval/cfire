@@ -65,13 +65,13 @@ namespace cfire::cli {
     std::string ui_html_txt;
 
     if (tmpl == "tako") {
-        build_cf_txt = std::format(R"CF(package main
+        build_cf_txt = std::format(R"CF(package build
 
 import "core:build"
 
 app := build.Executable{{
-    Name:  "{}",
-    Entry: "main.cf",
+    name:  "{}",
+    entry: "main.cf",
 }}
 )CF", proj_name);
         main_cf_txt = std::format(R"CF(package main
@@ -99,15 +99,15 @@ test "store_greeting round-trips via ext:tako S3Service" {
 }
 )CF";
     } else if (tmpl == "webui") {
-        build_cf_txt = std::format(R"CF(package main
+        build_cf_txt = std::format(R"CF(package build
 
 import "core:build"
 
 app := build.Executable{{
-    Name:      "{}",
-    Entry:     "main.cf",
-    Targets:   ["native", "ios-sim"],
-    Subsystem: "gui",
+    name:      "{}",
+    entry:     "main.cf",
+    targets:   ["native", "ios-sim"],
+    subsystem: "gui",
 }}
 )CF", proj_name);
         main_cf_txt = std::format(R"CF(package main
@@ -220,13 +220,13 @@ test "webui bound greet RPC round-trip" {
 )HTML", proj_name);
     } else {
         // Default: cli
-        build_cf_txt = std::format(R"CF(package main
+        build_cf_txt = std::format(R"CF(package build
 
 import "core:build"
 
 app := build.Executable{{
-    Name:  "{}",
-    Entry: "main.cf",
+    name:  "{}",
+    entry: "main.cf",
 }}
 )CF", proj_name);
         main_cf_txt = std::format(R"CF(package main
