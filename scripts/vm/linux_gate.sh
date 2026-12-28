@@ -4,6 +4,21 @@ set -u
 export HOME=/root USER=root
 SHARE_TAG="$1"; HOST="$2"; PORT="$3"
 mkdir -p /mnt/vm-shared /root/cfire-vm
+trap 'rm -rf /tmp/cfire* /tmp/phase* /tmp/conformance* /tmp/verify_* 2>/dev/null || true' EXIT
+
+echo "== disk usage (before cleanup)"
+df -h / 2>/dev/null || true
+rm -rf /tmp/cfire* /tmp/phase* /tmp/conformance* /tmp/verify_* 2>/dev/null || true
+find /var/tmp -maxdepth 1 -type f -name 'linux_*' -mmin +60 -delete 2>/dev/null || true
+rm -rf /root/.cache/cfire/bin 2>/dev/null || true
+avail_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+if [ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt 6291456 ]; then
+  echo "== free space below 6 GiB (${avail_kb} KiB); clearing cfire global cache"
+  rm -rf /root/.cache/cfire 2>/dev/null || true
+fi
+echo "== disk usage (after cleanup)"
+df -h / 2>/dev/null || true
+
 mountpoint -q /mnt/vm-shared || mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144 "$SHARE_TAG" /mnt/vm-shared
 rsync -a --delete --no-owner --no-group \
   --filter='P /.cfire_gitsha' \

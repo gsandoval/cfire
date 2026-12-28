@@ -4,7 +4,45 @@
 set -u
 HOST="$1"; PORT="$2"
 mkdir -p /c/cfire-work /c/cfire-work/cfire
-rm -rf /c/cfire-work/src /c/cfire-work/stage
+
+cleanup_vm_tmp() {
+  rm -rf /tmp/* /c/cfire-work/stage /c/cfire-work/cfire.tar 2>/dev/null || true
+}
+trap cleanup_vm_tmp EXIT
+
+echo "== disk usage (before cleanup)"
+df -h /c 2>/dev/null || true
+du -sh /tmp /c/Windows/Temp /var/cache/pacman/pkg /c/Windows/System32/config/systemprofile/AppData/Local/cfire /c/cfire-work/cfire 2>/dev/null || true
+
+rm -rf /tmp/* /tmp/.[!.]* /c/cfire-work/src /c/cfire-work/stage /c/cfire-work/cfire.tar 2>/dev/null || true
+rm -rf /c/Windows/Temp/cfire* /c/Windows/Temp/phase* /c/Windows/Temp/conformance* /c/Windows/Temp/test_* /c/Windows/Temp/verify_* /c/Windows/Temp/*.exe /c/Windows/Temp/*.cpp /c/Windows/Temp/*.c /c/Windows/Temp/*.o /c/Windows/Temp/*.cf 2>/dev/null || true
+rm -rf /var/cache/pacman/pkg/*.pkg.tar.* 2>/dev/null || true
+find /c/cfire-work -maxdepth 1 -type f \( -name 'windows_*.log' -o -name 'windows_*.rc' -o -name 'windows_*.task' -o -name 'windows_*.cmd' \) -mmin +60 -delete 2>/dev/null || true
+rm -rf /c/cfire-work/cfire/tests/.cfire /c/cfire-work/cfire/examples/*/.cfire 2>/dev/null || true
+
+cache_dirs="/c/Windows/System32/config/systemprofile/AppData/Local/cfire/cache"
+if [ -n "${LOCALAPPDATA:-}" ]; then
+  la_unix="$(cygpath -u "$LOCALAPPDATA" 2>/dev/null || printf '%s' "$LOCALAPPDATA")"
+  if [ "$la_unix/cfire/cache" != "$cache_dirs" ]; then
+    cache_dirs="$cache_dirs $la_unix/cfire/cache"
+  fi
+fi
+for d in $cache_dirs; do
+  [ -d "$d" ] || continue
+  rm -rf "$d/bin" 2>/dev/null || true
+  [ -d "$d/pch" ] && find "$d/pch" -type f -mtime +2 -delete 2>/dev/null || true
+done
+avail_kb="$(df -Pk /c 2>/dev/null | awk 'NR==2 {print $4}')"
+if [ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt 6291456 ]; then
+  echo "== free space below 6 GiB (${avail_kb} KiB); clearing cfire global cache"
+  for d in $cache_dirs; do
+    [ -d "$d" ] && rm -rf "$d" 2>/dev/null || true
+  done
+fi
+
+echo "== disk usage (after cleanup)"
+df -h /c 2>/dev/null || true
+
 mkdir -p /c/cfire-work/stage
 curl -s -f -o /c/cfire-work/cfire.tar "http://$HOST:$PORT/cfire.tar" && tar -xf /c/cfire-work/cfire.tar -C /c/cfire-work/stage || exit 1
 
