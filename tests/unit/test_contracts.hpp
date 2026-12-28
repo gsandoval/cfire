@@ -663,6 +663,23 @@ fn main() {
             cfire::bridge::shell_quote(sh_bin.string()) + " 2>&1", sh_rc);
         require(sh_rc == 0 && sh_out.contains("SHARD_INV_OK 3 8"),
             std::format("sharded multi-pkg contracts run failed (rc={}): {}", sh_rc, sh_out));
+
+        // 6k. CF-299 regression: [auto] contract: boundary seeds catch i32 overflow / negative u32 cast without manual test inputs
+        auto f_bseed = tmp.file("cf299_fuzz/cf299_fuzz_test.cf", R"(package main
+
+fn bad_seed(seed: i32) -> u32
+    requires seed >= 0
+    ensures |r| r == r
+{
+    return u32(seed * 31 + 17)
+}
+
+test "small input passes" {
+    assert_eq(bad_seed(1), u32(48))
+}
+)");
+        auto r_bs = run_cfire(std::format("test --no-cache \"{}\"", f_bseed.string()));
+        r_bs.assert_fail("CF-299: auto contract fuzz boundary seeds must catch i32 overflow / u32 cast panic");
     }
 
     std::println("--- PASS: test_contracts_tier1");

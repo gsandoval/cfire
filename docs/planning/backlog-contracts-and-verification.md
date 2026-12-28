@@ -1,8 +1,8 @@
-# Lightweight Contracts & Verification Framework (`CF-289` – `CF-298`)
+# Lightweight Contracts & Verification Framework (`CF-289` – `CF-299`)
 
-**Status:** Tier 1 Implemented & Committed (`77a8cc8`) · Tier 2 Implemented (`CF-294` – `CF-298`)  
-**ID Range:** `CF-289` – `CF-298` · **Design Decisions:** `Q116` – `Q120`  
-**Tiers:** Tier 1 (Executable Contracts + Automatic Property Fuzzing: `CF-289` – `CF-293`) · Tier 2 (Optional Static SMT Verification via `z3`/`cvc5`: `CF-294` – `CF-298`)
+**Status:** Tier 1 Implemented & Committed (`77a8cc8`) · Tier 2 Implemented (`CF-294` – `CF-298`) · **`CF-299` (`Q121`) Implemented (uncommitted)**  
+**ID Range:** `CF-289` – `CF-299` · **Design Decisions:** `Q116` – `Q121` (locked)  
+**Tiers:** Tier 1 (Executable Contracts + Automatic Property Fuzzing: `CF-289` – `CF-293`) · Tier 2 (Optional Static SMT Verification via `z3`/`cvc5`: `CF-294` – `CF-299`)
 
 ---
 
@@ -249,7 +249,84 @@ Estimated scope: ~3–6 weeks (~2,500–3,000 LOC), optional external `z3` or `c
 
 ---
 
-## 6. Explicit Non-Goals & Quality Gates
+## 6. Checked Numeric Conversion & Fixed-Width Overflow Verification (`CF-299`, Decision `Q121`)
+
+**Status:** `Implemented (uncommitted)` — Locked `Q121`: both `cast-range` and machine-width `overflow` VCs **ON by default** with **zero new CLI flags**, exact `BV64` parameter axioms, wrapping/saturating/checked encoding, proof cache schema `v2`, and loop-aware boundary seeds in `[auto] contract:` fuzzing.  
+**Decision ID:** `Q121` (locked) · **Triggered By:** Real-world downstream iOS production crash (`nomnom` Build 13)
+
+### 6.1 Real-World Motivation & Observed Failure Class
+
+During downstream production testing of `nomnom` (Build 13 on iOS), tapping **Play** crashed with `SIGABRT`:
+
+```text
+pkg/core/models.cf:163: panic: numeric conversion out of range
+(value -212712110 out of range for 32-bit unsigned integer)
+```
+
+Root cause chain:
+1. A Daily Map helper computed an `i32` seed hash (`seed * 31 + 17`) from a 9-digit date seed (`547,327,647`), silently overflowing signed 32-bit `i32` to a negative value (`-212,712,110`).
+2. `make_rng(seed: i32)` then executed `u32(seed)`. Because `cfire` enforces checked numeric conversions at runtime, passing a negative `i32` to `u32(...)` panicked immediately.
+3. Even if `make_rng` had carried a function-level contract (`requires seed >= 0` or `ensures |r| r.state != 0`), today's `cfire verify` (`CF-294`) could **not** have proven or refuted either step statically.
+
+### 6.2 Exact Current Gaps in `src/verify/smt_encoder.hpp`
+
+An audit of `src/verify/smt_encoder.hpp` identified three concrete gaps between `cfire`'s runtime numeric semantics and the Tier 2 SMT encoder:
+
+1. **Numeric casts are unencoded (`smt_encoder.hpp:869-872`):** Checked primitive conversions (`u32(x)`, `i32(x)`, `u8(x)`, `usize(x)` lowered as `IrFnCall` or `IrBuiltinOp::ByteCast`) and explicit conversion methods (`IrBuiltinOp::WrappingAs`, `SaturatingAs`, `TryAs`) are not matched in `encode_ir_expr` and fall through to `UNKNOWN: "unsupported expression in function body"`. No `cast-range` VC is emitted.
+2. **No fixed-width arithmetic overflow VCs (`smt_encoder.hpp:543-588`):**
+   - In `IntModel::Algebra` (`Int`), `+`, `-`, `*`, and unary `-` emit unbounded mathematical operations (`+`, `-`, `*`). Although `Q120` originally described *"Int + range bounds & overflow VCs"*, only entry parameter range axioms (`int_bounds_for_type`) are emitted—intermediate arithmetic expressions never emit overflow VCs.
+   - In `IntModel::BitVec64`, `+`, `-`, `*` emit 64-bit wrapping `(bvadd)` / `(bvsub)` / `(bvmul)` regardless of the operand's true width (`i8`/`i16`/`i32`/`u32`), so 32-bit signed overflow in `i32` arithmetic is neither modeled at 32 bits nor flagged.
+   - In `BitVec64`, parameter axioms (`smt_encoder.hpp:477-479`) only emit `(bvsge sym #x0)` for unsigned types, omitting width-exact bounds for `i8`/`i16`/`i32`/`u8`/`u16`/`u32` (and over-constraining `u64` to `<= INT64_MAX`).
+3. **Loop-body boundary (`smt_encoder.hpp:939-940`):** Functions containing `for` loops (such as `make_wall_props` or `make_maze`) still return `UNKNOWN: "loop in function body (loop invariants required for static proof)"`. Static SMT proof alone only covers loop-free helpers unless paired with Tier 1 `[auto] contract:` fuzzing (`CF-292`).
+
+### 6.3 Evaluation Options (`Q121`)
+
+| Dimension | Option A: `cast-range` VCs Only (Recommended Baseline) | Option B: `cast-range` + Width-Exact Overflow VCs | Option C: Sema Cast-Guard Lint + Stronger `[auto]` Fuzzing (No SMT Expansion) |
+| :--- | :--- | :--- | :--- |
+| **Catches `u32(negative_i32)` statically?** | **Yes** (`COUNTEREXAMPLE` on `make_rng` unless `requires seed >= 0` or `.wrapping_as[u32]()`) | **Yes** | Partially (lint flags unguarded `u32(i32_expr)`; fuzzer catches runtime panic on negative seeds) |
+| **Catches `seed * 31 + 17` `i32` overflow statically?** | No (unless result feeds a checked cast and `Int` exceeds target range) | **Yes** (proves `i32.MIN <= seed * 31 + 17 <= i32.MAX` or produces counterexample `seed = 69273667`) | Only dynamically via `[auto]` boundary fuzzing (including inside loop-containing functions!) |
+| **False-positive / annotation noise** | **Low** — only fires on narrowing or signed↔unsigned checked casts, which already panic at runtime | **High if always-on** (every unannotated `a + b` on `i32` fails with `INT32_MAX`); **Low if opt-in** (`--check-overflow`) | **Low** (especially if lint is opt-in or warns only on signed→unsigned casts without `.wrapping_as`) |
+| **SMT solver latency (`z3` / `cvc5`)** | Negligible (`+1` linear range VC per cast; stays in fast `Int` mode) | Moderate–High (nonlinear `x * y` overflow VCs in `Int` or `bvsmulo` in BV can time out on complex math) | Zero (no solver required) |
+| **Respects "zero source annotations" invariant?** | **Yes** (uses existing `.wrapping_as[T]()` / `.saturating_as[T]()` + `requires`) | **Yes** if configured via CLI/`build.cf` (`--check-overflow`) + existing `.wrapping_*` methods | **Yes** |
+| **Covers loop-containing callers?** | No (still relies on `CF-292` `[auto]` fuzzing) | No (still relies on `CF-292` `[auto]` fuzzing) | **Yes** (Sema lint + fuzzing both run on functions with loops) |
+| **Estimated scope** | ~250–350 LOC (`smt_encoder.hpp` + tests) | ~700–1,000 LOC (width-tracked `SymVal`, exact BV axioms, `--check-overflow` CLI/MCP/cache key + tests) | ~200–350 LOC (Sema cast lint + `[auto]` boundary seed expansion) |
+
+#### Option Details
+
+- **Option A — Checked-Cast Range VCs Only (`cast-range`):**
+  - Teach `smt_encoder.hpp` to encode primitive numeric conversions (`i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `byte`) plus `IrBuiltinOp::{WrappingAs, SaturatingAs}` (modeled without a failure VC; `SaturatingAs` clamped via `ite`, `WrappingAs` triggering `BitVec64`/width masking).
+  - For every checked conversion `T(expr)` in a verified function, emit a `cast-range` safety VC (`target_min <= expr <= target_max`, mirroring `div-zero` and `bounds` in `safety_obs_`).
+  - Fix the `BitVec64` parameter axiom width bounds (`smt_encoder.hpp:477-479`) so `i32`/`u32`/`u8` params have exact range axioms in both `Algebra` and `BitVec64`.
+  - **Why consider:** Strictly aligns static verification with operations that are *guaranteed runtime panics* in `cfire` without turning every innocent `x + 1` into a proof obligation.
+
+- **Option B — `cast-range` + Opt-In Width-Exact Overflow VCs (`--check-overflow`):**
+  - Everything in Option A, **plus** track exact integer type (`frontend::TypeId`) on `SymVal` and emit `"overflow"` safety VCs on signed/unsigned `+`, `-`, `*`, unary `-`, and shift counts when `--check-overflow` is passed to `cfire verify` (and folded into the `.cfire/verify-cache/` key).
+  - Exempt explicit `.wrapping_*` / `.saturating_*` / `.checked_*` operations (and require adding `wrapping_add`/`wrapping_sub`/`wrapping_mul` if not already exposed for hashing/PRNG use cases).
+  - **Why consider:** Directly fulfills the original `Q120` vision (*"Int + range bounds & overflow VCs"*) and statically eliminates the entire class of `seed * 31 + 17` signed 32-bit overflows—while keeping default `cfire verify` fast and low-noise by gating overflow VCs behind `--check-overflow`.
+  - **Key risk:** Nonlinear multiplication (`a * b`) overflow VCs can return `UNKNOWN` (timeout) in `z3`, and bit-exact 32-bit wrapping in `BV64` requires sign/zero-extension or true `(_ BitVec 32)` sorts.
+
+- **Option C — Sema Cast-Guard Lint + Stronger `[auto]` Boundary Fuzzing (Skip SMT Overflow):**
+  - Leave `cfire verify` limited to user contracts, `div-zero`, and `bounds` (optionally still adding silent pass-through encoding for widening casts like `i64(i32_expr)` so functions using widening casts stop returning `UNKNOWN`).
+  - Add a lightweight Sema diagnostic warning (e.g. `cfire/UNCHECKED-SIGN-CAST`) when a signed integer expression is cast to an unsigned type (`u32(x)`, `usize(x)`) without an obvious dominating `x >= 0` check, suggesting `.wrapping_as[u32]()` or a guard.
+  - Enhance `[auto] contract:` fuzzing (`CF-292`) with targeted multi-argument boundary tuples (`INT32_MAX / 2`, `547_327_647`-class large positives, `-1`, `INT32_MIN`) and optionally allow `cfire test --fuzz-all-pure` or contract-attached fuzzing on loop-containing pure functions.
+  - **Why consider:** Lowest complexity, zero solver timeouts, and works even inside functions with loops (where `nomnom`'s `make_wall_props` actually lived).
+
+### 6.4 Affected Files (Implemented)
+- `src/verify/smt_encoder.hpp` — `cast-range` / `overflow` VC kinds ON by default, `IrFnCall` primitive cast & `IrBuiltinOp::{WrappingAs, SaturatingAs, TryAs, ByteCast, WrappingShl, WrappingShr}` + `wrapping_*`/`saturating_*`/`checked_*` encoding, exact `BV64` parameter width axioms, auto-`BV64` trigger on wrapping ops.
+- `src/verify/verify_types.hpp`, `src/verify/verify_cache.hpp` — documented `cast-range`/`overflow` kinds and bumped cache key schema from `v1` to `v2`.
+- `src/ir/lower_impl.hpp` — loop-aware width-appropriate boundary seeds (iterations `48..63`) in `synthesize_contract_fuzz_tests`.
+- `src/cli/common_args.hpp`, `src/cli/check_commands.cpp`, `src/cli/mcp_and_ide_commands.cpp` — existing CLI/MCP wiring (unchanged; zero new CLI flags added).
+- `tests/unit/test_verify.hpp`, `tests/unit/test_contracts.hpp` — mock-solver, live-`z3`, and boundary-fuzz regression tests modeled directly on the `seed * 31 + 17` → `u32(seed)` failure and the `seed * 2 + 1` soundness case.
+
+### 6.5 Go / No-Go Evaluation Questions
+Before promoting `CF-299` to `active.md`, decide:
+1. **Worth implementing at all?** Does catching checked-cast panics and `i32` overflows statically in `cfire verify` justify maintaining cast/width semantics in `smt_encoder.hpp`, or is Tier 1 runtime enforcement + `[auto]` fuzzing already sufficient?
+2. **Scope (`Q121`):** Option A (`cast-range` only), Option B (`cast-range` + opt-in `--check-overflow`), Option A + Option C's boundary-fuzzing upgrade, or Option C only?
+3. **Ergonomics prerequisite:** If Option B is chosen, should `cfire` first confirm ergonomic wrapping arithmetic (`wrapping_add`/`wrapping_mul`) exists for intentional PRNG/hash code so users have a clean way to silence intentional wrapping?
+
+---
+
+## 7. Explicit Non-Goals & Quality Gates
 
 ### Non-Goals
 - Interactive proof tactics or manual lemma scripts (Lean 4 / Coq style).

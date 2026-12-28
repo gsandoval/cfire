@@ -218,8 +218,136 @@ fn main() {}
         r_bad.assert_fail("live z3 verify must fail on buggy contracts");
         r_bad.assert_contains("COUNTEREXAMPLE", "live z3 COUNTEREXAMPLE verdict");
         r_bad.assert_contains("div-zero", "live z3 div-zero safety VC");
+
+        // 5. CF-299: cast-range + overflow VCs ON by default (zero new CLI flags)
+        auto src_cf299_bad = tmp.file("cf299_bad.cf", R"(package main
+
+fn bad_rng(seed: i32) -> u32
+    ensures |r| r == r
+{
+    h := seed * 31 + 17
+    return u32(h)
+}
+
+fn bad_double_cast(seed: i32) -> u32
+    requires seed >= 0
+    ensures |r| r == r
+{
+    h := seed * 2 + 1
+    return u32(h)
+}
+
+fn main() {}
+)");
+        auto r_299_bad = run_cfire(std::format("verify --no-cache \"{}\"", src_cf299_bad.string()));
+        r_299_bad.assert_fail("CF-299: bad_rng and bad_double_cast must fail default verify");
+        r_299_bad.assert_contains("overflow", "CF-299: overflow VC emitted on signed i32 arithmetic");
+        r_299_bad.assert_contains("cast-range", "CF-299: cast-range VC emitted on checked u32 cast");
+        r_299_bad.assert_contains("COUNTEREXAMPLE", "CF-299: Z3 finds counterexample");
+
+        auto src_cf299_ok = tmp.file("cf299_ok.cf", R"(package main
+
+fn safe_rng(seed: i32) -> u32
+    ensures |r| r == r
+{
+    h := seed.wrapping_mul(31).wrapping_add(17)
+    return h.wrapping_as[u32]()
+}
+
+fn safe_guarded_cast(seed: i32) -> u32
+    requires seed >= 0
+    ensures |r| r == r
+{
+    return u32(seed)
+}
+
+fn widen_ok(x: i32) -> i64
+    ensures |r| r >= -2147483648
+{
+    return i64(x)
+}
+
+fn main() {}
+)");
+        auto r_299_ok = run_cfire(std::format("verify --no-cache \"{}\"", src_cf299_ok.string()));
+        require(r_299_ok.exit_code == 0, "CF-299 safe fns must pass default verify: " + r_299_ok.output);
+        r_299_ok.assert_contains("[BV64]", "CF-299: wrapping_* / wrapping_as auto-selects BV64");
+        for (std::size_t pos = 0; pos < r_299_ok.output.size(); ) {
+            std::size_t nl = r_299_ok.output.find('\n', pos);
+            std::string_view line = (nl == std::string::npos)
+                ? std::string_view(r_299_ok.output).substr(pos)
+                : std::string_view(r_299_ok.output).substr(pos, nl - pos);
+            pos = (nl == std::string::npos) ? r_299_ok.output.size() : nl + 1;
+            require(!(line.contains("widen_ok") && line.contains("cast-range")),
+                "CF-299: lossless widening cast i64(i32) must not emit cast-range VC: " + r_299_ok.output);
+        }
     } else {
         std::println("  (skipping live Z3 tests: z3 not installed)");
+    }
+
+    // 6. CF-299 mock-solver checks: cast-range omission on widening, wrapping_* zero overflow VCs, BV64 width axioms
+    {
+        auto src_ax = tmp.file("cf299_mock.cf", R"(package main
+
+fn widen_only(x: i32) -> i64
+    ensures |r| r == r
+{
+    return i64(x)
+}
+
+fn checked_narrow(x: i32) -> u32
+    ensures |r| r == r
+{
+    return u32(x)
+}
+
+fn wrap_hash(seed: i32) -> u32
+    ensures |r| r == r
+{
+    h := seed.wrapping_mul(31).wrapping_add(17)
+    return h.wrapping_as[u32]()
+}
+
+fn u64_full(x: u64) -> u64
+    ensures |r| r == x
+{
+    return x
+}
+
+fn main() {}
+)");
+        cfire::verify::VerifyOptions opts;
+        opts.no_cache = true;
+        opts.force_bv = true;
+        opts.mock_solver = [](std::string_view /*s*/, int) {
+            return cfire::verify::SolverRunResult{"unsat", "unsat\n", "", 0.1};
+        };
+        auto r_bv = cfire::verify::verify_path(src_ax, rt_dir, opts);
+        require(r_bv.error.empty(), "CF-299 mock verify failed: " + r_bv.error);
+
+        bool saw_narrow_cast = false;
+        bool saw_wrap_bv = false;
+        for (const auto& cr : r_bv.results) {
+            if (cr.fn_name == "widen_only" && cr.kind == "cast-range") {
+                require(false, "lossless widening i64(i32) must not emit cast-range VC");
+            }
+            if (cr.fn_name == "checked_narrow" && cr.kind == "cast-range") {
+                saw_narrow_cast = true;
+                require(cr.smt2_query.contains("#xffffffff80000000") && cr.smt2_query.contains("#x000000007fffffff"),
+                    "BV64 i32 parameter must have exact 32-bit signed axioms: " + cr.smt2_query);
+            }
+            if (cr.fn_name == "wrap_hash") {
+                require(cr.kind != "overflow" && cr.kind != "cast-range",
+                    "wrapping_mul/wrapping_add/wrapping_as must not emit overflow or cast-range VCs");
+                saw_wrap_bv = (cr.model == cfire::verify::IntModel::BitVec64);
+            }
+            if (cr.fn_name == "u64_full") {
+                require(!cr.smt2_query.contains("(bvsge p_x #x0000000000000000)"),
+                    "BV64 u64 parameter must not be wrongly capped at INT64_MAX: " + cr.smt2_query);
+            }
+        }
+        require(saw_narrow_cast, "expected cast-range VC on checked_narrow");
+        require(saw_wrap_bv, "expected BV64 model on wrap_hash");
     }
 
     std::println("--- PASS: test_verify_tier2");

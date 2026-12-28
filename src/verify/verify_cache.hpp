@@ -28,7 +28,7 @@ struct CachedVerifyEntry {
     IntModel model,
     int timeout_ms
 ) -> std::string {
-    std::string payload = std::format("v1|{}|{}|{}|{}",
+    std::string payload = std::format("v2|{}|{}|{}|{}",
         solver_version, int_model_name(model), timeout_ms, smt2_query);
     return cfire::build::sha256_hex(payload);
 }

@@ -24,7 +24,7 @@ struct EncodedVC {
     std::string fn_name{};
     std::string file{};
     int line = 1;
-    std::string kind{};      // "ensures", "invariant", "div-zero", "bounds"
+    std::string kind{};      // "ensures", "invariant", "div-zero", "bounds", "cast-range", "overflow"
     std::string expr_text{};
     IntModel model = IntModel::Algebra;
     std::string smt2_query{};
@@ -51,6 +51,10 @@ namespace detail {
 
 [[nodiscard]] inline auto bv64_hex_lit(std::uint64_t v) -> std::string {
     return std::format("#x{:016x}", v);
+}
+
+[[nodiscard]] inline auto bv128_hex_lit(std::uint64_t hi, std::uint64_t lo) -> std::string {
+    return std::format("#x{:016x}{:016x}", hi, lo);
 }
 
 [[nodiscard]] inline auto int_lit_smt(std::int64_t v, IntModel model) -> std::string {
@@ -170,6 +174,20 @@ namespace detail {
             return false;
         } else if constexpr (std::is_same_v<T, ir::IrIndex>) {
             return ir_expr_uses_bitwise(ex.object) || ir_expr_uses_bitwise(ex.index);
+        } else if constexpr (std::is_same_v<T, ir::IrBuiltinCall>) {
+            if (ex.op == ir::IrBuiltinOp::WrappingAs ||
+                ex.op == ir::IrBuiltinOp::WrappingShl ||
+                ex.op == ir::IrBuiltinOp::WrappingShr) {
+                return true;
+            }
+            if (ex.op == ir::IrBuiltinOp::BuiltinMethod &&
+                (ex.op_name == "wrapping_add" || ex.op_name == "wrapping_sub" ||
+                 ex.op_name == "wrapping_mul" || ex.op_name == "wrapping_neg")) {
+                return true;
+            }
+            if (ir_expr_uses_bitwise(ex.receiver)) return true;
+            for (const auto& a : ex.args) if (ir_expr_uses_bitwise(a)) return true;
+            return false;
         } else if constexpr (std::is_same_v<T, ir::IrFieldAccess>) {
             return ir_expr_uses_bitwise(ex.object);
         } else {
@@ -191,22 +209,77 @@ namespace detail {
     return false;
 }
 
-[[nodiscard]] inline auto int_bounds_for_type(std::string_view tname) -> std::optional<std::pair<std::string, std::string>> {
+struct IntSpec {
+    std::string_view name{};
+    int bits = 64;
+    bool is_signed = true;
+    std::string_view min_smt{};
+    std::string_view max_smt{};
+    std::uint64_t bv_min_bits = 0;
+    std::uint64_t bv_max_bits = 0;
+    std::uint64_t wrap_mask = 0;
+};
+
+[[nodiscard]] inline auto int_spec_for_type(std::string_view tname) -> std::optional<IntSpec> {
     if (tname == "i64" || tname == "isize") {
-        return std::pair<std::string, std::string>{"(- 9223372036854775808)", "9223372036854775807"};
+        return IntSpec{tname, 64, true, "(- 9223372036854775808)", "9223372036854775807",
+                       0x8000000000000000ULL, 0x7fffffffffffffffULL, 0xffffffffffffffffULL};
     }
-    if (tname == "i32") return std::pair<std::string, std::string>{"(- 2147483648)", "2147483647"};
-    if (tname == "i16") return std::pair<std::string, std::string>{"(- 32768)", "32767"};
-    if (tname == "i8") return std::pair<std::string, std::string>{"(- 128)", "127"};
-    if (tname == "u64" || tname == "usize") return std::pair<std::string, std::string>{"0", "18446744073709551615"};
-    if (tname == "u32") return std::pair<std::string, std::string>{"0", "4294967295"};
-    if (tname == "u16") return std::pair<std::string, std::string>{"0", "65535"};
-    if (tname == "u8" || tname == "byte") return std::pair<std::string, std::string>{"0", "255"};
+    if (tname == "i32") {
+        return IntSpec{"i32", 32, true, "(- 2147483648)", "2147483647",
+                       0xffffffff80000000ULL, 0x7fffffffULL, 0xffffffffULL};
+    }
+    if (tname == "i16") {
+        return IntSpec{"i16", 16, true, "(- 32768)", "32767",
+                       0xffffffffffff8000ULL, 0x7fffULL, 0xffffULL};
+    }
+    if (tname == "i8") {
+        return IntSpec{"i8", 8, true, "(- 128)", "127",
+                       0xffffffffffffff80ULL, 0x7fULL, 0xffULL};
+    }
+    if (tname == "u64" || tname == "usize") {
+        return IntSpec{tname, 64, false, "0", "18446744073709551615",
+                       0ULL, 0xffffffffffffffffULL, 0xffffffffffffffffULL};
+    }
+    if (tname == "u32") {
+        return IntSpec{"u32", 32, false, "0", "4294967295",
+                       0ULL, 0xffffffffULL, 0xffffffffULL};
+    }
+    if (tname == "u16") {
+        return IntSpec{"u16", 16, false, "0", "65535",
+                       0ULL, 0xffffULL, 0xffffULL};
+    }
+    if (tname == "u8" || tname == "byte") {
+        return IntSpec{tname, 8, false, "0", "255",
+                       0ULL, 0xffULL, 0xffULL};
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] inline auto int_spec_for_type_id(frontend::TypeId tid) -> std::optional<IntSpec> {
+    if (!tid.is_valid()) return std::nullopt;
+    if (tid == frontend::TypeId::Int8()) return int_spec_for_type("i8");
+    if (tid == frontend::TypeId::Int16()) return int_spec_for_type("i16");
+    if (tid == frontend::TypeId::Int32()) return int_spec_for_type("i32");
+    if (tid == frontend::TypeId::Int64()) return int_spec_for_type("i64");
+    if (tid == frontend::TypeId::Uint8()) return int_spec_for_type("u8");
+    if (tid == frontend::TypeId::Uint16()) return int_spec_for_type("u16");
+    if (tid == frontend::TypeId::Uint32()) return int_spec_for_type("u32");
+    if (tid == frontend::TypeId::Uint64()) return int_spec_for_type("u64");
+    if (tid == frontend::TypeId::Isize()) return int_spec_for_type("isize");
+    if (tid == frontend::TypeId::Usize()) return int_spec_for_type("usize");
+    return std::nullopt;
+}
+
+[[nodiscard]] inline auto int_bounds_for_type(std::string_view tname) -> std::optional<std::pair<std::string, std::string>> {
+    if (auto sp = int_spec_for_type(tname)) {
+        return std::pair<std::string, std::string>{std::string(sp->min_smt), std::string(sp->max_smt)};
+    }
     return std::nullopt;
 }
 
 [[nodiscard]] inline auto is_supported_scalar_int(std::string_view tname) -> bool {
-    return int_bounds_for_type(tname).has_value();
+    return int_spec_for_type(tname).has_value();
 }
 
 struct SymVal {
@@ -216,11 +289,12 @@ struct SymVal {
     bool is_bool = false;
     bool is_slice = false;
     bool is_option = false;
+    std::string int_type{};    // scalar integer type name (e.g. "i32", "u32") when known
     bool is_valid() const noexcept { return !term.empty() || is_option; }
 };
 
 struct SafetyObligation {
-    std::string kind{};      // "div-zero" or "bounds"
+    std::string kind{};      // "div-zero", "bounds", "cast-range", or "overflow"
     std::string expr_text{};
     int line = 1;
     std::string pc{};        // path condition under which obligation must hold
@@ -466,18 +540,23 @@ private:
             env[key] = SymVal{sym, "", "", true, false, false};
             return true;
         }
-        if (is_supported_scalar_int(tname)) {
+        if (auto sp = int_spec_for_type(tname)) {
             std::string sym = "p_" + sanitize_smt_sym(key);
             decls_.push_back(std::format("(declare-const {} {})", sym, int_sort()));
             sym_map_.emplace_back(sym, disp);
             if (model_ == IntModel::Algebra) {
-                if (auto b = int_bounds_for_type(tname)) {
-                    type_axioms_.push_back(std::format("(assert (and (<= {} {}) (<= {} {})))", b->first, sym, sym, b->second));
+                type_axioms_.push_back(std::format("(assert (and (<= {} {}) (<= {} {})))",
+                    sp->min_smt, sym, sym, sp->max_smt));
+            } else if (sp->bits < 64) {
+                if (sp->is_signed) {
+                    type_axioms_.push_back(std::format("(assert (and (bvsle {} {}) (bvsle {} {})))",
+                        bv64_hex_lit(sp->bv_min_bits), sym, sym, bv64_hex_lit(sp->bv_max_bits)));
+                } else {
+                    type_axioms_.push_back(std::format("(assert (bvule {} {}))",
+                        sym, bv64_hex_lit(sp->bv_max_bits)));
                 }
-            } else if (tname.starts_with('u') || tname == "byte") {
-                type_axioms_.push_back(std::format("(assert (bvsge {} {}))", sym, bv64_hex_lit(0)));
             }
-            env[key] = SymVal{sym, "", "", false, false, false};
+            env[key] = SymVal{sym, "", "", false, false, false, std::string(sp->name)};
             return true;
         }
         return false;
@@ -526,9 +605,109 @@ private:
         env[alias] = SymVal{"__struct__" + alias, "", "", false, false, false};
     }
 
+    [[nodiscard]] auto make_range_cond(const std::string& term, const IntSpec& dst,
+                                       const std::optional<IntSpec>& src) const -> std::string {
+        if (model_ == IntModel::Algebra) {
+            return std::format("(and (<= {} {}) (<= {} {}))", dst.min_smt, term, term, dst.max_smt);
+        }
+        if (src && !src->is_signed && src->bits == 64) {
+            return std::format("(bvule {} {})", term, bv64_hex_lit(dst.bv_max_bits));
+        }
+        if (!dst.is_signed && dst.bits == 64) {
+            return std::format("(bvsge {} {})", term, bv64_hex_lit(0));
+        }
+        if (!dst.is_signed) {
+            return std::format("(and (bvsge {} {}) (bvule {} {}))",
+                term, bv64_hex_lit(0), term, bv64_hex_lit(dst.bv_max_bits));
+        }
+        return std::format("(and (bvsle {} {}) (bvsle {} {}))",
+            bv64_hex_lit(dst.bv_min_bits), term, term, bv64_hex_lit(dst.bv_max_bits));
+    }
+
+    [[nodiscard]] auto wrap_bv64_to_spec(const std::string& term, const IntSpec& sp) const -> std::string {
+        if (model_ != IntModel::BitVec64 || sp.bits >= 64) return term;
+        if (!sp.is_signed) {
+            return std::format("(bvand {} {})", term, bv64_hex_lit(sp.wrap_mask));
+        }
+        return std::format("((_ sign_extend {}) ((_ extract {} 0) {}))",
+            64 - sp.bits, sp.bits - 1, term);
+    }
+
+    [[nodiscard]] auto encode_checked_cast(const SymVal& v, const IntSpec& dst,
+                                           const std::string& pc, int line,
+                                           bool record_safety) -> SymVal {
+        auto src = int_spec_for_type(v.int_type);
+        const bool lossless = src.has_value() &&
+            ((src->bits == dst.bits && src->is_signed == dst.is_signed) ||
+             (src->bits < dst.bits && (src->is_signed == dst.is_signed || (!src->is_signed && dst.is_signed))));
+        if (record_safety && !lossless) {
+            safety_obs_.push_back({
+                "cast-range",
+                std::format("{} cast", dst.name),
+                line,
+                pc,
+                make_range_cond(v.term, dst, src),
+            });
+        }
+        return SymVal{v.term, "", "", false, false, false, std::string(dst.name)};
+    }
+
+    [[nodiscard]] auto is_non_neg_one_int_lit(std::string_view term) const -> bool {
+        if (model_ == IntModel::BitVec64) {
+            return term.starts_with("#x") && term != bv64_hex_lit(static_cast<std::uint64_t>(-1LL));
+        }
+        if (term.empty()) return false;
+        if (term == "(- 1)") return false;
+        return std::all_of(term.begin(), term.end(), [](char c) { return c >= '0' && c <= '9'; });
+    }
+
+    [[nodiscard]] auto bv128_overflow_cond(std::string_view op, const std::string& l, const std::string& r,
+                                           const IntSpec& sp) const -> std::string {
+        if (!sp.is_signed && op == "-") {
+            return std::format("(bvuge {} {})", l, r);
+        }
+        std::string ext = sp.is_signed ? "sign_extend" : "zero_extend";
+        std::string l128 = std::format("((_ {} 64) {})", ext, l);
+        std::string r128 = std::format("((_ {} 64) {})", ext, r);
+        std::string bvop = (op == "+") ? "bvadd" : (op == "-") ? "bvsub" : "bvmul";
+        std::string res128 = std::format("({} {} {})", bvop, l128, r128);
+        if (sp.is_signed) {
+            return std::format("(and (bvsle {} {}) (bvsle {} {}))",
+                bv128_hex_lit(0xffffffffffffffffULL, sp.bv_min_bits), res128,
+                res128, bv128_hex_lit(0ULL, sp.bv_max_bits));
+        }
+        return std::format("(bvule {} {})", res128, bv128_hex_lit(0ULL, sp.bv_max_bits));
+    }
+
+    [[nodiscard]] auto encode_saturating_val(const std::string& l, const std::string& r,
+                                             std::string_view op, const IntSpec& sp) const -> std::string {
+        if (model_ == IntModel::Algebra) {
+            std::string raw = std::format("({} {} {})", op, l, r);
+            return std::format("(ite (< {} {}) {} (ite (> {} {}) {} {}))",
+                raw, sp.min_smt, sp.min_smt, raw, sp.max_smt, sp.max_smt, raw);
+        }
+        std::string ext = sp.is_signed ? "sign_extend" : "zero_extend";
+        std::string bvop = (op == "+") ? "bvadd" : (op == "-") ? "bvsub" : "bvmul";
+        std::string raw128 = std::format("({} ((_ {} 64) {}) ((_ {} 64) {}))", bvop, ext, l, ext, r);
+        std::string lo128 = sp.is_signed
+            ? bv128_hex_lit(0xffffffffffffffffULL, sp.bv_min_bits)
+            : bv128_hex_lit(0ULL, 0ULL);
+        std::string hi128 = bv128_hex_lit(0ULL, sp.bv_max_bits);
+        std::string lo_cmp = sp.is_signed
+            ? std::format("(bvslt {} {})", raw128, lo128)
+            : std::format("(bvult {} {})", raw128, lo128);
+        std::string hi_cmp = sp.is_signed
+            ? std::format("(bvsgt {} {})", raw128, hi128)
+            : std::format("(bvugt {} {})", raw128, hi128);
+        std::string narrowed = std::format("((_ extract 63 0) {})", raw128);
+        return std::format("(ite {} {} (ite {} {} {}))",
+            lo_cmp, bv64_hex_lit(sp.bv_min_bits), hi_cmp, bv64_hex_lit(sp.bv_max_bits), narrowed);
+    }
+
     [[nodiscard]] auto encode_binop(std::string_view op, const SymVal& l, const SymVal& r,
                                     const std::string& pc, int line, std::string_view expr_txt,
-                                    bool record_safety) -> std::optional<SymVal> {
+                                    bool record_safety,
+                                    std::optional<IntSpec> result_spec = std::nullopt) -> std::optional<SymVal> {
         if (op == "&&") return SymVal{smt_and(l.term, r.term), "", "", true, false, false};
         if (op == "||") return SymVal{smt_or(l.term, r.term), "", "", true, false, false};
         if (op == "==" || op == "!=") {
@@ -540,46 +719,85 @@ private:
             }
             return SymVal{op == "==" ? eq : smt_not(eq), "", "", true, false, false};
         }
+        std::optional<IntSpec> op_spec = result_spec;
+        if (!op_spec) {
+            if (auto ls = int_spec_for_type(l.int_type)) op_spec = ls;
+            else if (auto rs = int_spec_for_type(r.int_type)) op_spec = rs;
+        }
+        const bool is_u64 = op_spec && !op_spec->is_signed && op_spec->bits == 64;
+        const std::string res_type = op_spec ? std::string(op_spec->name) : std::string{};
         if (model_ == IntModel::BitVec64) {
-            if (op == "+") return SymVal{std::format("(bvadd {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "-") return SymVal{std::format("(bvsub {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "*") return SymVal{std::format("(bvmul {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "/") {
+            if (op == "+" || op == "-" || op == "*") {
+                if (record_safety && op_spec) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        bv128_overflow_cond(op, l.term, r.term, *op_spec)});
+                }
+                std::string bvop = (op == "+") ? "bvadd" : (op == "-") ? "bvsub" : "bvmul";
+                return SymVal{std::format("({} {} {})", bvop, l.term, r.term), "", "", false, false, false, res_type};
+            }
+            if (op == "/" || op == "%") {
                 if (record_safety && r.term != bv64_hex_lit(0)) {
                     safety_obs_.push_back({"div-zero", std::string(expr_txt), line, pc, std::format("(not (= {} {}))", r.term, bv64_hex_lit(0))});
                 }
-                return SymVal{std::format("(bvsdiv {} {})", l.term, r.term), "", "", false, false, false};
-            }
-            if (op == "%") {
-                if (record_safety && r.term != bv64_hex_lit(0)) {
-                    safety_obs_.push_back({"div-zero", std::string(expr_txt), line, pc, std::format("(not (= {} {}))", r.term, bv64_hex_lit(0))});
+                if (record_safety && op_spec && op_spec->is_signed && !is_non_neg_one_int_lit(r.term)) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(not (and (= {} {}) (= {} {})))",
+                            l.term, bv64_hex_lit(op_spec->bv_min_bits),
+                            r.term, bv64_hex_lit(static_cast<std::uint64_t>(-1LL)))});
                 }
-                return SymVal{std::format("(bvsrem {} {})", l.term, r.term), "", "", false, false, false};
+                std::string bvop = (op == "/") ? (is_u64 ? "bvudiv" : "bvsdiv") : (is_u64 ? "bvurem" : "bvsrem");
+                return SymVal{std::format("({} {} {})", bvop, l.term, r.term), "", "", false, false, false, res_type};
             }
-            if (op == "&") return SymVal{std::format("(bvand {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "|") return SymVal{std::format("(bvor {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "^") return SymVal{std::format("(bvxor {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "<<") return SymVal{std::format("(bvshl {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == ">>") return SymVal{std::format("(bvashr {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "<") return SymVal{std::format("(bvslt {} {})", l.term, r.term), "", "", true, false, false};
-            if (op == "<=") return SymVal{std::format("(bvsle {} {})", l.term, r.term), "", "", true, false, false};
-            if (op == ">") return SymVal{std::format("(bvsgt {} {})", l.term, r.term), "", "", true, false, false};
-            if (op == ">=") return SymVal{std::format("(bvsge {} {})", l.term, r.term), "", "", true, false, false};
+            if (op == "&") return SymVal{std::format("(bvand {} {})", l.term, r.term), "", "", false, false, false, res_type};
+            if (op == "|") return SymVal{std::format("(bvor {} {})", l.term, r.term), "", "", false, false, false, res_type};
+            if (op == "^") return SymVal{std::format("(bvxor {} {})", l.term, r.term), "", "", false, false, false, res_type};
+            if (op == "<<") {
+                if (record_safety && op_spec) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(bvult {} {})", r.term, bv64_hex_lit(static_cast<std::uint64_t>(op_spec->bits)))});
+                }
+                return SymVal{std::format("(bvshl {} {})", l.term, r.term), "", "", false, false, false, res_type};
+            }
+            if (op == ">>") {
+                if (record_safety && op_spec) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(bvult {} {})", r.term, bv64_hex_lit(static_cast<std::uint64_t>(op_spec->bits)))});
+                }
+                return SymVal{std::format("({} {} {})", is_u64 ? "bvlshr" : "bvashr", l.term, r.term), "", "", false, false, false, res_type};
+            }
+            if (op == "<") return SymVal{std::format("({} {} {})", is_u64 ? "bvult" : "bvslt", l.term, r.term), "", "", true, false, false};
+            if (op == "<=") return SymVal{std::format("({} {} {})", is_u64 ? "bvule" : "bvsle", l.term, r.term), "", "", true, false, false};
+            if (op == ">") return SymVal{std::format("({} {} {})", is_u64 ? "bvugt" : "bvsgt", l.term, r.term), "", "", true, false, false};
+            if (op == ">=") return SymVal{std::format("({} {} {})", is_u64 ? "bvuge" : "bvsge", l.term, r.term), "", "", true, false, false};
         } else {
-            if (op == "+") return SymVal{std::format("(+ {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "-") return SymVal{std::format("(- {} {})", l.term, r.term), "", "", false, false, false};
-            if (op == "*") return SymVal{std::format("(* {} {})", l.term, r.term), "", "", false, false, false};
+            if (op == "+" || op == "-" || op == "*") {
+                std::string term = std::format("({} {} {})", op, l.term, r.term);
+                if (record_safety && op_spec) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(and (<= {} {}) (<= {} {}))",
+                            op_spec->min_smt, term, term, op_spec->max_smt)});
+                }
+                return SymVal{std::move(term), "", "", false, false, false, res_type};
+            }
             if (op == "/") {
                 if (record_safety && r.term != "0") {
                     safety_obs_.push_back({"div-zero", std::string(expr_txt), line, pc, std::format("(not (= {} 0))", r.term)});
                 }
-                return SymVal{std::format("(cfire_div {} {})", l.term, r.term), "", "", false, false, false};
+                if (record_safety && op_spec && op_spec->is_signed && !is_non_neg_one_int_lit(r.term)) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(not (and (= {} {}) (= {} (- 1))))", l.term, op_spec->min_smt, r.term)});
+                }
+                return SymVal{std::format("(cfire_div {} {})", l.term, r.term), "", "", false, false, false, res_type};
             }
             if (op == "%") {
                 if (record_safety && r.term != "0") {
                     safety_obs_.push_back({"div-zero", std::string(expr_txt), line, pc, std::format("(not (= {} 0))", r.term)});
                 }
-                return SymVal{std::format("(cfire_rem {} {})", l.term, r.term), "", "", false, false, false};
+                if (record_safety && op_spec && op_spec->is_signed && !is_non_neg_one_int_lit(r.term)) {
+                    safety_obs_.push_back({"overflow", std::string(expr_txt), line, pc,
+                        std::format("(not (and (= {} {}) (= {} (- 1))))", l.term, op_spec->min_smt, r.term)});
+                }
+                return SymVal{std::format("(cfire_rem {} {})", l.term, r.term), "", "", false, false, false, res_type};
             }
             if (op == "<") return SymVal{std::format("(< {} {})", l.term, r.term), "", "", true, false, false};
             if (op == "<=") return SymVal{std::format("(<= {} {})", l.term, r.term), "", "", true, false, false};
@@ -590,13 +808,30 @@ private:
         return std::nullopt;
     }
 
-    [[nodiscard]] auto encode_unop(std::string_view op, const SymVal& v) -> std::optional<SymVal> {
+    [[nodiscard]] auto encode_unop(std::string_view op, const SymVal& v,
+                                   const std::string& pc = "true", int line = 1,
+                                   bool record_safety = false,
+                                   std::optional<IntSpec> result_spec = std::nullopt) -> std::optional<SymVal> {
         if (op == "!" || op == "not") return SymVal{smt_not(v.term), "", "", true, false, false};
+        std::optional<IntSpec> sp = result_spec ? result_spec : int_spec_for_type(v.int_type);
+        std::string res_type = sp ? std::string(sp->name) : std::string{};
         if (op == "-") {
-            return SymVal{(model_ == IntModel::BitVec64) ? std::format("(bvneg {})", v.term) : std::format("(- {})", v.term), "", "", false, false, false};
+            if (record_safety && sp) {
+                if (model_ == IntModel::BitVec64) {
+                    std::string cond = sp->is_signed
+                        ? std::format("(not (= {} {}))", v.term, bv64_hex_lit(sp->bv_min_bits))
+                        : std::format("(= {} {})", v.term, bv64_hex_lit(0));
+                    safety_obs_.push_back({"overflow", "-", line, pc, std::move(cond)});
+                } else {
+                    std::string neg = std::format("(- {})", v.term);
+                    safety_obs_.push_back({"overflow", "-", line, pc,
+                        std::format("(and (<= {} {}) (<= {} {}))", sp->min_smt, neg, neg, sp->max_smt)});
+                }
+            }
+            return SymVal{(model_ == IntModel::BitVec64) ? std::format("(bvneg {})", v.term) : std::format("(- {})", v.term), "", "", false, false, false, res_type};
         }
         if (op == "~" && model_ == IntModel::BitVec64) {
-            return SymVal{std::format("(bvnot {})", v.term), "", "", false, false, false};
+            return SymVal{std::format("(bvnot {})", v.term), "", "", false, false, false, res_type};
         }
         unsupported_ = std::format("unsupported unary operator '{}'", op);
         return std::nullopt;
@@ -659,6 +894,15 @@ private:
             return std::nullopt;
         }
         if (const auto* call = std::get_if<frontend::CallExpr>(&e->node)) {
+            if (call->callee && call->args.size() == 1 && call->args[0].value) {
+                if (const auto* cid = std::get_if<frontend::IdentExpr>(&call->callee->node)) {
+                    if (auto dst = int_spec_for_type(cid->name)) {
+                        auto arg = encode_ast_expr(call->args[0].value, env, ret_val, pc);
+                        if (!arg) return std::nullopt;
+                        return encode_checked_cast(*arg, *dst, pc, e->line, false);
+                    }
+                }
+            }
             if (call->callee && call->args.empty()) {
                 if (const auto* cm = std::get_if<frontend::MemberExpr>(&call->callee->node)) {
                     if (cm->field == "length") {
@@ -826,12 +1070,122 @@ private:
             } else if constexpr (std::is_same_v<T, ir::IrUnary>) {
                 auto op = encode_ir_expr(ex.operand, env, pc);
                 if (!op) return std::nullopt;
-                return encode_unop(ex.op, *op);
+                return encode_unop(ex.op, *op, pc, e->span.line, true, int_spec_for_type_id(e->type));
             } else if constexpr (std::is_same_v<T, ir::IrBinary>) {
                 auto l = encode_ir_expr(ex.left, env, pc);
                 auto r = encode_ir_expr(ex.right, env, pc);
                 if (!l || !r) return std::nullopt;
-                return encode_binop(ex.op, *l, *r, pc, e->span.line, ex.op, true);
+                return encode_binop(ex.op, *l, *r, pc, e->span.line, ex.op, true, int_spec_for_type_id(e->type));
+            } else if constexpr (std::is_same_v<T, ir::IrFnCall>) {
+                if (ex.args.size() == 1 && ex.args[0].value) {
+                    if (auto dst = int_spec_for_type(ex.callee_name)) {
+                        auto arg = encode_ir_expr(ex.args[0].value, env, pc);
+                        if (!arg) return std::nullopt;
+                        return encode_checked_cast(*arg, *dst, pc, e->span.line, true);
+                    }
+                }
+                unsupported_ = "unsupported expression in function body";
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, ir::IrBuiltinCall>) {
+                using Op = ir::IrBuiltinOp;
+                if (ex.op == Op::ByteCast && ex.args.size() == 1) {
+                    auto arg = encode_ir_expr(ex.args[0], env, pc);
+                    if (!arg) return std::nullopt;
+                    return encode_checked_cast(*arg, *int_spec_for_type("byte"), pc, e->span.line, true);
+                }
+                if ((ex.op == Op::WrappingAs || ex.op == Op::SaturatingAs || ex.op == Op::TryAs) &&
+                    ex.receiver && ex.type_args.size() == 1) {
+                    auto dst = int_spec_for_type(ex.type_args[0].name);
+                    auto rv = encode_ir_expr(ex.receiver, env, pc);
+                    if (!dst || !rv) {
+                        unsupported_ = "unsupported conversion in function body";
+                        return std::nullopt;
+                    }
+                    auto src = int_spec_for_type(rv->int_type);
+                    if (ex.op == Op::WrappingAs) {
+                        return SymVal{wrap_bv64_to_spec(rv->term, *dst), "", "", false, false, false, std::string(dst->name)};
+                    }
+                    if (ex.op == Op::SaturatingAs) {
+                        if (model_ == IntModel::Algebra) {
+                            std::string clamped = std::format("(ite (< {} {}) {} (ite (> {} {}) {} {}))",
+                                rv->term, dst->min_smt, dst->min_smt, rv->term, dst->max_smt, dst->max_smt, rv->term);
+                            return SymVal{std::move(clamped), "", "", false, false, false, std::string(dst->name)};
+                        }
+                        if (src && !src->is_signed && src->bits == 64) {
+                            std::string clamped = std::format("(ite (bvugt {} {}) {} {})",
+                                rv->term, bv64_hex_lit(dst->bv_max_bits), bv64_hex_lit(dst->bv_max_bits), rv->term);
+                            return SymVal{std::move(clamped), "", "", false, false, false, std::string(dst->name)};
+                        }
+                        std::string lo = bv64_hex_lit(dst->bv_min_bits);
+                        std::string hi = bv64_hex_lit(dst->bv_max_bits);
+                        std::string lo_cmp = dst->is_signed
+                            ? std::format("(bvslt {} {})", rv->term, lo)
+                            : std::format("(bvslt {} {})", rv->term, bv64_hex_lit(0));
+                        std::string hi_cmp = dst->is_signed
+                            ? std::format("(bvsgt {} {})", rv->term, hi)
+                            : std::format("(bvugt {} {})", rv->term, hi);
+                        std::string clamped = std::format("(ite {} {} (ite {} {} {}))",
+                            lo_cmp, lo, hi_cmp, hi, rv->term);
+                        return SymVal{std::move(clamped), "", "", false, false, false, std::string(dst->name)};
+                    }
+                    return SymVal{rv->term, make_range_cond(rv->term, *dst, src), "", false, false, true, std::string(dst->name)};
+                }
+                if ((ex.op == Op::WrappingShl || ex.op == Op::WrappingShr) && ex.receiver && ex.args.size() == 1) {
+                    auto lv = encode_ir_expr(ex.receiver, env, pc);
+                    auto rv = encode_ir_expr(ex.args[0], env, pc);
+                    auto sp = int_spec_for_type_id(e->type);
+                    if (!sp && lv) sp = int_spec_for_type(lv->int_type);
+                    if (!lv || !rv || !sp || model_ != IntModel::BitVec64) {
+                        unsupported_ = "unsupported wrapping shift in function body";
+                        return std::nullopt;
+                    }
+                    std::string mask = bv64_hex_lit(static_cast<std::uint64_t>(sp->bits - 1));
+                    std::string amt = std::format("(bvand {} {})", rv->term, mask);
+                    std::string shift_op = (ex.op == Op::WrappingShl) ? "bvshl" : (sp->is_signed ? "bvashr" : "bvlshr");
+                    return SymVal{wrap_bv64_to_spec(std::format("({} {} {})", shift_op, lv->term, amt), *sp),
+                                  "", "", false, false, false, std::string(sp->name)};
+                }
+                if (ex.op == Op::BuiltinMethod && ex.receiver) {
+                    auto lv = encode_ir_expr(ex.receiver, env, pc);
+                    auto sp = int_spec_for_type_id(e->type);
+                    if (!sp && lv) sp = int_spec_for_type(lv->int_type);
+                    if (ex.op_name == "wrapping_neg" && ex.args.empty() && lv && sp && model_ == IntModel::BitVec64) {
+                        return SymVal{wrap_bv64_to_spec(std::format("(bvneg {})", lv->term), *sp),
+                                      "", "", false, false, false, std::string(sp->name)};
+                    }
+                    if (ex.args.size() == 1 && lv && sp) {
+                        auto rv = encode_ir_expr(ex.args[0], env, pc);
+                        if (!rv) return std::nullopt;
+                        const bool is_wrap = ex.op_name == "wrapping_add" || ex.op_name == "wrapping_sub" || ex.op_name == "wrapping_mul";
+                        const bool is_sat = ex.op_name == "saturating_add" || ex.op_name == "saturating_sub" || ex.op_name == "saturating_mul";
+                        const bool is_chk = ex.op_name == "checked_add" || ex.op_name == "checked_sub" || ex.op_name == "checked_mul";
+                        if (is_wrap || is_sat || is_chk) {
+                            std::string_view bop = ex.op_name.ends_with("_add") ? "+"
+                                : (ex.op_name.ends_with("_sub") ? "-" : "*");
+                            if (is_wrap && model_ == IntModel::BitVec64) {
+                                std::string bvop = (bop == "+") ? "bvadd" : (bop == "-") ? "bvsub" : "bvmul";
+                                return SymVal{wrap_bv64_to_spec(std::format("({} {} {})", bvop, lv->term, rv->term), *sp),
+                                              "", "", false, false, false, std::string(sp->name)};
+                            }
+                            if (is_sat) {
+                                return SymVal{encode_saturating_val(lv->term, rv->term, bop, *sp),
+                                              "", "", false, false, false, std::string(sp->name)};
+                            }
+                            if (is_chk) {
+                                std::string ok_cond = (model_ == IntModel::BitVec64)
+                                    ? bv128_overflow_cond(bop, lv->term, rv->term, *sp)
+                                    : std::format("(and (<= {} ({} {} {})) (<= ({} {} {}) {}))",
+                                        sp->min_smt, bop, lv->term, rv->term, bop, lv->term, rv->term, sp->max_smt);
+                                std::string raw = (model_ == IntModel::BitVec64)
+                                    ? std::format("({} {} {})", (bop == "+") ? "bvadd" : (bop == "-") ? "bvsub" : "bvmul", lv->term, rv->term)
+                                    : std::format("({} {} {})", bop, lv->term, rv->term);
+                                return SymVal{std::move(raw), std::move(ok_cond), "", false, false, true, std::string(sp->name)};
+                            }
+                        }
+                    }
+                }
+                unsupported_ = "unsupported expression in function body";
+                return std::nullopt;
             } else if constexpr (std::is_same_v<T, ir::IrMatchExpr>) {
                 auto tgt = encode_ir_expr(ex.target, env, pc);
                 if (!tgt) return std::nullopt;
@@ -905,7 +1259,7 @@ private:
                             std::string bop = st.op.substr(0, st.op.size() - 1);
                             auto cur = p.env.find(*key);
                             if (cur == p.env.end()) { unsupported_ = "assign to unknown variable"; return; }
-                            auto combined = encode_binop(bop, cur->second, *rhs, p.pc, s->span.line, st.op, true);
+                            auto combined = encode_binop(bop, cur->second, *rhs, p.pc, s->span.line, st.op, true, int_spec_for_type(cur->second.int_type));
                             if (!combined) return;
                             p.env[*key] = *combined;
                         }

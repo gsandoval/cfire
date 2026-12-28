@@ -61,7 +61,7 @@ struct ClauseResult {
     std::string fn_name{};
     std::string file{};
     int line = 1;
-    std::string kind{};      // "requires", "ensures", "invariant", "div-zero", "bounds"
+    std::string kind{};      // "requires", "ensures", "invariant", "div-zero", "bounds", "cast-range", "overflow"
     std::string expr_text{};
     Verdict verdict = Verdict::Unknown;
     IntModel model = IntModel::Algebra;

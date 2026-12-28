@@ -2933,6 +2933,58 @@ private:
         return make_raw_i64();
     }
 
+    [[nodiscard]] static auto stmt_list_has_loop(const std::vector<frontend::StmtPtr>& stmts) -> bool {
+        for (const auto& s : stmts) {
+            if (!s) continue;
+            if (std::holds_alternative<frontend::ForStmt>(s->node)) return true;
+            if (const auto* ifs = std::get_if<frontend::IfStmt>(&s->node)) {
+                if (stmt_list_has_loop(ifs->then_body) || stmt_list_has_loop(ifs->else_body)) return true;
+            } else if (const auto* ms = std::get_if<frontend::MatchStmt>(&s->node)) {
+                for (const auto& arm : ms->arms) {
+                    if (stmt_list_has_loop(arm.body)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] static auto is_fuzz_int_type(const frontend::TypeRef& tr) -> bool {
+        if (tr.is_slice) return false;
+        const auto& n = tr.name;
+        return n == "i64" || n == "i32" || n == "i16" || n == "i8" ||
+               n == "isize" || n == "usize" ||
+               n == "u64" || n == "u32" || n == "u16" || n == "u8" || n == "byte";
+    }
+
+    [[nodiscard]] static auto boundary_seeds_for_int(std::string_view tname) -> std::array<std::int64_t, 16> {
+        if (tname == "i8") {
+            return {0, 1, -1, 2, -2, 7, -8, 15, -16, 31, -32, 63, -64, 64, 127, -128};
+        }
+        if (tname == "u8" || tname == "byte") {
+            return {0, 1, 2, 3, 7, 15, 16, 31, 63, 64, 127, 128, 192, 200, 254, 255};
+        }
+        if (tname == "i16") {
+            return {0, 1, -1, 2, -2, 127, -128, 255, -256, 1024, -1024, 16383, -16384, 16384, 32767, -32768};
+        }
+        if (tname == "u16") {
+            return {0, 1, 2, 7, 15, 16, 127, 128, 255, 256, 1024, 16384, 32767, 32768, 65534, 65535};
+        }
+        if (tname == "i32") {
+            return {0, 1, -1, 2, -2, 127, -128, 32767, -32768,
+                    547327647, -212712110, 69273667, 1073741824, -1073741824, 2147483647, -2147483648LL};
+        }
+        if (tname == "u32") {
+            return {0, 1, 2, 7, 15, 16, 127, 128, 255, 65535,
+                    547327647, 1073741824, 2147483647, 2147483648LL, 4294967294LL, 4294967295LL};
+        }
+        if (tname == "u64" || tname == "usize") {
+            return {0, 1, 2, 7, 15, 16, 127, 128, 255, 65535,
+                    547327647, 2147483647, 4294967295LL, 1000000000000LL, 4611686018427387903LL, 9223372036854775807LL};
+        }
+        return {0, 1, -1, 2, -2, 127, -128, 32767, -32768,
+                547327647, -212712110, 2147483647, -2147483648LL, 1000000000000LL, 9223372036854775807LL, -9223372036854775807LL};
+    }
+
     void synthesize_contract_fuzz_tests(IrProgram& prog) {
         for (const auto& fn : cf_.ast.functions) {
             if (fn.is_stdlib || fn.is_extern_c || fn.body_stripped || fn.receiver || !fn.type_params.empty()) continue;
@@ -2944,6 +2996,8 @@ private:
                 if (!is_contract_fuzz_generatable(p.type)) { all_gen = false; break; }
             }
             if (!all_gen) continue;
+
+            const bool has_loop = stmt_list_has_loop(fn.body);
 
             IrTestDecl td;
             td.ast.name = std::format("[auto] contract: {}", fn.name);
@@ -2975,31 +3029,94 @@ private:
             ident_alias_.clear();
             ident_alias_type_.clear();
 
+            auto maybe_wrap_int_cast = [&](IrExprPtr expr, const frontend::TypeRef& tr, frontend::TypeId ptid) -> IrExprPtr {
+                if (expr && expr->type != ptid && !tr.is_slice &&
+                    (tr.name == "i32" || tr.name == "i16" || tr.name == "i8" ||
+                     tr.name == "u64" || tr.name == "u32" || tr.name == "u16" ||
+                     tr.name == "u8" || tr.name == "byte" ||
+                     tr.name == "isize" || tr.name == "usize")) {
+                    IrBuiltinCall cast_bc;
+                    cast_bc.op = IrBuiltinOp::WrappingAs;
+                    cast_bc.op_name = "wrapping_as";
+                    cast_bc.receiver = std::move(expr);
+                    cast_bc.type_args.push_back(tr);
+                    auto cast_ex = std::make_unique<IrExpr>();
+                    cast_ex->span = span;
+                    cast_ex->type = ptid;
+                    cast_ex->node = std::move(cast_bc);
+                    return cast_ex;
+                }
+                return expr;
+            };
+
             std::vector<IrFnCall::Arg> call_args;
             for (std::size_t pi = 0; pi < fn.params.size(); ++pi) {
                 const auto& p = fn.params[pi];
                 std::string pname = std::format("__cfire_fp_{}", pi);
                 frontend::TypeId ptid = resolve_typeref_in_pkg(p.type, fn.package_name);
-                auto gen_expr = make_fuzz_gen_expr(p.type, iter_var, pi, fn_seed, fn.line);
-                if (gen_expr && gen_expr->type != ptid && !p.type.is_slice &&
-                    (p.type.name == "i32" || p.type.name == "i16" || p.type.name == "i8" ||
-                     p.type.name == "u64" || p.type.name == "u32" || p.type.name == "u16" ||
-                     p.type.name == "u8" || p.type.name == "byte")) {
-                    IrBuiltinCall cast_bc;
-                    cast_bc.op = IrBuiltinOp::WrappingAs;
-                    cast_bc.op_name = "wrapping_as";
-                    cast_bc.receiver = std::move(gen_expr);
-                    cast_bc.type_args.push_back(p.type);
-                    auto cast_ex = std::make_unique<IrExpr>();
-                    cast_ex->span = span;
-                    cast_ex->type = ptid;
-                    cast_ex->node = std::move(cast_bc);
-                    gen_expr = std::move(cast_ex);
-                }
+                const bool use_bounds = !has_loop && is_fuzz_int_type(p.type);
+                auto gen_expr = maybe_wrap_int_cast(
+                    make_fuzz_gen_expr(p.type, iter_var, pi, fn_seed, fn.line), p.type, ptid);
                 auto vd = std::make_unique<IrStmt>();
                 vd->span = span;
-                vd->node = IrVarDecl{pname, pname, false, ptid, std::nullopt, std::move(gen_expr)};
+                vd->node = IrVarDecl{pname, pname, use_bounds, ptid, std::nullopt, std::move(gen_expr)};
                 loop.body.push_back(std::move(vd));
+
+                if (use_bounds) {
+                    std::string bname = std::format("__cfire_fb_{}", pi);
+                    auto seeds = boundary_seeds_for_int(p.type.name);
+                    IrArrayLit bal;
+                    bal.elem_type = frontend::TypeId::Int64();
+                    for (std::int64_t sv : seeds) {
+                        bal.elements.push_back(make_int_lit_ir(sv, frontend::TypeId::Int64(), fn.line, 1));
+                    }
+                    auto bex = std::make_unique<IrExpr>();
+                    bex->span = span;
+                    bex->type = cf_.type_table.make_slice(frontend::TypeId::Int64());
+                    bex->node = std::move(bal);
+                    auto bvd = std::make_unique<IrStmt>();
+                    bvd->span = span;
+                    bvd->node = IrVarDecl{bname, bname, false, bex->type, std::nullopt, std::move(bex)};
+                    td.body.push_back(std::move(bvd));
+
+                    auto idx_off = make_binary_ir("-",
+                        make_local_ref_ir(iter_var, frontend::TypeId::Int64(), fn.line, 1),
+                        make_int_lit_ir(48, frontend::TypeId::Int64(), fn.line, 1),
+                        frontend::TypeId::Int64(), fn.line, 1);
+                    auto idx_mix = make_binary_ir("+", std::move(idx_off),
+                        make_int_lit_ir(static_cast<std::int64_t>(pi * 3), frontend::TypeId::Int64(), fn.line, 1),
+                        frontend::TypeId::Int64(), fn.line, 1);
+                    auto idx_mod = make_binary_ir("%", std::move(idx_mix),
+                        make_int_lit_ir(16, frontend::TypeId::Int64(), fn.line, 1),
+                        frontend::TypeId::Int64(), fn.line, 1);
+                    IrIndex bix;
+                    bix.kind = IrIndex::TargetKind::Slice;
+                    bix.object = make_local_ref_ir(bname, cf_.type_table.make_slice(frontend::TypeId::Int64()), fn.line, 1);
+                    bix.index = std::move(idx_mod);
+                    auto bix_ex = std::make_unique<IrExpr>();
+                    bix_ex->span = span;
+                    bix_ex->type = frontend::TypeId::Int64();
+                    bix_ex->node = std::move(bix);
+
+                    auto asg = std::make_unique<IrStmt>();
+                    asg->span = span;
+                    asg->node = IrAssign{
+                        make_local_ref_ir(pname, ptid, fn.line, 1),
+                        "=",
+                        maybe_wrap_int_cast(std::move(bix_ex), p.type, ptid),
+                    };
+                    IrIf bif;
+                    bif.cond = make_binary_ir(">=",
+                        make_local_ref_ir(iter_var, frontend::TypeId::Int64(), fn.line, 1),
+                        make_int_lit_ir(48, frontend::TypeId::Int64(), fn.line, 1),
+                        frontend::TypeId::Bool(), fn.line, 1);
+                    bif.then_body.push_back(std::move(asg));
+                    auto bifs = std::make_unique<IrStmt>();
+                    bifs->span = span;
+                    bifs->node = std::move(bif);
+                    loop.body.push_back(std::move(bifs));
+                }
+
                 ident_alias_[p.name] = pname;
                 ident_alias_type_[p.name] = ptid;
                 call_args.push_back(IrFnCall::Arg{"", "", make_local_ref_ir(pname, ptid, fn.line, 1), false, false});
