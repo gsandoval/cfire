@@ -69,7 +69,27 @@ inline constexpr std::array<FieldSpec, 6> kSignFields = {{
     {"provisioning_profile", "str", "\"\"", "Path to .mobileprovision / .provisionprofile."},
 }};
 
-inline constexpr std::array<FieldSpec, 11> kAppleFields = {{
+inline constexpr std::array<FieldSpec, 17> kAppleExtensionFields = {{
+    {"name", "str", "\"\"", "Extension target/bundle name (outputs PlugIns/<name>.appex)."},
+    {"bundle_id", "str", "\"\"", "Reverse-DNS CFBundleIdentifier (defaults to <app.bundle_id>.<name>)."},
+    {"display_name", "str", "\"\"", "CFBundleDisplayName for the extension bundle (defaults to name)."},
+    {"extension_point", "str", "\"\"", "NSExtensionPointIdentifier (e.g. \"com.apple.widgetkit-extension\")."},
+    {"principal_class", "str", "\"\"", "Optional NSExtensionPrincipalClass entry."},
+    {"entry_point", "str", "\"\"", "Optional linker entry symbol override passed via -e."},
+    {"entry", "str", "\"\"", "Optional .cf entry file compiled with -fapplication-extension."},
+    {"sources", "[]str", "[]", "Native C/C++/ObjC/Swift source files compiled into the extension."},
+    {"includes", "[]str", "[]", "Header search directories (-I) for extension sources."},
+    {"defines", "any", "{}", "Preprocessor macro definitions (map, list, or string)."},
+    {"cflags", "[]str", "[]", "Extra C/C++/ObjC compiler flags for extension sources."},
+    {"ldflags", "[]str", "[]", "Extra linker flags for the extension binary."},
+    {"frameworks", "[]str", "[]", "Apple frameworks (-framework <name>) linked into the extension."},
+    {"resources", "[]str", "[]", "Resource files or directories bundled into the .appex."},
+    {"swift_bridging_header", "str", "\"\"", "Objective-C bridging header for Swift extension sources."},
+    {"sign", "build.Sign", "build.Sign{}", "Per-extension signing, entitlements, and provisioning profile."},
+    {"info_plist", "any", "{}", "Extra Info.plist key-value entries (string, bool, or []str)."},
+}};
+
+inline constexpr std::array<FieldSpec, 12> kAppleFields = {{
     {"bundle_id", "str", "\"\"", "Reverse-DNS CFBundleIdentifier."},
     {"app_name", "str", "\"\"", "Display name for Apple app bundles."},
     {"build_number", "str", "\"\"", "CFBundleVersion build number."},
@@ -80,7 +100,8 @@ inline constexpr std::array<FieldSpec, 11> kAppleFields = {{
     {"url_schemes", "[]str", "[]", "Custom CFBundleURLSchemes entries."},
     {"privacy_manifest", "str", "\"\"", "Path to PrivacyInfo.xcprivacy."},
     {"scene_delegate", "str", "\"\"", "Custom iOS UISceneDelegate source file."},
-    {"info_plist", "any", "{}", "Extra Info.plist key-value entries."},
+    {"info_plist", "any", "{}", "Extra Info.plist key-value entries (string, bool, or []str)."},
+    {"extensions", "[]build.AppleExtension", "[]", "Embedded Apple App Extensions (.appex) packaged into PlugIns/."},
 }};
 
 inline constexpr std::array<FieldSpec, 1> kWebFields = {{
@@ -202,7 +223,7 @@ inline constexpr std::array<FieldSpec, 12> kRemoteDepFields = {{
     {"static_link", "bool", "false", "Prefer static archive linkage."},
 }};
 
-inline constexpr std::array<StructSpec, 17> kStructs = {{
+inline constexpr std::array<StructSpec, 18> kStructs = {{
     {"Package", "cfire::build::PackageSpec", kPackageFields,
         "Package-level manifest defaults in `build.cf` (`build.Package{ ... }`)."},
     {"Workspace", "cfire::build::WorkspaceSpec", kWorkspaceFields,
@@ -211,6 +232,8 @@ inline constexpr std::array<StructSpec, 17> kStructs = {{
         "Default runtime profile nested inside `build.Executable.run`."},
     {"Sign", "cfire::build::SignSpec", kSignFields,
         "Code signing configuration nested inside `build.Executable.sign`."},
+    {"AppleExtension", "cfire::build::AppleExtensionSpec", kAppleExtensionFields,
+        "Embedded Apple App Extension (.appex) configuration nested inside `build.Apple.extensions`."},
     {"Apple", "cfire::build::AppleSpec", kAppleFields,
         "macOS/iOS app bundle configuration nested inside `build.Executable.apple`."},
     {"Web", "cfire::build::WebSpec", kWebFields,

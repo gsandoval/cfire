@@ -459,3 +459,18 @@ flowchart TD
   - `./cfire doc --check` green.
   - `cfire fmt --check examples/` and `cfire check` on all examples green.
   - `make check`, `make check-deep` (ASan/UBSan/TSan + fuzz replay), and `CFIRE_UTMCTL=/Users/memo/.local/bin/utmctl-proxy make check-platforms` all green, with full `make check-all` summary recorded in `docs/planning/active.md`.
+
+---
+
+### `CF-303` — Native Apple App Extensions (`.appex`) & `info_plist` Array Entries (`Q122`) `[DONE]`
+- **Goal**: Enable iOS and macOS `cfire` apps to declare, compile, sign, and embed Apple App Extensions (`.appex` — WidgetKit, ActivityKit / Dynamic Island, share/notification/custom extensions) purely via `build.cf` and `cfire build --target=ios` / `ios-sim` / native macOS, plus `[]str` array entries in `info_plist` (such as `UIAppFonts` and `UIBackgroundModes`).
+- **Locked Decision (`Q122`)**:
+  - Add `build.AppleExtension` struct (`name`, `bundle_id`, `display_name`, `extension_point`, `principal_class`, `entry_point`, `entry`, `sources`, `includes`, `defines`, `cflags`, `ldflags`, `frameworks`, `resources`, `swift_bridging_header`, `sign`, `info_plist`) and `extensions: []build.AppleExtension` on `build.Apple`.
+  - Support `[]str` values inside `info_plist` map literals (while keeping `env` and `defines` maps strictly bool/string).
+  - Support two extension build modes:
+    1. **Sources-only (`entry == ""`)**: compile Swift (`-parse-as-library -whole-module-optimization -application-extension`) and/or C/C++/ObjC (`-fapplication-extension`) directly into `PlugIns/<Name>.appex`. Never force `-e _NSExtensionMain` on `@main` SwiftUI WidgetKit bundles (only emit `-e` when `entry_point` is explicitly set or when `principal_class` is set with `entry == ""`, or default `_NSExtensionMain` for pure C/ObjC extensions).
+    2. **`cfire` entry (`entry != ""`)**: compile `.cf` entry + extension `sources` via `cfire`'s own pipeline with `is_app_extension = true` (`-fapplication-extension` / `-application-extension`) directly to the `.appex` executable path without nested `.app` bundling.
+  - Per-extension provisioning profile & entitlements lookup (never blindly reusing the parent app's `.mobileprovision`), inside-out signing of `PlugIns/<Name>.appex` before the parent `.app` (without `--deep`).
+- **Out of Scope**: `watchOS` SDK target (`Watch/` companion app) — deferred to a separate future item.
+- **Files Touched**: `src/build/schema.hpp`, `runtime/std/core/build/build.cf`, `src/build/manifest.hpp`, `src/build/deps.hpp`, `src/build/lib_cache.hpp`, `src/build/apple_bundle.hpp`, `src/buildsys.hpp`, `docs/GUIDE.md`, generated docs, `tests/unit/test_build_manifest_ios.hpp`.
+

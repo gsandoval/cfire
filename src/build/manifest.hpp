@@ -90,6 +90,35 @@ struct SignSpec {
     std::string provisioning_profile{};
 };
 
+struct AppleExtensionSpec {
+    std::string name{};
+    std::string bundle_id{};
+    std::string display_name{};
+    std::string extension_point{};
+    std::string principal_class{};
+    std::string entry_point{};
+    std::string entry{};
+    std::vector<std::string> sources{};
+    std::vector<std::string> includes{};
+    std::vector<std::string> defines{};
+    std::vector<std::string> cflags{};
+    std::vector<std::string> ldflags{};
+    std::vector<std::string> frameworks{};
+    std::vector<std::string> resources{};
+    bool has_explicit_resources{false};
+    std::string swift_bridging_header{};
+    std::string sign_identity{};
+    std::string sign_identifier{};
+    bool sign_required{false};
+    bool has_sign_required{false};
+    std::string team_id{};
+    std::string entitlements{};
+    std::string provisioning_profile{};
+    std::vector<std::pair<std::string, std::string>> info_plist_extras{};
+    std::unordered_set<std::string> info_plist_bool_keys{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> info_plist_list_entries{};
+};
+
 struct AppleSpec {
     std::string bundle_id{};
     std::string app_name{};
@@ -103,6 +132,8 @@ struct AppleSpec {
     std::string scene_delegate{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
     std::unordered_set<std::string> info_plist_bool_keys{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> info_plist_list_entries{};
+    std::vector<AppleExtensionSpec> extensions{};
 };
 
 struct WebSpec {
@@ -162,6 +193,8 @@ struct ExecutableSpec {
     std::string compiled_metallib{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
     std::unordered_set<std::string> info_plist_bool_keys{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> info_plist_list_entries{};
+    std::vector<AppleExtensionSpec> apple_extensions{};
 };
 
 struct TestSpec {
@@ -299,6 +332,9 @@ struct BuildPlan {
     std::string compiled_metallib{};
     std::vector<std::pair<std::string, std::string>> info_plist_extras{};
     std::unordered_set<std::string> info_plist_bool_keys{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> info_plist_list_entries{};
+    std::vector<AppleExtensionSpec> apple_extensions{};
+    bool is_app_extension{false};
     std::string manifest_dir{};
     bool emit_ipa{false};
     std::string ios_ipa_path{};
@@ -584,9 +620,11 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         std::string s{};
         std::vector<std::string> list{};
         std::vector<std::pair<std::string, std::pair<bool, std::string>>> map_entries{}; // key -> (is_bool, str_or_bool_val)
-        std::string sub_type{}; // "Run", "Sign", "Apple", "Web", "Step"
+        std::vector<std::pair<std::string, std::vector<std::string>>> map_list_entries{}; // key -> []str
+        std::string sub_type{}; // "Run", "Sign", "AppleExtension", "Apple", "Web", "Step"
         RunSpec run{};
         SignSpec sign{};
+        AppleExtensionSpec apple_extension{};
         AppleSpec apple{};
         WebSpec web{};
         TaskStepSpec step{};
@@ -668,6 +706,7 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
     std::function<std::expected<ManifestVal, std::string>(const frontend::Expr&)> eval_expr;
     std::function<std::expected<RunSpec, std::string>(const frontend::StructLitExpr&, int)> parse_run_spec;
     std::function<std::expected<SignSpec, std::string>(const frontend::StructLitExpr&, int)> parse_sign_spec;
+    std::function<std::expected<AppleExtensionSpec, std::string>(const frontend::StructLitExpr&, int)> parse_apple_extension_spec;
     std::function<std::expected<AppleSpec, std::string>(const frontend::StructLitExpr&, int)> parse_apple_spec;
     std::function<std::expected<WebSpec, std::string>(const frontend::StructLitExpr&, int)> parse_web_spec;
     std::function<std::expected<TaskStepSpec, std::string>(const frontend::StructLitExpr&, int)> parse_step_spec;
@@ -892,6 +931,12 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                         mv.sign = std::move(*r);
                         return mv;
                     }
+                    if (short_t == "AppleExtension") {
+                        auto r = parse_apple_extension_spec(*st_lit, expr.line);
+                        if (!r) return std::unexpected(r.error());
+                        mv.apple_extension = std::move(*r);
+                        return mv;
+                    }
                     if (short_t == "Apple") {
                         auto r = parse_apple_spec(*st_lit, expr.line);
                         if (!r) return std::unexpected(r.error());
@@ -926,8 +971,10 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     mv.map_entries.emplace_back(mf.name, std::pair<bool, std::string>{true, fv->b ? "true" : "false"});
                 } else if (fv->kind == ManifestVal::Kind::Str) {
                     mv.map_entries.emplace_back(mf.name, std::pair<bool, std::string>{false, fv->s});
+                } else if (fv->kind == ManifestVal::Kind::List) {
+                    mv.map_list_entries.emplace_back(mf.name, fv->list);
                 } else {
-                    return invalid_val(mf.value->line, std::format("map field '{}' value in build.cf must be bool or string", mf.name));
+                    return invalid_val(mf.value->line, std::format("map field '{}' value in build.cf must be bool, string, or string list", mf.name));
                 }
             }
             return mv;
@@ -1053,6 +1100,10 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
             eval_err = invalid_val(expr.line, std::format("field '{}' in {} must be a map literal", "env", ctx_label)).error();
             return;
         }
+        if (!r->map_list_entries.empty()) {
+            eval_err = invalid_val(expr.line, std::format("field 'env' in {} must contain only bool or string values", ctx_label)).error();
+            return;
+        }
         for (const auto& [k, vp] : r->map_entries) {
             out.emplace_back(k, vp.second);
         }
@@ -1084,6 +1135,10 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         auto r = eval_expr(expr);
         if (!r) { eval_err = r.error(); return; }
         if (r->kind == ManifestVal::Kind::Map) {
+            if (!r->map_list_entries.empty()) {
+                eval_err = invalid_val(expr.line, "defines map in build.cf must contain only bool or string values").error();
+                return;
+            }
             for (const auto& [k, val_pair] : r->map_entries) {
                 if (!def_err.empty()) return;
                 if (!is_valid_c_macro_ident(k)) {
@@ -1170,6 +1225,118 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         return ss;
     };
 
+    auto apply_info_plist_map = [&](const frontend::Expr& expr,
+                                    std::string_view ctx_name,
+                                    std::vector<std::pair<std::string, std::string>>& extras,
+                                    std::unordered_set<std::string>& bool_keys,
+                                    std::vector<std::pair<std::string, std::vector<std::string>>>& list_entries) -> std::expected<void, std::string> {
+        auto r = eval_expr(expr);
+        if (!r) return std::unexpected(r.error());
+        if (r->kind != ManifestVal::Kind::Map) {
+            return invalid_val(expr.line, std::format("info_plist in {} must be a map literal", ctx_name));
+        }
+        auto erase_scalar = [&](const std::string& k) {
+            extras.erase(std::remove_if(extras.begin(), extras.end(),
+                [&](const auto& kv) { return kv.first == k; }), extras.end());
+            bool_keys.erase(k);
+        };
+        auto erase_list = [&](const std::string& k) {
+            list_entries.erase(std::remove_if(list_entries.begin(), list_entries.end(),
+                [&](const auto& kv) { return kv.first == k; }), list_entries.end());
+        };
+        for (const auto& [k, vp] : r->map_entries) {
+            erase_list(k);
+            bool updated = false;
+            for (auto& kv : extras) {
+                if (kv.first == k) {
+                    kv.second = vp.second;
+                    if (vp.first) bool_keys.insert(k);
+                    else bool_keys.erase(k);
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                extras.emplace_back(k, vp.second);
+                if (vp.first) bool_keys.insert(k);
+            }
+        }
+        for (const auto& [k, items] : r->map_list_entries) {
+            erase_scalar(k);
+            bool updated = false;
+            for (auto& kv : list_entries) {
+                if (kv.first == k) {
+                    kv.second = items;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                list_entries.emplace_back(k, items);
+            }
+        }
+        return {};
+    };
+
+    auto eval_substruct = [&](const frontend::Expr& expr, std::string_view expect_type) -> std::expected<ManifestVal, std::string> {
+        auto r = eval_expr(expr);
+        if (!r) return std::unexpected(r.error());
+        if (r->kind != ManifestVal::Kind::SubStruct || r->sub_type != expect_type) {
+            return invalid_val(expr.line, std::format("expected 'build.{}' struct literal", expect_type));
+        }
+        return r;
+    };
+
+    parse_apple_extension_spec = [&](const frontend::StructLitExpr& st_lit, int line) -> std::expected<AppleExtensionSpec, std::string> {
+        if (auto vr = validate_struct_fields("AppleExtension", st_lit); !vr) return std::unexpected(vr.error());
+        AppleExtensionSpec ext;
+        for (const auto& fld : st_lit.fields) {
+            if (!fld.value) continue;
+            if (fld.name == "name") ext.name = eval_str(*fld.value);
+            else if (fld.name == "bundle_id") ext.bundle_id = eval_str(*fld.value);
+            else if (fld.name == "display_name") ext.display_name = eval_str(*fld.value);
+            else if (fld.name == "extension_point") ext.extension_point = eval_str(*fld.value);
+            else if (fld.name == "principal_class") ext.principal_class = eval_str(*fld.value);
+            else if (fld.name == "entry_point") ext.entry_point = eval_str(*fld.value);
+            else if (fld.name == "entry") ext.entry = eval_str(*fld.value);
+            else if (fld.name == "sources") collect_str_or_arr(*fld.value, ext.sources);
+            else if (fld.name == "includes") collect_str_or_arr(*fld.value, ext.includes);
+            else if (fld.name == "defines") collect_defines_expr(*fld.value, ext.defines);
+            else if (fld.name == "cflags") collect_str_or_arr(*fld.value, ext.cflags);
+            else if (fld.name == "ldflags") collect_str_or_arr(*fld.value, ext.ldflags);
+            else if (fld.name == "frameworks") collect_str_or_arr(*fld.value, ext.frameworks);
+            else if (fld.name == "resources") { collect_str_or_arr(*fld.value, ext.resources, true); ext.has_explicit_resources = true; }
+            else if (fld.name == "swift_bridging_header") ext.swift_bridging_header = eval_str(*fld.value);
+            else if (fld.name == "sign") {
+                auto sub = eval_substruct(*fld.value, "Sign");
+                if (!sub) return std::unexpected(sub.error());
+                ext.sign_identity = std::move(sub->sign.identity);
+                ext.sign_identifier = std::move(sub->sign.identifier);
+                if (sub->sign.has_required) { ext.sign_required = sub->sign.required; ext.has_sign_required = true; }
+                ext.team_id = std::move(sub->sign.team_id);
+                ext.entitlements = std::move(sub->sign.entitlements);
+                ext.provisioning_profile = std::move(sub->sign.provisioning_profile);
+            } else if (fld.name == "info_plist") {
+                if (auto pr = apply_info_plist_map(*fld.value, "build.AppleExtension",
+                        ext.info_plist_extras, ext.info_plist_bool_keys, ext.info_plist_list_entries); !pr) {
+                    return std::unexpected(pr.error());
+                }
+            }
+            if (!eval_err.empty()) return std::unexpected(eval_err);
+            if (!def_err.empty()) return std::unexpected(def_err);
+        }
+        if (ext.name.empty()) {
+            return invalid_val(line, "build.AppleExtension requires a non-empty 'name' field");
+        }
+        if (ext.name.contains('/') || ext.name.contains('\\') || ext.name == "." || ext.name == ".." || ext.name.contains("..")) {
+            return invalid_val(line, std::format("invalid build.AppleExtension name '{}': must be a simple bundle name without path separators or '..'", ext.name));
+        }
+        if (ext.extension_point.empty()) {
+            return invalid_val(line, std::format("build.AppleExtension '{}' requires a non-empty 'extension_point' field (e.g. \"com.apple.widgetkit-extension\")", ext.name));
+        }
+        return ext;
+    };
+
     parse_apple_spec = [&](const frontend::StructLitExpr& st_lit, int) -> std::expected<AppleSpec, std::string> {
         if (auto vr = validate_struct_fields("Apple", st_lit); !vr) return std::unexpected(vr.error());
         AppleSpec as;
@@ -1192,26 +1359,18 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                     else if (item == "2" || item == "ipad" || item == "iPad") as.device_family.push_back(2);
                 }
             } else if (fld.name == "info_plist") {
-                auto r = eval_expr(*fld.value);
-                if (!r) return std::unexpected(r.error());
-                if (r->kind != ManifestVal::Kind::Map) {
-                    return invalid_val(fld.value->line, "info_plist in build.Apple must be a map literal");
+                if (auto pr = apply_info_plist_map(*fld.value, "build.Apple",
+                        as.info_plist_extras, as.info_plist_bool_keys, as.info_plist_list_entries); !pr) {
+                    return std::unexpected(pr.error());
                 }
-                for (const auto& [k, vp] : r->map_entries) {
-                    bool updated = false;
-                    for (auto& kv : as.info_plist_extras) {
-                        if (kv.first == k) {
-                            kv.second = vp.second;
-                            if (vp.first) as.info_plist_bool_keys.insert(k);
-                            else as.info_plist_bool_keys.erase(k);
-                            updated = true;
-                            break;
-                        }
-                    }
-                    if (!updated) {
-                        as.info_plist_extras.emplace_back(k, vp.second);
-                        if (vp.first) as.info_plist_bool_keys.insert(k);
-                    }
+            } else if (fld.name == "extensions") {
+                const auto* arr = std::get_if<frontend::ArrayLitExpr>(&fld.value->node);
+                if (!arr) return invalid_val(fld.value->line, "build.Apple extensions field must be a list of build.AppleExtension literals");
+                for (const auto& el : arr->elements) {
+                    if (!el) continue;
+                    auto sub = eval_substruct(*el, "AppleExtension");
+                    if (!sub) return std::unexpected(sub.error());
+                    as.extensions.push_back(std::move(sub->apple_extension));
                 }
             }
             if (!eval_err.empty()) return std::unexpected(eval_err);
@@ -1275,15 +1434,6 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
         if (fld.name == "frameworks") { collect_str_or_arr(*fld.value, frameworks); return true; }
         if (fld.name == "swift_bridging_header") { swift_bridging_header = eval_str(*fld.value); return true; }
         return false;
-    };
-
-    auto eval_substruct = [&](const frontend::Expr& expr, std::string_view expect_type) -> std::expected<ManifestVal, std::string> {
-        auto r = eval_expr(expr);
-        if (!r) return std::unexpected(r.error());
-        if (r->kind != ManifestVal::Kind::SubStruct || r->sub_type != expect_type) {
-            return invalid_val(expr.line, std::format("expected 'build.{}' struct literal", expect_type));
-        }
-        return r;
     };
 
     ParsedBuildCf parsed;
@@ -1384,6 +1534,8 @@ CFIRE_INFRA_INLINE auto resolve_plan_pkg_configs(
                             exe.scene_delegate = std::move(sub->apple.scene_delegate);
                             exe.info_plist_extras = std::move(sub->apple.info_plist_extras);
                             exe.info_plist_bool_keys = std::move(sub->apple.info_plist_bool_keys);
+                            exe.info_plist_list_entries = std::move(sub->apple.info_plist_list_entries);
+                            exe.apple_extensions = std::move(sub->apple.extensions);
                         } else if (fld.name == "web") {
                             auto sub = eval_substruct(*fld.value, "Web");
                             if (!sub) return std::unexpected(sub.error());

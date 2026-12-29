@@ -220,7 +220,8 @@
 - **Auto-Link Flags:** `(compiler-integrated)`
 - **Overview:** Declarative `build.cf` v2 manifest module. Every declaration is a typed struct literal with
 `snake_case` fields (`build.Package`, `build.Workspace`, `build.Executable`, `build.Test`,
-`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.Apple`, `build.Web`, `build.CC`,
+`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.AppleExtension`, `build.Apple`,
+`build.Web`, `build.CC`,
 `build.CMake`, `build.Make`, `build.Ninja`, `build.Autotools`, `build.Git`, `build.Archive`).
 Six helper functions (`build.os()`, `build.arch()`, `build.env()`, `build.out()`,
 `build.manifest_dir()`, `build.cfire_bin()`) work uniformly with native `"{expr}"` string
@@ -254,7 +255,8 @@ app := build.Executable{
 | `build.Workspace` | manifest | Monorepo workspace configuration in `build.cf` (`build.Workspace{ members: [...] }`). Fields: `members: []str`. |
 | `build.Run` | manifest | Default runtime profile nested inside `build.Executable.run`. Fields: `args: []str`, `env: any`, `work_dir: str`. |
 | `build.Sign` | manifest | Code signing configuration nested inside `build.Executable.sign`. Fields: `identity: str`, `identifier: str`, `required: bool`, `team_id: str`, `entitlements: str`, `provisioning_profile: str`. |
-| `build.Apple` | manifest | macOS/iOS app bundle configuration nested inside `build.Executable.apple`. Fields: `bundle_id: str`, `app_name: str`, `build_number: str`, `macos_min: str`, `ios_min: str`, `device_family: []str`, `orientations: []str`, `url_schemes: []str`, `privacy_manifest: str`, `scene_delegate: str`, `info_plist: any`. |
+| `build.AppleExtension` | manifest | Embedded Apple App Extension (`.appex`) configuration nested inside `build.Apple.extensions`. Fields: `name: str`, `bundle_id: str`, `display_name: str`, `extension_point: str`, `principal_class: str`, `entry_point: str`, `entry: str`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `ldflags: []str`, `frameworks: []str`, `resources: []str`, `swift_bridging_header: str`, `sign: Sign`, `info_plist: any`. |
+| `build.Apple` | manifest | macOS/iOS app bundle configuration nested inside `build.Executable.apple`. Fields: `bundle_id: str`, `app_name: str`, `build_number: str`, `macos_min: str`, `ios_min: str`, `device_family: []str`, `orientations: []str`, `url_schemes: []str`, `privacy_manifest: str`, `scene_delegate: str`, `info_plist: any`, `extensions: []AppleExtension`. |
 | `build.Web` | manifest | WebAssembly shell configuration nested inside `build.Executable.web`. Fields: `profile: str`. |
 | `build.Step` | manifest | Typed command step inside `build.Task.steps` (`build.Step{ command: ..., args: [...] }`). Fields: `command: str`, `args: []str`, `work_dir: str`, `env: any`. |
 | `build.Executable` | manifest | Executable target configuration in `build.cf` (`build.Executable{ ... }`). Fields: `name: str`, `entry: str`, `out_dir: str`, `targets: []str`, `subsystem: str`, `backend: str`, `contracts: str`, `icon: str`, `version: str`, `resources: []str`, `portable: bool`, `static_link: bool`, `universal: bool`, `deps: any`, `pre_build: any`, `post_build: any`, `sources: []str`, `includes: []str`, `defines: any`, `cflags: []str`, `ldflags: []str`, `pkg_config: []str`, `libraries: []str`, `link_libs: []str`, `frameworks: []str`, `swift_bridging_header: str`, `run: Run`, `sign: Sign`, `apple: Apple`, `web: Web`. |

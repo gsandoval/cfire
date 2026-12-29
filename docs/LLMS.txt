@@ -310,7 +310,8 @@ Functions & Methods:
 ### `import "core:build"` (alias: `build`)
 Declarative `build.cf` v2 manifest module. Every declaration is a typed struct literal with
 `snake_case` fields (`build.Package`, `build.Workspace`, `build.Executable`, `build.Test`,
-`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.Apple`, `build.Web`, `build.CC`,
+`build.Task`, `build.Step`, `build.Run`, `build.Sign`, `build.AppleExtension`, `build.Apple`,
+`build.Web`, `build.CC`,
 `build.CMake`, `build.Make`, `build.Ninja`, `build.Autotools`, `build.Git`, `build.Archive`).
 Six helper functions (`build.os()`, `build.arch()`, `build.env()`, `build.out()`,
 `build.manifest_dir()`, `build.cfire_bin()`) work uniformly with native `"{expr}"` string
@@ -320,6 +321,7 @@ Types:
 - `Workspace`: Monorepo workspace configuration in `build.cf` (`build.Workspace{ members: [...] }`).
 - `Run`: Default runtime profile nested inside `build.Executable.run`.
 - `Sign`: Code signing configuration nested inside `build.Executable.sign`.
+- `AppleExtension`: Embedded Apple App Extension (`.appex`) configuration nested inside `build.Apple.extensions`.
 - `Apple`: macOS/iOS app bundle configuration nested inside `build.Executable.apple`.
 - `Web`: WebAssembly shell configuration nested inside `build.Executable.web`.
 - `Step`: Typed command step inside `build.Task.steps` (`build.Step{ command: ..., args: [...] }`).

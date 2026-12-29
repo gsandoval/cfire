@@ -354,7 +354,7 @@ inline auto resolve_external_dep_source(
     std::string ar_cmd = resolve_archiver(is_wasm ? std::string_view("wasm32-unknown-emscripten") : std::string_view(plan.target_triple));
     std::string eff_min = dep_effective_macos_min(plan);
     std::string raw = std::format(
-        "dep={}|cxx={}|cc={}|ar={}|target={}|sysroot={}|min={}|iosmin={}|bridge={}|shared={}",
+        "dep={}|cxx={}|cc={}|ar={}|target={}|sysroot={}|min={}|iosmin={}|bridge={}|shared={}|appex={}",
         dep.name,
         compiler_binary_fingerprint(cxx_cmd),
         compiler_binary_fingerprint(cc_cmd),
@@ -364,7 +364,8 @@ inline auto resolve_external_dep_source(
         eff_min,
         plan.ios_min,
         !dep.swift_bridging_header.empty() ? dep.swift_bridging_header : plan.swift_bridging_header,
-        dep_is_shared_build(dep) ? 1 : 0
+        dep_is_shared_build(dep) ? 1 : 0,
+        plan.is_app_extension ? 1 : 0
     );
     for (const auto& cf : dep.extra_cflags) {
         raw += "|cf=" + cf;
@@ -592,6 +593,9 @@ inline void append_swift_runtime_ldflags(BuildPlan& plan) {
         }
         if (build_shared || (!is_win && !plan.target_triple.empty())) {
             if (!is_win) cc += " -fPIC";
+        }
+        if (is_apple && plan.is_app_extension) {
+            cc += " -fapplication-extension";
         }
     }
 
@@ -957,6 +961,9 @@ inline void append_swift_runtime_ldflags(BuildPlan& plan) {
                 scmd += " -Onone -g";
             } else {
                 scmd += " -O";
+            }
+            if (plan.is_app_extension) {
+                scmd += " -application-extension";
             }
             if (!bridging_hdr.empty()) {
                 scmd += " -import-objc-header " + bridge::shell_quote(bridging_hdr.string());

@@ -254,9 +254,9 @@ namespace detail {
     const bool debug_dwarf = g_emit_dsym || g_debug_mode || g_profile_mode;
     const std::string san_key = plan.sanitized ? g_sanitizer_set : std::string{};
     std::string cache_key = sha256_hex(std::format(
-        "rt-swift-v2|{}|{}|{}|{}|{}|{}",
+        "rt-swift-v2|{}|{}|{}|{}|{}|{}|appex={}",
         swift_file.filename().string(), sha, swift_triple, sdk_path,
-        debug_dwarf ? 1 : 0, san_key)).substr(0, 16);
+        debug_dwarf ? 1 : 0, san_key, plan.is_app_extension ? 1 : 0)).substr(0, 16);
     auto cache_dir = user_libs_cache_dir() / "swift";
     std::filesystem::create_directories(cache_dir, ec);
     auto obj_path = cache_dir / std::format("{}_{}.o", swift_file.stem().string(), cache_key);
@@ -268,6 +268,7 @@ namespace detail {
             std::filesystem::create_directories(mod_cache, ec);
             auto tmp_obj = cache_dir / std::format("{}_{}.tmp.{}.o", swift_file.stem().string(), cache_key, current_pid());
             std::string opt_dbg = debug_dwarf ? "-O -g" : "-O";
+            if (plan.is_app_extension) opt_dbg += " -application-extension";
             std::string cmd = std::format(
                 "xcrun --sdk {} swiftc -parse-as-library -whole-module-optimization {} -emit-object "
                 "-module-name {} -target {} -sdk {} -module-cache-path {} -Xcc -fmodules-cache-path={} {} -o {} 2>&1",

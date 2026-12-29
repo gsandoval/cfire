@@ -1,6 +1,7 @@
 #pragma once
 // src/build/apple_bundle.hpp — macOS `.app` & iOS `.app`/`.ipa` Bundle Packaging, Assets.car, Signing & Device/Sim Runners
 
+#include "deps.hpp"
 #include "manifest.hpp"
 #include "pch.hpp"
 
@@ -195,22 +196,50 @@ inline void emit_url_types_plist(
     plist << "            </array>\n        </dict>\n    </array>\n";
 }
 
-[[nodiscard]] inline auto plan_has_plist_extra(const BuildPlan& plan, std::string_view key) -> bool {
-    for (const auto& [k, _] : plan.info_plist_extras) {
+[[nodiscard]] inline auto has_plist_key(
+    const std::vector<std::pair<std::string, std::string>>& extras,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& list_entries,
+    std::string_view key
+) -> bool {
+    for (const auto& [k, _] : extras) {
+        if (k == key) return true;
+    }
+    for (const auto& [k, _] : list_entries) {
         if (k == key) return true;
     }
     return false;
 }
 
-inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) {
-    for (const auto& [k, v] : plan.info_plist_extras) {
+[[nodiscard]] inline auto plan_has_plist_extra(const BuildPlan& plan, std::string_view key) -> bool {
+    return has_plist_key(plan.info_plist_extras, plan.info_plist_list_entries, key);
+}
+
+inline void emit_plist_entries(
+    std::ostringstream& plist,
+    const std::vector<std::pair<std::string, std::string>>& extras,
+    const std::unordered_set<std::string>& bool_keys,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& list_entries
+) {
+    for (const auto& [k, v] : extras) {
         plist << std::format("    <key>{}</key>\n", xml_escape_plist(k));
-        if (plan.info_plist_bool_keys.contains(k)) {
+        if (bool_keys.contains(k)) {
             plist << std::format("    <{}/>\n", (v == "true") ? "true" : "false");
         } else {
             plist << std::format("    <string>{}</string>\n", xml_escape_plist(v));
         }
     }
+    for (const auto& [k, items] : list_entries) {
+        plist << std::format("    <key>{}</key>\n", xml_escape_plist(k));
+        plist << "    <array>\n";
+        for (const auto& item : items) {
+            plist << std::format("        <string>{}</string>\n", xml_escape_plist(item));
+        }
+        plist << "    </array>\n";
+    }
+}
+
+inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) {
+    emit_plist_entries(plist, plan.info_plist_extras, plan.info_plist_bool_keys, plan.info_plist_list_entries);
 }
 
 [[nodiscard]] inline auto resolve_relative_project_path(
@@ -444,6 +473,86 @@ inline void emit_plist_extras(std::ostringstream& plist, const BuildPlan& plan) 
     return plist.str();
 }
 
+[[nodiscard]] inline auto generate_apple_extension_info_plist(
+    const BuildPlan& parent_plan,
+    const AppleExtensionSpec& ext,
+    const AppleDtMetadata& dt,
+    bool is_ios
+) -> std::string {
+    std::string parent_bundle_id = parent_plan.bundle_id.empty()
+        ? ("com.cfire." + (parent_plan.app_name.empty() ? "app" : parent_plan.app_name))
+        : parent_plan.bundle_id;
+    std::string effective_bundle_id = ext.bundle_id.empty()
+        ? (parent_bundle_id + "." + ext.name)
+        : ext.bundle_id;
+    std::string effective_display_name = ext.display_name.empty() ? ext.name : ext.display_name;
+    std::string effective_ver = parent_plan.version.empty() ? "1.0" : parent_plan.version;
+    std::string effective_build = parent_plan.build_number.empty() ? "1" : parent_plan.build_number;
+
+    std::ostringstream plist;
+    plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+          << "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+          << "<plist version=\"1.0\">\n<dict>\n"
+          << std::format("    <key>CFBundleExecutable</key>\n    <string>{}</string>\n", xml_escape_plist(ext.name))
+          << std::format("    <key>CFBundleIdentifier</key>\n    <string>{}</string>\n", xml_escape_plist(effective_bundle_id))
+          << std::format("    <key>CFBundleName</key>\n    <string>{}</string>\n", xml_escape_plist(ext.name));
+    if (!bundle_detail::has_plist_key(ext.info_plist_extras, ext.info_plist_list_entries, "CFBundleDisplayName")) {
+        plist << std::format("    <key>CFBundleDisplayName</key>\n    <string>{}</string>\n", xml_escape_plist(effective_display_name));
+    }
+    plist << "    <key>CFBundleDevelopmentRegion</key>\n    <string>en</string>\n"
+          << "    <key>CFBundleInfoDictionaryVersion</key>\n    <string>6.0</string>\n"
+          << "    <key>CFBundlePackageType</key>\n    <string>XPC!</string>\n"
+          << std::format("    <key>CFBundleShortVersionString</key>\n    <string>{}</string>\n", xml_escape_plist(effective_ver))
+          << std::format("    <key>CFBundleVersion</key>\n    <string>{}</string>\n", xml_escape_plist(effective_build));
+
+    if (is_ios) {
+        std::string effective_ios_min = parent_plan.ios_min.empty() ? std::string(kDefaultIosMinVersion) : parent_plan.ios_min;
+        std::string platform_str = parent_plan.is_ios_sim ? "iPhoneSimulator" : "iPhoneOS";
+        std::vector<int> device_family = parent_plan.ios_device_family;
+        if (device_family.empty()) device_family = {1, 2};
+        plist << "    <key>CFBundleSupportedPlatforms</key>\n    <array>\n"
+              << std::format("        <string>{}</string>\n", platform_str)
+              << "    </array>\n"
+              << std::format("    <key>MinimumOSVersion</key>\n    <string>{}</string>\n", xml_escape_plist(effective_ios_min))
+              << "    <key>UIDeviceFamily</key>\n    <array>\n";
+        for (int fam : device_family) {
+            plist << std::format("        <integer>{}</integer>\n", fam);
+        }
+        plist << "    </array>\n";
+
+        auto emit_dt = [&](std::string_view k, std::string_view v) {
+            if (!v.empty() && !bundle_detail::has_plist_key(ext.info_plist_extras, ext.info_plist_list_entries, k)) {
+                plist << std::format("    <key>{}</key>\n    <string>{}</string>\n", k, xml_escape_plist(v));
+            }
+        };
+        emit_dt("DTPlatformName", dt.platform_name);
+        emit_dt("DTPlatformVersion", dt.platform_version);
+        emit_dt("DTPlatformBuild", dt.platform_build);
+        emit_dt("DTSDKName", dt.sdk_name);
+        emit_dt("DTSDKBuild", dt.sdk_build);
+        emit_dt("DTXcode", dt.xcode_version);
+        emit_dt("DTXcodeBuild", dt.xcode_build);
+    } else {
+        std::string effective_min = parent_plan.macos_min.empty() ? std::string(kDefaultMacosMinVersion) : parent_plan.macos_min;
+        plist << std::format("    <key>LSMinimumSystemVersion</key>\n    <string>{}</string>\n", xml_escape_plist(effective_min));
+    }
+
+    if (!bundle_detail::has_plist_key(ext.info_plist_extras, ext.info_plist_list_entries, "NSExtension")) {
+        plist << "    <key>NSExtension</key>\n    <dict>\n"
+              << std::format("        <key>NSExtensionPointIdentifier</key>\n        <string>{}</string>\n",
+                  xml_escape_plist(ext.extension_point));
+        if (!ext.principal_class.empty()) {
+            plist << std::format("        <key>NSExtensionPrincipalClass</key>\n        <string>{}</string>\n",
+                xml_escape_plist(ext.principal_class));
+        }
+        plist << "    </dict>\n";
+    }
+
+    bundle_detail::emit_plist_entries(plist, ext.info_plist_extras, ext.info_plist_bool_keys, ext.info_plist_list_entries);
+    plist << "</dict>\n</plist>\n";
+    return plist.str();
+}
+
 [[nodiscard]] inline auto ensure_macos_icns(
     const std::filesystem::path& icon_src,
     [[maybe_unused]] const std::filesystem::path& cache_dir
@@ -634,32 +743,20 @@ struct IosIconResult {
     return out;
 }
 
-[[nodiscard]] inline auto copy_bundle_resources(
-    const BuildPlan& plan,
-    const std::filesystem::path& cf_file,
-    const std::filesystem::path& dest_root
+[[nodiscard]] inline auto copy_resource_list(
+    const std::vector<std::string>& res_list,
+    const std::filesystem::path& base_dir,
+    const std::filesystem::path& dest_root,
+    bool strict
 ) -> std::expected<void, std::string> {
-    std::error_code ec;
-    std::filesystem::path base_dir = !plan.manifest_dir.empty()
-        ? std::filesystem::path(plan.manifest_dir)
-        : cf_file.parent_path();
-    std::vector<std::string> res_list;
-    if (plan.has_explicit_resources) {
-        res_list = plan.resources;
-    } else {
-        auto ui_cand = base_dir / "ui";
-        if (std::filesystem::exists(ui_cand, ec)) {
-            res_list.push_back("ui");
-        }
-    }
     if (res_list.empty()) return {};
-
+    std::error_code ec;
     std::filesystem::create_directories(dest_root, ec);
     for (const auto& item : res_list) {
         if (item.empty()) continue;
         std::filesystem::path src = bundle_detail::resolve_relative_project_path(item, base_dir);
         if (!std::filesystem::exists(src, ec)) {
-            if (plan.has_explicit_resources) {
+            if (strict) {
                 return std::unexpected(std::format("declared build.cf resource path not found: '{}'", src.string()));
             }
             continue;
@@ -682,6 +779,27 @@ struct IosIconResult {
         }
     }
     return {};
+}
+
+[[nodiscard]] inline auto copy_bundle_resources(
+    const BuildPlan& plan,
+    const std::filesystem::path& cf_file,
+    const std::filesystem::path& dest_root
+) -> std::expected<void, std::string> {
+    std::error_code ec;
+    std::filesystem::path base_dir = !plan.manifest_dir.empty()
+        ? std::filesystem::path(plan.manifest_dir)
+        : cf_file.parent_path();
+    std::vector<std::string> res_list;
+    if (plan.has_explicit_resources) {
+        res_list = plan.resources;
+    } else {
+        auto ui_cand = base_dir / "ui";
+        if (std::filesystem::exists(ui_cand, ec)) {
+            res_list.push_back("ui");
+        }
+    }
+    return copy_resource_list(res_list, base_dir, dest_root, plan.has_explicit_resources);
 }
 
 [[nodiscard]] inline auto prepare_provisioning_and_entitlements(
@@ -950,10 +1068,251 @@ struct IosIconResult {
 #endif
 }
 
+using BuildExtensionCfFn = std::function<std::expected<void, std::string>(
+    const AppleExtensionSpec& ext,
+    const BuildPlan& parent_plan,
+    const std::filesystem::path& project_root,
+    const std::filesystem::path& appex_bin)>;
+
+[[nodiscard]] inline auto build_and_embed_apple_extensions(
+    const BuildPlan& parent_plan,
+    const std::filesystem::path& project_root,
+    const std::filesystem::path& app_bundle,
+    bool is_ios,
+    const BuildExtensionCfFn& build_ext_cf
+) -> std::expected<void, std::string> {
+    if (parent_plan.apple_extensions.empty()) return {};
+#if !defined(__APPLE__)
+    (void)project_root; (void)app_bundle; (void)is_ios; (void)build_ext_cf;
+    return std::unexpected("building embedded Apple App Extensions (.appex) requires macOS with Xcode");
+#else
+    std::error_code ec;
+    const std::filesystem::path plugins_dir = is_ios
+        ? (app_bundle / "PlugIns")
+        : (app_bundle / "Contents" / "PlugIns");
+    std::filesystem::create_directories(plugins_dir, ec);
+    const AppleDtMetadata dt = is_ios ? query_apple_dt_metadata(parent_plan.is_ios_sim) : AppleDtMetadata{};
+    const std::string parent_bundle_id = parent_plan.bundle_id.empty()
+        ? ("com.cfire." + (parent_plan.app_name.empty() ? app_bundle.stem().string() : parent_plan.app_name))
+        : parent_plan.bundle_id;
+
+    for (const auto& ext : parent_plan.apple_extensions) {
+        if (ext.name.empty() || ext.name.contains('/') || ext.name.contains('\\') || ext.name.contains("..")) {
+            return std::unexpected(std::format("invalid AppleExtension name '{}'", ext.name));
+        }
+        if (ext.extension_point.empty()) {
+            return std::unexpected(std::format("AppleExtension '{}' requires a non-empty extension_point", ext.name));
+        }
+        if (ext.entry.empty() && ext.sources.empty()) {
+            return std::unexpected(std::format("AppleExtension '{}' must specify either 'entry' or at least one file in 'sources'", ext.name));
+        }
+
+        const std::filesystem::path appex_bundle = plugins_dir / (ext.name + ".appex");
+        const std::filesystem::path appex_contents = is_ios ? appex_bundle : (appex_bundle / "Contents");
+        const std::filesystem::path appex_bin_dir = is_ios ? appex_bundle : (appex_contents / "MacOS");
+        const std::filesystem::path appex_res_dir = is_ios ? appex_bundle : (appex_contents / "Resources");
+        const std::filesystem::path appex_bin = appex_bin_dir / ext.name;
+        const std::filesystem::path appex_plist = appex_contents / "Info.plist";
+        const std::filesystem::path appex_profile = appex_contents / (is_ios ? "embedded.mobileprovision" : "embedded.provisionprofile");
+
+        std::filesystem::create_directories(appex_bin_dir, ec);
+        std::filesystem::create_directories(appex_res_dir, ec);
+
+        if (!ext.entry.empty()) {
+            if (!build_ext_cf) {
+                return std::unexpected(std::format(
+                    "AppleExtension '{}' specifies entry '{}', but no cfire extension compiler callback was provided",
+                    ext.name, ext.entry));
+            }
+            if (auto br = build_ext_cf(ext, parent_plan, project_root, appex_bin); !br) {
+                return std::unexpected(br.error());
+            }
+        } else {
+            const std::string sdk = apple_sdk_name_for_plan(parent_plan);
+            const std::string sdk_path = resolve_swift_sdk_path(parent_plan);
+            if (sdk_path.empty()) {
+                return std::unexpected(std::format("failed to locate Xcode SDK '{}' for AppleExtension '{}'", sdk, ext.name));
+            }
+            const std::string swift_triple = resolve_swift_target_triple(parent_plan);
+            const std::string c_triple = !parent_plan.target_triple.empty() ? parent_plan.target_triple : swift_triple;
+            const std::string eff_min = dep_effective_macos_min(parent_plan);
+
+            std::vector<std::filesystem::path> swift_files;
+            std::vector<std::filesystem::path> c_cpp_files;
+            for (const auto& rel : ext.sources) {
+                std::filesystem::path src = bundle_detail::resolve_relative_project_path(rel, project_root);
+                if (!std::filesystem::exists(src, ec)) {
+                    return std::unexpected(std::format("AppleExtension '{}' source file not found: '{}'", ext.name, src.string()));
+                }
+                auto fext = src.extension().string();
+                if (fext == ".swift") swift_files.push_back(std::move(src));
+                else c_cpp_files.push_back(std::move(src));
+            }
+
+            const std::filesystem::path ext_cache = project_root / ".cfire" / "cache" / "ext" / ext.name;
+            std::filesystem::create_directories(ext_cache, ec);
+            std::vector<std::filesystem::path> compiled_objs;
+            bool any_cpp = false;
+            for (const auto& sf : c_cpp_files) {
+                const std::string fext = sf.extension().string();
+                const bool is_objcxx = (fext == ".mm");
+                const bool is_objc = (fext == ".m");
+                const bool is_cpp = is_objcxx || (fext != ".c" && !is_objc);
+                if (is_cpp) any_cpp = true;
+                std::string tool_name = is_cpp ? "clang++" : "clang";
+                std::string cmd = std::format("xcrun --sdk {} {} {}", sdk, tool_name, is_cpp ? "-std=c++2b" : "-std=c17");
+                if (is_objc || is_objcxx) cmd += " -fobjc-arc";
+                cmd += std::format(" -fapplication-extension -target {} -isysroot {}",
+                    bridge::shell_quote(c_triple), bridge::shell_quote(sdk_path));
+                if (!is_ios && !eff_min.empty()) cmd += " -mmacosx-version-min=" + eff_min;
+                cmd += is_dev_debug_profile() ? " -O0 -g" : " -O2";
+                for (const auto& inc : ext.includes) {
+                    auto ip = bundle_detail::resolve_relative_project_path(inc, project_root);
+                    cmd += " -I" + bridge::shell_quote(ip.string());
+                }
+                for (const auto& def : ext.defines) {
+                    if (!def.empty()) cmd += " -D" + bridge::shell_quote(def);
+                }
+                for (const auto& cf : ext.cflags) {
+                    if (!cf.empty()) cmd += " " + cf;
+                }
+                std::size_t h = std::hash<std::string>{}(sf.string());
+                auto obj_p = ext_cache / std::format("{}_{:08x}.o", sf.stem().string(), static_cast<std::uint32_t>(h & 0xFFFFFFFF));
+                cmd += std::format(" -c {} -o {} 2>&1", bridge::shell_quote(sf.string()), bridge::shell_quote(obj_p.string()));
+                int rc = 0;
+                std::string out = bridge::run_command_capture(cmd, rc);
+                if (rc != 0 || !std::filesystem::is_regular_file(obj_p, ec)) {
+                    return std::unexpected(std::format("failed compiling AppleExtension '{}' source '{}':\n{}",
+                        ext.name, sf.string(), out));
+                }
+                compiled_objs.push_back(std::move(obj_p));
+            }
+
+            if (!swift_files.empty()) {
+                auto mod_cache = ext_cache / "swift_module_cache";
+                std::filesystem::create_directories(mod_cache, ec);
+                std::string mod_name = sanitize_swift_module_name(ext.name);
+                std::string scmd = std::format(
+                    "xcrun --sdk {} swiftc -parse-as-library -whole-module-optimization -application-extension "
+                    "-module-name {} -target {} -sdk {} -module-cache-path {} -Xcc -fmodules-cache-path={}",
+                    sdk, mod_name, bridge::shell_quote(swift_triple), bridge::shell_quote(sdk_path),
+                    bridge::shell_quote(mod_cache.string()), bridge::shell_quote(mod_cache.string()));
+                scmd += (is_dev_debug_profile() || parent_plan.sanitized) ? " -Onone -g" : " -O";
+                if (!ext.swift_bridging_header.empty()) {
+                    auto bh = bundle_detail::resolve_relative_project_path(ext.swift_bridging_header, project_root);
+                    if (!std::filesystem::is_regular_file(bh, ec)) {
+                        return std::unexpected(std::format("AppleExtension '{}' swift_bridging_header not found: '{}'",
+                            ext.name, bh.string()));
+                    }
+                    scmd += " -import-objc-header " + bridge::shell_quote(bh.string());
+                }
+                for (const auto& inc : ext.includes) {
+                    auto ip = bundle_detail::resolve_relative_project_path(inc, project_root);
+                    scmd += " -I " + bridge::shell_quote(ip.string()) + " -Xcc -I" + bridge::shell_quote(ip.string());
+                }
+                for (const auto& def : ext.defines) {
+                    if (def.empty()) continue;
+                    if (def.find('=') == std::string::npos) {
+                        scmd += " -D " + bridge::shell_quote(def) + " -Xcc -D" + bridge::shell_quote(def + "=1");
+                    } else {
+                        scmd += " -Xcc -D" + bridge::shell_quote(def);
+                    }
+                }
+                for (const auto& sf : swift_files) scmd += " " + bridge::shell_quote(sf.string());
+                for (const auto& ob : compiled_objs) scmd += " " + bridge::shell_quote(ob.string());
+                if (any_cpp) scmd += " -lc++";
+                for (const auto& fw : ext.frameworks) {
+                    if (!fw.empty()) scmd += " -framework " + bridge::shell_quote(fw);
+                }
+                for (const auto& lf : ext.ldflags) {
+                    if (!lf.empty()) scmd += " " + lf;
+                }
+                // Never force -e _NSExtensionMain on @main SwiftUI WidgetKit bundles; only pass -e when requested.
+                if (!ext.entry_point.empty()) {
+                    scmd += std::format(" -Xlinker -e -Xlinker {}", bridge::shell_quote(ext.entry_point));
+                } else if (!ext.principal_class.empty()) {
+                    scmd += " -Xlinker -e -Xlinker _NSExtensionMain";
+                }
+                if (is_ios) {
+                    scmd += " -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/../../Frameworks";
+                } else {
+                    scmd += " -Xlinker -rpath -Xlinker @executable_path/../Frameworks -Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks";
+                }
+                scmd += std::format(" -o {} 2>&1", bridge::shell_quote(appex_bin.string()));
+                int rc = 0;
+                std::string out = bridge::run_command_capture(scmd, rc);
+                if (rc != 0 || !std::filesystem::is_regular_file(appex_bin, ec)) {
+                    return std::unexpected(std::format("failed building Swift AppleExtension '{}':\n{}", ext.name, out));
+                }
+            } else {
+                std::string tool_name = any_cpp ? "clang++" : "clang";
+                std::string lcmd = std::format("xcrun --sdk {} {} -fapplication-extension -target {} -isysroot {}",
+                    sdk, tool_name, bridge::shell_quote(c_triple), bridge::shell_quote(sdk_path));
+                if (!is_ios && !eff_min.empty()) lcmd += " -mmacosx-version-min=" + eff_min;
+                for (const auto& ob : compiled_objs) lcmd += " " + bridge::shell_quote(ob.string());
+                for (const auto& fw : ext.frameworks) {
+                    if (!fw.empty()) lcmd += " -framework " + bridge::shell_quote(fw);
+                }
+                for (const auto& lf : ext.ldflags) {
+                    if (!lf.empty()) lcmd += " " + lf;
+                }
+                std::string entry_sym = ext.entry_point.empty() ? "_NSExtensionMain" : ext.entry_point;
+                lcmd += std::format(" -Wl,-e,{}", bridge::shell_quote(entry_sym));
+                lcmd += std::format(" -o {} 2>&1", bridge::shell_quote(appex_bin.string()));
+                int rc = 0;
+                std::string out = bridge::run_command_capture(lcmd, rc);
+                if (rc != 0 || !std::filesystem::is_regular_file(appex_bin, ec)) {
+                    return std::unexpected(std::format("failed linking AppleExtension '{}':\n{}", ext.name, out));
+                }
+            }
+        }
+
+        std::filesystem::permissions(appex_bin,
+            std::filesystem::perms::owner_all | std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
+            std::filesystem::perms::others_read | std::filesystem::perms::others_exec, ec);
+
+        if (ext.has_explicit_resources) {
+            if (auto r_res = copy_resource_list(ext.resources, project_root, appex_res_dir, true); !r_res) {
+                return r_res;
+            }
+        }
+
+        if (auto wr = bundle_detail::write_file_text(appex_plist,
+                generate_apple_extension_info_plist(parent_plan, ext, dt, is_ios)); !wr) {
+            return std::unexpected(wr.error());
+        }
+
+        // Per-extension signing snapshot: never inherit parent's provisioning profile or entitlements.
+        BuildPlan ext_sign_plan;
+        ext_sign_plan.bundle_id = ext.bundle_id.empty() ? (parent_bundle_id + "." + ext.name) : ext.bundle_id;
+        ext_sign_plan.team_id = ext.team_id.empty() ? parent_plan.team_id : ext.team_id;
+        ext_sign_plan.sign_identity = ext.sign_identity.empty() ? parent_plan.sign_identity : ext.sign_identity;
+        ext_sign_plan.entitlements = ext.entitlements;
+        ext_sign_plan.provisioning_profile = ext.provisioning_profile;
+        ext_sign_plan.is_ios = parent_plan.is_ios;
+        ext_sign_plan.is_ios_sim = parent_plan.is_ios_sim;
+
+        cfire::detail::SecureTempDir ext_sign_tmp("cfire-appex-sign");
+        auto ext_ent_res = prepare_provisioning_and_entitlements(
+            ext_sign_plan, project_root, appex_profile,
+            ext_sign_tmp.path() / "ext_entitlements.plist");
+        if (!ext_ent_res) return std::unexpected(ext_ent_res.error());
+
+        if (auto cs = codesign_apple_bundle(
+                appex_bundle, {}, ext_sign_plan.sign_identity, *ext_ent_res,
+                parent_plan.is_ios, parent_plan.is_ios_sim); !cs) {
+            return cs;
+        }
+    }
+    return {};
+#endif
+}
+
 [[nodiscard]] inline auto package_apple_app_bundles(
     const std::filesystem::path& cf_file,
     const std::filesystem::path& out_bin,
-    BuildPlan& plan
+    BuildPlan& plan,
+    const BuildExtensionCfFn& build_ext_cf = {}
 ) -> std::expected<void, std::string> {
     const std::filesystem::path project_root = !plan.manifest_dir.empty()
         ? std::filesystem::path(plan.manifest_dir)
@@ -998,6 +1357,10 @@ struct IosIconResult {
             std::filesystem::create_directories(resources_dir, ec);
             std::filesystem::copy_file(plan.compiled_metallib, resources_dir / "default.metallib",
                 std::filesystem::copy_options::overwrite_existing, ec);
+        }
+
+        if (auto ext_res = build_and_embed_apple_extensions(plan, project_root, app_bundle, false, build_ext_cf); !ext_res) {
+            return ext_res;
         }
 
         cfire::detail::SecureTempDir sign_tmp("cfire-mac-sign");
@@ -1062,6 +1425,10 @@ struct IosIconResult {
             if (auto wr = bundle_detail::write_file_text(privacy_dest, generate_default_privacy_manifest_xml()); !wr) {
                 return std::unexpected(wr.error());
             }
+        }
+
+        if (auto ext_res = build_and_embed_apple_extensions(plan, project_root, app_bundle, true, build_ext_cf); !ext_res) {
+            return ext_res;
         }
 
         cfire::detail::SecureTempDir sign_tmp("cfire-ios-sign");

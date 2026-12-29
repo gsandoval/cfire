@@ -186,6 +186,11 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     replace_target(plan.ldflags);
 }
 
+namespace detail {
+inline thread_local const AppleExtensionSpec* g_active_apple_ext = nullptr;
+inline thread_local std::filesystem::path g_active_apple_ext_root{};
+} // namespace detail
+
 [[nodiscard]] inline auto compute_packaging_cache_fingerprint(const BuildPlan& plan) -> std::string {
     detail::Sha256State st;
     auto feed = [&](std::string_view tag, std::string_view val) {
@@ -228,6 +233,14 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         feed("plist_v", v);
         feed("plist_b", plan.info_plist_bool_keys.contains(k) ? "1" : "0");
     }
+    std::vector<std::pair<std::string, std::vector<std::string>>> sorted_plist_lists = plan.info_plist_list_entries;
+    std::sort(sorted_plist_lists.begin(), sorted_plist_lists.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [k, items] : sorted_plist_lists) {
+        feed("plist_lk", k);
+        for (const auto& item : items) feed("plist_lv", item);
+    }
+    feed("is_appex", plan.is_app_extension ? "1" : "0");
     auto feed_file = [&](std::string_view tag, const std::string& p_str) {
         if (p_str.empty()) return;
         std::filesystem::path p(p_str);
@@ -241,6 +254,41 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
             feed(tag, file_fingerprint_string(p));
         }
     };
+    for (const auto& ext : plan.apple_extensions) {
+        feed("ext_name", ext.name);
+        feed("ext_bid", ext.bundle_id);
+        feed("ext_dname", ext.display_name);
+        feed("ext_pt", ext.extension_point);
+        feed("ext_pc", ext.principal_class);
+        feed("ext_ep", ext.entry_point);
+        feed("ext_entry", ext.entry);
+        feed_file("ext_entry_fp", ext.entry);
+        feed("ext_bh", ext.swift_bridging_header);
+        feed_file("ext_bh_fp", ext.swift_bridging_header);
+        feed("ext_sid", ext.sign_identity);
+        feed("ext_sident", ext.sign_identifier);
+        feed("ext_team", ext.team_id);
+        feed("ext_ent", ext.entitlements);
+        feed_file("ext_ent_fp", ext.entitlements);
+        feed("ext_prof", ext.provisioning_profile);
+        feed_file("ext_prof_fp", ext.provisioning_profile);
+        for (const auto& s : ext.sources) { feed("ext_src", s); feed_file("ext_src_fp", s); }
+        for (const auto& s : ext.includes) feed("ext_inc", s);
+        for (const auto& s : ext.defines) feed("ext_def", s);
+        for (const auto& s : ext.cflags) feed("ext_cf", s);
+        for (const auto& s : ext.ldflags) feed("ext_lf", s);
+        for (const auto& s : ext.frameworks) feed("ext_fw", s);
+        for (const auto& s : ext.resources) { feed("ext_res", s); feed_file("ext_res_fp", s); }
+        for (const auto& [k, v] : ext.info_plist_extras) {
+            feed("ext_pk", k);
+            feed("ext_pv", v);
+            feed("ext_pb", ext.info_plist_bool_keys.contains(k) ? "1" : "0");
+        }
+        for (const auto& [k, items] : ext.info_plist_list_entries) {
+            feed("ext_plk", k);
+            for (const auto& item : items) feed("ext_plv", item);
+        }
+    }
     feed_file("icon_fp", plan.icon_path);
     feed_file("prof_fp", plan.provisioning_profile);
     feed_file("ent_fp", plan.entitlements);
@@ -333,6 +381,17 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
     }
     if (plan.is_ios) {
         plan.cflags.push_back("-DPLATFORM_IOS=1");
+    }
+    if (detail::g_active_apple_ext != nullptr) {
+        plan.is_app_extension = true;
+        const bool is_apple_ext_tgt = plan.is_ios || is_apple_triple(plan.target_triple)
+#if defined(__APPLE__)
+            || (!is_wasm && !is_windows_target(plan.target_triple) && plan.target_triple.empty())
+#endif
+            ;
+        if (is_apple_ext_tgt) {
+            plan.cflags.push_back("-fapplication-extension");
+        }
     }
     bool is_dev_debug = is_dev_debug_profile();
     if (test_mode) {
@@ -443,6 +502,46 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
         }
         plan.external_deps.push_back(std::move(dep));
     };
+    if (detail::g_active_apple_ext != nullptr) {
+        const auto& ext = *detail::g_active_apple_ext;
+        const std::filesystem::path ext_root = !detail::g_active_apple_ext_root.empty()
+            ? detail::g_active_apple_ext_root
+            : bcf_parent;
+        plan.is_app_extension = true;
+        plan.app_name = ext.name;
+        plan.bundle_id = ext.bundle_id;
+        plan.apple_extensions.clear();
+        plan.ios_app_bundle.clear();
+        plan.macos_app_bundle.clear();
+        apply_manifest_pkg_fields(
+            plan, ext_root, {}, {}, ext.frameworks, ext.includes, ext.defines, ext.cflags, ext.ldflags);
+        if (!ext.entry_point.empty()) {
+            plan.ldflags.push_back("-Wl,-e," + ext.entry_point);
+        }
+        if (!ext.sources.empty()) {
+            ExternalDepSpec ext_dep;
+            ext_dep.name = "__bcf_appex_" + ext.name + "_sources";
+            ext_dep.driver = "CC";
+            ext_dep.source = ".";
+            ext_dep.base_dir = ext_root;
+            ext_dep.sources = ext.sources;
+            ext_dep.includes = ext.includes;
+            ext_dep.swift_bridging_header = ext.swift_bridging_header;
+            for (const auto& d : ext.defines) {
+                auto eq = d.find('=');
+                if (eq == std::string::npos) ext_dep.defines[d] = "1";
+                else ext_dep.defines[d.substr(0, eq)] = d.substr(eq + 1);
+            }
+            for (const auto& c : ext.cflags) {
+                for (auto& tok : split_ws(c)) ext_dep.extra_cflags.push_back(std::move(tok));
+            }
+            plan.external_deps.push_back(std::move(ext_dep));
+        }
+        if (plan.swift_bridging_header.empty() && !ext.swift_bridging_header.empty()) {
+            plan.swift_bridging_header = ext.swift_bridging_header;
+        }
+        return {};
+    }
     apply_manifest_pkg_fields(
         plan,
         bcf_parent,
@@ -586,6 +685,18 @@ inline void sync_ios_min_flags(BuildPlan& plan) {
                     plan.info_plist_bool_keys.insert(k);
                 }
             }
+        }
+        auto plan_has_plist_list = [&](std::string_view key) {
+            return std::any_of(plan.info_plist_list_entries.begin(), plan.info_plist_list_entries.end(),
+                [key](const auto& kv) { return kv.first == key; });
+        };
+        for (const auto& [k, items] : matched_exe->info_plist_list_entries) {
+            if (!plan_has_plist(k) && !plan_has_plist_list(k)) {
+                plan.info_plist_list_entries.emplace_back(k, items);
+            }
+        }
+        if (plan.apple_extensions.empty() && !matched_exe->apple_extensions.empty()) {
+            plan.apple_extensions = matched_exe->apple_extensions;
         }
         if (!matched_exe->macos_min.empty() && !is_macos_min_supported(matched_exe->macos_min)) {
             return std::unexpected(std::format(
@@ -2601,6 +2712,39 @@ inline void prune_unpinned_shard_objects(
 #endif
     }
 
+    const BuildExtensionCfFn build_ext_cf_cb = [&](
+        const AppleExtensionSpec& ext,
+        const BuildPlan& parent_plan,
+        const std::filesystem::path& project_root,
+        const std::filesystem::path& appex_bin
+    ) -> std::expected<void, std::string> {
+        std::filesystem::path entry_p = bundle_detail::resolve_relative_project_path(ext.entry, project_root);
+        std::error_code eec;
+        if (!std::filesystem::is_regular_file(entry_p, eec)) {
+            return std::unexpected(std::format("AppleExtension '{}' entry file not found: '{}'", ext.name, entry_p.string()));
+        }
+        struct ExtGuard {
+            const AppleExtensionSpec* prev_ext;
+            std::filesystem::path prev_root;
+            ExtGuard(const AppleExtensionSpec* e, std::filesystem::path r)
+                : prev_ext(detail::g_active_apple_ext), prev_root(std::move(detail::g_active_apple_ext_root)) {
+                detail::g_active_apple_ext = e;
+                detail::g_active_apple_ext_root = std::move(r);
+            }
+            ~ExtGuard() {
+                detail::g_active_apple_ext = prev_ext;
+                detail::g_active_apple_ext_root = std::move(prev_root);
+            }
+        } guard(&ext, project_root);
+        std::string ext_triple = parent_plan.target_triple;
+        auto res = build_native(
+            entry_p, runtime_dir, appex_bin, /*test_mode=*/false, parent_plan.sanitized,
+            ext_triple, parent_plan.sysroot, {}, {}, "auto", "cli",
+            ext.name, ext.bundle_id, "", {}, {});
+        if (!res) return std::unexpected(res.error());
+        return {};
+    };
+
     auto run_universal_build = [&](const std::string& raw_eff_min) -> std::expected<BuildPlan, std::string> {
 #if !defined(__APPLE__)
         (void)raw_eff_min;
@@ -2690,7 +2834,7 @@ inline void prune_unpinned_shard_objects(
             auto app_bundle = out_bin.extension() == ".app" ? out_bin : (out_bin.parent_path() / (bin_stem + ".app"));
             combined.macos_app_bundle = app_bundle.string();
         }
-        if (auto pk = package_apple_app_bundles(cf_file, out_bin, combined); !pk) {
+        if (auto pk = package_apple_app_bundles(cf_file, out_bin, combined, build_ext_cf_cb); !pk) {
             return std::unexpected(pk.error());
         }
         return combined;
@@ -2738,6 +2882,7 @@ inline void prune_unpinned_shard_objects(
                                      !is_ios_target(target_triple) &&
                                      !g_universal_mode &&
                                      !in_universal_slice &&
+                                     detail::g_active_apple_ext == nullptr &&
                                      out_bin.extension() != ".app" &&
                                      out_bin.extension() != ".ipa";
     std::string fast_key;
@@ -2959,7 +3104,7 @@ inline void prune_unpinned_shard_objects(
             }
         }
     } else if (plan.is_ios) {
-        if (!test_mode) {
+        if (!test_mode && !plan.is_app_extension) {
             std::string bin_stem = (out_bin.extension() == ".app" || out_bin.extension() == ".ipa")
                 ? out_bin.stem().string()
                 : out_bin.filename().string();
@@ -2967,7 +3112,7 @@ inline void prune_unpinned_shard_objects(
             plan.ios_app_bundle = app_bundle.string();
         }
     } else {
-        bool gui_subsystem = (plan.subsystem == "gui") || (plan.subsystem == "auto" && plan.is_gui);
+        bool gui_subsystem = !plan.is_app_extension && ((plan.subsystem == "gui") || (plan.subsystem == "auto" && plan.is_gui));
         bool is_windows = is_windows_target(target_triple);
         if (is_windows && !test_mode &&
             (!plan.icon_path.empty() || !plan.version.empty() || !plan.build_number.empty() || !plan.app_name.empty())) {
@@ -3547,8 +3692,10 @@ inline void prune_unpinned_shard_objects(
                     }
                 }
 #endif
-                if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan); !pk) {
-                    return std::unexpected(pk.error());
+                if (!plan.is_app_extension) {
+                    if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan, build_ext_cf_cb); !pk) {
+                        return std::unexpected(pk.error());
+                    }
                 }
                 if (!is_wasm && !test_mode && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
                     plan.has_explicit_resources && !plan.resources.empty() && compile_out_bin.has_parent_path()) {
@@ -4407,8 +4554,10 @@ inline void prune_unpinned_shard_objects(
         }
     }
 
-    if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan); !pk) {
-        return std::unexpected(pk.error());
+    if (!plan.is_app_extension) {
+        if (auto pk = package_apple_app_bundles(cf_file, out_bin, plan, build_ext_cf_cb); !pk) {
+            return std::unexpected(pk.error());
+        }
     }
     if (!is_wasm && !test_mode && plan.ios_app_bundle.empty() && plan.macos_app_bundle.empty() &&
         plan.has_explicit_resources && !plan.resources.empty() && compile_out_bin.has_parent_path()) {

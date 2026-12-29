@@ -1530,6 +1530,368 @@ fn main() {
     }
 }
 
+inline void check_apple_extensions_and_info_plist_arrays([[maybe_unused]] const std::filesystem::path& rt_dir) {
+    ScopedTempDir tmp("cfire_apple_ext_unit");
+
+    // 1. Parse build.Apple with info_plist string/bool/[]str and build.AppleExtension
+    auto bcf = tmp.file("ext_manifest/build.cf", R"CF(package build
+import "core:build"
+
+app := build.Executable{
+    name: "shadow_app",
+    entry: "main.cf",
+    version: "1.2.3",
+    apple: build.Apple{
+        app_name: "Shadow & Pet",
+        bundle_id: "net.heartbits.shadow",
+        build_number: "7",
+        ios_min: "17.0",
+        device_family: ["iphone"],
+        info_plist: {
+            "UIAppFonts": ["fonts/puppy.ttf", "fonts/cat.ttf"],
+            "ITSAppUsesNonExemptEncryption": false,
+            "NSCameraUsageDescription": "Optional preview",
+        },
+        extensions: [
+            build.AppleExtension{
+                name: "ShadowWidget",
+                bundle_id: "net.heartbits.shadow.widget",
+                display_name: "Shadow & Widget",
+                extension_point: "com.apple.widgetkit-extension",
+                sources: ["ext/Widget.swift"],
+                frameworks: ["WidgetKit", "SwiftUI"],
+                resources: ["fonts/puppy.ttf"],
+                sign: build.Sign{
+                    team_id: "TEAM123",
+                    entitlements: "ext/widget.entitlements",
+                    provisioning_profile: "ext/widget.mobileprovision",
+                },
+                info_plist: {
+                    "UIAppFonts": ["puppy.ttf"],
+                    "NSSupportsLiveActivities": true,
+                },
+            },
+            build.AppleExtension{
+                name: "ShadowCoreExt",
+                extension_point: "com.apple.widgetkit-extension",
+                principal_class: "ShadowPrincipal",
+                entry: "ext/widget_main.cf",
+                sources: ["ext/Bridge.swift"],
+            },
+        ],
+    },
+}
+)CF");
+    auto parsed = cfire::build::parse_build_cf(bcf);
+    require(parsed.has_value() && parsed->executables.size() == 1,
+        std::format("parse_build_cf parses build.AppleExtension: {}", parsed ? "" : parsed.error()));
+    if (parsed && !parsed->executables.empty()) {
+        const auto& ex = parsed->executables[0];
+        require(ex.info_plist_list_entries.size() == 1 &&
+                ex.info_plist_list_entries[0].first == "UIAppFonts" &&
+                ex.info_plist_list_entries[0].second.size() == 2 &&
+                ex.info_plist_list_entries[0].second[0] == "fonts/puppy.ttf",
+            "build.Apple info_plist []str parsed");
+        require(ex.apple_extensions.size() == 2, "build.Apple.extensions parsed 2 entries");
+        const auto& w = ex.apple_extensions[0];
+        require(w.name == "ShadowWidget" && w.bundle_id == "net.heartbits.shadow.widget" &&
+                w.display_name == "Shadow & Widget" &&
+                w.extension_point == "com.apple.widgetkit-extension" &&
+                w.frameworks.size() == 2 && w.has_explicit_resources && w.resources.size() == 1 &&
+                w.team_id == "TEAM123" && w.entitlements == "ext/widget.entitlements" &&
+                w.provisioning_profile == "ext/widget.mobileprovision" &&
+                w.info_plist_list_entries.size() == 1 &&
+                w.info_plist_bool_keys.contains("NSSupportsLiveActivities"),
+            "build.AppleExtension fields parsed accurately");
+    }
+
+    // 2. Negative validation: missing name, missing extension_point, unsafe name, list in Task.env
+    auto bad_name = tmp.file("bad_name/build.cf", R"CF(package build
+import "core:build"
+app := build.Executable{
+    name: "bad",
+    entry: "main.cf",
+    apple: build.Apple{
+        extensions: [build.AppleExtension{ extension_point: "com.apple.widgetkit-extension" }],
+    },
+}
+)CF");
+    require(!cfire::build::parse_build_cf(bad_name).has_value(), "missing AppleExtension name rejected");
+
+    auto bad_pt = tmp.file("bad_pt/build.cf", R"CF(package build
+import "core:build"
+app := build.Executable{
+    name: "bad",
+    entry: "main.cf",
+    apple: build.Apple{
+        extensions: [build.AppleExtension{ name: "W" }],
+    },
+}
+)CF");
+    require(!cfire::build::parse_build_cf(bad_pt).has_value(), "missing AppleExtension extension_point rejected");
+
+    auto bad_trav = tmp.file("bad_trav/build.cf", R"CF(package build
+import "core:build"
+app := build.Executable{
+    name: "bad",
+    entry: "main.cf",
+    apple: build.Apple{
+        extensions: [build.AppleExtension{ name: "../evil", extension_point: "com.apple.widgetkit-extension" }],
+    },
+}
+)CF");
+    require(!cfire::build::parse_build_cf(bad_trav).has_value(), "traversal AppleExtension name rejected");
+
+    auto bad_env = tmp.file("bad_env/build.cf", R"CF(package build
+import "core:build"
+t := build.Task{
+    name: "t",
+    command: "echo",
+    env: { "FOO": ["a", "b"] },
+}
+)CF");
+    require(!cfire::build::parse_build_cf(bad_env).has_value(), "list value inside Task.env rejected");
+
+    // 3. Plist generation: iOS app array entries + iOS & macOS extension Info.plist
+    cfire::build::BuildPlan p;
+    p.app_name = "ShadowApp";
+    p.bundle_id = "net.heartbits.shadow";
+    p.version = "2.1.0";
+    p.build_number = "15";
+    p.ios_min = "17.0";
+    p.macos_min = "14.0";
+    p.is_ios = true;
+    p.is_ios_sim = true;
+    p.ios_device_family = {1};
+    p.info_plist_list_entries.push_back({"UIAppFonts", {"fonts/puppy.ttf", "fonts/cat.ttf"}});
+    cfire::build::AppleDtMetadata dt;
+    dt.platform_name = "iphonesimulator";
+    dt.platform_version = "18.0";
+    std::string app_plist = cfire::build::generate_ios_info_plist(p, "ShadowApp", dt, "", false);
+    require(app_plist.contains("<key>UIAppFonts</key>") &&
+            app_plist.contains("<string>fonts/puppy.ttf</string>") &&
+            app_plist.contains("<string>fonts/cat.ttf</string>"),
+        "generate_ios_info_plist emits <array> for []str entries");
+
+    cfire::build::AppleExtensionSpec ext_spec;
+    ext_spec.name = "ShadowWidget";
+    ext_spec.display_name = "Shadow & <Widget>";
+    ext_spec.extension_point = "com.apple.widgetkit-extension";
+    ext_spec.principal_class = "ShadowPrincipal";
+    ext_spec.info_plist_list_entries.push_back({"UIAppFonts", {"puppy.ttf"}});
+    std::string ios_ext_plist = cfire::build::generate_apple_extension_info_plist(p, ext_spec, dt, true);
+    require(ios_ext_plist.contains("<string>XPC!</string>") &&
+            ios_ext_plist.contains("<string>net.heartbits.shadow.ShadowWidget</string>") &&
+            ios_ext_plist.contains("<string>Shadow &amp; &lt;Widget&gt;</string>") &&
+            ios_ext_plist.contains("<string>com.apple.widgetkit-extension</string>") &&
+            ios_ext_plist.contains("<string>ShadowPrincipal</string>") &&
+            ios_ext_plist.contains("<string>2.1.0</string>") &&
+            ios_ext_plist.contains("<string>15</string>") &&
+            ios_ext_plist.contains("<integer>1</integer>") &&
+            ios_ext_plist.contains("<key>UIAppFonts</key>"),
+        "generate_apple_extension_info_plist emits valid iOS .appex plist");
+
+    std::string mac_ext_plist = cfire::build::generate_apple_extension_info_plist(p, ext_spec, dt, false);
+    require(mac_ext_plist.contains("<key>LSMinimumSystemVersion</key>") &&
+            mac_ext_plist.contains("<string>14.0</string>") &&
+            mac_ext_plist.contains("<string>XPC!</string>"),
+        "generate_apple_extension_info_plist emits valid macOS .appex plist");
+
+#if defined(__APPLE__)
+    // 4. Real iOS Simulator integration build: pure-Swift @main WidgetBundle + cfire-entry WidgetKit extension
+    int sim_sdk_rc = 0;
+    std::string sim_sdk = cfire::bridge::run_command_capture(
+        "xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null", sim_sdk_rc);
+    if (sim_sdk_rc == 0 && !sim_sdk.empty()) {
+        auto app_cf = tmp.file("sim_app/main.cf", R"CF(package main
+fn main() {
+    println("shadow host ok")
+}
+)CF");
+        tmp.file("sim_app/ext/dummy.ttf", "DUMMY_FONT_BYTES");
+        tmp.file("sim_app/ext/PureWidget.swift", R"SWIFT(
+import WidgetKit
+import SwiftUI
+
+struct PureEntry: TimelineEntry {
+    let date: Date
+}
+
+struct PureProvider: TimelineProvider {
+    func placeholder(in context: Context) -> PureEntry { PureEntry(date: Date()) }
+    func getSnapshot(in context: Context, completion: @escaping (PureEntry) -> Void) { completion(PureEntry(date: Date())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<PureEntry>) -> Void) {
+        completion(Timeline(entries: [PureEntry(date: Date())], policy: .never))
+    }
+}
+
+struct PureWidget: Widget {
+    let kind = "PureWidget"
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: PureProvider()) { _ in
+            Text("Shadow")
+        }
+    }
+}
+
+@main
+struct PureWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        PureWidget()
+    }
+}
+)SWIFT");
+        tmp.file("sim_app/ext/widget_bridge.h", R"H(
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+void shadow_ext_start(int32_t mood);
+#ifdef __cplusplus
+}
+#endif
+)H");
+        tmp.file("sim_app/ext/CfWidget.swift", R"SWIFT(
+import WidgetKit
+import SwiftUI
+
+struct CfEntry: TimelineEntry {
+    let date: Date
+}
+
+struct CfProvider: TimelineProvider {
+    func placeholder(in context: Context) -> CfEntry { CfEntry(date: Date()) }
+    func getSnapshot(in context: Context, completion: @escaping (CfEntry) -> Void) { completion(CfEntry(date: Date())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<CfEntry>) -> Void) {
+        completion(Timeline(entries: [CfEntry(date: Date())], policy: .never))
+    }
+}
+
+struct CfWidget: Widget {
+    let kind = "CfWidget"
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: CfProvider()) { _ in
+            Text("CfShadow")
+        }
+    }
+}
+
+struct CfWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        CfWidget()
+    }
+}
+
+@_cdecl("shadow_ext_start")
+public func shadowExtStart(_ mood: Int32) {
+    _ = mood
+    CfWidgetBundle.main()
+}
+)SWIFT");
+        tmp.file("sim_app/ext/widget_main.cf", R"CF(package main
+import c "widget_bridge.h"
+
+fn main() {
+    c.shadow_ext_start(1)
+}
+)CF");
+        tmp.file("sim_app/build.cf", R"CF(package build
+import "core:build"
+
+app := build.Executable{
+    name: "ShadowSimApp",
+    entry: "main.cf",
+    version: "1.0.0",
+    apple: build.Apple{
+        app_name: "ShadowSimApp",
+        bundle_id: "net.heartbits.shadowsim",
+        ios_min: "17.0",
+        device_family: ["iphone"],
+        extensions: [
+            build.AppleExtension{
+                name: "PureWidgetExt",
+                extension_point: "com.apple.widgetkit-extension",
+                sources: ["ext/PureWidget.swift"],
+                frameworks: ["WidgetKit", "SwiftUI"],
+                resources: ["ext/dummy.ttf"],
+                info_plist: {
+                    "UIAppFonts": ["dummy.ttf"],
+                },
+            },
+            build.AppleExtension{
+                name: "CfWidgetExt",
+                extension_point: "com.apple.widgetkit-extension",
+                entry: "ext/widget_main.cf",
+                sources: ["ext/CfWidget.swift"],
+                includes: ["ext"],
+                frameworks: ["WidgetKit", "SwiftUI"],
+                info_plist: {
+                    "UIAppFonts": ["dummy.ttf"],
+                },
+            },
+        ],
+    },
+}
+)CF");
+        auto out_app = tmp.path / "sim_out" / "ShadowSimApp.app";
+        auto sim_res = cfire::build::build_native(
+            app_cf, rt_dir, out_app, false, false, "arm64-apple-ios17.0-simulator");
+        require(sim_res.has_value(),
+            std::format("iOS Simulator build with WidgetKit .appex extensions failed: {}",
+                sim_res ? "" : sim_res.error()));
+        if (sim_res) {
+            std::error_code ec;
+            auto pure_appex = out_app / "PlugIns" / "PureWidgetExt.appex";
+            auto cf_appex = out_app / "PlugIns" / "CfWidgetExt.appex";
+            require(std::filesystem::is_regular_file(pure_appex / "PureWidgetExt", ec),
+                "PureWidgetExt.appex binary exists");
+            require(std::filesystem::is_regular_file(pure_appex / "dummy.ttf", ec),
+                "PureWidgetExt.appex copied resources");
+            require(std::filesystem::is_regular_file(cf_appex / "CfWidgetExt", ec),
+                "CfWidgetExt.appex binary exists");
+
+            int otool_rc = 0;
+            std::string otool_out = cfire::bridge::run_command_capture(
+                std::format("otool -L {} 2>&1", cfire::bridge::shell_quote((pure_appex / "PureWidgetExt").string())),
+                otool_rc);
+            require(otool_rc == 0 && otool_out.contains("WidgetKit"),
+                std::format("PureWidgetExt links WidgetKit (rc={}):\n{}", otool_rc, otool_out));
+
+            int pl_rc = 0;
+            std::string pl_out = cfire::bridge::run_command_capture(
+                std::format("plutil -lint {} 2>&1", cfire::bridge::shell_quote((pure_appex / "Info.plist").string())),
+                pl_rc);
+            require(pl_rc == 0, std::format("PureWidgetExt Info.plist lint failed:\n{}", pl_out));
+
+            std::string pl_txt = cfire::fs::read_text(pure_appex / "Info.plist").value_or("");
+            require(pl_txt.contains("com.apple.widgetkit-extension") &&
+                    pl_txt.contains("UIAppFonts") &&
+                    pl_txt.contains("<string>dummy.ttf</string>"),
+                "PureWidgetExt Info.plist contains extension point and UIAppFonts");
+
+            int cs_pure_rc = 0;
+            std::string cs_pure_out = cfire::bridge::run_command_capture(
+                std::format("codesign --verify --strict {} 2>&1", cfire::bridge::shell_quote(pure_appex.string())),
+                cs_pure_rc);
+            require(cs_pure_rc == 0, std::format("PureWidgetExt codesign verify failed:\n{}", cs_pure_out));
+
+            int cs_cf_rc = 0;
+            std::string cs_cf_out = cfire::bridge::run_command_capture(
+                std::format("codesign --verify --strict {} 2>&1", cfire::bridge::shell_quote(cf_appex.string())),
+                cs_cf_rc);
+            require(cs_cf_rc == 0, std::format("CfWidgetExt codesign verify failed:\n{}", cs_cf_out));
+
+            int cs_app_rc = 0;
+            std::string cs_app_out = cfire::bridge::run_command_capture(
+                std::format("codesign --verify --strict {} 2>&1", cfire::bridge::shell_quote(out_app.string())),
+                cs_app_rc);
+            require(cs_app_rc == 0, std::format("parent .app codesign verify failed:\n{}", cs_app_out));
+        }
+    }
+#endif
+}
+
 } // namespace test_build_manifest_ios_detail
 
 void test_build_manifest_ios_core(const std::filesystem::path& rt_dir) {
@@ -1552,6 +1914,7 @@ void test_build_manifest_ios_smoke_and_f8(const std::filesystem::path& rt_dir) {
 void test_build_manifest_ios_apple_bundle(const std::filesystem::path& rt_dir) {
     std::println("=== RUN   test_build_manifest_ios_apple_bundle");
     test_build_manifest_ios_detail::check_apple_bundle_packaging_and_signing(rt_dir);
+    test_build_manifest_ios_detail::check_apple_extensions_and_info_plist_arrays(rt_dir);
     std::println("--- PASS: test_build_manifest_ios_apple_bundle");
 }
 

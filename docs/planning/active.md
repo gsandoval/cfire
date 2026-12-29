@@ -2,7 +2,18 @@
 
 All previously tracked waves (`CF-001` – `CF-277`, Phases 0–9) are **complete** and verified. Full item history lives in [`backlog.md`](./backlog.md), [`backlog-build-distribution.md`](./backlog-build-distribution.md), [`flint.md`](./flint.md), [`backlog-ios-desktop-webui.md`](./backlog-ios-desktop-webui.md), and [`roadmap-native-backend.md`](./roadmap-native-backend.md).
 
-Next available IDs across `docs/planning/`: **`CF-278`** and **`Q109`**.
+Next available IDs across `docs/planning/`: **`CF-304`** and **`Q123`**.
+
+## Active Milestone
+- **`CF-303` (`Q122`) `[x]`** — Native Apple App Extensions (`.appex`) & `info_plist` Array Entries ([`backlog-ios-desktop-webui.md`](./backlog-ios-desktop-webui.md)).
+  - Scope: `build.AppleExtension`, `build.Apple.extensions`, `[]str` values in `info_plist`, sources-only and `.cf`-entry `.appex` compilation with `-fapplication-extension` / `-application-extension`, `.appex` `Info.plist` generation, per-extension provisioning/entitlements & inside-out signing, docs, and unit/iOS-sim integration tests.
+  - Deferred: `watchOS` SDK target (`Watch/` companion app).
+  - Verification summary (2026-12-29):
+    | Gate | Result | Details |
+    | :--- | :--- | :--- |
+    | `make check` | PASS | Zero C++ warnings, `cfire fmt --check examples/`, 147/147 C++23 suites (incl. real iOS Simulator `WidgetKit` `.appex` pure-Swift & `.cf`-entry builds + `codesign --verify --strict`), 13/13 stdlib, `doc --check`, 47/47 GUIDE doc-tests, 317/317 conformance |
+    | `make check-deep` | PASS | ASan/UBSan across all C++ suites & conformance, TSan, 9/9 fuzz-replay targets |
+    | `make check-platforms` | PASS | Linux VM rc=0 (810.3s, 317/317 conformance), Windows VM rc=0 (904.8s, 317/317 conformance) |
 
 ## Completed Major Milestones
 - **CF-001 – CF-139:** Security/storage integrity, compiler/Sema/codegen fixes, build system/installer/desktop `ext:webui`, Windows parity, `core:*` vs `ext:*` taxonomy realignment, `ext:ai` & `ai.Client` uniform interface, unified I/O architecture, regression net, diagnostics, resolved & typed AST.
