@@ -1,8 +1,6 @@
 # The `cfire` Language & Systems Programming Guide
 
-**cfire** (pronounced *sapphire* • `/ˈsæf.aɪ.ər/`) is a native systems programming language that lowers through verified typed MIR to direct **LLVM IR** (`--backend=llvm`), **Flat-C11** (`--backend=c`), or opt-in **ISO C++23** (`import cpp` / `--backend=cpp`). It gives you the ergonomics of a modern language—read-only bindings by default, explicit call-site mutation and move markers (`mut`, `move`), value-based error handling (`T!`), lexical structured concurrency (`async.scope`), and zero-wrapper C/C++ header ingestion (`import c` and `import cpp`)—across macOS, Linux, Windows, WebAssembly (`wasm32` / Emscripten), and native iOS (`--ios`).
-
-This guide is written as a hands-on builder's tour rather than a dry language specification. Each chapter walks through real engineering problems step by step—starting with a working example, showing what happens under the hood, and highlighting how the compiler's named `cfire/*` static safety checks catch subtle bugs before they ever reach a debugger.
+**cfire** (*sapphire*) lowers through verified typed MIR to **LLVM IR** (`--backend=llvm`), **Flat-C11** (`--backend=c`), or **ISO C++23** (`import cpp` / `--backend=cpp`). It pairs immutable-by-default bindings, call-site `mut`/`move` markers, value-based errors (`T!`), lexical structured concurrency (`async.scope`), Tier 1/2 contracts (`cfire verify`), and zero-wrapper C/C++ interop (`import c`, `import cpp`) across macOS, Linux, Windows, iOS, and WebAssembly (`wasm32`).
 
 ---
 
@@ -10,234 +8,105 @@ This guide is written as a hands-on builder's tour rather than a dry language sp
 
 ## Chapter 1: Installation & Platform Setup
 
-### How the `cfire` Toolchain Works
-`cfire` ships as a single self-contained native binary with zero external runtime dependencies. When you run or build a `.cf` file, the compiler steps through five deterministic stages:
+### Toolchain Pipeline
+`cfire` ships as a single native binary running five stages:
 
-1. **Lexical & Resilient Syntax Analysis (`lexer` / `parser`)**: Tokenizes `.cf` source files and constructs a typed Abstract Syntax Tree (AST) with statement-level error recovery so your editor and LSP stay responsive while you type.
-2. **Clang AST Bridge (`clang_bridge`)**: Whenever it sees `import c "header.h"` or `import cpp "header.hpp"`, `cfire` invokes the system Clang frontend (`-Xclang -ast-dump=json`) to ingest C/C++ function signatures, structs, enums, and macros directly—no manual FFI glue required.
-3. **Semantic, Intent & Loan Verification (`sema`)**: Resolves package imports, infers types, checks `match` exhaustiveness and reachability, verifies call-site `mut`/`move` markers, tracks slice views against container mutations (`cfire/USE-AFTER-FREE`, `cfire/ITERATOR-INVALIDATION`), and keeps raw pointers out of `.cf` code (`cfire/RAW-POINTER`; values are never null, absence is `T?`).
-4. **Typed HIR & MIR Lowering (`ir`)**: Lowers validated ASTs through verified typed HIR and MIR (`3A`/`3B`), monomorphizes generics, and emits explicit deterministic drop glue before handing off to any backend.
-5. **Multi-Backend Native Codegen & Precompiled Runtime (`codegen` / `buildsys`)**: Emits direct **LLVM IR** (`--backend=llvm`) or **Flat-C11** (`--backend=c`) linked against the precompiled C-ABI + self-hosted `.cf` standard library—or PCH-accelerated **ISO C++23** when `import cpp` or `--backend=cpp` is selected.
+1. **Lexer / Parser**: Produces a typed AST with statement-level error recovery.
+2. **Clang AST Bridge (`clang_bridge`)**: Parses `import c` / `import cpp` headers via `clang -Xclang -ast-dump=json`.
+3. **Semantic & Safety Checks (`sema`)**: Resolves imports/types, `match` exhaustiveness, call-site `mut`/`move`, slice loans (`cfire/USE-AFTER-FREE`, `cfire/ITERATOR-INVALIDATION`), and bans raw pointers in `.cf` (`cfire/RAW-POINTER`).
+4. **HIR / MIR Lowering (`ir`)**: Monomorphizes generics, lowers contracts, and inserts deterministic drop glue.
+5. **Codegen (`codegen` / `buildsys`)**: Emits **LLVM IR**, **Flat-C11**, or **ISO C++23** against the precompiled C-ABI + self-hosted `.cf` runtime.
 
 > [!NOTE]
-> **Backend Compiler Discovery Order**: `cfire` locates Clang/C/C++ tooling by checking: (1) `CFIRE_CXX`, (2) `CXX`, (3) `clang++-18` / `clang++` (macOS Xcode Command Line Tools or LLVM 18+), and (4) `g++-14` / `g++`. Executables produced by `cfire build` are standalone native Mach-O, ELF, PE/COFF, WASM, or iOS `.app` binaries with no garbage collector or virtual machine.
+> Compiler lookup order: `CFIRE_CXX` → `CXX` → `clang++-18`/`clang++` → `g++-14`/`g++`. Output binaries are standalone native Mach-O, ELF, PE/COFF, WASM, or iOS `.app` artifacts (no GC, no VM).
 
-### Quick Installation Script (macOS, Linux & Windows)
-Install the pre-compiled `cfire` binary (SHA-256 verified) and standard `runtime/` headers:
-
-- **macOS & Linux** (installs to `~/.local/bin/cfire` and `~/.local/share/cfire/runtime`, or `/usr/local/...` as root):
-
-```bash
-curl -fsSL https://cfire.memo.engineer/install.sh | sh
-```
-
-To bootstrap optional native acceleration libraries and warm the C++23 runtime precompiled header cache in one shot, pass `--setup`:
-
-```bash
-curl -fsSL https://cfire.memo.engineer/install.sh | sh -s -- --setup
-```
-
-- **Windows (PowerShell, x86_64 & arm64)** (installs to `%LOCALAPPDATA%\Programs\cfire\` and adds it to User `PATH`):
-
-```powershell
-irm https://cfire.memo.engineer/install.ps1 | iex
-```
-
-Pass `$env:CFIRE_SETUP = '1'` before running `irm ... | iex` to also run `cfire setup --yes`. Verify the active compiler binary and check/install future releases in-place with `cfire upgrade`:
+### Quick Install (macOS, Linux & Windows)
+- **macOS & Linux** (`~/.local/bin/cfire`, `~/.local/share/cfire/runtime`; add `-s -- --setup` to install optional native libs and warm the PCH):
+  ```bash
+  curl -fsSL https://cfire.memo.engineer/install.sh | sh
+  ```
+- **Windows PowerShell** (`x86_64`/`arm64`, `%LOCALAPPDATA%\Programs\cfire\`; set `$env:CFIRE_SETUP = '1'` to run `cfire setup --yes`):
+  ```powershell
+  irm https://cfire.memo.engineer/install.ps1 | iex
+  ```
 ```bash
 cfire --version
 # Output: cfire 0.15.12 (5c06d4a, ISO C++23 systems toolchain)
 cfire upgrade --check
 ```
 
-### Checking Toolchain Health (`cfire doctor` & `cfire setup`)
-Whenever you set up a new machine or CI runner, run `cfire doctor` to verify your C++23 compiler, `runtime/` header discovery, `.pch` cache, `pkg-config` tools, native `ext:*` libraries, and cross-compilation SDKs (`em++`, iOS Simulator):
-
+### Health Check & Optional Dependencies (`cfire doctor` / `cfire setup`)
 ```bash
-cfire doctor
-cfire doctor --json   # Machine-readable JSON report for CI & coding agents
+cfire doctor          # Verify compiler, runtime/, PCH, pkg-config, ext:* libs, SDKs
+cfire doctor --json
+cfire setup --yes     # Install missing native libs + warm C++23 PCH (--wasm adds em++)
 ```
 
-If any optional native libraries or build tools are missing, `cfire setup` installs them automatically via your host package manager (`brew` on macOS; `apt-get`, `dnf`, `pacman`, or `apk` on Linux), syncs `runtime/` headers to `~/.cfire/runtime`, and precompiles the C++23 prelude `.pch`:
+### Building from Source & Containers
+- **macOS**: `xcode-select --install`, then `git clone https://github.com/gsandoval/cfire.git && cd cfire && make -j4 && ./cfire install --user && cfire setup --yes`. (Use `./cfire install --portable <dir>` for a relocatable bundle.)
+- **Ubuntu 24.04+ / Debian 12+**: `sudo apt-get update && sudo apt-get install -y clang make`, then `sudo make install && cfire setup --yes`.
+- **Arch**: `sudo pacman -S clang make pkgconf simdjson zstd sqlite openssl alsa-lib webkit2gtk-4.1`, then `sudo make install`.
+- **Docker**: `docker build -t cfire:latest . && docker run --rm cfire:latest run examples/01-hello-core/main.cf`.
+- **Windows / WSL2**: Native `winget install LLVM.LLVM` + `install.ps1` (or MSYS2 `CLANG64` for full C packages); WSL2 uses the Ubuntu package list plus `pkg-config libzstd-dev libsodium-dev libssh-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libssl-dev`.
 
-```bash
-cfire setup --yes             # Install missing native libraries + warm C++23 PCH
-cfire setup --yes --wasm      # Also install Emscripten (em++) for --target=wasm
-```
-
-### Building from Source & Platform Setup
-
-#### macOS (Apple Silicon `arm64` & Intel `x86_64`)
-1. Install Xcode Command Line Tools (provides `clang++`, macOS SDK headers, and system frameworks including `WebKit.framework` and `AudioToolbox.framework`):
-   ```bash
-   xcode-select --install
-   ```
-2. Clone, build, and install `cfire` from source:
-   ```bash
-   git clone https://github.com/gsandoval/cfire.git
-   cd cfire && make -j4
-   ./cfire install --user   # Installs ~/.local/bin/cfire + ~/.local/share/cfire/runtime (or sudo make install)
-   cfire setup --yes        # Installs simdjson, zstd, sqlite, openssl, cmake via Homebrew
-   ```
-   Need a self-relocating toolchain folder you can copy onto another machine or CI image? Run `./cfire install --portable <dir>` (or `./cfire install --prefix <dir>`).
-
-#### Linux (Ubuntu / Debian / Arch)
-- **Ubuntu 24.04+ / Debian 12+**:
-   ```bash
-   sudo apt-get update && sudo apt-get install -y clang make
-   git clone https://github.com/gsandoval/cfire.git
-   cd cfire && sudo make install
-   cfire setup --yes
-   ```
-- **Arch Linux**:
-   ```bash
-   sudo pacman -S clang make pkgconf simdjson zstd sqlite openssl alsa-lib webkit2gtk-4.1
-   cd cfire && sudo make install
-   ```
-
-#### Docker & OrbStack Containers
-Build and run the official Ubuntu 24.04 container image with all `core:*` and `ext:*` native libraries pre-installed:
-```bash
-docker build -t cfire:latest .
-docker run --rm cfire:latest doctor
-docker run --rm cfire:latest run examples/01-hello-core/main.cf
-```
-
-#### Windows (Native PowerShell & WSL2)
-- **Native Windows (PowerShell 5.1+ / 7+, `x86_64` & `arm64`)**:
-   ```powershell
-   winget install LLVM.LLVM
-   irm https://cfire.memo.engineer/install.ps1 | iex
-   cfire doctor
-   ```
-   For full C/C++ package ecosystems (`libsodium`, `libssh`, `libzstd`, `sqlite3`), MSYS2 `CLANG64` (`mingw-w64-clang-x86_64-clang`) is also supported automatically by `cfire`.
-- **WSL2 (Ubuntu 24.04)**:
-   ```bash
-   wsl --install -d Ubuntu-24.04
-   wsl
-   sudo apt-get update && sudo apt-get install -y clang-18 pkg-config libzstd-dev libsodium-dev libssh-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libssl-dev
-   ```
-
-### Understanding the Two Stdlib Namespaces (`core:*`, `ext:*`)
-One of the biggest pain points in systems programming is pulling in a seemingly innocent utility module only to discover it requires five system C libraries at link time. `cfire` keeps dependency boundaries honest by organizing its 41 built-in modules into two explicit namespaces based on external link requirements:
-- **`core:*` (Foundational & Platform Core — 28 Modules)**: Everything that compiles and runs out-of-the-box with built-in ISO C++23 or baseline OS APIs/fallbacks (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`) with zero external C library setup required. (String and sort helpers live directly as built-in methods on `str`, `[]T`, and `[N]T`, while hash/sorted sets and maps live in `core:collections`.)
-- **`ext:*` (Native C Libraries, Graphics, Audio, Haptics, Cloud, WebUI & AI Extensions — 13 Opt-In Modules)**: Specialized domain engines (`ext:ai`, `ext:audio`, `ext:audio/synth`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`) that link external C libraries, hardware audio/graphics/haptics/WebView toolkits, cloud SDKs, or AI/OCR engines only when imported. `ext:db/sqlite` builds from its vendored amalgamation by default, `ext:crypto/sodium` and `ext:net/ssh` require system `libsodium` / `libssh` (failing closed at build time when absent), and `ext:audio`, `ext:audio/synth`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:platform`, `ext:compress/zstd`, `ext:ai`, `ext:tako`, and `ext:webui` use native platform frameworks or built-in codecs/runtimes as shown below.
-- **Any other C or C++ library** (raylib, SDL, your own code) is used through `import cpp "<header.h>"` and, when it needs building, `build.CC` / `build.CMake` in `build.cf` (see Chapter 11). `cfire` no longer bundles raylib.
+### The Two Stdlib Namespaces (`core:*`, `ext:*`)
+`cfire` organizes 41 built-in modules by link requirements:
+- **`core:*` (28 modules, zero external setup)**: Built-in C++23 or baseline OS APIs (`core:unicode`, `core:regex`, `core:collections`, `core:math`, `core:rand`, `core:json`, `core:encoding/*`, `core:fs`, `core:os`, `core:time`, `core:sync`, `core:sync/context`, `core:cli`, `core:log`, `core:keychain`, `core:build`, `core:net`, `core:net/url`, `core:net/tls`, `core:net/http`, `core:net/ipc`, `core:net/websocket`, `core:crypto/*`). String/sort helpers are methods on `str`, `[]T`, `[N]T`.
+- **`ext:*` (13 opt-in modules)**: Linked only when imported (`ext:ai`, `ext:audio`, `ext:audio/synth`, `ext:compress/zstd`, `ext:crypto/sodium`, `ext:db/sqlite`, `ext:gfx/raster`, `ext:gfx/surface`, `ext:haptics`, `ext:net/ssh`, `ext:platform`, `ext:tako`, `ext:webui`).
+- **Other C / C++ libraries** (raylib, SDL, custom code): Use `import c "<header.h>"` (Flat-C11 / LLVM IR) or `import cpp "<header.hpp>"` (C++23) with `build.CC` / `build.CMake` in `build.cf` (Chapter 11). `cfire` no longer bundles raylib.
 
 #### Vendored-First Modules (`runtime/vendor/`)
 
-| Module | Vendored Source | Explicit Override (`PkgConfig` / Link / Prefix) | WebAssembly (`--web`) |
+| Module | Vendored Source | Override | WebAssembly (`--web`) |
 | :--- | :--- | :--- | :--- |
-| `core:json` | `runtime/vendor/simdjson/` amalgamation | System `libsimdjson` (`pkg-config` `simdjson`) used only with explicit `PkgConfig`, link, or `~/.local` override | Vendored `simdjson` (scalar fallback under WASM) |
-| `ext:db/sqlite` | `runtime/vendor/sqlite3/` amalgamation | System `libsqlite3` (`sqlite3`) only on explicit override, or `sqlcipher` when installed for `open_encrypted` | In-memory / WASM shim |
+| `core:json` | `runtime/vendor/simdjson/` | System `simdjson` only via explicit `PkgConfig`/link/`~/.local` | Vendored scalar fallback |
+| `ext:db/sqlite` | `runtime/vendor/sqlite3/` | System `sqlite3`, or `sqlcipher` for `open_encrypted` | In-memory / WASM shim |
 
-#### System Libraries & OS Platform Backends
+#### System Libraries & OS Backends
 
-| Core / Extension Module | Native Library / Platform Backend | Fallback When Absent |
+| Module | Native Backend | Fallback When Absent |
 | :--- | :--- | :--- |
-| `core:net/tls` & `core:net/http` | `libssl` / `libcrypto` (`pkg-config` `openssl` via dynamic `dlopen`) | Apple `Foundation` `NSURLSession` on macOS/iOS; WinHTTP/Schannel or OpenSSL on Windows; browser XHR on WASM |
-| `ext:audio` & `ext:audio/synth` | `AVFAudio` / `AVAudioEngine` (iOS), `AudioToolbox.framework` (macOS), `libasound2` (`dlopen("libasound.so.2")`, Linux), Windows WASAPI/WaveOut | `WebAudio` on WASM; deterministic software mixer & DSP kernels in headless environments |
-| `ext:gfx/raster` | Vendored `stb_image` / `stb_image_write` / `stb_truetype` (zero external DLLs) | Same portable CPU RGBA8 rasterizer, SDF shapes, typography, and PNG/JPEG codecs on every target |
-| `ext:gfx/surface` | `Metal` (macOS/iOS), Win32 WGL OpenGL 3.3 (Windows), X11 GLX OpenGL 3.3 (Linux), WebGL2 (WASM) | Deterministic CPU parity fallback via `ext:gfx/raster` in headless environments |
-| `ext:haptics` | `CoreHaptics` + UIKit (iOS), `NSHapticFeedbackManager` (macOS) | Honest `is_supported() == false` safe no-op on Linux, Windows, and WASM |
-| `ext:platform` | `UIActivityViewController` (iOS), `NSSharingServicePicker` / Finder (macOS), Explorer (Windows), `xdg-open` (Linux), Web Share/Download (WASM) | Returns clean typed errors on headless or unsupported targets |
-| `core:keychain` | macOS/iOS `Security.framework`; Windows Credential Manager; Linux `secret-tool` CLI (package `libsecret-tools`, no `pkg-config`) | **None.** Any unsupported platform or missing `secret-tool` returns `Err`; the in-memory store exists only under `CFIRE_TEST_MODE` (`runtime/src/keychain.cpp`). |
-| `ext:compress/zstd` | `libzstd` (`pkg-config` `libzstd`) | Native `libcompression` (`COMPRESSION_LZFSE` / `ZLIB`) on Apple/iOS; RFC 1951 codec on WASM |
-| `ext:crypto/sodium` | `libsodium` (`pkg-config` `libsodium`, **required**) | **None.** Without `libsodium` the build fails (`runtime/src/sodium.cpp`). |
-| `ext:net/ssh` | `libssh` (`pkg-config` `libssh`, **required**) | **None.** Without `libssh` the build fails (`runtime/src/ssh.cpp`); `ssh.enable_mock_server()` is for tests only (`CFIRE_TEST_MODE`). |
-| `ext:ai` (OCR & PDF) | `Vision` / `PDFKit` / `NaturalLanguage` (macOS/iOS); `libtesseract.so.5` & `pdftotext` (Linux); pure C++23 decoders & SIMD | Pure C++23 `/FlateDecode` + `/ToUnicode` PDF parser, Office/ODF XML extractor, and PNG/BMP/JPEG reader across all targets |
-| `ext:webui` | `WKWebView` + `Cocoa` (macOS), `WKWebView` + `UIKit` (iOS), `WebKitGTK` + `GTK3` (`webkit2gtk-4.1`, Linux), `WebView2` + `HWND` (Windows) | Deterministic headless RPC/event dispatcher under `CFIRE_HEADLESS_TEST=1` |
+| `core:net/tls`, `core:net/http` | `libssl`/`libcrypto` (`dlopen`) | Apple `NSURLSession`; WinHTTP/Schannel; browser XHR (WASM) |
+| `ext:audio`, `ext:audio/synth` | `AVFAudio` (iOS), `AudioToolbox` (macOS), ALSA `dlopen` (Linux), WASAPI/WaveOut | `WebAudio` (WASM); headless software mixer |
+| `ext:gfx/raster` | Vendored `stb_image` / `stb_truetype` | Same CPU RGBA8 rasterizer everywhere |
+| `ext:gfx/surface` | Metal, WGL GL 3.3, GLX GL 3.3, WebGL2 | CPU parity via `ext:gfx/raster` |
+| `ext:haptics` | `CoreHaptics`/UIKit (iOS), `NSHapticFeedbackManager` (macOS) | Safe no-op (`is_supported() == false`) |
+| `ext:platform` | `UIActivityViewController`, `NSSharingServicePicker`, Explorer, `xdg-open`, Web Share | Typed error on headless targets |
+| `core:keychain` | `Security.framework`, Windows Credential Manager, Linux `secret-tool` | **None** (returns `Err`; in-memory store only under `CFIRE_TEST_MODE`) |
+| `ext:compress/zstd` | `libzstd` | Apple `libcompression`; RFC 1951 (WASM) |
+| `ext:crypto/sodium` | `libsodium` (**required**) | **None** (build fails; `runtime/src/sodium.cpp`) |
+| `ext:net/ssh` | `libssh` (**required**) | **None** (build fails; `enable_mock_server()` is test-only) |
+| `ext:ai` (OCR/PDF) | `Vision`/`PDFKit`/`NaturalLanguage`, `libtesseract.so.5`/`pdftotext` | Built-in C++23 PDF/Office/ODF/image readers |
+| `ext:webui` | `WKWebView`, `WebKitGTK` (`webkit2gtk-4.1`), `WebView2` | Headless dispatcher (`CFIRE_HEADLESS_TEST=1`) |
 
-### Setting Up WebAssembly & iOS Cross-Compilation
+### WebAssembly & iOS Cross-Compilation
+- **WebAssembly (`--web` / `--target=wasm`)**: Install Emscripten (`em++` in `PATH`) via `emsdk`. Compiles with `-std=c++23 -O2 -msimd128`. Default profile is `cli`; pass `--web-profile=canvas` for an HTML5 canvas + `MEMFS` shell. (`ext:webui` targets desktop/iOS only.)
+- **iOS (`--ios` / `--target=ios-sim` / `--target=ios`)**: Requires macOS + Xcode (`xcrun --sdk iphonesimulator --show-sdk-path`). `cfire build --target=ios-sim app.cf -o build/MyApp` produces a signed `.app` bundle; `cfire run --ios app.cf` launches it on the Simulator and streams stdout/stderr. Use `--ios-device` with `--sign` for physical devices.
 
-#### WebAssembly (`--web` / `--target=wasm`)
-Compiling `.cf` applications to WebAssembly (`.html` + `.js` + `.wasm`) uses the Emscripten SDK (`em++` in `PATH`):
+### Editor (LSP) & AI Agents (MCP)
 ```bash
-git clone https://github.com/emscripten-core/emsdk.git
-cd emsdk && ./emsdk install latest && ./emsdk activate latest
-source ./emsdk_env.sh
+cfire ide --all        # Configure VS Code, Antigravity, Cursor, Windsurf, Zed, Neovim, CLion
+cfire ide --status
+cfire lsp              # JSON-RPC 2.0 LSP over stdio
+cfire mcp --setup      # Register cfire MCP in detected AI clients (--print-config for JSON)
 ```
-- **Running in the Browser**: `cfire run --web app.cf` compiles with `-std=c++23 -O2 -msimd128` and starts a local HTTP server (or runs via `node` for CLI targets).
-- **Web Profiles**: programs select the `cli` profile (console output in the page). Pass `--web-profile=canvas` for an HTML5 canvas shell with drag-and-drop `MEMFS` file staging, for example when you bring your own C graphics library. There is no built-in GUI on the web: `ext:webui` targets native desktop and iOS.
-
-#### Native iOS Simulator & Device (`--ios`)
-Building for iOS requires macOS with full Xcode installed so `xcrun` can resolve the `iphonesimulator` and `iphoneos` SDK sysroots:
-```bash
-xcode-select -p
-xcrun --sdk iphonesimulator --show-sdk-path
-```
-- **App Bundle Generation**: `cfire build --target=ios-sim app.cf -o build/MyApp` generates a complete `build/MyApp.app/` bundle containing the Mach-O executable (`arm64-apple-ios16.0-simulator`), `Info.plist`, `PkgInfo`, and bundled assets/icons, then signs it with `codesign --force --sign -`.
-- **One-Command Simulator Launch**: `cfire run --ios app.cf` boots the active iOS Simulator via `xcrun simctl`, installs the `.app` bundle, and streams stdout/stderr right back to your terminal.
-
-### Connecting Your Editor (LSP) & AI Agents (MCP)
-
-#### Model Context Protocol Server (`cfire mcp`)
-If you pair-program with AI coding agents (Claude Code, Cursor, Windsurf, Antigravity), `cfire mcp` runs a built-in JSON-RPC 2.0 Model Context Protocol server over `stdio`. Instead of guessing stdlib signatures, your agent can query the compiler and run checks directly:
-
-```bash
-cfire mcp --setup          # Automatically registers cfire MCP in detected AI clients
-cfire mcp --print-config   # Prints the JSON configuration block
-```
-
-```json
-{
-  "mcpServers": {
-    "cfire": {
-      "command": "cfire",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-Tools exposed by `cfire mcp`:
-
-| MCP Tool Name | Input Schema | Behavior & Return Payload |
-| :--- | :--- | :--- |
-| `cfire_stdlib_list` | `{}` | Lists every `core:*` and `ext:*` module with its import path, namespace alias, and summary. |
-| `cfire_stdlib_lookup` | `{"query": "str"}` | Searches modules, function signatures, and types matching `query` (e.g., `"ext:webui"` or `"bind"`). |
-| `cfire_check` | `{"code"?: "str", "path"?: "str"}` | Parses, type-checks, and verifies loan/intent rules on inline `.cf` `code` or a workspace `path`; returns `"OK (0 errors)"` or exact diagnostics. |
-| `cfire_test` | `{"path"?: "str", "filter"?: "str", "bench"?: bool, "fuzz_runs"?: int, "seed"?: int, "bench_time"?: int}` | Executes unit tests (`test`), property-based fuzz tests (`fuzz` with shrinking), `///` doc-tests, automatic JSON round-trip invariants, or statistical benchmarks (`bench`). |
-| `cfire_eval` | `{"code": "str"}` | Compiles and executes a `.cf` snippet in a temporary sandbox and returns combined stdout/stderr. |
-| `cfire_outline` | `{"path"?: "str"}` | Returns a token-compressed structural AST outline of packages, structs, enums, interfaces, functions, and test blocks. |
-| `cfire_inspect` | `{"target": "str"}` | Inspects a stdlib module/symbol, compiler diagnostic rule (`cfire/MUT-CALLSITE`), or foreign C/C++ header (`cpp <header.h>`). |
-| `cfire_rename` | `{"target": "str", "new_name": "str", "dry_run"?: bool}` | Semantically renames a symbol across the workspace (including inside `{...}` interpolations). |
-| `cfire_fix` | `{"path"?: "str", "dry_run"?: bool, "only"?: "str", "json"?: bool}` | Runs `cfire fix` to preview or apply deterministic auto-fixes (`cfire/UNUSED-IMPORT`, `cfire/RETIRED-API`, etc.). |
-| `cfire_build` | `{"path": "str", "output"?: "str", "backend"?: "auto\|c\|llvm\|cpp", "target"?: "str", "release"?: bool, "explain_backend"?: bool, "no_cache"?: bool}` | Compiles a `.cf` file, package directory, or `build.cf` manifest inside the workspace root. |
-| `cfire_emit_ir` | `{"path"?: "str", "code"?: "str", "stage"?: "str", "target"?: "str", "explain_backend"?: bool}` | Emits HIR, MIR (`3a`/`3b`/`3c`), Flat-C11 (`c`), LLVM IR (`llvm`), or C++23 (`cpp`) for a file or inline snippet. |
-| `cfire_doc_llm` | `{}` | Returns the complete LLM & AI Agent language reference sheet (`LLMS.txt`). |
-
-#### Editor Syntax & LSP Setup (`cfire ide` & `cfire lsp`)
-Install TextMate syntax highlighting, filetype associations, and LSP client configurations with a single command:
-```bash
-cfire ide --all       # Configures VS Code, Antigravity, Cursor, Windsurf, Zed, Neovim, and CLion
-cfire ide --status    # Checks which editors and AI agents are configured on your machine
-cfire lsp             # Starts the JSON-RPC 2.0 Language Server on stdio
-```
-The built-in `cfire lsp` daemon provides live diagnostics (`textDocument/publishDiagnostics`), type/memory-layout hover, auto-import completion, signature help, inlay hints, go-to-definition, cross-package rename (`textDocument/rename`), quick-fix code actions (`cfire/MUT-CALLSITE` and exhaustive `match` arm synthesis), and formatting.
+MCP tools (`cfire mcp`): `cfire_stdlib_list`, `cfire_stdlib_lookup`, `cfire_check`, `cfire_test`, `cfire_eval`, `cfire_outline`, `cfire_inspect`, `cfire_rename`, `cfire_fix`, `cfire_build` (supports `backend`, `explain_backend`), `cfire_emit_ir` (`hir`/`3a`/`3b`/`3c`/`c`/`llvm`/`cpp`), and `cfire_doc_llm` (`LLMS.txt`).
 
 ---
 
 ## Chapter 2: Quickstart & Toolchain Tour
 
-### Trying Ideas Instantly with `cfire eval`
-Before creating a single file, you can test expressions, math, or standard library functions right from your terminal using `cfire eval`. It wraps your snippet in `package main`, detects module prefixes (`math.`, `json.`, `fs.`, `time.`), and injects the matching `import` headers automatically:
-
+### One-Shot Evaluation (`cfire eval`)
+`cfire eval` wraps snippets in `package main`, auto-imports stdlib prefixes, and runs compiled native code:
 ```bash
-# 1. Expression mode (-e): evaluates the expression and prints its result
 cfire eval -e "2.0 * math.PI * 10.0"
 # Output: 62.83185307179586
 
-# 2. Statement mode: executes semicolon- or newline-separated statements
 cfire eval 'nums := [10, 20, 30]; println("count={} first={}", nums.length(), nums[0])'
 # Output: count=3 first=10
 ```
 
-Because `cfire` caches a precompiled C++23 runtime header (`.cfire/cache/pch/`), `cfire eval` compiles and runs native machine code in milliseconds.
-
-### Writing Your First `.cf` Program (`hello.cf`)
-Let's create a small standalone program in `hello.cf` that trims a node name and logs a startup timestamp:
-
+### First Program (`hello.cf`)
 ```cfire
 package main
 
@@ -249,42 +118,33 @@ fn main() {
     println("[{}] node={} ready", started_ms, host)
 }
 ```
-
-Run it directly with `cfire run`:
 ```bash
 cfire run hello.cf
 # Output: [1730462400123] node=cfire-node-01 ready
 ```
+- Start files with `package <name>`. Stdlib imports carry `core:`/`ext:`; last segment is the alias unless renamed with `as`.
+- `:=` creates an **immutable** binding; use `mut` to reassign.
 
-Notice a few details that shape daily code in `cfire`:
-- Every `.cf` file starts with a `package` declaration (`package main` for executable entry points).
-- Standard library imports always carry their tier prefix (`import "core:fs"`, `import "core:time"`). Their last path segment (`fs`, `time`) becomes the namespace alias unless you rename it with `as`.
-- `started_ms := time.now_ms()` declares an **immutable** binding (`const std::int64_t` in C++23). If you try to reassign `started_ms` later, the compiler stops you with `CF3003`. When you actually want mutation, you opt in with `mut`.
-
-### Checking, Building, Inspecting C++23 & Ejecting to CMake
-As your single-file script grows into a real service or desktop app, the same CLI scales with you:
-
+### Backends, IR Inspection & Ejecting to CMake
 ```bash
-# 1. Type-check and verify intent & loan rules without invoking the linker
-cfire check hello.cf
-
-# 2. Run under AddressSanitizer (ASan) + UndefinedBehaviorSanitizer (UBSan)
-cfire run --sanitize hello.cf
-
-# 3. Compile an optimized (-O2) standalone native binary
-cfire build hello.cf -o ./bin/hello
-./bin/hello
-
-# 4. Inspect the exact ISO C++23 code generated by the compiler
-cfire emit-cpp hello.cf
-
-# 5. Export a zero-lock-in C++23 + CMake project tree
-cfire eject hello.cf dist/
+cfire check hello.cf                      # Type, intent, loan & contract checks
+cfire run --sanitize hello.cf             # Run with ASan + UBSan
+cfire build hello.cf -o ./bin/hello       # Release (-O2) binary
+cfire build --backend=llvm hello.cf -o ./bin/hello_llvm
+cfire emit-ir --stage=llvm hello.cf       # Inspect HIR/MIR/LLVM IR (hir|3a|3b|3c|mir|mono|llvm)
+cfire emit-cpp hello.cf                   # Inspect generated ISO C++23
+cfire eject hello.cf dist/                # Export standalone C11 or C++23 + CMake
 ```
 
-#### What `cfire emit-cpp` Produces
-There is no black box between `.cf` and your CPU. Running `cfire emit-cpp hello.cf` prints the exact ISO C++23 source code compiled by the backend:
+| `--backend` | Output & Pipeline | When to Use |
+| :--- | :--- | :--- |
+| `auto` *(default)* | Typed MIR → **Flat-C11** (`PureBackend`) for eligible pure `.cf` & `import c`; falls back to **ISO C++23** when needed | Everyday builds. Pass `--explain-backend` to see the exact choice and any fallback reason. |
+| `c` | Strict **ISO C11** (`main.c` + `cfire_c11_rt.h`) | Fastest compile times, portable C11 toolchains, strict C-only verification. |
+| `llvm` | Direct opaque-pointer **LLVM IR** → native machine code | Direct machine-code generation without going through C or C++ source. |
+| `cpp` | **ISO C++23** (PCH-accelerated) | Required for `import cpp` headers, C++ classes/templates, or Objective-C++ bridges. |
 
+#### Inspecting Generated Code (`emit-cpp`)
+Every statement carries `#line` directives so `lldb` and ASan/UBSan point straight to `.cf` lines:
 ```cpp
 // Generated by cfire 0.15.12 — ISO C++23
 #include "cfire_prelude.hpp"
@@ -303,77 +163,45 @@ auto main(int argc, char** argv) -> int {
 }
 ```
 
-Every statement is preceded by a `#line` directive mapping back to `hello.cf`. If you attach `lldb` or trigger an AddressSanitizer report, the stack trace points straight to `hello.cf:9`.
-
-#### Zero Lock-In with `cfire eject`
-Adopting a new systems language is much easier when you know you can walk away at any time. Running `cfire eject hello.cf dist/` exports a self-contained CMake project:
-
-```text
-dist/
-├── CMakeLists.txt          # Standalone CMake 3.25+ build configuration
-├── main.cpp                # Clean, human-readable ISO C++23 source
-└── runtime/
-    ├── cfire_prelude.hpp   # Core slice, map, error, and RAII defer primitives
-    └── core/               # Only the standard library headers your project uses
-```
-
-Anyone on your team—or any downstream platform—can build `dist/` with vanilla `cmake` and `clang++`/`g++` without `cfire` installed.
+#### Adaptive `cfire eject` (Zero Lock-In)
+`cfire eject hello.cf dist/` exports a self-contained CMake project you can build with vanilla `clang`/`gcc`/`cmake`:
+- **Pure `.cf` / `import c` (default)**: `CMakeLists.txt`, `main.c`, and `cfire_c11_rt.h`.
+- **`import cpp` / `--backend=cpp`**: `CMakeLists.txt`, `main.cpp`, and `runtime/` headers.
 
 ---
 
 ## Chapter 3: Workspaces, CLI & Build System
 
-### Scaffolding New Projects (`cfire new` & `cfire init`)
-Instead of wiring up directories and build files by hand, use `cfire new <dir>` (or `cfire init` inside an existing directory) with one of the three built-in project templates:
-
+### Scaffolding (`cfire new` / `cfire init`)
 ```bash
-cfire new my-cli               # Default: CLI / backend service template (--template cli)
-cfire new --template webui app # Hybrid desktop/mobile WebView app (ext:webui + ./ui/index.html)
-cfire new --template tako tool # Local AWS-compatible cloud service workflow (ext:tako)
+cfire new my-cli               # --template cli (default)
+cfire new --template webui app # Hybrid WebView app (adds ui/index.html, targets native + ios-sim)
+cfire new --template tako tool # Local AWS-compatible service scaffold (ext:tako)
 ```
+Every template generates `build.cf`, `main.cf`, `main_test.cf`, and `.gitignore`.
 
-Every scaffolded workspace includes a ready-to-run `build.cf`, `main.cf`, a unit test in `main_test.cf`, and a `.gitignore` so you can immediately run `cfire run` and `cfire test`:
-
-| Template (`--template`) | Generated Files | Target Matrix & Default Subsystem | Best For |
-| :--- | :--- | :--- | :--- |
-| `cli` (default) | `build.cf`, `main.cf`, `main_test.cf`, `.gitignore` | `["native"]` (`cli`) | CLI tools, microservices, AI agents, systems daemons. |
-| `webui` (alias `gui`) | `build.cf`, `main.cf`, `main_test.cf`, `ui/index.html`, `.gitignore` | `["native", "ios-sim"]` (`gui`) | Wails/Tauri-style desktop & mobile apps using HTML/CSS/JS over `ext:webui`. |
-| `tako` | `build.cf`, `main.cf`, `main_test.cf`, `.gitignore` | `["native"]` | Local AWS-compatible cloud service & testing scaffold using `ext:tako`. |
-
-### Multi-Package Workspace Layout
-As a codebase grows beyond a single directory, you can split domain logic into internal packages under `pkg/` and third-party C/C++ libraries under `vendor/`:
-
+### Workspace Layout & Resolution
 ```text
 my-service/
-├── build.cf                    # Declarative build graph (executables, C/CMake deps, pre-build hooks)
-├── cfire.lock                  # Deterministic SHA-256 & commit lockfile for remote dependencies
-├── main.cf                     # Entry package (`package main`)
-├── main_test.cf                # Entry package tests (automatically excluded from production builds)
-├── pkg/
-│   └── checksum/
-│       └── checksum.cf         # Internal package (`package checksum`, imported as `import "./pkg/checksum"`)
-└── vendor/
-    └── fastcrc/                # Local or vendored C/C++/CMake library sources
+├── build.cf        # Declarative build graph
+├── cfire.lock      # Pinned remote dep hashes
+├── main.cf         # Entry package (`package main`)
+├── main_test.cf    # Tests (excluded from build/run)
+├── pkg/checksum/   # Local package (`import "./pkg/checksum"`)
+└── vendor/fastcrc/ # Local C/C++/CMake deps
 ```
-
-How `cfire` resolves files and packages across your workspace:
-1. **Same-Directory Package Merging**: All `.cf` files in the same folder declaring the same `package <name>` (for example, `main.cf`, `routes.cf`, and `store.cf` all declaring `package main`) automatically share their types, functions, methods, and constants—no relative imports needed between sibling files. Test files ending in `_test.cf` are compiled during `cfire test` and excluded during `cfire build` / `cfire run`.
-2. **Platform-Specific File Suffixes (`_darwin`, `_macos`, `_ios`, `_linux`, `_windows`, `_wasm`, `_unix`)**: Any `.cf` source or `_test.cf` file whose stem (before an optional `_test`) ends with `_darwin` / `_macos` (desktop macOS), `_ios` (iOS & iOS Simulator), `_linux` (Linux), `_windows` (Windows), `_wasm` (WebAssembly), or `_unix` (non-Windows, non-WASM POSIX targets) compiles **only** when targeting that platform (`src/build/package_loader.hpp`).
-   > [!WARNING]
-   > This filename filter runs automatically in every package directory: an existing file named e.g. `foo_linux.cf` (or `foo_linux_test.cf`) is silently omitted on macOS, Windows, and WASM builds. Name files with `_<os>` only when they hold platform-specific code or tests.
-3. **Local Workspace Packages (`import "./pkg/checksum"`)**: Scans all platform-matching non-test `.cf` files in `./pkg/checksum/` belonging to `package checksum` and exposes their declarations under the `checksum.` namespace.
-4. **Standard Library (`import "core:..."`, `"ext:..."`)**: Resolves headers from the `cfire` runtime directory and auto-links required system frameworks.
-5. **Built-in Cloud Primitives (`import "ext:tako"`)**: Resolves directly against the built-in `ext:tako` standard runtime header (`runtime/core/tako.hpp`) alongside user packages in `~/.local/share/cfire/pkgs`.
+1. **Same-directory merge**: Sibling `.cf` files sharing `package <name>` share symbols without imports. `*_test.cf` files compile only in `cfire test`.
+2. **OS filename suffixes**: Files ending in `_darwin`/`_macos`, `_ios`, `_linux`, `_windows`, `_wasm`, or `_unix` (before optional `_test`) compile **only** on matching targets.
+3. **Imports**: `./pkg/name` resolves local packages; `core:*`/`ext:*` resolve stdlib (incl. built-in `ext:tako`).
 
 ### Declarative Build Files (`build.cf`)
-For single-package projects, `cfire run main.cf` works with zero configuration. When you need multi-target app bundles, pre-build code generation, or C/C++/CMake dependencies, declare them in `build.cf`:
+`build.cf` v2 uses typed `snake_case` struct literals. Native linkage fields (`backend`, `contracts`, `deps`, `pre_build`, `sources`, `includes`, `defines`, `cflags`, `ldflags`, `pkg_config`, `libraries`, `link_libs`, `frameworks`, `swift_bridging_header`) apply uniformly to `build.Package`, `build.Executable`, and `build.Test`:
 
 ```cfire
 package build
 
 import "core:build"
 
-// 1. Pre-build code generation task (runs only when inputs are newer than outputs)
 gen_tables := build.Task{
     name:    "gen-tables",
     command: "python3",
@@ -382,7 +210,6 @@ gen_tables := build.Task{
     outputs: ["src/generated_tables.cf"],
 }
 
-// 2. Native C/C++ sources compiled into a cached static archive (.a)
 c_support := build.CC{
     dir:      "./vendor/fastcrc",
     sources:  ["fastcrc.c"],
@@ -390,7 +217,6 @@ c_support := build.CC{
     defines:  { FASTCRC_SEED: "42" },
 }
 
-// 3. External CMake subproject built and linked automatically when listed in deps
 kv_store := build.CMake{
     dir:      "./vendor/libkv_cmake",
     target:   "kvstore",
@@ -398,7 +224,6 @@ kv_store := build.CMake{
     defines:  { KV_SALT: "42" },
 }
 
-// 4. Remote Git repository dependency (pinned in cfire.lock)
 remote_engine := build.Git{
     url:      "https://github.com/example/engine.git",
     ref:      "v1.2.0",
@@ -407,7 +232,6 @@ remote_engine := build.Git{
     includes: ["include"],
 }
 
-// 5. Multi-target application executable definition
 app := build.Executable{
     name:      "service-app",
     entry:     "src/main.cf",
@@ -427,54 +251,44 @@ app := build.Executable{
 }
 ```
 
-#### `build.Executable` & Dependency Builder Reference
+| Struct / Field | Key Fields & Purpose |
+| :--- | :--- |
+| `build.Package` | Manifest-wide defaults for `backend`, `contracts`, `deps`, `pre_build`, and native linkage fields. |
+| `build.Executable` | `name`, `entry`, `out_dir`, `subsystem` (`cli`/`gui`), `targets`, `backend` (`auto`/`c`/`llvm`/`cpp`), `contracts` (`off`/`requires`/`requires-invariant`/`observe`/`enforce`), `icon`, `version`, `resources`, `portable`, `static_link`, `universal`, `deps`, `pre_build`, `post_build`, `run`, `sign`, `apple`, `web`. |
+| `build.Test` | `name`, `entry`, `args`, `params`, `env`, `work_dir`, `inputs`, `filter`, `fuzz_runs`, `seed`, `bench_time`, `timeout`, `mem_limit`, `release`, `sanitize`, `contracts`, plus native linkage fields. |
+| `build.Workspace` | `members: []str` — root monorepo fan-out for `check`, `test`, `build`, `fmt`, `clean` (filter with `--member`). |
+| `build.Task` / `build.Step` | `name`, `description`, `depends_on`, `command`, `args`, `steps: [build.Step{ command, args, work_dir, env }]`, `work_dir`, `env`, `inputs`, `outputs`. Executed directly (no implicit shell). |
+| `build.Run` / `build.Web` | `run: { args, env, work_dir }`; `web: { profile: "auto"\|"canvas"\|"cli" }`. |
+| `build.Sign` | `identity`, `identifier`, `required`, `team_id`, `entitlements`, `provisioning_profile`. |
+| `build.Apple` / `build.AppleExtension` | `bundle_id`, `app_name`, `build_number`, `macos_min`, `ios_min`, `device_family`, `orientations`, `url_schemes`, `privacy_manifest`, `scene_delegate`, `info_plist`, `extensions: [build.AppleExtension{ ... }]` (`.appex` signed inside-out into `PlugIns/`). |
+| `build.CC` / `CMake` / `Make` / `Ninja` / `Autotools` | Local native builds (`dir`, `target`, `sources`, `includes`, `defines`, `cflags`, `swift_bridging_header`, `static_link`). |
+| `build.Git` / `build.Archive` | Remote pinned deps (`url`, `ref`, `sha256`, `policy`, `driver`, `target`, plus native fields). |
+| Helpers | `build.os()`, `build.arch()`, `build.env(key [, def])`, `build.out(target)`, `build.manifest_dir()`, `build.cfire_bin()`. |
 
-Every `build.cf` v2 declaration is a typed struct literal with `snake_case` fields. Native linkage fields (`backend`, `deps`, `pre_build`, `sources`, `includes`, `defines`, `cflags`, `ldflags`, `pkg_config`, `libraries`, `link_libs`, `frameworks`, `swift_bridging_header`) are shared identically across `build.Package`, `build.Executable`, and `build.Test`.
+### CLI Command Reference
 
-| Field / Struct | Type | Default | Purpose |
-| :--- | :--- | :--- | :--- |
-| `name`, `entry`, `out_dir` | `str` | binding name, `""`, `"."` | Target binary name, entry `.cf` file containing `fn main()`, and output directory relative to `build.cf`. |
-| `subsystem`, `targets`, `backend` | `str`, `[]str`, `str` | `"auto"`, `["native"]`, `"auto"` | `"cli"` / `"gui"` (auto-switches to `"gui"` for `ext:webui`), target list (`"native"`, `"wasm"`, `"ios-sim"`, `"ios"`, or triple), and backend pin (`"c"`, `"llvm"`, `"cpp"`, `"auto"`). |
-| `icon`, `version`, `resources` | `str`, `str`, `[]str` | `""`, `""`, `[]` | Icon path (`.png`/`.svg`/`.icns`/`.ico`), semantic version string, and bundled resource files/directories. |
-| `portable`, `static_link`, `universal` | `bool` | `false` | Prefer static `.a` libs + rpath, strict static link, or macOS `arm64+x86_64` fat binary. |
-| `deps`, `pre_build`, `post_build` | `[]ref` | `[]` | Explicit `build.CC`/`CMake`/`Make`/`Ninja`/`Autotools`/`Git`/`Archive` deps and `build.Task` hooks (no implicit file-wide side effects; use `build.Package` for manifest-wide defaults). |
-| `sources`, `includes`, `defines`, `cflags`, `ldflags` | `[]str` / `map` | `[]` / `{}` | Native C/C++/ObjC/Swift sources, `-I` dirs, `-D` macros, and extra compiler/linker flags. |
-| `pkg_config`, `libraries`, `link_libs`, `frameworks`, `swift_bridging_header` | `[]str` / `str` | `[]` / `""` | `pkg-config` packages, `-l` libraries, path-based static archives (`.a` / `.lib`), Apple-only `-framework` flags, and Swift Objective-C bridging header. |
-| `run: build.Run{ args, env, work_dir }` | `build.Run` | empty | Default CLI arguments, environment variables (process env takes precedence), and working directory for `cfire run`. |
-| `sign: build.Sign{ identity, identifier, required, team_id, entitlements, provisioning_profile }` | `build.Sign` | empty | Apple `codesign` identity (`"-"` for ad-hoc), fixed Mach-O `--identifier`, strict failure flag, Team ID, entitlements plist, and provisioning profile. |
-| `apple: build.Apple{ bundle_id, app_name, build_number, macos_min, ios_min, device_family, orientations, url_schemes, privacy_manifest, scene_delegate, info_plist, extensions }` | `build.Apple` | empty | macOS/iOS app bundle metadata (`CFBundleIdentifier`, display name, min OS versions, orientations, device family, URL schemes, extra `Info.plist` keys supporting string/bool/`[]str` values such as `UIAppFonts`, and embedded `.appex` `extensions`). |
-| `build.AppleExtension{ name, bundle_id, display_name, extension_point, principal_class, entry_point, entry, sources, includes, defines, cflags, ldflags, frameworks, resources, swift_bridging_header, sign, info_plist }` | Struct | empty | Embedded Apple App Extension (`.appex`) compiled with `-fapplication-extension` / `-application-extension`, signed inside-out before the parent `.app`, and placed in `PlugIns/<name>.appex`. Supports both pure Swift/C/ObjC extensions (`entry == ""`) and `.cf`-driven extensions (`entry != ""`) with independent `sign` entitlements/provisioning profiles. |
-| `web: build.Web{ profile }` | `build.Web` | `"auto"` | WASM shell profile (`"auto"`, `"canvas"`, or `"cli"`). |
-| `build.Package{ ... }` | Struct | empty | Manifest-wide defaults for `backend`, `deps`, `pre_build`, and all native linkage fields. |
-| `build.Workspace{ members }` | Struct | `[]` | Declares a root monorepo workspace listing member project directories (`cfire check`, `test`, `build`, `fmt`, and `clean` fan out; filter with repeatable `--member`). |
-| `build.Test{ ... }` | Struct | `entry: "."` | Parameterized test/benchmark target (`name`, `entry`, `args`, `params`, `env`, `work_dir`, `inputs`, `filter`, `fuzz_runs`, `seed`, `bench_time`, `timeout`, `mem_limit`, `release`, `sanitize`, plus shared native fields). |
-| `build.Task{ ... }` / `build.Step{ ... }` | Struct | empty | Runnable task (`name`, `description`, `depends_on`, `command`, `args`, `steps: [build.Step{ command, args, work_dir, env }]`, `work_dir`, `env`, `inputs`, `outputs`) executed directly without an implicit shell. |
-| `build.CC` / `build.CMake` / `build.Make` / `build.Ninja` / `build.Autotools` | Struct | empty | Local native dependency (`dir`, `target`, `sources`, `includes`, `defines`, `cflags`, `swift_bridging_header`, `static_link`, optional `url`/`ref`/`sha256`/`policy`). |
-| `build.Git` / `build.Archive` | Struct | empty | Remote pinned dependency (`url`, `ref`, `sha256`, `policy`, `driver`, `target`, `sources`, `includes`, `defines`, `cflags`, `swift_bridging_header`, `static_link`). |
-| `build.os()`, `build.arch()`, `build.env(key [, def])`, `build.out(target)`, `build.manifest_dir()`, `build.cfire_bin()` | Helpers | — | Uniform manifest helpers (`build.arch()` returns `"arm64"`, `"x86_64"`, or `"wasm32"`). Combine directly with native `"{expr}"` string interpolation (backtick strings are strictly literal). |
-
-### Complete CLI Command Reference
-Every tool in the `cfire` workflow lives inside the single `cfire` binary:
-
-| Command & Syntax | Supported Flags | Description |
+| Command | Key Flags | Purpose |
 | :--- | :--- | :--- |
-| `cfire init` / `cfire new <dir>` | `--template <cli\|tako\|gui\|webui>`, `--force` | Scaffolds a new `cfire` project (`build.cf`, `main.cf`, `main_test.cf`, `.gitignore`, plus `ui/index.html` for `webui`). |
-| `cfire run [target\|file.cf] [-- args...]` | `--web`, `--ios`, `--device <name>`, `--port <n>`, `--no-open`, `--timeout <secs>`, `--mem-limit <MB>`, `--sanitize`, `--subsystem <gui\|cli>` | Compiles and executes a native binary, local WebAssembly server (`--web`), or iOS Simulator app (`--ios`), with optional wall-clock/RSS watchdog limits. |
-| `cfire build [target\|file.cf]` | `-o <path>`, `--target <wasm\|ios-sim\|ios\|triple>`, `--web`, `--ios`, `--subsystem <gui\|cli>`, `--name <app>`, `--bundle-id <id>`, `--icon <png>`, `--sign <id>`, `--sign-identifier <id>`, `--member <m>`, `--sanitize` | Compiles an optimized binary, macOS `.app` bundle, WebAssembly `.html`/`.wasm` bundle, or signed standalone CLI / iOS `.app` bundle (fans out across `build.Workspace` members). |
-| `cfire task [name] [-- args...]` | `--list`, `--dry-run`, `--force` | Lists or executes declarative `build.Task` targets from `build.cf`, resolving `DependsOn` targets/tasks in topological order with live stdout/stderr streaming. |
-| `cfire clean [path\|build.cf]` | `--cache`, `--all`, `--dry-run`, `--json`, `--member <m>` | Removes nested project `.cfire/` directories and manifest outputs (`--cache` safely cleans the marker-guarded OS/XDG user cache and owned legacy caches). |
-| `cfire check [file.cf\|dir]` | `--json`, `--fix` | Workspace-aware lexer, parser, Clang header bridge, and semantic/loan/intent analyzer (with optional auto-fix via `--fix`). |
-| `cfire fix [file.cf\|dir]` | `--dry-run`, `--json` | Automatically inserts missing `core:*` imports, missing call-site `mut` markers, and missing `match` arms. |
-| `cfire test [target\|file.cf\|dir] [-- args...]` | `--release`, `--debug`, `--sanitize`, `--json`, `--timeout <secs>`, `--mem-limit <MB>`, `--filter <pattern>`, `--arg <k=v>`, `--fuzz-runs <N>`, `--seed <S>`, `--bench-time <ms>` | Compiles and executes `test`, `fuzz` (with counterexample shrinking), `///` doc-tests, and `[auto] json round-trip` checks under a live watchdog (default `30s` / `1024 MB`; `0` disables). Defaults to `-O0 -g`; `--release` uses `-O2 -g`. |
-| `cfire bench [target\|file.cf\|dir] [-- args...]` | `--json`, `--timeout <secs>`, `--mem-limit <MB>`, `--filter <pattern>`, `--arg <k=v>`, `--bench-time <ms>` | Runs parameterized statistical micro-benchmarks (`bench "name" \|size in [...]\| { ... }`). |
-| `cfire eval <code\|-e expr>` | `-e <expr>` | Evaluates a one-shot expression or statement block from CLI arguments or `stdin`. |
-| `cfire serve [target\|dir]` | `--port <n>`, `--no-open` | Builds WebAssembly targets and serves static/WASM assets with COOP/COEP headers. |
-| `cfire fmt [path]` | `--check` | Canonically formats `.cf` files in place (or exits non-zero on formatting drift with `--check`). |
-| `cfire refactor rename <loc> <new>` | `--diff`, `--apply`, `--json` | Performs scope- and package-aware semantic symbol renaming across the workspace. |
-| `cfire inspect <target>` / `outline` | `--json` | Queries stdlib docs, diagnostic rules, or C headers (`inspect`), or prints a token-compressed AST summary (`outline`). |
-| `cfire emit-ir` / `emit-cpp` / `eject` / `vendor` | `[out_dir]` | Prints typed HIR (`emit-ir`), prints emitted ISO C++23 (`emit-cpp`), exports a standalone CMake tree (`eject`), or vendors remote deps (`vendor`). |
-| `cfire doc [file.cf]` | `--check`, `--llm`, `--root <dir>` | Generates the `docs/` HTML site and `LLMS.txt` or verifies zero documentation drift (`--check`). |
-| `cfire upgrade` (`self-update`) | `--check`, `--version <tag>`, `--yes`, `--force` | Checks for and installs SHA-256 verified pre-compiled `cfire` releases matching your installed layout. |
+| `init` / `new <dir>` | `--template cli\|tako\|webui`, `--force` | Scaffold a project. |
+| `run [target\|file.cf]` | `--web`, `--ios`, `--ios-device`, `--device`, `--backend`, `--contracts`, `--timeout`, `--mem-limit`, `--sanitize`, `--sign`, `--expect-alive`, `--screenshot` | Build and run native, WASM, iOS Simulator, or physical iOS device apps. |
+| `build [target\|file.cf]` | `-o`, `--target wasm\|ios-sim\|ios\|<triple>`, `--backend auto\|c\|llvm\|cpp`, `--explain-backend`, `--contracts`, `--portable`, `--static`, `--universal`, `--ipa`, `--sign`, `--sign-identifier`, `--macos-min`, `--ios-min`, `--member`, `--no-shard`, `--no-cache` | Compile optimized binary, macOS/iOS `.app`/`.ipa`, or WebAssembly bundle. |
+| `check [path]` | `--json`, `--fix`, `--verify-cpp` | Type, intent, loan, contract & header check. |
+| `verify [path]` | `--bv`, `--solver auto\|z3\|cvc5`, `--timeout-ms`, `--filter`, `--no-cache`, `--json` | Static SMT verification of contracts (default-on `cast-range` & `overflow` VCs). |
+| `test [target\|path]` | `--contracts`, `--release`, `--debug`, `--sanitize`, `--changed`, `--no-cache`, `--no-bin-cache`, `--fuzz`, `--fuzz-runs`, `--seed`, `--bench-time`, `--filter`, `--arg k=v`, `--timeout`, `--mem-limit`, `--json` | Run `test`, `[auto] contract:`, `fuzz`, doc-tests, and JSON round-trip checks. |
+| `bench [target\|path]` | `--json`, `--filter`, `--arg k=v`, `--bench-time`, `--timeout`, `--mem-limit` | Run statistical `bench` micro-benchmarks. |
+| `fix [path]` | `--dry-run`, `--json`, `--only <codes>` | Apply auto-fixes (missing imports, `mut`, `match` arms, retired APIs). |
+| `task [name]` | `--list`, `--dry-run`, `--force` | Run declarative `build.Task` targets in topological order. |
+| `clean [path]` | `--cache`, `--all`, `--dry-run`, `--json`, `--member` | Remove project `.cfire/`/outputs (and user cache with `--cache`). |
+| `eval <code\|-e expr>` | `-e` | Compile and run a one-shot snippet. |
+| `serve [path]` | `--port`, `--no-open` | Serve WASM assets with COOP/COEP headers. |
+| `fmt [path]` | `--check`, `--member` | Format `.cf` files canonically. |
+| `refactor rename <loc> <new>` | `--diff`, `--apply`, `--json` | Workspace-wide semantic rename. |
+| `inspect <target>` / `outline` | `--json` | Query stdlib/diagnostics/C headers or dump token-compressed AST outline. |
+| `emit-ir` / `emit-cpp` / `eject` | `--stage=hir\|3a\|3b\|3c\|mir\|mono\|llvm`, `--backend=auto\|c\|cpp` | Dump HIR/MIR/LLVM IR, C++23 source, or export standalone CMake project. |
+| `demangle` (`symbolize`) | `--bin <exe>`, `--load-addr`, `--project-root` | Demangle crash symbols and map DWARF offsets to `.cf` `file:line`. |
+| `vendor` / `config` / `install` | `--user`, `--prefix`, `--portable`; `list\|get\|set\|unset` | Offline dep vendoring, `~/.cfire/config.json`, and self-relocating install. |
+| `doctor` / `setup` / `upgrade` | `--json`; `--yes`, `--wasm`; `--check`, `--version`, `--force` | Environment check, native dep setup, SHA-256 verified self-update. |
+| `doc` / `lsp` / `mcp` / `ide` | `--check`, `--llm`; `--setup`, `--print-config`; `--all`, `--status`, `--global` | Docs sync, LSP daemon, MCP server, and editor setup. |
 
 ---
 
@@ -483,12 +297,9 @@ Every tool in the `cfire` workflow lives inside the single `cfire` binary:
 ## Chapter 4: Primitives, Collections & Control Flow
 
 ### Bindings, Scalar Types & Numeric Conversions
-In C++, local variables are mutable by default (`int x = 10;`) and numeric types silently convert—often narrowing a 64-bit integer or signed index without a warning until runtime data corrupts.
-
-`cfire` flips both defaults:
-1. **Immutable by Default (`:=`)**: Declaring `count := 42` emits `const std::int64_t count = 42;`. You only mark a variable `mut` when its state genuinely changes over time.
-2. **Explicit Numeric Conversions (`i32(x)`, `f64(x)`)**: Mixed-width arithmetic never narrows behind your back. You can convert between scalar types using clean constructor-style calls (`f64(count)`, `f32(x)`, `i32(y)`, `u8(b)`, `byte(b)`, `usize(n)`).
-3. **Native String Interpolation & Brace Escaping**: Every double-quoted string (`"..."`) supports `{expr}` interpolation directly—including arbitrary expressions and format specifiers like `"{scaled:.2f}"` or `"{mask:04x}"`—without needing a `f"..."` prefix. Use `\{` and `\}` to produce literal `{` and `}` consistently in every double-quoted string (plain, interpolated, and `println`/`format`), or use raw backtick strings (`` `...` ``) where escapes, interpolation, and formatting are never applied. Double braces (`{{` / `}}`) are rejected as brace escapes inside interpolated and format strings (`cfire/INVALID-INTERPOLATION`).
+1. **Immutable by default (`:=`)**: `count := 42` binds an immutable `i64`; opt into mutation with `mut`.
+2. **Explicit conversions (`i32(x)`, `f64(x)`)**: Narrowing never happens silently.
+3. **String interpolation**: Double-quoted strings interpolate `{expr}` and format specs (`"{scaled:.2f}"`, `"{mask:04x}"`). Escape braces with `\{`/`\}` (double braces `{{`/`}}` are rejected: `cfire/INVALID-INTERPOLATION`); backtick strings (`` `...` ``) are raw literals.
 
 ```cfire
 package main
@@ -523,22 +334,21 @@ retries=5 acc=84 scaled=263.89 px=63.0 byte=0 mask=0xff00 sql_len=44
 ```
 
 #### Scalar Types & Conversion Constructors
-All scalar types have explicit bit widths, deterministic zero values (`mut x: i32` initializes to `0`), and built-in conversion constructors:
 
-| `cfire` Type | Constructor / Cast | Bit Width & Representation | Default Zero Value | Emitted ISO C++23 Type |
+| `cfire` Type | Cast | Representation | Zero | C++23 Type |
 | :--- | :--- | :--- | :---: | :--- |
-| `i8`, `i16`, `i32`, `i64` | `i8(x)`, `i16(x)`, `i32(x)`, `i64(x)` | Signed integers (`i64` is default integer literal type) | `0` | `std::int8_t` .. `std::int64_t` |
+| `i8`, `i16`, `i32`, `i64` | `i8(x)`..`i64(x)` | Signed ints (`i64` default literal) | `0` | `std::int8_t`..`std::int64_t` |
 | `u8` / `byte` | `u8(x)`, `byte(x)` | 8-bit unsigned (`0..255`) | `0` | `std::uint8_t` |
-| `u16`, `u32`, `u64` | `u16(x)`, `u32(x)`, `u64(x)` | Unsigned 16/32/64-bit integers | `0` | `std::uint16_t` .. `std::uint64_t` |
-| `usize`, `isize` | `usize(x)`, `isize(x)` | Pointer-sized unsigned / signed integers | `0` | `std::size_t`, `std::ptrdiff_t` |
-| `f32`, `f64` | `f32(x)`, `f64(x)` | IEEE-754 single & double precision (`f64` default) | `0.0` | `float`, `double` |
-| `bool` | `bool(x)` | Logical boolean (`true` / `false`) | `false` | `bool` |
-| `str` | `"{x}"` / `str(x)` | Owned UTF-8 text buffer; slices `s[a..b]` are zero-copy views | `""` | `std::string` |
+| `u16`, `u32`, `u64` | `u16(x)`..`u64(x)` | Unsigned 16/32/64-bit ints | `0` | `std::uint16_t`..`std::uint64_t` |
+| `usize`, `isize` | `usize(x)`, `isize(x)` | Pointer-sized unsigned / signed | `0` | `std::size_t`, `std::ptrdiff_t` |
+| `f32`, `f64` | `f32(x)`, `f64(x)` | IEEE-754 float (`f64` default) | `0.0` | `float`, `double` |
+| `bool` | `bool(x)` | `true` / `false` | `false` | `bool` |
+| `str` | `"{x}"` / `str(x)` | Owned UTF-8 (`s[a..b]` is a view) | `""` | `std::string` |
 
-An integer converts implicitly only when every value fits: `u8` → `i32`, `i32` → `i64` and `u32` → `i64` widen, but `i64` → `i32`, `u32` → `i32` and `i32` → `u32` need the checked `i32(x)` / `u32(x)`, which panics if the value does not fit (`cfire/TYPE-MISMATCH` otherwise; `cfire fix` inserts the conversion). A literal takes the type it initializes or the other operand's type (`x: u8 = 200`, `100 + n` is `n`'s type) and is range-checked (`cfire/LITERAL-OUT-OF-RANGE`); a value built from literals alone (`x := 0`, `1 << 40`) is `i64`. A range's index has its typed end's type (`for i in 0..xs.length()` is `i64`), and an array literal adapts element by element (`f([1, 2])` for `xs: []i32`).
+Only lossless widenings are implicit (`u8→i32`, `i32→i64`, `u32→i64`). Narrowing or sign flips require `i32(x)`/`u32(x)` (checked panic on overflow; use `.wrapping_as[T]()`, `.saturating_as[T]()`, or `.try_as[T]()` for explicit semantics). Literals adopt the target/peer type and are range-checked (`cfire/LITERAL-OUT-OF-RANGE`).
 
-### Working with Slices (`[]T`), Fixed Arrays (`[N]T`) & `core:collections` (`Map`, `Set`, `SortedSet`, `SortedMap`)
-Slices (`[]T`) and fixed arrays (`[N]T`) are built directly into the language prelude, while all dynamic associative/ordered containers (`Set[T]`, `Map[K, V]`, `SortedSet[T]`, `SortedMap[K, V]`, `Deque[T]`, `PriorityQueue[T]`, `MinQueue[T]`) live in `core:collections` and construct uniformly via `make(...)`:
+### Slices (`[]T`), Arrays (`[N]T`) & `core:collections`
+Slices (`[]T`) and fixed arrays (`[N]T`) are built in. Associative/ordered containers (`Map`, `Set`, `SortedMap`, `SortedSet`, `Deque`, `PriorityQueue`, `MinQueue`) live in `core:collections` and construct via `make(...)`:
 
 ```cfire
 package main
@@ -572,14 +382,14 @@ top_two=2 weight0=1 http=8080 smtp=25 has_tls=true
 ```
 
 > [!TIP]
-> **Why `ports.get(key) or default` Beats C++ `std::map::operator[]`**: In C++, reading `ports["smtp"]` silently mutates the map by inserting a default-constructed entry. In `cfire`, reading `ports["smtp"]` panics cleanly on missing keys even on a `mut` map (while `ports["smtp"] = 25` or `ports["hits"] += 1` still inserts or updates on demand), and `ports.get("smtp")` returns an optional `i32?` that pairs naturally with `or 25`. Call `ports.entries()` for a `[]MapEntry[K, V]` slice of `{ key, value }` pairs.
+> `ports["missing"]` panics on reads (writes insert/update). Use `ports.get("missing") or default` for non-panicking `V?` lookup, and `ports.entries()` for `[]MapEntry[K, V]`.
 
-Additionally, all slice and array indexing (`scores[i]`) is checked at compile time for negative or constant out-of-bounds indices (`cfire/INDEX-OUT-OF-BOUNDS`) and verified at runtime via `cfire::index_at`. Any integer type can index (`grid[r][c]` with `r: i64` needs no cast); a negative index panics like an out-of-range one. `.length()` and `.index_of()` return signed `i64` (`Q101`) so bounds and offset arithmetic work naturally without `i64(...)` casts or unsigned-subtraction traps, and mixed signed/unsigned arithmetic or tautological unsigned `< 0` comparisons are rejected statically. Comparisons between signed and unsigned integers compare values, so `r < usize(grid.length())` compares without silent promotion.
-
-Tuples, structs, and enums can be map keys and `Set`/`MinQueue`/`SortedSet` elements: tuples compare, order, and hash element by element (`collections.Map[(i64, i64), bool]`). Pure value structs and enums automatically derive `==`, hashing (so they work directly with `==`, `collections.Set[T]`, and `collections.Map[K, V]` when all payloads are hashable), and string formatting (`println`, `format`, `str.join`)—honoring a custom `fn (x: T) to_string() -> str` method when defined—while ordering structs inside `SortedSet`, `SortedMap`, `PriorityQueue`, or `MinQueue` requires an explicit `by:` key extractor or `less:` comparator.
+- **Bounds & indexing**: Constant OOB/negative indices fail at compile time (`cfire/INDEX-OUT-OF-BOUNDS`); runtime indexing is checked. Any integer type indexes. `.length()` and `.index_of()` return signed `i64`.
+- **Mixed-sign safety**: Mixed signed/unsigned arithmetic and tautological unsigned `< 0` comparisons are rejected statically; cross-sign comparisons compare true values.
+- **Derived traits**: Tuples, pure value structs, and enums derive `==`, hashing (for `Map`/`Set`), and formatting (honoring custom `fn (x: T) to_string() -> str`). Ordered collections (`SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`) take `by:` or `less:` for structs.
 
 ### Unified `for` Loops, Ranges & Conditionals
-Rather than juggling `for (;;)`, `while`, `do-while`, and `std::ranges::views::iota`, `cfire` uses a single `for` keyword across ranges, collections, and conditional loops:
+One `for` keyword covers ranges (`0..n`, `1..=n`), collections, channels, and `while`-style conditions:
 
 ```cfire
 package main
@@ -659,24 +469,19 @@ fn main() {
 0:mild 1:freezing 2:hot total=11
 ```
 
-### Heap Ownership (`own[T]`, `shared[T]`) — and No Raw Pointers
-When you need heap allocation, `cfire` gives you owning smart pointers, and the type decides who owns the memory:
+### Heap Ownership (`own[T]`, `shared[T]`) — No Raw Pointers
 
-| Syntax | Creation Expression | Ownership & Mutation Semantics | Emitted ISO C++23 Type |
+| Type | Constructor | Semantics | C++23 |
 | :--- | :--- | :--- | :--- |
-| `own[T]` | `make(own[T], val)` | Unique RAII heap ownership; movable, never implicitly copied | `std::unique_ptr<T>` |
-| `shared[T]` | `make(shared[T], val)` | Atomic reference-counted shared heap ownership | `std::shared_ptr<T>` |
+| `own[T]` | `make(own[T], val)` | Unique move-only RAII ownership | `std::unique_ptr<T>` |
+| `shared[T]` | `make(shared[T], val)` | Atomic ref-counted shared ownership | `std::shared_ptr<T>` |
 
-There are no raw pointers in `cfire` code: no `*T` type, no `&x`, no `*p`, and no `&T` reference type. Each job a pointer does in C++ has a direct form:
-- **Read a value without copying it**: parameters are read-only views by default (`fn f(s: str)` takes a `cfire::str_ref` view; `s[a..b]` slices UTF-8 boundaries safely, and `s.bytes()[a..b]` slices raw bytes zero-copy on a named `str`); write `mut` when the callee changes the argument (`fn f(mut xs: []i32)`, called as `f(mut xs)`).
-- **Views in, copies out**: returning or assigning a view into an owned `str` or `[]T` destination (e.g., `return s[1..]` or `tail: str = s[1..]`) copies into the owned value automatically.
-- **Point at an element**: keep its index (`cursor := 2`, then `xs[cursor] += 1`).
-- **Let parallel tasks write results**: return them from the task (`results := async.scope ...`), or give each task its own element with `scope.spawn |mut xs[i]| { ... }` (Chapter 10).
-- **Share or own heap data**: `own[T]` / `shared[T]`, reached through their fields (`pkt.sequence`).
-- **Read a locked value**: `guard.value` on a `sync.MutexGuard[T]` (Chapter 10).
-- **C/C++ interop**: raw pointers exist only at the foreign boundary. A `[]T` or `str` passed to an `import c` or `import cpp` function becomes its buffer pointer automatically, `own[T]` crosses the boundary with `.release()` / `own[T].from_raw(p)`, and custom C/C++ helpers live in `.c`/`.cpp`/`.mm` files compiled via `build.CC` (Chapter 11).
-
-Each old spelling is a compile error that names the replacement (`cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`; `cfire fix` rewrites `x: &T` / `x: &mut T` parameters).
+Raw pointers (`*T`, `&x`, `*p`) and `&T` references are banned in `.cf` (`cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`):
+- **Read without copying**: parameters are read-only views by default (`s[a..b]`, `s.bytes()[a..b]`); use `mut` to mutate. Views auto-copy when returned or assigned to an owned binding.
+- **Element reference**: store an index (`cursor := 2; xs[cursor] += 1`).
+- **Parallel writes**: return values from `async.scope`, or capture `|mut xs[i]|` (Chapter 10).
+- **Locked access**: `guard.value` on `sync.MutexGuard[T]` (Chapter 10).
+- **C/C++ boundaries**: `[]T`/`str` auto-coerce to buffer pointers; `own[T]` crosses via `.release()` / `own[T].from_raw(p)` (Chapter 11).
 
 ```cfire
 package main
@@ -714,16 +519,14 @@ seq1=1 seq2=2 a=15 b=99
 
 ## Chapter 5: Functions, Call-Site Intent & Loan Safety
 
-### Seeing Every Mutation & Move at the Call Site
-If you have ever hunted down a bug in C++ where a helper function quietly modified a struct via a non-`const` reference (`void process(Config& cfg)`), you know the frustration: the function signature is buried in another file, and the call site (`process(cfg)`) looks completely read-only.
+### Call-Site `mut` & `move` Intent
+Parameters are immutable views by default (`str` and `[]T` pass zero-copy; copies occur only when stored or returned). Mutation and ownership transfer must be marked at **both** declaration and call site:
 
-In `cfire`, parameters are immutable views by default: a read-only `str` is a `std::string_view` and a read-only `[]T` a `std::span<const T>`, so whole values, sub-slices (`xs[1..]`) and literals all pass without a copy, and a copy is made only where an owned value is needed (a field, a `mut` binding, a return value). Whenever a function mutates an argument in place (`mut`) or takes ownership (`move`), **both the function declaration and the call site must state that intent**:
-
-| Intent Modifier | Default? | Callee Access | Mandatory Call-Site Marker | Emitted ISO C++23 Lowering |
-| :--- | :---: | :--- | :--- | :--- |
-| *(omitted)* | **Yes** | Read-only borrow | None (`f(x)`) | Scalars by `const T`; structs/slices/maps by `const T&`; `str` by a zero-copy view (`cfire::str_ref`) |
-| `mut` | No | Read-write in place | `mut` (`f(mut x)`) | `T&` parameter; caller variable must be declared `mut` |
-| `move` | No | Takes ownership | `move` (`f(move x)`) | `T` parameter with `std::move(x)` at call site; invalidates `x` in caller scope |
+| Modifier | Default | Call Site | Lowering |
+| :--- | :---: | :--- | :--- |
+| *(none)* | **Yes** | `f(x)` | Read-only value / `const T&` / view |
+| `mut` | No | `f(mut x)` | `T&`; caller binding must be `mut` |
+| `move` | No | `f(move x)` | Ownership transfer; invalidates `x` in caller |
 
 ```cfire
 package main
@@ -769,10 +572,10 @@ count=1 total=1 ok=true head=[NET] handshake verified
 ```
 
 > [!TIP]
-> **Let `cfire fix` Add Missing Call-Site Markers**: If you write `append_entry("NET", log, move payload)` and forget `mut` at the call site, `cfire check` flags `cfire/MUT-CALLSITE` with the exact column—and running `cfire fix` (or triggering the LSP code action in your editor) inserts `mut` automatically.
+> Missing `mut` at a call site triggers `cfire/MUT-CALLSITE`; `cfire fix` inserts it automatically.
 
-### Closures, Trailing Blocks & Zero-Overhead Generics
-When a function's last parameter is a callback (`fn(...)`), you can pass a pipe-delimited closure (`|arg| { ... }`) after the closing parenthesis using **Trailing Closure Syntax**. This is the same mechanism used by `app.bind[T]("route") |req| { ... }` in `ext:webui` and `scope.spawn() || { ... }` in `core:sync`:
+### Closures, Trailing Blocks & Generics
+When the last parameter is `fn(...)`, pass a trailing block `|arg| { ... }`:
 
 ```cfire
 package main
@@ -804,12 +607,10 @@ fn main() {
 filtered_sum=130 top=80
 ```
 
-In expression positions (arguments, variable initializers, `return`), single-expression closures omit braces and `return` (`|a, b| a > b`, `|| 42`). Closures with an explicit `-> Ret` return type or trailing blocks after a call require `{ ... }` with explicit `return`. Generic type parameters (`[T]`) lower 1-to-1 to C++23 `template <typename T>` functions—giving you full monomorphization with zero heap boxing or virtual dispatch.
+Single-expression closures omit braces (`|a, b| a > b`, `|| 42`). Explicit `-> Ret` closures and trailing blocks require `{ ... }` with `return`. Generics (`[T]`) monomorphize with zero boxing.
 
-### Loan Tracking: How `cfire` Prevents Dangling Views & Iterator Invalidation
-One of the easiest ways to corrupt memory in C++ is taking a view or iterator into a `std::vector` or `std::string`, and then calling `.push_back()` or `.clear()` while that view is still live. If the vector reallocates, the view dangles silently.
-
-`cfire` solves this without requiring lifetime annotations (`'a`) on your types or functions. Its lexical loan tracker (`src/sema.hpp`) watches views (`s[a..b]`, `xs[a..b]`) and active `for` loops:
+### Lexical Loan Tracking (No `'a` Annotations)
+`cfire` tracks slice/string views (`s[a..b]`, `xs[a..b]`) and active `for` loops lexically:
 
 ```cfire
 package main
@@ -828,29 +629,28 @@ fn main() {
 }
 ```
 
-If you tried to read `view[0]` *after* `nums.push(40)`, the compiler immediately halts with `cfire/USE-AFTER-FREE`. Similarly, if you try to call `nums.push(...)` or `nums.clear()` *inside* `for x in nums { ... }`, the compiler rejects it with `cfire/ITERATOR-INVALIDATION`.
+Reading `view[0]` after `nums.push(40)` fails with `cfire/USE-AFTER-FREE`; mutating `nums` inside `for x in nums` fails with `cfire/ITERATOR-INVALIDATION`.
 
-#### Summary of Intent & Loan Safety Rules in Chapter 5
+#### Intent & Loan Rules Summary
 
-| Diagnostic Rule | What It Catches at Compile Time | How to Fix It |
+| Diagnostic | Cause | Fix |
 | :--- | :--- | :--- |
-| `cfire/MUT-CALLSITE` | Calling a `mut` parameter without writing `mut` at the call site. | Write `f(mut x)` (or run `cfire fix`). |
-| `cfire/MOVE-CALLSITE` | Calling a `move` parameter without writing `move` at the call site. | Write `f(move x)` to confirm ownership transfer. |
-| `cfire/IMMUTABLE-MUT-ARG` | Passing an immutable binding (`x := ...`) to a `mut` parameter. | Declare `mut x := ...`. |
-| `cfire/MUT-RECEIVER` | Calling a `fn (mut s: T)` method on an immutable struct variable. | Declare `mut s := ...`. |
-| `cfire/MUT-ALIAS` | Passing the same variable twice in one call when at least one arg is `mut`. | Pass distinct variables (`transfer(mut a, mut b)`). |
-| `cfire/USE-AFTER-MOVE` | Reading a variable after `move x` transferred ownership on an earlier path. | Read before `move x`, or pass by `mut` borrow. |
-| `cfire/USE-AFTER-FREE` | Reading a view (`s[a..b]`, `xs[a..b]`) after `.push()`, `.clear()`, `move`, or reassignment mutated the owner. | Finish reading the view before mutating the container, or re-slice after `.push()`. |
-| `cfire/RAW-POINTER` | `*T`, `&x`, `*p` or `.data()` outside C/C++ interop. | Use a view parameter, `mut`, an index, `own[T]`/`shared[T]`, or a `build.CC` helper with `import c`. |
-| `cfire/REFERENCE-TYPE` | A `&T` / `&mut T` type. | Write `x: T` (a view) or `mut x: T`; `cfire fix` rewrites it. |
-| `cfire/ITERATOR-INVALIDATION` | Mutating a collection (`.push()`, `.clear()`, `.remove()`, `move`) inside `for x in col`. | Collect mutations in a separate slice and apply them after the loop. |
+| `cfire/MUT-CALLSITE` | Missing `mut` at call site | Write `f(mut x)` (or `cfire fix`) |
+| `cfire/MOVE-CALLSITE` | Missing `move` at call site | Write `f(move x)` |
+| `cfire/IMMUTABLE-MUT-ARG` | Immutable binding passed to `mut` param | Declare `mut x := ...` |
+| `cfire/MUT-RECEIVER` | `mut` method on immutable receiver | Declare `mut s := ...` |
+| `cfire/MUT-ALIAS` | Same variable passed twice with `mut` | Pass distinct variables |
+| `cfire/USE-AFTER-MOVE` | Use after `move x` | Read before move or borrow `mut` |
+| `cfire/USE-AFTER-FREE` | Reading view after owner mutation | Finish reading before mutating, or re-slice |
+| `cfire/RAW-POINTER` / `REFERENCE-TYPE` | `*T`, `&x`, `*p`, `&T` outside interop | Use views, `mut`, indices, `own`/`shared`, or `import c` |
+| `cfire/ITERATOR-INVALIDATION` | Mutating collection during `for x in col` | Collect changes and apply after loop |
 
 ---
 
 ## Chapter 6: Structs, Tags, Enums & Interfaces
 
-### Structs, Default Field Values & Receiver Methods
-Structs in `cfire` map directly to standard-layout C++23 `struct` types. You can give fields default values right in the declaration, construct instances with named fields in any order, and attach methods using value (`fn (s: T)`) or mutable (`fn (mut s: T)`) receivers:
+### Structs, Defaults & Receiver Methods
+Structs support default field values, named construction in any order, read-only receivers (`fn (e: T)`), and mutable receivers (`fn (mut e: T)`):
 
 ```cfire
 package main
@@ -890,18 +690,16 @@ fn main() {
 default=http://127.0.0.1:8080 prod=https://api.cfire.dev:443 hits=42
 ```
 
-### Compile-Time Struct Tags (`json`, `sql`, `cli`, `desc`)
-In C++, serializing a struct to JSON, mapping it from a SQLite row, or generating an OpenAI/MCP tool schema usually requires external code generators or heavy macro boilerplate.
+### Compile-Time Struct Tags (`json`, `sql`, `cli`, `desc`, `validate`)
+Struct fields carry backtick tags reflected at compile time (untagged fields reflect by name):
 
-In `cfire`, you attach backtick tags directly to your struct fields (or even leave them untagged—`cfire` automatically reflects all struct field names at compile time via `cfire::reflect_struct<T>`!):
-
-| Tag Key | Consuming Modules | Example | What It Configures at Compile Time |
-| :--- | :--- | :--- | :--- |
-| `json` | `core:json`, `ext:webui`, `ext:ai` | `` `json:"user_id"` `` | Maps the field to JSON key `"user_id"` in `json.parse[T]`, `json.stringify`, `app.bind[T]`, and `json.schema[T]()`. |
-| `sql` | `ext:db/sqlite` | `` `sql:"user_id"` `` | Maps SQLite result column `"user_id"` into the struct field during `db.query[T](sql, ...)`. |
-| `cli`, `env`, `default` | `core:cli` | `` `cli:"--port,-p" env:"PORT" default:"8080"` `` | Binds CLI flags, environment variable fallbacks, and default values in `cli.parse[T]()`. |
-| `desc` | `core:cli`, `ext:ai` | `` `desc:"Listen port"` `` | Populates `--help` text in `core:cli` and the `"description"` property in `json.schema[T]()` for LLM tool schemas. |
-| `validate` | `core:json`, `ext:ai` | `` `validate:"min=1,max=5"` `` | Emits JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `enum`) in `json.schema[T]()` and enforces runtime bounds in `json.parse[T]()` (`min`, `max`, `min_len`, `max_len`, `non_empty`, `oneof=a|b|c`). |
+| Tag | Consumers | Example & Effect |
+| :--- | :--- | :--- |
+| `json` | `core:json`, `ext:webui`, `ext:ai` | `` `json:"user_id"` `` — maps JSON key |
+| `sql` | `ext:db/sqlite` | `` `sql:"user_id"` `` — maps SQLite column |
+| `cli`, `env`, `default` | `core:cli` | `` `cli:"--port,-p" env:"PORT" default:"8080"` `` — binds flags/env/defaults |
+| `desc` | `core:cli`, `ext:ai` | `` `desc:"Listen port"` `` — `--help` text & JSON Schema `description` |
+| `validate` | `core:json`, `ext:ai` | `` `validate:"min=1,max=5"` `` — JSON Schema + runtime bounds (`min`, `max`, `min_len`, `max_len`, `non_empty`, `oneof=a\|b`) |
 
 ```cfire
 package main
@@ -929,7 +727,7 @@ has_desc=true
 ```
 
 ### Generic Structs & Algebraic Enums
-In addition to generic functions, `cfire` allows you to declare generic structs and enums with type parameters and optional interface constraints (`[T]` or `[T: Constraint]`):
+Structs and enums accept type parameters and optional constraints (`[T]` or `[T: Constraint]`):
 
 ```cfire
 package main
@@ -953,18 +751,12 @@ fn main() {
 }
 ```
 
-### Algebraic Enums, Guards, Range Patterns, Slice Patterns & Exhaustive `match`
-Enums in `cfire` can be simple C-style tags or full algebraic sum types carrying typed payloads (lowered to `std::variant<...>`). `match` also works directly on integers, strings, slices, optionals (`Some(v)` / `none`), and fallible results (`Ok(v)` / `Err(e)`), with compile-time checking of:
-1. **Exhaustiveness (`cfire/NON-EXHAUSTIVE-MATCH`)**: Every variant of an enum, both branches of `T?` (`Some` / `none`), and both branches of `T!` (`Ok` / `Err`) must be handled (or covered by a non-guarded `_ =>` wildcard arm).
-2. **Reachability (`cfire/UNREACHABLE-MATCH-ARM`)**: No arm can be shadowed by an earlier duplicate pattern, non-guarded wildcard, or broader slice rest pattern (`[head, ..tail]`).
-3. **Or-Patterns (`|`)**: Match multiple values or variants in one arm (`"GET" | "HEAD" =>`, `Event::Connected | Event::Disconnected =>`).
-4. **Range Patterns (`a..b` / `a..=b`)**: Match half-open (`0..10`) or inclusive (`10..=20`, `-10..=-1`) integer ranges cleanly in one arm.
-5. **Pattern Guards (`Pattern if cond =>`)**: Refine any arm with an arbitrary `bool` condition (`_ if cond =>`, `Some(x) if x > 10 =>`, `Ok(n) if n > 0 =>`, `Event::Resize(w, h) if w == h =>`, `[h, ..rest] if rest.length() > 0 =>`, or bare `n if n < 0 =>` on non-enum scrutinees). Pattern bindings are in scope inside the guard expression; because a guard can evaluate to `false`, guarded arms do not satisfy exhaustiveness on their own, so an unguarded catch-all or full fallback arm is still required.
-
-#### Best Practices: Prefer Enums Over Integer Constants
-A common anti-pattern in systems programming is defining clusters of integer constants for state machines or modes (e.g. `VIEW_LOGIN = 0`, `VIEW_DASHBOARD = 1`, `VIEW_SETTINGS = 2`). This sacrifices compile-time exhaustiveness checking and makes refactoring error-prone.
-
-The `cfire` semantic analyzer actively detects clusters of 3+ identically prefixed integer constants and emits a `cfire/PREFER-ENUM` diagnostic with an automatic LSP quick-fix code action to refactor them into an `enum`. Prefer using enums or strings directly with `match`:
+### Enums, Patterns, Guards & Exhaustive `match`
+`match` handles enums (with typed payloads), integers, strings, slices, `T?` (`Some`/`none`), and `T!` (`Ok`/`Err`):
+- **Exhaustiveness** (`cfire/NON-EXHAUSTIVE-MATCH`) and **reachability** (`cfire/UNREACHABLE-MATCH-ARM`) are checked at compile time.
+- **Or-patterns** (`"GET" | "HEAD" =>`), **range patterns** (`0..10`, `10..=20`), and **slice patterns** (`[]`, `[only]`, `[h, ..mid, last]`).
+- **Guards** (`Pattern if cond =>`): bindings are in scope inside `cond`; guarded arms do not satisfy exhaustiveness alone.
+- Clusters of 3+ prefixed integer constants warn `cfire/PREFER-ENUM` with an LSP quick-fix to convert to an `enum`.
 
 ```cfire
 package main
@@ -1077,8 +869,8 @@ fn main() {
 honors high:42 ok:5
 ```
 
-### Structural Interfaces & C++20 `concept` Lowering
-Interfaces in `cfire` are structural: any `struct` that implements the required methods satisfies the interface automatically without an `implements` keyword. When you constrain a generic function with `[T: Measurable]`, `cfire` lowers the interface directly to a zero-overhead C++20 `concept`—no `vtable` pointer indirection or heap allocation required:
+### Structural Interfaces
+Interfaces are structural (no `implements` keyword) and lower to zero-overhead C++20 `concept` constraints:
 
 ```cfire
 package main
@@ -1114,21 +906,16 @@ total_cost=$35.00
 
 ## Chapter 7: Error Handling, Optionals, Null Safety & Defer
 
-### Separating Errors from Absence (`T!` vs `T?`)
-We avoid C++ exceptions (`try`/`catch` stack unwinding) for a straightforward reason: hidden control flow makes systems code harder to reason about and adds unpredictable latency on the failure path. At the same time, returning `-1` or `nullptr` and hoping the caller remembers to check `errno` is how bugs slip into production.
+### Separating Errors (`T!`) from Absence (`T?`)
+No exceptions or null pointers. Errors and optional values are flat value types:
 
-`cfire` separates **recoverable failures** (`T!`) from **valid absence** (`T?`) directly in the return type, and lowers both to flat value types on the stack:
+| Type | Meaning | Construct | Handle |
+| :--- | :--- | :--- | :--- |
+| `T!` / `void!` | Fallible result (`cfire::Error`) | `val` / `return error("msg")` | `try expr`, `expr or default`, `expr or err { ... return }` |
+| `T?` | Optional value | `val` / `none` | `expr or default`, `if x := opt`, `if opt != none` |
 
-| Type Syntax | What It Represents | Emitted ISO C++23 Type | Construction | Unwrapping & Recovery |
-| :--- | :--- | :--- | :--- | :--- |
-| `T!` | Fallible result (either a valid `T` or a `cfire::Error` message/code) | `std::expected<T, cfire::Error>` | Return `val` or `return error("msg")` | `try expr`, `expr or default_val`, `expr or err { ... return }` |
-| `void!` | Fallible procedure (succeeds or returns `cfire::Error`) | `std::expected<void, cfire::Error>` | Implicit success at end of fn or `return error("msg")` | `try expr`, `expr or err { ... }` |
-| `T?` | Optional value (either a present `T` or `none` / `nil`) | `std::optional<T>` | Assign `val` or `none` (`nil`) | `expr or default_val`, or guard with `if x != none` |
-
-### Propagating Errors with `try`, Error Traces & Recovering with `or`
-When a function can fail, mark its return type with `!`. Inside any fallible function, `try expr` unwraps the happy path or immediately records the `.cf` callsite frame (`file`, `line`, `fn`) and returns the error to your caller—running any active `defer` blocks in reverse order on the way out. Unhandled errors in `main()` and `cfire test` print the full propagation trace (`err.trace()`, plus `err.file()` / `err.line()` while keeping `err.message()` clean).
-
-When you want to handle an error or provide a fallback right at the call site, use `or`:
+### `try`, Error Traces & `or`
+`try expr` records the `.cf` frame (`file`, `line`, `fn`), runs active `defer` blocks LIFO, and returns the error. Unhandled errors print `err.trace()` (`err.message()` stays clean). Use `or` for inline defaults or diverging recovery blocks:
 
 ```cfire
 package main
@@ -1187,10 +974,10 @@ ep=127.0.0.1:8080 q1=10443 q2=50
 ```
 
 > [!IMPORTANT]
-> **Divergence Rule (`cfire/NON-DIVERGING-OR-BLOCK`)**: When you bind a variable with `x := fallible() or err { ... }`, the `{ ... }` recovery block **must** exit the current control path via `return`, `break`, `continue`, `panic(...)`, or `exit(...)`. That invariant guarantees `x` can never be read in an uninitialized state after the block.
+> **Divergence rule (`cfire/NON-DIVERGING-OR-BLOCK`)**: In `x := fallible() or err { ... }`, the block must exit via `return`, `break`, `continue`, `panic(...)`, or `exit(...)`.
 
 ### No Null Values: Absence Is `T?`
-A `cfire` value is never null, because there are no raw pointers to be null. A value that may be absent has type `T?`. Reading through one without unwrapping is a compile-time error: `cfire/UNWRAPPED-OPTIONAL` for an expression such as `find(id).id`, and the flow-sensitive `cfire/NULL-DEREF` for a `T?` variable until a branch proves it present (`if s != none`, an early `return`, `assert(s != none)`). Unwrap with `if x := opt { ... }` or `or` (`try` only propagates `T!` errors; promote `T?` to `T!` with `.or_error(...)`):
+Accessing a `T?` without unwrapping fails with `cfire/UNWRAPPED-OPTIONAL` or `cfire/NULL-DEREF` until narrowed (`if x := opt`, `if opt != none`, early `return`, `assert(opt != none)`):
 
 ```cfire
 package main
@@ -1224,14 +1011,10 @@ fn main() {
 active=42 empty=-1
 ```
 
-### Choosing `T!` vs `T?` and Bridging with `.or_error` / `.ignore_error`
-`cfire` enforces a single, non-duplicated error-vs-optional contract across the entire standard library:
-- **Use `T!` whenever invalid input or runtime failure can happen**: every parser (`i64.parse(s)`, `json.parse[T](s)`, `csv.parse(s)`, `cli.parse[T](args)`), decoder, compiler (`regex.compile`), and I/O operation returns a single canonical `T!` API with a diagnostic `Error`. There are no `try_parse` twin APIs.
-- **Use `T?` strictly for valid absence**: lookups (`m.get(k)`, `os.getenv("KEY")`), searches (`s.index_of(sub)`), and empty-container pops (`xs.pop()`). There are no `*_opt` or sentinel-fallback twins.
-- **Bridge explicitly in either direction**:
-  - `(opt: T?).or_error(msg: str, code: i32 = 0) -> T!`: promotes `none` to an `Error` lazily (the message expression is not evaluated when `opt` is present) so it composes directly with `try`.
-  - `(res: T!).ignore_error() -> T?`: discards an error payload on a non-`void` fallible value to yield `T?`. Calling `.ignore_error()` on `void!` is rejected (`cfire/TYPE-MISMATCH`); use `_ = expr or { }` or `expr or err { ... }`.
-- **Closed pure `.cf` wrapper surface**: raw C++ `std::optional` / `std::expected` member pass-throughs (`.has_value()`, `.value()`, `.value_or(...)`, `.error()`) are rejected in pure `.cf` (`cfire/UNKNOWN-METHOD`); use `cfire`'s own `if v :=`, `or`, `try`, `!= none`, and `match`.
+### Choosing `T!` vs `T?` & Bridging
+- **`T!`**: Parsing (`i64.parse`, `json.parse[T]`, `csv.parse`, `cli.parse[T]`), decoders, regex compile, and I/O (no `try_parse` twins).
+- **`T?`**: Valid absence — lookups (`m.get`, `os.getenv`), searches (`index_of`), pops (`xs.pop()`).
+- **Bridge**: `opt.or_error(msg, code = 0) -> T!` (lazy message); `res.ignore_error() -> T?` (non-`void` only). Raw C++ `.has_value()` / `.value()` / `.value_or()` / `.error()` are rejected (`cfire/UNKNOWN-METHOD`).
 
 ```cfire
 package main
@@ -1258,8 +1041,8 @@ fn main() {
 env=8080 fallback=3000
 ```
 
-### Deterministic Scope Cleanup with `defer` (`cfire/RETURN-IN-DEFER`)
-Whenever you open a file, lock a resource, or spin up a temporary database handle, write its `defer` cleanup on the very next line. `defer <stmt>` and `defer { ... }` schedule cleanup statements to run in last-in, first-out (LIFO) order when the lexical block exits—whether at the closing `}`, an early `return`, or an error propagated via `try`:
+### Deterministic Cleanup with `defer`
+`defer stmt` and `defer { ... }` run LIFO on block exit, early `return`, or `try` error propagation (`return` inside `defer` is rejected: `cfire/RETURN-IN-DEFER`):
 
 ```cfire
 package main
@@ -1297,8 +1080,6 @@ fn main() {
 snapshot_ok
 ```
 
-Each `defer` lowers to a stack-allocated `cfire::ScopeGuard` lambda whose destructor runs deterministically during C++ stack unwinding. Note that placing a `return` statement inside a `defer { ... }` block is rejected at compile time (`cfire/RETURN-IN-DEFER`), because silently hijacking a function's return value during cleanup masks upstream errors.
-
 ---
 
 # Part III: Core Stdlib & Concurrency
@@ -1306,7 +1087,7 @@ Each `defer` lowers to a stack-allocated `cfire::ScopeGuard` lambda whose destru
 ## Chapter 8: Strings, Buffers, Unicode, Regex & Containers
 
 ### UTF-8 Strings, Unicode `char` Scalars & Regular Expressions
-In `cfire`, `str` is an owned UTF-8 buffer (`std::string`). Indexing and slicing operate on Unicode scalar values (code points): `s.length()` returns the scalar count (`i64`), `s[i]` yields a first-class Unicode `char`, `s[a..b]` gives a zero-copy code-point view (`views go in, copies come out`), `s.push(ch)` / `s.pop()` / `s[i] = ch` / `s.replace_range(a, b, repl)` mutate UTF-8 strings safely, and `for ch in s` streams `char`s with zero heap allocation. Character literals use single quotes (`'L'`, `'é'`, `'🦀'`, `'\u{1F980}'`), while ASCII raw-byte literals use `b'L'` (`byte` = `u8`). When protocols or tight byte loops need raw UTF-8 octets, `s.bytes()` returns an $O(1)$ zero-copy `[]byte` view (`str.from_utf8(bs)` and `str.from_utf8_lossy(bs)` convert back):
+`str` is owned UTF-8, indexed by Unicode scalar values (`char`): `s.length()` returns scalar count (`i64`), `s[i]` yields `char`, `s[a..b]` is a zero-copy view, and `for ch in s` streams `char`s. Use single quotes for `char` (`'L'`, `'🦀'`, `'\u{1F980}'`) and `b'L'` for ASCII `byte` (`u8`). Call `s.bytes()` for an $O(1)$ raw `[]byte` view (`str.from_utf8(bs)` / `str.from_utf8_lossy(bs)` convert back):
 
 | Module | Function / Method | Signature | What It Does |
 | :--- | :--- | :--- | :--- |
@@ -1385,8 +1166,8 @@ fn main() {
 dial=25
 ```
 
-### Zero-Copy Byte Access & Compile-Time Bounds Checks
-When you pass buffers to C APIs, socket layers, or SIMD loops, copying a `str` into a new `[]byte` vector just to read its bytes wastes memory bandwidth. A slice of a string or of a `[]T` is a zero-copy view, and a `[]T` or `str` passed to an `import cpp` function lowers to its buffer pointer by itself (Chapter 11), so `.cf` code never handles the raw pointer:
+### Zero-Copy Byte Access & Bounds Checks
+Slices of `str` or `[]T` are zero-copy views; at `import c`/`import cpp` calls they pass as buffer pointers directly (Chapter 11):
 
 | Expression | Receiver | Result | Behavior |
 | :--- | :--- | :--- | :--- |
@@ -1395,9 +1176,7 @@ When you pass buffers to C APIs, socket layers, or SIMD loops, copying a `str` i
 | `xs[a..b]` | `[]T` | `[]T` view | A zero-copy view of elements `a..b` (a `std::span<T>`). |
 | `c_fn(xs)` / `c_fn(s)` | `[]T` / `str` | `T*` / `const char*` | At an `import cpp` call, the buffer pointer the C function expects. |
 
-At the same time, the compiler guards slice/array indexing and arithmetic division against constant-folded bugs before your binary ever runs:
-- **`cfire/INDEX-OUT-OF-BOUNDS`**: Rejects negative index expressions (`items[-1]`) or constant indices that exceed a known array/slice length (`arr[5]` on `[4]i32`).
-- **`cfire/DIVIDE-BY-ZERO`**: Rejects integer division (`/`) or remainder (`%`) where the divisor evaluates to constant `0`.
+Compile-time checks catch negative/constant OOB indices (`cfire/INDEX-OUT-OF-BOUNDS`) and constant integer div/mod by zero (`cfire/DIVIDE-BY-ZERO`).
 
 ```cfire
 package main
@@ -1420,8 +1199,8 @@ fn main() {
 bytes=9 first_payload_byte=49 first_sample=0.25
 ```
 
-### Generic Hash & Sorted Collections, Priority Queues, Deques & Sorting
-`core:collections` gives you hash sets & maps (`Set[T]`, `Map[K, V]`), sorted sets & maps (`SortedSet[T]`, `SortedMap[K, V]`), max-first and min-first priority queues, and double-ended ring queues, all constructed via `make(...)`. Sorted containers accept `less:` or `by:` for custom ordering, and both hash and sorted containers accept `unique_by:` or `eq:` + `hash:` for custom uniqueness:
+### Hash & Sorted Collections, Queues, Deques & Sorting
+`core:collections` provides `Set`, `Map`, `SortedSet`, `SortedMap`, `PriorityQueue`, `MinQueue`, and `Deque` via `make(...)`. Sorted types take `less:`/`by:`; hash and sorted types take `unique_by:` or `eq:`+`hash:`:
 
 | Module | Type / Function | Operations / Signature | C++23 Backing |
 | :--- | :--- | :--- | :--- |
@@ -1486,8 +1265,8 @@ min=7 oob=-1 top2x=84 tag=ok:3 idx_of_19=2 max_pq=88 nearest=near:1 front=leader
 
 ## Chapter 9: Filesystem, OS, Time, CLI & Logging
 
-### Streaming File I/O, Clocks & OS Entropy (`core:fs`, `core:time`, `core:rand`)
-Whether your code runs on a Linux server, macOS desktop, or inside the iOS Simulator, `core:fs`, `core:time`, `core:math`, and `core:rand` give you a single system interface (automatically resolving writable `Documents/` sandbox paths and read-only bundle assets when compiled with `--ios`):
+### File I/O, Clocks & Entropy (`core:fs`, `core:time`, `core:rand`)
+One portable interface across Linux, macOS, Windows, and iOS (auto-resolving sandbox `Documents/` and bundle paths on `--ios`):
 
 | Module | Function / Method | Signature | Description |
 | :--- | :--- | :--- | :--- |
@@ -1532,12 +1311,8 @@ fn main() -> void! {
 has_host=true token_bytes=16 hypot=5.0 elapsed>=true
 ```
 
-### Safe Subprocess Execution vs Shell Injection (`cfire/SHELL-INJECTION-RISK`)
-Shelling out via `/bin/sh -c` with string-concatenated arguments (`os.exec("tar -xf " + user_file)`) is one of the oldest remote-code-execution vectors in systems programming: if `user_file` contains `; rm -rf /`, the shell happily runs both commands.
-
-`cfire` enforces subprocess safety at two levels:
-1. **Compile-Time Guard (`cfire/SHELL-INJECTION-RISK`)**: Passing a dynamically concatenated or interpolated string to `os.exec(...)` or `os.exec_output(...)` triggers `cfire/SHELL-INJECTION-RISK` during `cfire check` and `cfire build`.
-2. **Direct `posix_spawnp` Execution (`os.command(binary, args)`)**: Always prefer `os.command(bin, args)`. It spawns the binary directly via `posix_spawnp` without invoking `/bin/sh`, passing each element of `args: []str` as a verbatim `argv` entry and returning `ExecResult { exit_code, stdout, stderr }`:
+### Safe Subprocesses (`cfire/SHELL-INJECTION-RISK`)
+Dynamic strings passed to `os.exec` / `os.exec_output` fail compile-time check with `cfire/SHELL-INJECTION-RISK`. Use `os.command(binary, args)` instead — it invokes `posix_spawnp` directly with no shell:
 
 ```cfire
 package main
@@ -1555,8 +1330,8 @@ fn main() -> void! {
 exit=0 output=hello; uname -a safe-argv
 ```
 
-### Compile-Time CLI Flag Parsing & Structured Logging (`core:cli`, `core:log`)
-Instead of writing imperative flag-parsing loops for every tool, tag a struct with `` `cli:"--flag,-f" env:"VAR" default:"..." desc:"..."` `` and call `cli.parse[T]()`. Pair it with `core:log` to emit leveled logs in human-readable text during local development or structured JSON in production:
+### CLI Parsing & Structured Logging (`core:cli`, `core:log`)
+Tag a struct with `cli:"..."`, `env:"..."`, `default:"..."`, `desc:"..."` and parse via `cli.parse[T]()`:
 
 | Module | Function / Method | Signature | Description |
 | :--- | :--- | :--- | :--- |
@@ -1592,15 +1367,10 @@ fn main() -> void! {
 
 ## Chapter 10: Structured Concurrency & Channels
 
-### Why Unstructured Threads Fail & How `async.scope` Fixes It
-Detached threads (`std::thread::detach`) and fire-and-forget tasks break stack memory safety: if a background thread outlives the function that spawned it, any borrowed stack reference becomes a use-after-free race. To work around that, most C++ codebases end up wrapping everything in `std::shared_ptr` and `std::mutex`.
-
-`cfire` enforces **Lexical Structured Concurrency** via `async.scope(workers: N) |scope| { ... }`:
-1. **Bounded Worker Pool**: Allocates `N` hardware worker threads (`std::jthread`) scoped to the lexical block.
-2. **Mandatory Join Barrier**: The closing `}` of `async.scope` blocks until every task spawned via `scope.spawn || { ... }` finishes.
-3. **Zero-Heap Stack Borrowing**: Because no worker can outlive `async.scope`, tasks can read outer immutable bindings without `shared_ptr` overhead, and hand results back in one of two ways:
-   - **Return them**: `results := async.scope ...` (or `return async.scope ...`) is a `[]T` of the tasks' `return` values, in spawn order.
-   - **Write their own element**: `scope.spawn |mut xs[i]| { xs[i] = v }` gives each task one element, named by the spawning loop's index; the task cannot touch the rest of `xs`, and `xs` cannot be resized until the scope ends (`cfire/SLOT-CAPTURE`).
+### Lexical `async.scope`
+`async.scope(workers: N) |scope| { ... }` creates a bounded worker pool that joins at the closing `}`, so tasks can borrow outer immutable bindings directly without `shared_ptr`:
+- **Return results**: `results := async.scope ...` yields `[]T` in spawn order.
+- **Disjoint writes**: `scope.spawn |mut xs[i]| { ... }` grants exclusive access to one element (`cfire/SLOT-CAPTURE`).
 
 ```cfire
 package main
@@ -1646,8 +1416,8 @@ shards=[10, 20, 30, 40]
 totals=[5, 10, 15, 20]
 ```
 
-### Communicating Across Workers with MPMC Channels (`core:sync`)
-When workers need to stream items through a producer/consumer pipeline rather than write to fixed slice slots, use `make(sync.Channel[T], capacity)`. It provides a typed, thread-safe multi-producer / multi-consumer (`MPMC`) queue that integrates directly with `for item in ch` loops:
+### MPMC Channels (`core:sync`)
+`make(sync.Channel[T], capacity)` provides a typed, thread-safe queue compatible with `for item in ch`:
 
 | Function / Method | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -1687,8 +1457,8 @@ fn main() {
 channel_sum=100
 ```
 
-### Shared State with `Mutex[T]` and `Atomic[T]` (`core:sync`)
-A spawned task may not write a captured variable that other tasks can also reach (`cfire/SPAWN-SHARED-MUT`, `cfire/ESCAPING-CAPTURE-MUT`). When workers really do need one shared value, put it behind a `sync.Mutex[T]` or `sync.Atomic[T]`. Copies of either handle share the same state, so each task captures the handle and goes through its methods:
+### `Mutex[T]` & `Atomic[T]` (`core:sync`)
+Tasks cannot mutate shared outer variables directly (`cfire/SPAWN-SHARED-MUT`, `cfire/ESCAPING-CAPTURE-MUT`). Wrap shared state in `sync.Mutex[T]` or `sync.Atomic[T]`:
 
 | Function / Method | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -1729,8 +1499,8 @@ fn main() {
 total=2001 hits=1000
 ```
 
-### Hierarchical Cancellation & Deadlines (`core:sync/context`)
-Long-running network calls and worker pipelines need cooperative timeouts and cancellation. `core:sync/context` implements hierarchical cancellation tokens where cancelling a parent `Context` automatically cancels all of its child contexts and wakes any blocked `recv_ctx` or `sleep_ctx` calls:
+### Cancellation & Deadlines (`core:sync/context`)
+Cancelling a parent `Context` cancels all children and wakes blocked `recv_ctx` / `sleep_ctx` calls:
 
 | Function / Method | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -1776,18 +1546,27 @@ cancelled=true result= aborted:deadline exceeded
 
 ## Chapter 11: C/C++ Interop & Native Dependencies
 
-### Zero-Wrapper Interop: `import c`, `import cpp` & ABI Coercion
-Because `cfire` compiles to flat C11 (`PureBackend`) and ISO C++23 (`--backend=cpp`), calling C or C++ libraries requires **zero dynamic FFI marshaling, zero wrapper generators (SWIG/bindgen), and zero ABI thunks**. Every `.cf` type lowers to a standard C/C++ layout:
+### Choosing an Interop Strategy
+No FFI marshaling, wrapper generators, or ABI thunks — `cfire` parses headers directly via Clang AST:
 
-| `.cf` Type / Expression | C / C++23 Parameter Type | Boundary Conversion Performed by `cfire` |
+| Mechanism | Backend Impact | Best For |
 | :--- | :--- | :--- |
-| `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool` | `int8_t`..`int64_t`, `uint8_t`..`uint64_t`, `float`, `double`, `bool` | Identical scalar type (0-cost pass-through) |
-| `str` passed to `const char*` | `const char*` | Automatic NUL-terminated pointer coercion (materialized copy when slicing a borrowed view) |
-| `[]T` / `[N]T` / `str` passed to a pointer parameter (`T*`, `const T*`, `void*`) | `T*` | The buffer pointer; byte-sized element types convert (`[]byte` to `char*`) |
-| `mut x: T` passed to scalar out-pointer (`int*`, `double*`) | `T*` | Automatic `&x` out-pointer coercion on `import c` calls; `T&` on `import cpp` |
-| `own[T]` | `T*` via `.release()`, back with `own[T].from_raw(p)` | Hands ownership across the boundary |
+| `import c "hdr.h"` | Stays on fast **Flat-C11** / **LLVM IR** | Plain C headers and `extern "C"` shims over `.c`/`.cpp`/`.mm` code |
+| `import cpp "hdr.hpp"` | Switches to **ISO C++23** (`--backend=cpp`) | C++ classes, templates, overloaded functions, RAII handle wrappers |
+| `build.CC` / `CMake` / `Make` / `Ninja` / `Autotools` | Links cached static archives (`.a`) | Local C/C++/ObjC/Swift source trees & subprojects |
+| `build.Git` / `build.Archive` | Pinned via `cfire.lock` | Remote native dependencies |
 
-Inline `cpp { ... }` blocks have been removed from `cfire`. When you need platform `#ifdef` intrinsics, C++ libraries, or Objective-C++ bridges, place that code in a `.c`, `.cpp`, or `.mm` file, declare it in `build.cf` via `build.CC`, and expose a clean C header imported with `import c "<header.h>"` (stays on the fast Flat-C11 `PureBackend`!):
+### Zero-Wrapper ABI Coercion
+
+| `.cf` Type / Expression | C / C++23 Parameter | Boundary Conversion |
+| :--- | :--- | :--- |
+| `i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool` | Matching scalar | Zero-cost pass-through |
+| `str` → `const char*` | `const char*` | Auto NUL-terminated pointer (copies only if sliced view) |
+| `[]T` / `[N]T` / `str` → `T*` / `void*` | `T*` | Buffer pointer (`[]byte` → `char*`) |
+| `mut x: T` → out-pointer | `T*` / `T&` | Auto `&x` on `import c`; `T&` on `import cpp` |
+| `own[T]` | `T*` | `.release()` / `own[T].from_raw(p)` |
+
+Inline `cpp { ... }` blocks are removed. Put platform `#ifdef`, C++, or Objective-C++ helpers in `.c`/`.cpp`/`.mm` files via `build.CC`, and expose a C header via `import c` to stay on Flat-C11/LLVM IR:
 
 ```c
 // bridge.h
@@ -1809,8 +1588,8 @@ fn main() {
 }
 ```
 
-### Importing C Headers & Using Bitwise Flag Enums (`import cpp`)
-Use `import cpp "<header.h>"` to parse a system or vendor C/C++ header via Clang's JSON AST bridge and expose its functions, structs, enums, and constants under `cpp.` (or an aliased qualifier `import cpp "..." as <alias>`). Preprocessor defines (`Defines`, `build.Define`) and native linker flags (`PkgConfig`, `Libraries`, `Frameworks`, `Includes`) belong declaratively in `build.cf` (or via CLI `--define <K[=V]>` / `-D<K[=V]>` and `--pkg-config <name>`); legacy `@pkg(...)` and `@define(...)` on `import cpp` are retired (`cfire/RETIRED-API`).
+### Importing Headers & Bitwise Flag Enums (`import cpp`)
+Declare preprocessor defines and linker flags in `build.cf` (`defines`, `pkg_config`, `libraries`, `frameworks`, `includes`) or via CLI (`-D`, `--define`, `--pkg-config`). Legacy `@pkg(...)` and `@define(...)` attributes are retired (`cfire/RETIRED-API`). Inspect any foreign header with `cfire inspect "cpp zstd.h"`.
 
 ```cfire
 package main
@@ -1832,35 +1611,27 @@ fn main() {
 # Output:
 hypot_ok=true fmax_ok=true
 ```
-When linking against system or vendor headers that require preprocessor macros or external libraries (such as `_USE_MATH_DEFINES`, `libzstd`, or `raylib`), declare `Defines`, `PkgConfig`, `Libraries`, or `Includes` in `build.cf` instead of attaching `@define(...)` or `@pkg(...)` to the `.cf` import statement:
-
 ```cfire
-package main
+package build
 import "core:build"
 
 app := build.Executable{
-    Name:      "zstd-tool",
-    Entry:     "main.cf",
-    Defines:   { _USE_MATH_DEFINES: "1" },
-    PkgConfig: ["libzstd"],
+    name:       "zstd-tool",
+    entry:      "main.cf",
+    defines:    { _USE_MATH_DEFINES: "1" },
+    pkg_config: ["libzstd"],
 }
 ```
 
-**Bitwise Flag Operators & Formatting on C / Vendor Enums:**
-C libraries (like raylib's `ConfigFlags` or POSIX file flags) frequently use `enum` types as bitmasks. `cfire` supports bitwise operators (`|`, `&`, `^`, `~`, `|=`, `&=`) and `"{flag}"` string formatting directly on C enums without requiring manual integer casts:
+C enum bitflags support `|`, `&`, `^`, `~`, `|=`, `&=`, and formatting directly without casts:
 ```cfire
-// Combine C enum bitflags directly with | and &=
-// With `import cpp "raylib.h" as rl` and `PkgConfig: ["raylib"]` in `build.cf`:
+// With `import cpp "raylib.h" as rl` and `pkg_config: ["raylib"]` in `build.cf`:
 mut flags := rl.ConfigFlags::FLAG_WINDOW_RESIZABLE | rl.ConfigFlags::FLAG_VSYNC_HINT
 flags |= rl.ConfigFlags::FLAG_MSAA_4X_HINT
 ```
 
-Before writing code against a foreign header, run `cfire inspect "cpp zstd.h"` from the terminal to list every discovered symbol and its mapped `.cf` signature.
-
-### Wrapping C Handles with Custom Deleters (Move-Only C++ RAII Shims)
-Safe `.cf` code has no raw pointers (`cfire/RAW-POINTER`), and `own[T].from_raw(p)` is strictly for reclaiming a `T*` that was previously created with `make(own[T], ...)` and detached with `.release()`—never for foreign C handles freed by a library cleanup function such as `sqlite3_close`, `ssh_free`, or `EVP_CIPHER_CTX_free`.
-
-When wrapping a C resource with a custom deleter, put a tiny **move-only C++23 RAII class** in a project C++ header, expose its directory via `Includes` in `build.cf`, import it with `import cpp`, and hold the wrapper **by value** in `.cf` code:
+### Move-Only C++23 RAII Wrappers for Custom Deleters
+Safe `.cf` code has no raw pointers (`cfire/RAW-POINTER`); never pass foreign C handles to `own[T].from_raw(p)`. Wrap handles with custom deleters (`sqlite3_close`, `ssh_free`, etc.) in a move-only C++23 header, expose its folder via `includes` in `build.cf`, import with `import cpp`, and hold by value:
 
 ```cpp
 // csrc/cipher_handle.hpp
@@ -1907,14 +1678,13 @@ private:
 ```
 
 ```cfire
-// With `Includes: ["csrc"]` in `build.cf` and `import cpp "cipher_handle.hpp"`:
+// With `includes: ["csrc"]` in `build.cf` and `import cpp "cipher_handle.hpp"`:
 mut handle := cpp.open_cipher(7)
-// Held by value with zero heap wrapper allocation; `~CipherHandle()` runs `demo_session_free`
-// deterministically when `handle` leaves scope.
+// `~CipherHandle()` runs `demo_session_free` deterministically on scope exit.
 ```
 
-### Non-Owning C/C++ Pointer Aliases (Opaque Handle Pattern)
-When a C/C++ library API exposes a non-owning pointer token (`T*`) that `.cf` only needs to store and pass back to other C functions—such as a handle returned by `app.native_webview_handle()`, an audio device token, or a database cursor—do **not** spell `*T` in `.cf` (`cfire/RAW-POINTER`). Instead, define a `using` type alias or thin opaque struct inside your C++ interop header:
+### Opaque Non-Owning Handle Aliases
+For non-owning C pointer tokens stored and passed back across FFI (e.g. WebView handles, cursors), alias the pointer in a C++ header instead of writing `*T` in `.cf`:
 
 ```cpp
 // csrc/opaque_handle.hpp
@@ -1926,7 +1696,7 @@ using ContextHandle = ForeignContext*;
 Because `import cpp "opaque_handle.hpp"` imports `ContextHandle` as a nominal value handle, `.cf` code can hold and pass `h: cpp.ContextHandle` directly without introducing raw pointer syntax into `.cf`.
 
 ### Orchestrating C, CMake & Make Libraries in `build.cf`
-When your project combines `.cf` code with local C files (`build.CC`), a CMake subproject (`build.CMake`), or a Makefile archive (`build.Make`), declare them in `build.cf` and attach them via `deps`. The build driver compiles each native dependency into `.cfire/cache/deps/`, forwards its `includes` and `defines` to the Clang AST bridge, and links the resulting static archives automatically:
+Declare native deps (`build.CC`, `build.CMake`, `build.Make`) and attach them via `deps`. `cfire` caches static archives in `.cfire/cache/deps/`, forwards `includes`/`defines` to Clang AST, and links automatically:
 
 ```cfire
 package build
@@ -1961,34 +1731,99 @@ app := build.Executable{
 }
 ```
 
-In `main.cf`, import all three headers directly via `import cpp`:
+Import plain C headers with `import c` to stay on Flat-C11 / LLVM IR (use `import cpp` for C++ headers):
 ```cfire
 package main
 
-import cpp "fastcrc.h"
-import cpp "kvstore.h"
-import cpp "vecmath.h"
+import c "fastcrc.h"
+import c "kvstore.h"
+import c "vecmath.h"
 
 fn main() {
     payload := "cfire-hybrid"
-    crc := cpp.fastcrc32(payload, u32(payload.length()))
-    hash := cpp.kv_hash_key(payload)
-    dot := cpp.vm_dot2d(2.0, 3.0, 4.0, 5.0)
+    crc := c.fastcrc32(payload, u32(payload.length()))
+    hash := c.kv_hash_key(payload)
+    dot := c.vm_dot2d(2.0, 3.0, 4.0, 5.0)
     println("crc=0x{:x} kv_hash={} dot={:.1f}", crc, hash, dot)
 }
 ```
 
 ---
 
-## Chapter 12: Testing, Fuzzing, Sanitizers & Diagnostics
+## Chapter 12: Contracts, Verification, Testing & Diagnostics
+
+### Tier 1 Contracts (`requires`, `ensures`, `invariant`, `decreases`)
+Write pure, side-effect-free specifications directly on functions, structs, and loops (`cfire/CONTRACT-ERROR`, `cfire/IMPURE-CONTRACT`, `cfire/EXPENSIVE-OLD-CAPTURE`):
+
+| Clause | Placement | Meaning |
+| :--- | :--- | :--- |
+| `requires expr, ...` | Function signature | Precondition checked on entry. Comma-separated shorthand for multiple clauses. |
+| `ensures [\|r\|] expr, ...` | Function signature | Postcondition checked on return (`\|r\|` binds return value; `old(expr)` captures entry value of `Cloneable` state). |
+| `invariant \|self\| expr` | Struct body | Structural invariant enforced after construction and mutating methods. |
+| `decreases expr` | Function / `for` loop | Non-negative termination measure strictly decreasing per call/iteration. |
+| `forall i in a..b { ... }` / `exists` | Inside contracts | Bounded integer quantifiers over pure predicates. |
+
+```cfire
+package main
+
+type Wallet struct {
+    balance: i64
+    invariant |self| self.balance >= 0
+}
+
+fn (mut w: Wallet) withdraw(amount: i64)
+    requires amount > 0, amount <= w.balance
+    ensures w.balance == old(w.balance) - amount
+{
+    w.balance -= amount
+}
+
+fn clamp_pct(v: i64) -> i64
+    ensures |r| r >= 0 && r <= 100
+{
+    if v < 0 { return 0 }
+    if v > 100 { return 100 }
+    return v
+}
+
+fn main() {
+    mut w := Wallet{balance: 100}
+    w.withdraw(40)
+    println("balance={} pct={}", w.balance, clamp_pct(140))
+}
+```
+```text
+# Output:
+balance=60 pct=100
+```
+
+#### Runtime Contract Modes (`--contracts` / `build.cf`)
+Configure via CLI `--contracts=<mode>` or `contracts: "<mode>"` on `build.Package`, `build.Executable`, or `build.Test`. Default is `enforce` in `DevDebug` (`cfire test`, `cfire run`) and `off` in `Release` (`cfire build`):
+
+| Mode | Checked Clauses | On Failure |
+| :--- | :--- | :--- |
+| `off` | None (zero runtime cost) | — |
+| `requires` | `requires` only | Trap / panic |
+| `requires-invariant` | `requires` + `invariant` | Trap / panic |
+| `observe` | All clauses | Log violation, continue |
+| `enforce` | All clauses (`requires`, `ensures`, `invariant`, `decreases`) | Trap / panic |
+
+When contracts are enabled, `cfire test` also synthesizes `[auto] contract:` fuzz tests using width-aware integer boundary seeds (`MIN`, `MIN+1`, `-1`, `0`, `1`, `MAX-1`, `MAX`, etc.). Pass `--no-contract-fuzz` to skip them.
+
+### Tier 2 Static SMT Verification (`cfire verify`)
+`cfire verify` translates pure contracted functions into SMT-LIB2 verification conditions (auto-hybrid `Int` / auto-`BV64`) and checks them with optional `z3` or `cvc5`:
+
+```bash
+cfire verify src/main.cf
+cfire verify --bv --solver=z3 --timeout-ms=5000 --filter=clamp
+cfire verify --no-cache --json src/main.cf
+```
+- **Default-on safety VCs**: `cast-range` (narrowing/sign-changing casts) and machine-width integer `overflow` (`+`, `-`, `*`, unary `-`, signed `/` / `%`, shifts) are verified **by default** — no extra flag needed.
+- **Explicit arithmetic & casts**: Use `.wrapping_add`/`.wrapping_sub`/`.wrapping_mul`, `.saturating_*`, `.checked_*`, `.wrapping_as[T]()`, `.saturating_as[T]()`, or `.try_as[T]()` when wrapping, clamping, or checked semantics are intentional (emits zero spurious overflow VCs).
+- **Proof caching**: Results cache under `.cfire/verify-cache/` (bypass with `--no-cache`).
 
 ### Unit Tests, Doc-Tests & Resource-Leak Canaries (`cfire test`)
-Testing shouldn't require installing a third-party test framework or maintaining separate CMake test targets. `cfire` builds unit tests, executable doc-tests, automatic JSON round-trip invariants, and OS file-descriptor leak detection directly into `cfire test`:
-
-- **Co-Located `test "name" { ... }` Blocks**: Stripped from production `cfire build` binaries; compiled into a fast test runner during `cfire test`.
-- **Executable Doc-Tests (`///`)**: Any fenced ```` ```cf ```` block inside a `///` doc-comment that calls `assert` or `assert_eq` is automatically extracted and run as part of `cfire test`.
-- **Automatic JSON Round-Trip Invariants**: Importing `core:json` alongside JSON-tagged structs automatically synthesizes `[auto] json round-trip: <Struct>` tests across 16 arbitrary instances.
-- **File-Descriptor Leak Canary**: Every `test` and `fuzz` block snapshots open OS file descriptors before and after execution, failing immediately if a test leaks an unclosed file, socket, or SQLite handle (`missing 'defer file.close()'?`).
+`cfire test` runs co-located `test "name" { ... }` blocks (stripped from `cfire build`), fenced ```` ```cf ```` doc-tests in `///` comments containing `assert`/`assert_eq`, `[auto] json round-trip:` invariants, `[auto] contract:` fuzz tests, and per-test OS file-descriptor leak detection:
 
 ```cfire
 package main
@@ -2031,15 +1866,13 @@ cfire test --filter "base cases"
 cfire test --json
 ```
 
-### Parameterized `test`, `fuzz`, `bench` & CLI / `build.cf` Configuration
-All three test declarations (`test`, `bench`, `fuzz`) share one uniform parameter header `|...|`:
-- **Variations (`|param in expr|`)**: Iterate over literal lists (`["a.txt", "b.txt"]`), integer ranges (`1..=5`), or runtime iterable expressions (`|path in try get_input_files()|`). Multiple `in` parameters form a Cartesian product with isolated sub-cases (`--filter` matches sub-case labels too).
-- **Typed Parameters (`|param: T|` or `|param: T = default|`)**: Bind from repeatable `--arg param=val`, positional arguments after `--`, or `Params` in `build.Test(...)` inside `build.cf` (and override `in` variations cleanly with `--arg param=val`). Inside tests, `os.args()` contains only clean user arguments after `--` with internal `--cfire-*` flags stripped.
-- **Input-Aware Caching (`build.Test`)**: Declare `build.Test("day5", { Entry: "day5.cf", Params: { path: ["day5_sample.txt", "day5_input.txt"] }, Inputs: ["day5_*.txt"], Env: { MODE: "ci" } })` in `build.cf` and run `cfire test day5` / `cfire bench day5`. Changes to `Inputs` files, globs, `Env`, or path-like `--arg`/`--` arguments automatically invalidate cached test results.
+### Parameterized `test`, `fuzz` & `bench`
+All three declarations share `|...|` parameter headers:
+- **Variations (`|param in expr|`)**: Literal lists, ranges (`1..=5`), or runtime iterables (`|path in try get_input_files()|`). Multiple `in` params form a Cartesian product.
+- **Typed params (`|param: T [= default]|`)**: Bind from `--arg key=val`, args after `--`, or `params` in `build.Test` (`os.args()` holds clean user args).
+- **Input-aware caching (`build.Test`)**: Declare `build.Test{ name: "day5", entry: "day5.cf", params: { path: ["day5_sample.txt", "day5_input.txt"] }, inputs: ["day5_*.txt"], env: { MODE: "ci" } }` in `build.cf`. Changes to `inputs`, `env`, or path-like args invalidate cached results.
 
-Hand-written unit tests check the inputs you thought of; property-based `fuzz` blocks find the edge cases you missed. Each `fuzz "name" |...|` block runs 16 deterministic adversarial boundary cases (`0`, `-1`, `INT64_MIN`, `INT64_MAX`, `NaN`, empty/UTF-8/NUL/SQL-quote strings) followed by seeded SplitMix64 PRNG draws across primitives, slices, and user structs, shrinking any failure to a minimal counterexample.
-
-For performance work, `bench "name" |param in [...]|` performs warmup, dynamic batch calibration, and multi-sample statistical timing (`min`, `p50`, `mean ± stddev%`, `p99`, `ops/s`) with `black_box(x)` dead-code-elimination barriers:
+`fuzz "name" |...|` runs 16 boundary seeds plus seeded SplitMix64 draws and shrinks failures. `bench "name" |param in [...]|` reports `min`, `p50`, `mean ± stddev%`, `p99`, and `ops/s` with `black_box(x)`:
 
 ```cfire
 package main
@@ -2067,8 +1900,8 @@ cfire bench
 cfire bench --bench-time 250 --filter "hex encode"
 ```
 
-### Source-Mapped Sanitizers (`--sanitize`) & Auto-Remediation (`cfire fix`)
-When your project mixes `.cf` code with `import c` / `import cpp` headers or `build.CC` native bridges, pass `--sanitize` to `cfire test` or `cfire run`. The compiler links AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) with `#line` directives so any C buffer overflow, use-after-free, or signed integer overflow points directly to the offending `.cf` line:
+### Sanitizers (`--sanitize`) & Auto-Fix (`cfire fix`)
+Pass `--sanitize` to `cfire test` or `cfire run` to link ASan + UBSan with `#line` mapping to `.cf` lines. Run `cfire fix [--dry-run]` to auto-insert missing imports, `mut`/`move` markers, and `match` arms:
 
 ```bash
 cfire test --sanitize
@@ -2210,10 +2043,8 @@ Every diagnostic has a stable `cfire/*` code, shown after the message and emitte
 
 ## Chapter 13: HTTP, SSE, WebSockets & TLS
 
-### One Networking Stack Across Desktop, iOS & WebAssembly
-Writing networking code in C++ usually forces you to choose between a heavyweight library that won't cross-compile to WebAssembly or iOS, and low-level POSIX sockets that don't speak HTTP, TLS 1.3, or WebSockets.
-
-The `core:net` family gives you one API from raw TCP sockets up to HTTP routers, Server-Sent Events (SSE), and RFC 6455 WebSockets—negotiating the native OS transport automatically on each target:
+### Unified Networking Stack
+`core:net*` provides TCP, TLS 1.3, HTTP/1.1, SSE, WebSockets, and local IPC across all targets:
 
 | Module | Primary Types | Desktop (macOS / Linux) | iOS (`--ios`) | Web (`--web`) | Restricted Sandbox Fallback |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -2224,8 +2055,8 @@ The `core:net` family gives you one API from raw TCP sockets up to HTTP routers,
 | `core:net/websocket` | `WebSocket`, `WsPair`, `WsServer`, `Frame` | RFC 6455 frame engine over `TcpStream` / `TlsStream` | RFC 6455 frame engine | RFC 6455 frame engine | In-memory `websocket.pair()` full-duplex channel |
 | `core:net/ipc` | `Listener`, `Conn`, `PeerCred` | Private `0600` `AF_UNIX` streams + `SO_PEERCRED` / `LOCAL_PEERPID` | Owner-only Named Pipes (`PIPE_REJECT_REMOTE_CLIENTS`) + `EqualSid` | Unavailable (`connect` / `listen` return explicit error) | In-process local IPC loop |
 
-### Building an HTTP Router & Streaming SSE (`core:net/http`)
-Let's build an HTTP service with pre-dispatch middleware, parameterized routes (`/users/:id`), and a real-time Server-Sent Events (`/v1/stream`) endpoint. Notice how `router.dispatch(...)` lets you unit-test your entire routing table in memory before binding a live port via `make(http.Server, 0)`:
+### HTTP Router & Streaming SSE (`core:net/http`)
+`router.dispatch(...)` tests middleware and routes in memory; `make(http.Server, 0)` binds an ephemeral loopback port:
 
 | Function / Method | Signature | Description |
 | :--- | :--- | :--- |
@@ -2296,8 +2127,8 @@ Live GET status=200, body={"id":"99","format":"compact"}
 SSE events (2): token:{"chunk":"hello"}
 ```
 
-### Upgrading to WebSockets & Self-Signed TLS 1.3 (`core:net/websocket`, `core:net/tls`)
-Need full-duplex framing or an encrypted local HTTPS server? Register a WebSocket route directly on your HTTP router with `router.ws("/path", ...)`, and synthesize an in-memory RSA-2048 X.509 certificate with `tls.generate_self_signed_pem("localhost")`—no external `openssl` shell scripts or temporary `.pem` files on disk required:
+### WebSockets & Self-Signed TLS 1.3 (`core:net/websocket`, `core:net/tls`)
+Mount WebSockets via `router.ws("/path", ...)` and generate ephemeral in-memory RSA-2048 certs via `tls.generate_self_signed_pem("localhost")`:
 
 | Function / Method | Signature | Description |
 | :--- | :--- | :--- |
@@ -2356,8 +2187,8 @@ WS reply: echo:cfire-frame
 HTTPS status=200, body=TLS-1.3-OK
 ```
 
-### SSH Client, PTY, SFTP & Port Forwarding (`ext:net/ssh`)
-`ext:net/ssh` wraps system `libssh` (required at link time when imported; fails closed when absent) with RAII-managed `Session` and `Channel` handles for SSHv2 command execution, interactive PTY terminals, SFTP file transfers, and TCP port forwarding:
+### SSH, PTY, SFTP & Port Forwarding (`ext:net/ssh`)
+Wraps required system `libssh` with RAII `Session` and `Channel` handles:
 
 | Function / Method | Signature | Description |
 | :--- | :--- | :--- |
@@ -2399,8 +2230,8 @@ fn main() {
 
 ## Chapter 14: JSON, SQLite, Zstd & Cryptography
 
-### Compile-Time JSON Serialization & Schema Synthesis (`core:json`)
-Using the `cfire::reflect<T>` tables generated for every struct (Chapter 6), `core:json` parses and serializes structs, slices, maps, and optional (`T?`) fields directly without building an intermediate DOM—unless you explicitly ask for `json.parse_dynamic(raw)`:
+### Typed JSON & Schema Synthesis (`core:json`)
+Parses and serializes structs, slices, maps, and `T?` directly via compile-time reflection (use `json.parse_dynamic` for untyped DOM):
 
 | Function | Signature | Description |
 | :--- | :--- | :--- |
@@ -2444,11 +2275,11 @@ Schema has properties: true
 Dynamic lookup: name=cpu.load, tag[0]=prod
 ```
 
-### Embedded SQLite WAL, Vector Search & SQL Injection Safety (`ext:db/sqlite`)
-`ext:db/sqlite` embeds SQLite 3 configured with Write-Ahead Logging (`PRAGMA journal_mode=WAL;`), compile-time row-to-struct mapping (`db.query[T]` using `` `sql:"..."` `` or `` `json:"..."` `` tags), atomic transaction scopes (`db.tx`), and SIMD-accelerated vector similarity SQL functions (`vec_cosine_similarity` and `vec_l2_distance`).
+### Embedded SQLite WAL & Vector Search (`ext:db/sqlite`)
+Embeds SQLite 3 in WAL mode with struct row mapping (`sql`/`json` tags), transactions (`db.tx`), and SIMD vector functions (`vec_cosine_similarity`, `vec_l2_distance`).
 
 > [!IMPORTANT]
-> **Compile-Time SQL Injection Prevention (`cfire/SQL-INJECTION-RISK`)**: Never concatenate or interpolate runtime variables into a SQL string (`db.exec("DELETE FROM users WHERE name = '" + user + "'")`). The compiler rejects dynamic string construction inside `db.exec`, `db.query`, and `db.query_one` with `cfire/SQL-INJECTION-RISK`. Always pass runtime values as positional `?1`, `?2` parameters.
+> Dynamic SQL strings in `exec`/`query`/`query_one` fail with `cfire/SQL-INJECTION-RISK`. Bind values via `?1`, `?2`, or use `db.exec_script` for trusted multi-statement migrations.
 
 | Function / Method | Signature | Description |
 | :--- | :--- | :--- |
@@ -2504,8 +2335,7 @@ fn main() -> void! {
 #3 SQLite WAL Engine (cosine=0.9848)
 ```
 
-### Zstandard Compression, AES-256-GCM & Cryptographic Hashing
-When you need to compress telemetry frames, verify webhook signatures in constant time, or encrypt payloads at rest, `ext:compress/zstd`, `core:crypto/*`, and `core:encoding/*` work out of the box with zero external dependencies:
+### Compression, Encryption & Hashing (`ext:compress/zstd`, `core:crypto/*`)
 
 | Module | Function | Signature | Description |
 | :--- | :--- | :--- | :--- |
@@ -2557,20 +2387,18 @@ AES-GCM + Zstd verified: true, HMAC valid: true
 ## Chapter 15: Graphics & Native UI Options
 
 ### Choosing a UI Stack
-`cfire` ships three built-in visual tiers—plus direct C/C++ header interop when you want an external 3D or game engine:
-
 | Need | Use | Platforms |
 | :--- | :--- | :--- |
-| Forms, dashboards, editors, settings, mobile apps | `ext:webui` (Chapter 18) | macOS, iOS, Linux, Windows |
-| Custom immediate-mode 2D GPU canvas, dashboards, games, animations | `ext:gfx/surface` (Metal / OpenGL 3.3 / WebGL2 + CPU parity fallback) | macOS, iOS, Linux, Windows, WebAssembly |
-| Offscreen RGBA8 image generation, SDF drawing, typography, PNG/JPEG codecs | `ext:gfx/raster` (vendored `stb_image` / `stb_truetype`, zero external DLLs) | All targets (incl. headless CI) |
-| External 3D / game C or C++ libraries | `import c` / `import cpp` (e.g. `import cpp "raylib.h" as rl` with `PkgConfig: ["raylib"]` in `build.cf`), built with `build.CC` / `build.CMake` when not installed | Wherever that library builds |
-| Console or networking programs in the browser | `cfire run --web` (`cli` profile); `--web-profile=canvas` gives an HTML5 canvas shell for your own C graphics code | WebAssembly |
+| Forms, dashboards, editors, mobile apps | `ext:webui` (Chapter 18) | macOS, iOS, Linux, Windows |
+| Immediate-mode 2D GPU canvas | `ext:gfx/surface` (Metal / GL 3.3 / WebGL2 + CPU fallback) | macOS, iOS, Linux, Windows, WASM |
+| Offscreen RGBA8 raster & PNG/JPEG | `ext:gfx/raster` (vendored `stb_image` / `stb_truetype`) | All targets |
+| External 3D / game engines (raylib, SDL) | `import c` / `import cpp` + `build.cf` (Chapter 11) | Wherever supported |
+| Browser console / canvas shell | `cfire run --web` (`--web-profile=canvas`) | WebAssembly |
 
-`cfire` no longer bundles raylib or raygui: `import "vendor:raylib"` and `import "vendor:raygui"` report `cfire/RETIRED-API`. raylib is still an ordinary C library, so a program can call it through the C header bridge (Chapter 11); `cfire` just doesn't download, build or test it.
+`vendor:raylib` and `vendor:raygui` are retired (`cfire/RETIRED-API`); import raylib via `import cpp` / `pkg_config` instead.
 
-### Offscreen 2D Rasterization & GPU Surfaces (`ext:gfx/raster` & `ext:gfx/surface`)
-`ext:gfx/raster` renders crisp anti-aliased SDF shapes, 25 vector icons, and UTF-8 `stb_truetype` typography (`FontRole::Sans`, `Mono`, `Bold`, `MonoBold`) into portable RGBA8 images with PNG/JPEG codecs. `ext:gfx/surface` layers an immediate-mode native GPU display loop (adaptive 0/30/120 Hz pacing, `Spring` and `MomentumScroll` physics, custom Metal/GLSL shaders, and texture uploads) directly on top, sharing identical geometry and a deterministic CPU parity path (`render_offscreen(false)`):
+### 2D Rasterizer & GPU Surface (`ext:gfx/raster`, `ext:gfx/surface`)
+`ext:gfx/raster` draws anti-aliased SDF shapes, icons, and UTF-8 text to RGBA8 images. `ext:gfx/surface` adds an adaptive 0/30/120 Hz GPU window loop, physics (`Spring`, `MomentumScroll`), custom shaders, and CPU parity (`render_offscreen(false)`):
 
 | Module | Key Functions / Methods | Description |
 | :--- | :--- | :--- |
@@ -2610,8 +2438,7 @@ fn main() -> void! {
 raster=128x64 png_ok=true surface=256x128
 ```
 
-### Native Tactile Haptics & OS Share Sheets (`ext:haptics` & `ext:platform`)
-For polished desktop and mobile apps, `ext:haptics` provides tactile detents/impulses (`CoreHaptics` + UIKit on iOS, `NSHapticFeedbackManager` on macOS, honest no-op elsewhere), and `ext:platform` bridges native share sheets and file-manager reveal (`Finder`, `Explorer`, `xdg-open`):
+### Tactile Haptics & OS Share (`ext:haptics`, `ext:platform`)
 
 | Module | Functions | Platform Behavior |
 | :--- | :--- | :--- |
@@ -2647,8 +2474,8 @@ fn main() {
 
 ## Chapter 16: Audio Synthesis & Real-Time DSP
 
-### Lock-Free 64-Voice Mixer & Procedural Waveforms (`ext:audio`)
-`ext:audio` gives you a 64-voice lock-free stereo `f32` audio mixer, procedural waveform and SFX generators, ADSR envelope shaping, real-time SPSC ring-buffer streams (`Stream`), master RMS/peak metering, deterministic portable math (`-ffp-contract=off` + libm-free transcendental kernels for identical sample bytes across platforms and backends), and a pure-C++23 RIFF/WAV file codec:
+### Lock-Free 64-Voice Mixer (`ext:audio`)
+64-voice stereo `f32` mixer, procedural SFX, real-time SPSC streams, RIFF/WAV codec, and portable deterministic math (`-ffp-contract=off` + libm-free kernels for identical sample bytes across platforms and backends):
 
 | Target Platform | Hardware Backend | Mixer Architecture | Headless / CI Fallback |
 | :--- | :--- | :--- | :--- |
@@ -2711,8 +2538,8 @@ fn main() -> void! {
 WAV bytes: 9644, frames: 2400, channels: 2, rms>=0: true
 ```
 
-### Procedural Instruments, Layered SFX & Beat Sequencer (`ext:audio/synth`)
-Built directly on `ext:audio`, `ext:audio/synth` ships 40 deterministic, zero-dependency acoustic instrument presets modeled as plain, editable, JSON-serializable profile structs (`DrumProfile`, `KeyProfile`, `PluckProfile`, `VoiceProfile`, `SynthProfile`). Tweak any parameter (`warmth`, `reverb`, `brightness`, `drive`, `formant_shift`, etc.), wrap with `.instrument()`, save/load profiles with `core:json`, and render notes, chords, vowel morphs, or expressive character barks:
+### Instruments, SFX Designer & Sequencer (`ext:audio/synth`)
+40 editable, JSON-serializable instrument profile presets (`DrumProfile`, `KeyProfile`, `PluckProfile`, `VoiceProfile`, `SynthProfile`):
 
 | Profile Family | Struct | Starter Presets (40 Total) |
 | :--- | :--- | :--- |
@@ -2774,8 +2601,7 @@ loop_frames=120000 variants=4 bark_ok=true json_ok=true
 
 ## Chapter 17: LLMs, Multimodal RAG & MCP
 
-### Unified Cloud & On-Device Inference (`ext:ai`)
-`ext:ai` gives you one zero-dependency SDK across OpenAI, Anthropic, Gemini, local Ollama, any OpenAI-compatible server (`vLLM`, `llama-server`), and 100% offline Apple on-device (`NaturalLanguage` / `Vision`) inference:
+### Unified Cloud & Local Inference (`ext:ai`)
 
 | Constructor | Default Base URL | Auth Env Var | Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -2786,8 +2612,8 @@ loop_frames=120000 variants=4 bark_ok=true json_ok=true
 | `ai.local()` / `ai.apple()` | On-device (`NaturalLanguage` / `Vision` / `Tesseract` / SIMD) | None (offline) | Cross-platform on-device `NLEmbedding`/trigram embeddings, `NLLanguageRecognizer`/script classifier, `Vision`/`Tesseract` OCR, local synthesis |
 | `ai.mock(handler)` / `ai.mock_sequence(turns)` | In-memory deterministic test double | None (offline) | Offline unit testing for multi-turn `ai.Agent` tool loops and validation retries |
 
-### Schema-Typed Tool Calling, `validate:"..."` & `generate_struct[T]`
-Because `cfire` reflects struct tags at compile time, you never hand-write JSON Schema strings for LLM tool definitions or structured output extraction. Attach `validate:"..."` constraints (`min`, `max`, `min_len`, `max_len`, `non_empty`, `oneof=a|b|c`) and pass any struct `T` to `ai.tool_def[T](name, desc)`, `client.generate_struct[T](prompt)`, or `agent.run_struct[T](prompt)`:
+### Tool Calling, `validate:"..."` & `generate_struct[T]`
+Struct tags generate JSON Schema directly for `ai.tool_def[T]`, `client.generate_struct[T]`, and `agent.run_struct[T]` (`validate` rules: `min`, `max`, `min_len`, `max_len`, `non_empty`, `oneof=a|b|c`):
 
 ```cfire
 package main
@@ -2823,8 +2649,8 @@ Structured ticket: service=auth-gateway, severity=2
 Lang(FR)=fr, Lang(JA)=ja
 ```
 
-### Offline Document Ingestion & SIMD Vector RAG
-`ai.load_document(path)` and `ai.parse_document(bytes, filename)` extract structured sections (`[]DocumentSection { index, kind, title, text }`) from `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.odp`, `.ods`, `.epub`, `.html`, `.csv`, and `.md` files using a built-in pure-C++23 DEFLATE/ZIP/XML/PDF parser. Combine `ai.chunk_document`, `client.embed(...)` (`ai.local()`), and `ext:db/sqlite` for an offline vector RAG pipeline:
+### Offline Document Parsing & Vector RAG
+`ai.load_document(path)` / `ai.parse_document(bytes, name)` extract sections from `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.odp`, `.ods`, `.epub`, `.html`, `.csv`, and `.md` with zero external deps. Pair with `ai.chunk_document`, `client.embed`, and `ext:db/sqlite`:
 
 ```cfire
 package main
@@ -2866,8 +2692,7 @@ fn main() -> void! {
 Top RAG hit: section #1 'Storage Engine' (score > 0.2: true)
 ```
 
-### Building Model Context Protocol (`McpServer`) Tools
-Want to expose your `cfire` functions as tools inside Claude Desktop, Cursor, or another MCP host? `make(ai.McpServer, name, version)` and `mcp.register_tool[T](...)` wire up schema validation and JSON-RPC 2.0 dispatch in a few lines:
+### MCP Servers (`ai.McpServer`)
 
 ```cfire
 package main
@@ -2897,8 +2722,8 @@ fn main() {
 MCP JSON-RPC response contains SIMD: true
 ```
 
-### Multi-Turn Agent Loops & Self-Correcting Validation (`ai.Agent`)
-Inspired by Pydantic AI, `make(ai.Agent, client, model, system_prompt)` orchestrates multi-turn tool calls, shares tool registries with `ai.McpServer` via `agent.use_mcp(mcp)`, and automatically feeds `validate:"..."` or custom validator errors back to the model to self-correct (`run_struct[Out]`, `run_struct_validated[Out]`):
+### Agent Loops (`ai.Agent`)
+Orchestrates multi-turn tool calls, shares MCP tools via `agent.use_mcp(mcp)`, and retries on `validate:"..."` or custom validator errors:
 
 ```cfire
 package main
@@ -2952,26 +2777,20 @@ Agent report: service=billing, severity=2, env=prod, steps=3
 
 ## Chapter 18: Hybrid Desktop & Mobile Applications (`ext:webui`)
 
-### Why `ext:webui`? Architecture & Zero-Port VFS (`app://localhost/`)
-Shipping a desktop or mobile UI shouldn't require bundling a 150 MB Chromium runtime (Electron) or exposing a localhost TCP port that other local processes can probe.
+### Architecture & Zero-Port VFS (`app://localhost/`)
+Native OS WebView (`WKWebView`, `WebKitGTK`, `WebView2`) bridged to `.cf` over in-process JSON-RPC 2.0 — no bundled Chromium, no TCP port:
+- `app.set_html(html)`: inline single-file UI.
+- `app.embed_asset(path, bytes, mime)`: in-memory virtual files (`mime = ""` auto-detects).
+- `app.serve_dir("ui")`: disk/bundle directory with `..` traversal blocked (`403`).
 
-`import "ext:webui"` gives you a Wails/Tauri-style hybrid application engine built directly on the operating system's native WebView (`WKWebView` on macOS and iOS, `WebKitGTK` on Linux) coupled to your `cfire` backend over an in-process JSON-RPC 2.0 and pub/sub event bridge:
-
-- **Zero-Port Custom URI Scheme (`app://localhost/`)**: Frontend assets are served directly from memory or disk via `WKURLSchemeHandler` (macOS/iOS) and `webkit_web_context_register_uri_scheme` (Linux). No TCP socket is ever bound.
-- **Three Asset Loading Strategies**:
-  1. `app.set_html(html_str)`: Inline a self-contained HTML/CSS/JS document for single-file utilities and tests.
-  2. `app.embed_asset(path, content, mime)`: Register individual virtual files (`"/app.js"`, `"/styles.css"`) in memory (`mime = ""` auto-detects `.html`, `.css`, `.js`, `.mjs`, `.json`, `.svg`, `.wasm`, `.png`, `.ico`).
-  3. `app.serve_dir("ui")`: Serve a directory tree from disk with automatic path-traversal protection (`..` segments are rejected with `403`). At runtime, `serve_dir` automatically resolves relative paths across your working directory (`./ui`), packaged macOS app bundles (`<App>.app/Contents/Resources/ui`), and iOS Simulator/device bundles (`<App>.app/ui`).
-
-Scaffold a complete hybrid app in one command, or run the canonical studio example on desktop or iOS Simulator:
 ```bash
 cfire new my-studio --template webui
 cfire run examples/17-webui-studio/main.cf
 cfire run --ios examples/17-webui-studio/main.cf
 ```
 
-### Typed RPC Bindings (`bind[T]`, `bind_action`, `bind_raw`) & `window.backend`
-When you import `ext:webui`, the compiler automatically emits `cfire::json::parse_struct<T>` and `stringify_struct<T>` reflection bridges for every struct in your package. You can expose backend functions to JavaScript in three ways depending on how structured the call is:
+### Typed RPC (`bind[T]`, `bind_action`, `bind_raw`) & `window.backend`
+Structs auto-bridge via `` `json:"..."` `` tags. Bind handlers in `.cf` and `await window.backend.<name>(arg)` in JS:
 
 | Method | Signature | When to Use It |
 | :--- | :--- | :--- |
@@ -3046,8 +2865,7 @@ fn main() -> void! {
 RPC response: {"channel":1,"peak_pct":85,"clipped":false,"status":"ACTIVE"}
 ```
 
-### Bidirectional Event Bus & Reactive State (`on`, `emit`, `set_state`)
-RPC is great when the user clicks a button and waits for a reply, but live telemetry, audio meters, and background progress bars need push events and shared state in both directions:
+### Event Bus & Reactive State (`on`, `emit`, `set_state`)
 
 | Backend (`cfire`) Method | Frontend (`window.runtime`) Counterpart | Behavior |
 | :--- | :--- | :--- |
@@ -3085,8 +2903,7 @@ fn main() {
 state={"playing":true} emitted_count=2 last_topic=transport:ack
 ```
 
-### Frameless Window Chrome, Drag Regions & Native OS Dialogs
-To make a hybrid app feel like a native macOS or Linux tool rather than a browser tab, `ext:webui` gives both your `.cf` backend and `window.runtime` full control over window chrome, custom titlebar drag regions, and native OS file/message dialogs:
+### Window Chrome, Drag Regions & Dialogs
 
 | Window & Dialog API | Signature / Usage | Description |
 | :--- | :--- | :--- |
@@ -3124,11 +2941,9 @@ Release binaries (`cfire build`) follow secure-by-default WebView settings while
 | iOS Safe Areas & Native Escape Hatch | `viewport-fit=cover` / C++ interop | Include `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">` and style against `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` on iOS; use `native_window_handle()`, `native_webview_handle()`, `native_controller_handle()`, and `native_view_controller_handle()` in C++/ObjC++ plugins for direct SDK customization. |
 | Desktop OS Integrations | Automatic | Clicking the macOS Dock icon reopens a hidden or miniaturized window (`"window:reopen"`), and Windows enables Per-Monitor-V2 HiDPI scaling automatically (`SetProcessDpiAwarenessContext` + `WM_DPICHANGED`). |
 
-### Headless & Live Offscreen `WKWebView` Testing (`cfire test`)
-Most WebView frameworks are painful to test in CI because spinning up a visible GUI window hangs headless runners. `ext:webui` gives you two tiers of automated verification inside standard `cfire test` blocks:
-
-1. **Millisecond Headless Contract Tests**: Use `try app.call_rpc(method, json)`, `app.dispatch_event(topic, json)`, `app.resolve_asset_content(path)`, and `app.resolve_asset_mime(path)` to test your RPC serialization, state mutations, and VFS security in memory on every platform.
-2. **Real Offscreen `WKWebView` DOM + JS Integration Tests (`app.run_webview_test(timeout_ms)`)**: On macOS, calling `try app.run_webview_test(3000)` boots a real offscreen `WKWebView`, loads your HTML/CSS/JS over `app://localhost/`, executes your frontend JavaScript against your live `cfire` `app.bind[T]` handlers, and waits up to `timeout_ms` for your script to set `window.__TEST_PASSED = true` (or fails immediately with `window.__TEST_ERROR`):
+### Headless & Offscreen `WKWebView` Testing
+1. **Headless**: `app.call_rpc`, `app.dispatch_event`, `app.resolve_asset_content`, `app.resolve_asset_mime`.
+2. **Live offscreen `WKWebView` (macOS)**: `app.run_webview_test(timeout_ms)` runs JS against live `app.bind[T]` handlers until `window.__TEST_PASSED = true` (or fails on `window.__TEST_ERROR`):
 
 ```cfire
 package main
@@ -3178,7 +2993,6 @@ rpc="{\"reply\":\"studio!\"}" mime=text/html; charset=utf-8 webview_test=PASSED
 ## Chapter 19: Production Patterns, Cloud Services & Canonical Examples
 
 ### Blueprint: RAG + HTTP/JSON Microservice
-Let's pull `ext:db/sqlite` (WAL mode + SIMD vector search), `ext:ai` (local embeddings), `core:json` (compile-time struct serialization), and `core:net/http` (pattern-matched HTTP router) together into a single, zero-dependency microservice:
 
 ```cfire
 package main
@@ -3243,8 +3057,8 @@ fn main() -> void! {
 HTTP 200 -> top hit: 'Lock-Free Audio'
 ```
 
-### Cloud & Local Service Primitives (`ext:tako`)
-When you want to prototype or test AWS-style cloud workflows—IAM permission evaluation, S3 object buckets, DynamoDB key-value tables, SQS FIFO queues, Secrets Manager, and CloudWatch metrics/alarms—without network credentials or cloud bills, `import "ext:tako"` (scaffolded via `cfire new my-cloud --template tako`) provides an in-memory cloud runtime backed by the built-in `ext:tako` standard module:
+### Local Cloud Primitives (`ext:tako`)
+In-memory IAM, S3, DynamoDB, SQS, Secrets Manager, and CloudWatch primitives (`cfire new my-cloud --template tako`):
 
 ```cfire
 package main
@@ -3272,8 +3086,8 @@ fn main() -> void! {
 s3_etag_ok=true body=zstd-frame-bytes sqs_msg=true received=1
 ```
 
-### Canonical Projects Index (`examples/01-hello-core` – `examples/17-webui-studio`)
-Every project in [`examples/`](../examples) is continuously verified by `make check` and can be run directly from the repository root:
+### Canonical Projects Index
+All projects in [`examples/`](../examples) are verified by `make check`:
 
 | Directory | Title | Core Technologies Demonstrated | Run / Build Command |
 | :--- | :--- | :--- | :--- |

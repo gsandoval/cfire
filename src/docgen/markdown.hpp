@@ -1508,15 +1508,14 @@ window.addEventListener('hashchange', updateChapterFromHash);
         out += "|---|---|---|---|\n";
         for (const auto& fn : mod.functions) {
             std::string desc = fn.summary;
-            if (!fn.guarantees.empty()) desc += " Guarantees: " + fn.guarantees;
-            if (!fn.params.empty()) {
-                desc += " Options:";
-                for (const auto& p : fn.params) {
-                    desc += std::format(" `{}: {}` ({}){}",
-                        p.name, p.type, p.default_val.empty() ? "required" : std::format("default `{}`", p.default_val),
-                        p.summary.empty() ? "" : (": " + p.summary));
-                }
+            if (!fn.guarantees.empty() && fn.guarantees != fn.summary) desc += " Guarantees: " + fn.guarantees;
+            std::string opts;
+            for (const auto& p : fn.params) {
+                if (p.summary.empty()) continue;
+                opts += std::format(" `{}` ({}): {}",
+                    p.name, p.default_val.empty() ? "required" : std::format("default `{}`", p.default_val), p.summary);
             }
+            if (!opts.empty()) desc += " Options:" + opts;
             out += std::format("| `{}` | `{}` | {} | `{}` |\n",
                 fn.cf_sig, fn.cpp_lowering, desc, fn.example);
         }
@@ -1705,21 +1704,31 @@ window.addEventListener('hashchange', updateChapterFromHash);
   - View & Loan Tracking (`cfire/USE-AFTER-FREE`, `cfire/DANGLING-RETURN`, `cfire/DANGLING-TEMPORARY`, `cfire/ITERATOR-INVALIDATION`): Mutating, reallocating, or moving a container while a view borrows from it or while iterating over it, or returning a view into a local/temporary, is rejected at compile time.
   - Type & Boundary Checks (`cfire/RECURSIVE-TYPE`, `cfire/UNSATISFIED-CONSTRAINT`, `cfire/RAW-POINTER`, `cfire/REFERENCE-TYPE`, `cfire/RETIRED-API`, `cfire/NULL-DEREF`): Direct or optional self-recursive value structs without `own[T]`/`shared[T]`/`[]T` indirection, non-matching interface constraints, pure-`.cf` raw pointers or `&T` references, and unguarded pointer dereferences are rejected at compile time.
   - Bounds, Arithmetic, Tags & Injection (`cfire/INDEX-OUT-OF-BOUNDS`, `cfire/DIVIDE-BY-ZERO`, `cfire/INVALID-STRUCT-TAG`, `cfire/SQL-INJECTION-RISK`, `cfire/SHELL-INJECTION-RISK`): Constant OOB indexing, div-by-zero, duplicate struct tags, and string-concatenated SQL/shell calls are diagnosed at compile time.
+- Contracts & Static Verification (`cfire verify`):
+  - Tier 1 clauses (pure, side-effect free; `cfire/CONTRACT-ERROR`, `cfire/IMPURE-CONTRACT`, `cfire/EXPENSIVE-OLD-CAPTURE`): `requires`, `ensures` / `ensures |r|`, `invariant` (structs & loops), `decreases`, `old(expr)`, `forall`/`exists`, plus comma/block multi-clause shorthand.
+  - Runtime modes (`--contracts=off|requires|requires-invariant|observe|enforce` or `build.cf`): `off` in release, `enforce` in `cfire test`; `cfire test` also synthesizes `[auto] contract:` fuzz tests with width-aware integer boundary seeds.
+  - Tier 2 SMT prover (`cfire verify [--bv] [--solver=auto|z3|cvc5] [--timeout-ms=N] [--filter=NAME] [--no-cache] [--json] [path|file.cf]`): auto-hybrid `Int`/auto-`BV64` encoding with `.cfire/verify-cache/` proof caching; `cast-range` and machine-width `overflow` VCs are ON by default. Use `.wrapping_*`, `.saturating_*`, `.checked_*`, `.wrapping_as[T]()`, `.saturating_as[T]()`, or `.try_as[T]()` for intentional wrapping/clamping/checked arithmetic and narrowing casts.
+- Backends & Codegen:
+  - `--backend=auto|c|llvm|cpp` and `--explain-backend`: `auto` compiles eligible pure `.cf` and `import c` projects through Flat-C11 (`PureBackend`) and falls back to ISO C++23 when needed (`import cpp` requires `cpp`). `--backend=llvm` emits direct opaque-pointer LLVM IR to native machine code.
+  - `cfire eject [--backend=auto|c|cpp] <file.cf> [out_dir]` exports standalone C11 (`main.c` + `cfire_c11_rt.h`) by default, or ISO C++23 (`main.cpp` + `runtime/`) for `import cpp` / `--backend=cpp`, plus `CMakeLists.txt`.
 - Foreign C/C++: `import c "hdr.h" [as alias]` (C11 `PureBackend`; pair with `build.CC{ ... }` `.c`/`.cpp`/`.mm` `extern "C"` shims), `import cpp "hdr.hpp" [as alias]` (`--backend=cpp`) (defines in `build.cf` `defines` or CLI `-DK=V`)
 - CLI Tooling:
   - `cfire init [--template cli|tako|webui] [--name <pkg>]` / `cfire new <dir> [--template cli|tako|webui]`: Scaffold a new `cfire` project (`build.cf`, `main.cf`, `main_test.cf`, `.gitignore`)
-  - `cfire run [--web] [--ios] [--pkg-config <name>] [target]`: Run native binary, iOS Simulator (`--ios`), or WebAssembly app (`--web`)
-  - `cfire build [--target wasm|ios-sim|ios] [--portable] [--static] [--universal] [--pkg-config <name>] [--web-profile canvas|cli] [--subsystem gui|cli] [-o <out>] [target]`: Compile native binary, macOS/iOS `.app` bundle, or WebAssembly
+  - `cfire run [--web] [--ios] [--ios-device] [--backend=auto|c|llvm|cpp] [--contracts=<mode>] [--pkg-config <name>] [target]`: Run native binary, iOS Simulator (`--ios`), physical iOS device (`--ios-device`), or WebAssembly app (`--web`)
+  - `cfire build [--target wasm|ios-sim|ios|<triple>] [--backend=auto|c|llvm|cpp] [--explain-backend] [--contracts=<mode>] [--portable] [--static] [--universal] [--ipa] [--pkg-config <name>] [--web-profile canvas|cli] [--subsystem gui|cli] [-o <out>] [target]`: Compile native binary, macOS/iOS `.app`/`.ipa` bundle, or WebAssembly
   - `cfire clean [--cache] [--all] [--dry-run] [--json] [path|build.cf]`: Remove project `.cfire/` & manifest outputs (and marker-guarded OS/XDG user cache with `--cache`)
   - `cfire check [--json] [--fix] [--verify-cpp] [file|dir]`: Workspace-aware type & safety checker with fix-its
-  - `cfire test [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--arg <k=v>] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Unit, fuzz, doc-test, and benchmark runner (caches unchanged suites including declared `Inputs`/path args, filters by changed dependency graph with `--changed`, bypasses result cache with `--no-cache`, and bypasses compiled binary cache with `--no-bin-cache`)
+  - `cfire verify [--bv] [--solver=auto|z3|cvc5] [--timeout-ms=N] [--filter=NAME] [--no-cache] [--json] [path|file.cf]`: Statically prove contracts via optional SMT solver (`z3`/`cvc5`) with default-on `cast-range` and `overflow` VCs
+  - `cfire test [--contracts=<mode>] [--sanitize] [--changed] [--no-cache] [--no-bin-cache] [--fuzz] [--json] [--filter <pat>] [--arg <k=v>] [--fuzz-runs <N>] [--seed <S>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Unit, contract-fuzz, fuzz, doc-test, and benchmark runner (result cache tracks declared `inputs`/path args; `--changed` filters by dependency graph; `--no-cache` bypasses result cache; `--no-bin-cache` bypasses binary cache)
   - `cfire bench [--json] [--filter <pat>] [--arg <k=v>] [--bench-time <ms>] [target|file|dir] [-- args...]`: Statistical benchmark runner
   - `cfire fix [--only <code,...>] [--dry-run] [--json] [file|dir]`: Auto-fixer applying `MachineApplicable` fixes by default (`EditorOnly` assists such as `cfire/PREFER-ENUM` apply with `--only`)
   - `cfire serve [--port <n>] [--no-open] [target|path]`: Built-in static server with WASM MIME & COOP/COEP headers
   - `cfire eject [--backend=auto|c|cpp] <file.cf> [out_dir]`: Export standalone C11 or ISO C++23 + `CMakeLists.txt`
   - `cfire emit-ir [--stage=hir|3a|3b|3c|mir|mono|llvm] <file.cf>` / `cfire emit-cpp <file.cf>`: Dump verified typed HIR, MIR, direct LLVM IR, or emitted ISO C++23
+  - `cfire demangle [--bin <exe>] [sym|log]` (`cfire symbolize`): Demangle crash symbols and resolve DWARF `.cf` `file:line`
   - `cfire outline [--json] [file|dir]`: AST symbol & test/fuzz/bench outline
   - `cfire inspect <target|cfire/CODE>`: Inspect symbol, header, module, or diagnostic rule (`cfire inspect cfire/USE-AFTER-MOVE`)
+  - `cfire config <list|get|set|unset> [key] [val]`: Manage persistent toolchain overrides (`~/.cfire/config.json`)
   - `cfire install [--user|--prefix <dir>|--portable <dir>]`: Install self-relocating `cfire` binary and `runtime/` headers
   - `cfire upgrade [--check] [--version <tag>] [--yes] [--force]` (`cfire self-update`): Check for or apply SHA-256 verified binary & runtime upgrades in place
   - `cfire ide [target|--all|--status] [--global]`: Configure LSP, MCP, and agent rules for supported editors/agents
@@ -1740,21 +1749,24 @@ window.addEventListener('hashchange', updateChapterFromHash);
         if (!mod.type_docs.empty()) {
             md += "Types:\n";
             for (const auto& td : mod.type_docs) {
-                std::string extra = td.guarantees.empty() ? std::string{} : std::format(" Guarantees: {}", td.guarantees);
+                std::string extra = (td.guarantees.empty() || td.guarantees == td.summary)
+                    ? std::string{}
+                    : std::format(" Guarantees: {}", td.guarantees);
                 md += std::format("- `{}`: {}{}\n", td.name, td.summary, extra);
             }
         }
         if (!mod.functions.empty()) {
             md += "Functions & Methods:\n";
             for (const auto& fn : mod.functions) {
-                std::string g = fn.guarantees.empty() ? std::string{} : std::format(" Guarantees: {}", fn.guarantees);
+                std::string g = (fn.guarantees.empty() || fn.guarantees == fn.summary)
+                    ? std::string{}
+                    : std::format(" Guarantees: {}", fn.guarantees);
                 std::string pnote;
-                if (!fn.params.empty()) {
-                    pnote = " Parameters:";
-                    for (const auto& p : fn.params) {
-                        pnote += std::format(" `{}: {}` ({})", p.name, p.type, p.summary);
-                    }
+                for (const auto& p : fn.params) {
+                    if (p.summary.empty()) continue;
+                    pnote += std::format(" `{}`: {}", p.name, p.summary);
                 }
+                if (!pnote.empty()) pnote = " Parameters:" + pnote;
                 if (mod.import_path == "builtin" || fn.name.contains('.')) {
                     md += std::format("- `{}`: {}{}{}\n", fn.cf_sig, fn.summary, g, pnote);
                 } else {

@@ -1001,7 +1001,7 @@ syncCfireThemeBtn();
       Clean systems programming. Native speed. Zero lock-in.
     </h1>
     <p class="subtitle">
-      <strong>cfire</strong> pairs Go/Odin-grade readability with compile-time intent &amp; loan safety, a 40-module <code>core:*</code>/<code>ext:*</code> standard library, and direct Clang AST interop—lowering through typed MIR to <strong>LLVM IR</strong>, <strong>Flat-C11</strong>, or <strong>ISO C++23</strong> across macOS, Linux, Windows, iOS, and standalone WebAssembly.
+      <strong>cfire</strong> pairs Go/Odin readability with static intent checks, optional SMT contract proofs (<code>cfire verify</code>), a 41-module stdlib, and direct C/C++ interop — lowering typed MIR to <strong>LLVM IR</strong>, <strong>Flat-C11</strong>, or <strong>ISO C++23</strong> across macOS, Linux, Windows, iOS, and WebAssembly.
     </p>
 
     <div class="cta-row">
@@ -1075,27 +1075,21 @@ syncCfireThemeBtn();
 
   <div class="grid-3">
     <div class="card">
-      <div class="card-num">01. THE ECOSYSTEM SPECTRUM</div>
+      <div class="card-num">01. ECOSYSTEM</div>
       <h3>Peers &amp; Precedents</h3>
-      <p>
-        <strong>Rust</strong> provides full compile-time borrow checking. <strong>Zig</strong> and <strong>Odin</strong> offer explicit low-level control with clean package systems (<code>core:*</code>). <strong>Go</strong> proves how fast readable syntax and batteries-included networking move teams forward.
-      </p>
+      <p><strong>Rust</strong> brings full borrow checking; <strong>Zig</strong> and <strong>Odin</strong> bring explicit control and clean <code>core:*</code> libraries; <strong>Go</strong> brings readable syntax and built-in networking.</p>
     </div>
 
     <div class="card">
-      <div class="card-num">02. THE SYSTEMS REALITY</div>
-      <h3>Fast Feedback Without Abandoning C/C++</h3>
-      <p>
-        In CLIs, mobile apps, audio DSP, local databases, and native GUIs, C, C++, and OS frameworks remain the native ABI. Raw C++ adds daily ceremony—implicit copies, unannotated mutations, verbose sum types, and brittle build files—while rewriting mature ecosystems slows teams down.
-      </p>
+      <div class="card-num">02. REALITY</div>
+      <h3>Native ABI Without Ceremony</h3>
+      <p>C, C++, and OS frameworks remain the native ABI for CLIs, audio, mobile, and GUIs — without raw C++'s implicit copies, unannotated mutations, or brittle builds.</p>
     </div>
 
     <div class="card">
-      <div class="card-num">03. THE CFIRE DIFFERENTIATOR</div>
-      <h3>Typed MIR, Native Backends &amp; Zero Lock-In</h3>
-      <p>
-        <strong>cfire</strong> lowers Go/Odin-inspired syntax through typed MIR to <strong>LLVM IR</strong> (<code>--backend=llvm</code>), <strong>Flat-C11</strong> (<code>--backend=c</code>), or <strong>ISO C++23</strong> (<code>import cpp</code>)—backed by a precompiled C-ABI + self-hosted <code>.cf</code> stdlib, direct Clang AST header ingestion, and a 1-command exit to standalone C11 or C++23 + CMake via <code>cfire eject</code>.
-      </p>
+      <div class="card-num">03. CFIRE</div>
+      <h3>Typed MIR &amp; Zero Lock-In</h3>
+      <p>Lowers through typed MIR to <strong>LLVM IR</strong>, <strong>Flat-C11</strong>, or <strong>ISO C++23</strong> with direct Clang AST interop and one-command <code>cfire eject</code> to standalone C11 or C++23 + CMake.</p>
     </div>
   </div>
 
@@ -1109,15 +1103,15 @@ syncCfireThemeBtn();
       <div>
         <div class="bento-card-header">
           <span class="material-symbols-outlined bento-icon" aria-hidden="true">shield</span>
-          <span class="bento-tag">STATIC INTENT &amp; LOAN SAFETY</span>
+          <span class="bento-tag">SAFETY &amp; VERIFICATION</span>
         </div>
-        <h3>Call-Site Intent, Loan Tracking &amp; Pattern Hygiene</h3>
+        <h3>Intent Checks, Contracts &amp; <code>cfire verify</code></h3>
         <p>
-          Catches common mutation, move, pointer/view invalidation, null dereference, bounds, and injection mistakes before native codegen: mandatory call-site <code>mut</code>/<code>move</code> markers, loan tracking across container mutations, flow-sensitive null checks, and exhaustive <code>match</code> verification (<code>cfire/*</code> rules).
+          Call-site <code>mut</code>/<code>move</code>, loan tracking, null safety, and exhaustive <code>match</code> — plus Tier 1 contracts (5 runtime modes, auto-fuzzing) and optional <code>z3</code>/<code>cvc5</code> SMT proofs with default-on <code>cast-range</code> and <code>overflow</code> checks.
         </p>
       </div>
       <div class="bento-footer">
-        <code>cfire/MUT-CALLSITE &bull; cfire/USE-AFTER-MOVE &bull; cfire/USE-AFTER-FREE &bull; cfire/NULL-DEREF</code>
+        <code>requires/ensures &bull; --contracts &bull; cfire verify</code>
       </div>
     </div>
 
@@ -1128,13 +1122,13 @@ syncCfireThemeBtn();
           <span class="material-symbols-outlined bento-icon" aria-hidden="true">timer_off</span>
           <span class="bento-tag">DETERMINISM</span>
         </div>
-        <h3>Scoped RAII &amp; Defer Cleanup</h3>
+        <h3>Scoped RAII &amp; Defer</h3>
         <p>
-          Compiles directly to deterministic value semantics, move-only <code>own[T]</code>, reference-counted <code>shared[T]</code>, and lexical <code>defer</code> cleanup with deterministic drop glue and zero garbage collector or managed runtime.
+          Value semantics, move-only <code>own[T]</code>, ref-counted <code>shared[T]</code>, and lexical <code>defer</code> with deterministic drop glue — zero GC.
         </p>
       </div>
       <div class="bento-footer">
-        <code>defer f.close() &bull; own[T] / shared[T] &bull; deterministic drop glue</code>
+        <code>defer f.close() &bull; own[T] / shared[T]</code>
       </div>
     </div>
 
@@ -1143,15 +1137,15 @@ syncCfireThemeBtn();
       <div>
         <div class="bento-card-header">
           <span class="material-symbols-outlined bento-icon" aria-hidden="true">widgets</span>
-          <span class="bento-tag">2-NAMESPACE STDLIB</span>
+          <span class="bento-tag">2-TIER STDLIB</span>
         </div>
-        <h3>Explicit <code>core:*</code> &amp; <code>ext:*</code> Tiers</h3>
+        <h3><code>core:*</code> &amp; <code>ext:*</code></h3>
         <p>
-          <strong><code>core:*</code> (Foundational Core)</strong> provides 28 zero-setup primitives (<code>core:fs</code>, <code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>). <strong><code>ext:*</code> (Domain Extensions)</strong> provides 13 opt-in native C library, graphics, audio, haptics, cloud, WebUI, and AI packages (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>). Any other C or C++ library comes in through <code>import c</code> (Flat-C11 / LLVM) or <code>import cpp</code> (C++23).
+          28 zero-setup <code>core:*</code> modules (JSON, HTTP, IPC, keychain, sync) and 13 opt-in <code>ext:*</code> native modules linked only when imported. External C/C++ libraries use <code>import c</code> or <code>import cpp</code>.
         </p>
       </div>
       <div class="bento-footer">
-        <code>28 core:* (zero setup) &bull; 13 ext:* (opt-in native)</code>
+        <code>28 core:* &bull; 13 ext:*</code>
       </div>
     </div>
 
@@ -1160,15 +1154,15 @@ syncCfireThemeBtn();
       <div>
         <div class="bento-card-header">
           <span class="material-symbols-outlined bento-icon" aria-hidden="true">devices</span>
-          <span class="bento-tag">TYPED MIR &bull; MULTI-BACKEND TARGETS</span>
+          <span class="bento-tag">TYPED MIR &bull; 5 TARGETS</span>
         </div>
-        <h3>LLVM IR, Flat-C11 &amp; C++23 Interop Across 5 Targets</h3>
+        <h3>LLVM IR, Flat-C11 &amp; C++23 Backends</h3>
         <p>
-          Pure <code>.cf</code> code and <code>import c</code> headers compile through verified typed MIR straight to direct <strong>LLVM IR</strong> (<code>--backend=llvm</code>) or <strong>Flat-C11</strong> (<code>--backend=c</code>) against the precompiled C-ABI + self-hosted <code>.cf</code> runtime. Opt into <strong>ISO C++23</strong> seamlessly whenever you need <code>import cpp</code>. Ships across macOS, Linux, Windows, iOS, and standalone <code>wasm32</code> / Emscripten.
+          Pure <code>.cf</code> and <code>import c</code> lower straight to <strong>LLVM IR</strong> (<code>--backend=llvm</code>) or <strong>Flat-C11</strong> (<code>--backend=c</code>); <code>import cpp</code> opts into <strong>ISO C++23</strong>. Targets macOS, Linux, Windows, iOS, and <code>wasm32</code>.
         </p>
       </div>
       <div class="bento-footer">
-        <code>macOS &bull; Linux &bull; Windows &bull; iOS &bull; wasm32 / Emscripten</code>
+        <code>macOS &bull; Linux &bull; Windows &bull; iOS &bull; wasm32</code>
       </div>
     </div>
 
@@ -1177,15 +1171,15 @@ syncCfireThemeBtn();
       <div>
         <div class="bento-card-header">
           <span class="material-symbols-outlined bento-icon" aria-hidden="true">neurology</span>
-          <span class="bento-tag">OPT-IN EXT:* PACKAGES</span>
+          <span class="bento-tag">OPT-IN EXTENSIONS</span>
         </div>
-        <h3>Native WebUI, Graphics, Audio &amp; AI On Demand</h3>
+        <h3>WebUI, Graphics, Audio &amp; AI</h3>
         <p>
-          Import only what you ship: native WebView apps (<code>ext:webui</code>), adaptive 2D GPU surfaces &amp; CPU rasterizers (<code>ext:gfx/surface</code>, <code>ext:gfx/raster</code>), audio DSP &amp; procedural instruments (<code>ext:audio</code>, <code>ext:audio/synth</code>), haptics (<code>ext:haptics</code>), SIMD-vector SQLite (<code>ext:db/sqlite</code>), and unified LLM/MCP clients (<code>ext:ai</code>).
+          Native WebView apps, 2D GPU/CPU surfaces, audio DSP &amp; synth presets, haptics, vector SQLite, and unified LLM/MCP clients on demand.
         </p>
       </div>
       <div class="bento-footer">
-        <code>ext:webui &bull; ext:gfx/* &bull; ext:audio/* &bull; ext:db/sqlite &bull; ext:ai</code>
+        <code>ext:webui &bull; ext:gfx/* &bull; ext:audio/* &bull; ext:ai</code>
       </div>
     </div>
   </div>
@@ -1230,49 +1224,49 @@ $ cd standalone_pkg && cmake -B build && cmake --build build
       </thead>
       <tbody>
         <tr>
-          <td><strong>Compilation Model</strong></td>
-          <td>Direct native compilation (Clang/GCC/MSVC).</td>
-          <td>Syntax-level transpiler to C++20/23 (<code>cppfront</code>).</td>
-          <td>Transpiles to C/C++ (Nim) or C++ (Jakt).</td>
-          <td>Direct LLVM/Cranelift compilation via Cargo.</td>
-          <td>Direct native compilation (Odin LLVM; Go runtime).</td>
-          <td><strong>Typed MIR &rarr; LLVM IR, Flat-C11, or ISO C++23</strong> (precompiled C-ABI + self-hosted <code>.cf</code> stdlib).</td>
+          <td><strong>Compilation</strong></td>
+          <td>Direct native (Clang/GCC/MSVC)</td>
+          <td>Transpiles to C++20/23</td>
+          <td>Transpiles to C/C++</td>
+          <td>LLVM / Cranelift via Cargo</td>
+          <td>LLVM (Odin) / native GC (Go)</td>
+          <td><strong>Typed MIR &rarr; LLVM IR, Flat-C11, or C++23</strong></td>
         </tr>
         <tr>
-          <td><strong>Memory &amp; Safety Model</strong></td>
-          <td>Manual RAII; implicit copies and unannotated mutable refs.</td>
-          <td>Parameter intents (<code>in</code>, <code>inout</code>, <code>out</code>, <code>move</code>) + bounds checks.</td>
-          <td>ORC ref-counting (Nim) or ref-counted/RAII C++ (Jakt).</td>
-          <td>Full compile-time borrow &amp; lifetime checker.</td>
-          <td>Manual allocators (Odin) or tracing GC (Go).</td>
-          <td><strong>Deterministic RAII / drop glue + static safety checks</strong> (call-site <code>mut</code>/<code>move</code>, loan/iterator invalidation, flow-sensitive null checks, bounds, and <code>match</code> exhaustiveness).</td>
+          <td><strong>Safety</strong></td>
+          <td>Manual RAII</td>
+          <td>Intents + bounds checks</td>
+          <td>ORC / RAII C++</td>
+          <td>Full borrow checker</td>
+          <td>Manual (Odin) / GC (Go)</td>
+          <td><strong>RAII + intent/loan + contracts &amp; SMT <code>verify</code></strong></td>
         </tr>
         <tr>
-          <td><strong>C &amp; C++ Interop</strong></td>
-          <td>Native by definition, verbose build wiring.</td>
-          <td>Seamless mixed Cpp1/Cpp2 in the same file.</td>
-          <td>Pragmas/wrappers (<code>{.importcpp.}</code> in Nim; <code>extern</code> in Jakt).</td>
-          <td>Requires <code>unsafe</code> C FFI or <code>cxx</code>/<code>bindgen</code> bridges.</td>
-          <td><code>foreign</code> C blocks (Odin) or <code>cgo</code> overhead (Go).</td>
-          <td><strong>Direct Clang AST header ingestion</strong> (<code>import c</code> on Flat-C11/LLVM + <code>import cpp</code> for C++23) and <code>build.CC</code> <code>.c</code>/<code>.cpp</code>/<code>.mm</code> bridges.</td>
+          <td><strong>C/C++ Interop</strong></td>
+          <td>Native, verbose builds</td>
+          <td>Mixed Cpp1/Cpp2</td>
+          <td>Pragmas / wrappers</td>
+          <td><code>unsafe</code> / <code>cxx</code> / <code>bindgen</code></td>
+          <td><code>foreign</code> / <code>cgo</code></td>
+          <td><strong>Clang AST <code>import c</code> &amp; <code>import cpp</code></strong></td>
         </tr>
         <tr>
-          <td><strong>Standard Library Scope</strong></td>
-          <td>STL only; JSON, HTTP, SQLite require external deps.</td>
-          <td>Uses standard C++ STL directly.</td>
-          <td>Broad stdlib + Nimble (Nim); SerenityOS runtime (Jakt).</td>
-          <td>Minimal <code>std</code>; relies on Cargo ecosystem.</td>
-          <td>Batteries-included <code>core:</code> / <code>vendor:</code> (Odin) and <code>net/http</code> (Go).</td>
-          <td><strong>Explicit <code>core:*</code> &amp; <code>ext:*</code></strong>: 28 zero-setup core modules (<code>core:json</code>, <code>core:net/http</code>, <code>core:net/ipc</code>, <code>core:keychain</code>) + 13 opt-in native extensions (<code>ext:ai</code>, <code>ext:audio</code>, <code>ext:audio/synth</code>, <code>ext:compress/zstd</code>, <code>ext:crypto/sodium</code>, <code>ext:db/sqlite</code>, <code>ext:gfx/raster</code>, <code>ext:gfx/surface</code>, <code>ext:haptics</code>, <code>ext:net/ssh</code>, <code>ext:platform</code>, <code>ext:tako</code>, <code>ext:webui</code>).</td>
+          <td><strong>Stdlib</strong></td>
+          <td>STL only</td>
+          <td>C++ STL</td>
+          <td>Broad + Nimble / SerenityOS</td>
+          <td>Minimal <code>std</code> + Cargo</td>
+          <td><code>core:</code> / <code>net/http</code></td>
+          <td><strong>28 <code>core:*</code> + 13 opt-in <code>ext:*</code></strong></td>
         </tr>
         <tr>
-          <td><strong>Exit Strategy / Lock-In</strong></td>
-          <td>None (already standard C++).</td>
-          <td>Emits <code>.cpp</code>, coupled to <code>cpp2util.h</code>.</td>
-          <td>Generated C/C++ is compiler-internal and not meant for hand maintenance.</td>
-          <td>Committed to Rust/Cargo toolchain.</td>
-          <td>Committed to Odin or Go toolchain.</td>
-          <td><strong><code>cfire eject</code></strong> outputs human-readable <strong>ISO C11</strong> (default) or <strong>ISO C++23</strong> + self-contained <code>CMakeLists.txt</code>.</td>
+          <td><strong>Exit Strategy</strong></td>
+          <td>Already C++</td>
+          <td><code>cpp2util.h</code></td>
+          <td>Internal C/C++</td>
+          <td>Cargo toolchain</td>
+          <td>Odin / Go toolchain</td>
+          <td><strong><code>cfire eject</code> &rarr; C11 / C++23 + CMake</strong></td>
         </tr>
       </tbody>
     </table>
@@ -1321,18 +1315,18 @@ fn main() {
   <div class="roadmap-grid">
     <a class="roadmap-card" href="guide.html#chapter-1">
       <div class="roadmap-num">Chapter 1</div>
-      <h4>Installation &amp; Platform Setup</h4>
-      <p>macOS, Ubuntu/Debian, Fedora/Arch, native Windows (x86_64/arm64) &amp; WSL2, standalone wasm32 &amp; Emscripten, iOS Simulator, and AI Agent MCP setup.</p>
+      <h4>Installation &amp; Setup</h4>
+      <p>Install scripts, source/Docker builds, <code>core:*</code>/<code>ext:*</code> tiers, WASM, iOS, LSP, and MCP.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-2">
       <div class="roadmap-num">Chapter 2</div>
-      <h4>Quickstart &amp; Toolchain Tour</h4>
-      <p>One-shot <code>eval</code>, single-file scripts, multi-backend native binaries (LLVM/C11/C++23), sanitizer verification, and clean CMake ejection.</p>
+      <h4>Quickstart &amp; Backends</h4>
+      <p><code>eval</code>, first program, <code>--backend=auto|c|llvm|cpp</code>, IR dumps, and C11/C++23 <code>eject</code>.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-3">
       <div class="roadmap-num">Chapter 3</div>
-      <h4>Workspaces, CLI &amp; Build System</h4>
-      <p>Declarative <code>build.cf</code>, target matrices (macOS, Linux, Windows, Web, iOS), precompiled C-ABI runtime caching, and CLI command reference.</p>
+      <h4>Workspaces &amp; Build System</h4>
+      <p><code>build.cf</code> v2 manifests, multi-target apps, <code>.appex</code> extensions, and CLI reference.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-4">
       <div class="roadmap-num">Chapter 4</div>
@@ -1371,13 +1365,13 @@ fn main() {
     </a>
     <a class="roadmap-card" href="guide.html#chapter-11">
       <div class="roadmap-num">Chapter 11</div>
-      <h4>C/C++ Interop &amp; Native Dependencies</h4>
-      <p>Clang JSON AST header ingestion (<code>import c</code> for Flat-C11, <code>import cpp</code> for direct C++), automatic string boundary coercion, and <code>build.CC</code> native bridges.</p>
+      <h4>C/C++ Interop &amp; Native Deps</h4>
+      <p><code>import c</code> vs <code>import cpp</code>, RAII wrappers, opaque handles, and <code>build.CC</code>/<code>CMake</code>.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-12">
       <div class="roadmap-num">Chapter 12</div>
-      <h4>Testing, Sanitizers &amp; Diagnostics</h4>
-      <p>Built-in <code>test "..."</code> runner, ASan/UBSan sanitizers (<code>--sanitize</code>), and named <code>cfire/*</code> compiler diagnostic rules.</p>
+      <h4>Contracts, Verification &amp; Testing</h4>
+      <p>Tier 1 contracts, 5 runtime modes, <code>cfire verify</code> SMT proofs, fuzzing, and <code>cfire/*</code> codes.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-13">
       <div class="roadmap-num">Chapter 13</div>
@@ -1391,13 +1385,13 @@ fn main() {
     </a>
     <a class="roadmap-card" href="guide.html#chapter-15">
       <div class="roadmap-num">Chapter 15</div>
-      <h4>Graphics &amp; Native UI Options</h4>
-      <p>Native hybrid apps with <code>ext:webui</code>, cross-platform window surfaces &amp; 2D rasterizers (<code>ext:gfx/surface</code>, <code>ext:gfx/raster</code>), and C/C++ graphics libraries via <code>import c</code> / <code>import cpp</code>.</p>
+      <h4>Graphics &amp; Native UI</h4>
+      <p><code>ext:gfx/raster</code>, GPU <code>ext:gfx/surface</code>, haptics, and OS share sheets.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-16">
       <div class="roadmap-num">Chapter 16</div>
-      <h4>Audio Synthesis &amp; Real-Time DSP</h4>
-      <p>Studio <code>Wave</code> DSP chain, 40 procedural instruments, 3-layer <code>SoundDesign</code>, beat <code>Sequence</code> with stems, multitimbral <code>PolySynth</code>, and 64-voice mixer (<code>ext:audio</code>, <code>ext:audio/synth</code>).</p>
+      <h4>Audio &amp; Real-Time DSP</h4>
+      <p>64-voice mixer, 40 synth presets, <code>SoundDesign</code>, beat <code>Sequence</code>, and <code>PolySynth</code>.</p>
     </a>
     <a class="roadmap-card" href="guide.html#chapter-17">
       <div class="roadmap-num">Chapter 17</div>
@@ -1411,8 +1405,8 @@ fn main() {
     </a>
     <a class="roadmap-card" href="guide.html#chapter-19">
       <div class="roadmap-num">Chapter 19</div>
-      <h4>Production Patterns &amp; Examples</h4>
-      <p>End-to-end architectures, cloud services (<code>ext:tako</code>), canonical projects index (01-hello-core through 17-audio-studio &amp; 17-webui-studio), and best practices.</p>
+      <h4>Patterns &amp; Examples</h4>
+      <p>RAG microservice blueprint, <code>ext:tako</code> cloud primitives, and canonical examples index.</p>
     </a>
   </div>
 
