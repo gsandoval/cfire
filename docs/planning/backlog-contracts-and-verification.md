@@ -1,7 +1,7 @@
-# Lightweight Contracts & Verification Framework (`CF-289` – `CF-299`)
+# Lightweight Contracts & Verification Framework (`CF-289` – `CF-302`)
 
 **Status:** Tier 1 Implemented & Committed (`77a8cc8`) · Tier 2 Implemented (`CF-294` – `CF-298`) · **`CF-299` (`Q121`) Implemented (uncommitted)**  
-**ID Range:** `CF-289` – `CF-299` · **Design Decisions:** `Q116` – `Q121` (locked)  
+**ID Range:** `CF-289` – `CF-302` · **Design Decisions:** `Q116` – `Q121` (locked)  
 **Tiers:** Tier 1 (Executable Contracts + Automatic Property Fuzzing: `CF-289` – `CF-293`) · Tier 2 (Optional Static SMT Verification via `z3`/`cvc5`: `CF-294` – `CF-299`)
 
 ---
@@ -326,7 +326,36 @@ Before promoting `CF-299` to `active.md`, decide:
 
 ---
 
-## 7. Explicit Non-Goals & Quality Gates
+## 7. Future Verification Expansion Backlog (`CF-300` – `CF-302`)
+
+**Status:** Backlog (real gaps discovered while running `cfire verify` against downstream game `KEYR` at `1d27a84` + `CF-299`)
+
+Running `cfire verify src/main.cf` on `KEYR` produced `3 proven, 1 counterexample, 7 unknown` (catching a real `i32` subtraction overflow on `chapter_of_level` at `level_num = -2147483648` in `8.7 ms`, while returning `UNKNOWN` for 7 contracts in `pkg/core/rules.cf`). The three gaps below are concrete compiler/encoder limitations worth tracking:
+
+### `CF-300`: Partial/Opaque Struct Field Projection & Parameter Struct Invariants
+- **Observed gap (`src/verify/smt_encoder.hpp:346-358`, `588-599`):** `declare_param` rejects an entire struct parameter (e.g., `LevelData`) if *any* field is unsupported (`str`, `[]str`, `[][]i32`), even when the function's contracts and body only inspect supported scalar fields (`rows`, `cols`) or slice `.length()`. Additionally, entry `invariant` assumptions are currently emitted only for the method receiver (`recv_st_`), not for plain struct parameters (`lv: LevelData`).
+- **Proposed scope:**
+  1. Model struct fields lazily or as opaque uninterpreted symbols when a field's type is unsupported, failing to `UNKNOWN` only if an unsupported operation is actually evaluated on that field.
+  2. Emit entry `invariant` assumptions for every struct parameter whose invariant clauses encode cleanly (and expose `.length()` as a non-negative `usize`/`i64` symbol even on slices of opaque/struct elements).
+- **KEYR impact:** Would unlock static proofs for `make_initial_grid`, `verify_board`, and `LevelData` bounds/row/col consistency.
+
+### `CF-301`: `f32`/`f64` Finite-Range & Div-Zero Verification + Float/Struct `[auto] contract:` Fuzzing
+- **Observed gap (`src/verify/smt_encoder.hpp:540-564`, `src/ir/lower_impl.hpp`):** `declare_scalar` only supports `bool` and integer primitives, so floating-point helpers (audio gain leveling like `volume_for(level, power, peak)` and layout/pan helpers like `cell_pan` / `safe_content_frame`) cannot be checked statically with `cfire verify`. Similarly, `[auto] contract:` fuzzing seeds integer boundaries well (`CF-299`), but lacks structured float-edge (`NaN`, `±Inf`, `-0.0`, subnormals) and invariant-aware struct generation.
+- **Proposed scope:**
+  1. Add optional finite-range `Real` (or IEEE-754 `(_ FloatingPoint 11 53)` / `(8 24)` behind a solver check) encoding for `f32`/`f64` pure helpers in `smt_encoder.hpp`, covering `div-zero` and finite-bounds VCs.
+  2. Extend `synthesize_contract_fuzz_tests` with targeted float edge values and basic struct construction honoring primitive field ranges.
+- **KEYR impact:** Covers `safe_content_frame`, `centered_btn_rect`, `cell_pan`, and `volume_for`.
+
+### `CF-302`: Multi-Dimensional Slices (`[][]T`), `str` Length/Byte Modeling & Bounded Loop Unrolling
+- **Observed gap (`src/verify/smt_encoder.hpp:571-588`, `939-940`):** `declare_param` accepts only 1D slices of scalar integers (`!tr.elem_type || !is_supported_scalar_int(tr.elem_type->name)`), rejecting `[][]i32` (`count_adjacent_lit`), `[]bool`, and `str` (`line_valid_mask_count`). Any function containing a `for` loop also returns `UNKNOWN: "loop in function body"`.
+- **Proposed scope:**
+  1. Lift `declare_param` to support 1D slices of `bool`, `str` modeled minimally as `(len >= 0, byte array)`, and nested `[][]int` (outer length + per-row length/array).
+  2. Support bounded unrolling for small constant-bound or explicitly guarded loops (e.g., `0..rows` where `rows <= 8`) and/or lightweight user `loop_invariant` clauses.
+- **KEYR impact:** Directly targets `count_adjacent_lit` (`[][]i32`) and `line_valid_mask_count` (`str`, `1..8` loop).
+
+---
+
+## 8. Explicit Non-Goals & Quality Gates
 
 ### Non-Goals
 - Interactive proof tactics or manual lemma scripts (Lean 4 / Coq style).
