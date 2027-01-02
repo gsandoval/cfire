@@ -2546,7 +2546,11 @@ private:
             if (!tref) return std::unexpected(tref.error());
             call.type_args.push_back(std::move(*tref));
             call.make_type_first = true;
-            if (cur().kind == TokenKind::Comma) advance();
+            if (cur().kind == TokenKind::Comma) {
+                advance();
+            } else if (cur().kind != TokenKind::RParen) {
+                return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or ')' after type argument, got '{}'", cur().lexeme)});
+            }
         }
 
         while (cur().kind != TokenKind::RParen && cur().kind != TokenKind::Eof) {
@@ -2554,7 +2558,11 @@ private:
                 Token cl_tok = cur();
                 auto cl = parse_closure_expr();
                 if (!cl) return std::unexpected(cl.error());
-                if (cur().kind == TokenKind::Comma) advance();
+                if (cur().kind == TokenKind::Comma) {
+                    advance();
+                } else if (cur().kind != TokenKind::RParen) {
+                    return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or ')' after call argument, got '{}'", cur().lexeme)});
+                }
                 if (cur().kind != TokenKind::RParen && cur().kind != TokenKind::Eof) {
                     call.args.push_back(CallArg{"", "", make_expr(std::move(*cl), cl_tok.line, cl_tok.col), cl_tok.line, cl_tok.col});
                 } else {
@@ -2575,7 +2583,11 @@ private:
             auto val = parse_expr();
             if (!val) return std::unexpected(val.error());
             call.args.push_back(CallArg{std::move(intent), std::move(label), std::move(*val), arg_tok.line, arg_tok.col});
-            if (cur().kind == TokenKind::Comma) advance();
+            if (cur().kind == TokenKind::Comma) {
+                advance();
+            } else if (cur().kind != TokenKind::RParen) {
+                return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or ')' after call argument, got '{}'", cur().lexeme)});
+            }
         }
         if (auto rp = expect(TokenKind::RParen); !rp) return std::unexpected(rp.error());
         return make_expr(std::move(call), lp.line, lp.col);
@@ -2838,7 +2850,11 @@ private:
                             auto fv = parse_expr();
                             if (!fv) return std::unexpected(fv.error());
                             st.fields.push_back(StructLitField{std::move(fn_name), std::move(*fv)});
-                            if (cur().kind == TokenKind::Comma) advance();
+                            if (cur().kind == TokenKind::Comma) {
+                                advance();
+                            } else if (cur().kind != TokenKind::RBrace) {
+                                return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or '}}' after struct field, got '{}'", cur().lexeme)});
+                            }
                         }
                         if (auto rb = expect(TokenKind::RBrace); !rb) return std::unexpected(rb.error());
                         return make_expr(std::move(st), tok.line, tok.col);
@@ -2887,7 +2903,11 @@ private:
                     auto fv = parse_expr();
                     if (!fv) return std::unexpected(fv.error());
                     st.fields.push_back(StructLitField{std::move(key), std::move(*fv)});
-                    if (cur().kind == TokenKind::Comma) advance();
+                    if (cur().kind == TokenKind::Comma) {
+                        advance();
+                    } else if (cur().kind != TokenKind::RBrace) {
+                        return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or '}}' after field, got '{}'", cur().lexeme)});
+                    }
                 }
                 if (auto rb = expect(TokenKind::RBrace); !rb) return std::unexpected(rb.error());
                 return make_expr(std::move(st), tok.line, tok.col);
@@ -2901,7 +2921,11 @@ private:
                     auto el = parse_expr();
                     if (!el) return std::unexpected(el.error());
                     arr.elements.push_back(std::move(*el));
-                    if (cur().kind == TokenKind::Comma) advance();
+                    if (cur().kind == TokenKind::Comma) {
+                        advance();
+                    } else if (cur().kind != TokenKind::RBracket) {
+                        return std::unexpected(SourceError{std::string(file_), static_cast<int>(cur().line), static_cast<int>(cur().col), std::format("expected ',' or ']' after array element, got '{}'", cur().lexeme)});
+                    }
                 }
                 if (auto rb = expect(TokenKind::RBracket); !rb) return std::unexpected(rb.error());
                 if (arr.elements.empty() && cur().kind == TokenKind::Ident &&

@@ -1,0 +1,8 @@
+package build
+
+fn build(mut b: build.Project) {
+    fast_crc := bexistsuild.CC{
+        dir: "./c_deps/fastcrc",
+    }
+    _ = fast_crc
+}

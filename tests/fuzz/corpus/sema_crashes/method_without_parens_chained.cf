@@ -1,0 +1,18 @@
+package main
+
+import "core:sync/context"
+
+type Box struct {
+    v: i32
+}
+
+fn (self: Box) get_v() -> i32 {
+    return self.v
+}
+
+fn main() {
+    parent := context.background()
+    _ = parent.is_cancelled.reason()
+    b := Box{v: 1}
+    _ = b.get_v.other()
+}

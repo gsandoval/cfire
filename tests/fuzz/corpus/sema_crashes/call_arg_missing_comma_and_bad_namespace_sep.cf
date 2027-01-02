@@ -1,0 +1,6 @@
+package main
+
+fn main() {
+    msg_f32 := "out of range"
+    println("{}", msg_f32.contains("out of range")main::ignore_twopha.contains("i32"))
+}

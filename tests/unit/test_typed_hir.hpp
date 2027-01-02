@@ -409,6 +409,86 @@ fn main() {
 }
 )", "cfire/UNKNOWN-METHOD", "tuple value rejects unknown method");
 
+            // Nightly fuzz strict-IR TypeKind::Unknown regression guards
+            {
+                auto p_arr = cfire::frontend::parse_source("arr_no_comma.cf", "package main\nfn main() {\n    xs := [1, 2 3]\n    _ = xs\n}\n");
+                require(!p_arr.has_value(), "array literal missing comma fails at parse time");
+                auto p_call = cfire::frontend::parse_source("call_no_comma.cf", "package main\nfn f(a: i32, b: i32) {}\nfn main() {\n    f(1 2)\n}\n");
+                require(!p_call.has_value(), "call missing comma fails at parse time");
+            }
+
+            {
+                auto ast = cfire::frontend::parse_source("null_pure_cf.cf", R"(package main
+fn main() {
+    x := null
+    _ = x
+}
+)");
+                require(ast.has_value(), "parse null_pure_cf.cf succeeds");
+                auto chk = cfire::frontend::analyze_resilient(std::move(*ast));
+                bool found = false, has_none_hint = false, has_ir_err = false;
+                for (const auto& d : chk.errors) {
+                    if (d.contains("cfire/UNDECLARED-IDENT")) found = true;
+                    if (d.contains("none")) has_none_hint = true;
+                    if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+                }
+                require(found && has_none_hint && !has_ir_err, "null in pure .cf emits cfire/UNDECLARED-IDENT suggesting 'none'");
+            }
+
+            {
+                auto ast = cfire::frontend::parse_source("nullptr_pure_cf.cf", R"(package main
+fn main() {
+    x := nullptr
+    _ = x
+}
+)");
+                require(ast.has_value(), "parse nullptr_pure_cf.cf succeeds");
+                auto chk = cfire::frontend::analyze_resilient(std::move(*ast));
+                bool found = false, has_none_hint = false, has_ir_err = false;
+                for (const auto& d : chk.errors) {
+                    if (d.contains("cfire/UNDECLARED-IDENT")) found = true;
+                    if (d.contains("none")) has_none_hint = true;
+                    if (d.contains("cfire/IR-VERIFIER-ERROR")) has_ir_err = true;
+                }
+                require(found && has_none_hint && !has_ir_err, "nullptr in pure .cf emits cfire/UNDECLARED-IDENT suggesting 'none'");
+            }
+
+            check_diag("build_unknown_qual_struct.cf", R"(package build
+fn build(mut b: build.Project) {
+    fast_crc := bexistsuild.CC{
+        dir: "./c_deps/fastcrc",
+    }
+    _ = fast_crc
+}
+)", "cfire/UNDECLARED-TYPE", "undeclared qualifier in struct literal emits cfire/UNDECLARED-TYPE");
+
+            check_diag("stdlib_method_without_parens.cf", R"(package main
+import "core:sync/context"
+fn main() {
+    parent := context.background()
+    _ = parent.is_cancelled.reason()
+}
+)", "cfire/INVALID-EXPR", "stdlib method accessed without () emits cfire/INVALID-EXPR");
+
+            check_diag("user_method_without_parens.cf", R"(package main
+type Box struct {
+    v: i32
+}
+fn (self: Box) get_v() -> i32 {
+    return self.v
+}
+fn main() {
+    b := Box{v: 1}
+    _ = b.get_v.other()
+}
+)", "cfire/INVALID-EXPR", "user struct method accessed without () emits cfire/INVALID-EXPR");
+
+            check_diag("bad_namespace_sep_main.cf", R"(package main
+fn main() {
+    _ = main::ignore_twopha.contains("i32")
+}
+)", "cfire/INVALID-EXPR", "non-enum '::' separator in pure .cf emits cfire/INVALID-EXPR");
+
             check_diag("closure_bogus.cf", R"(package main
 fn main() {
     f := || {}

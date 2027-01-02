@@ -1,0 +1,9 @@
+package main
+
+import "./pkg/checksum"
+
+fn main() {
+    cfg := checksum.Config{seed: 1}
+    _ = cfg
+    _ = checksum.crc32_bytes("abc")
+}

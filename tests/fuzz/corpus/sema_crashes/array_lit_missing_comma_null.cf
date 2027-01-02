@@ -1,0 +1,6 @@
+package main
+
+fn main() {
+    xs: []i32 = [1,null 2, 3]
+    _ = xs
+}

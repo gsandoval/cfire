@@ -21,6 +21,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!ast) return 0;
     auto checked = cfire::frontend::analyze(std::move(*ast));
     if (!checked || !checked->errors.empty()) return 0;
+    // Standalone fuzz_lower does not run package_loader, so unloaded relative imports
+    // leave imported package symbols opaque (cfire check rejects them with UNRESOLVED-PACKAGE).
+    for (const auto& imp : checked->ast.imports) {
+        if (!imp.is_foreign() &&
+            (imp.path.starts_with("./") || imp.path.starts_with("../") || imp.path.ends_with(".cf"))) {
+            return 0;
+        }
+    }
     auto prog = cfire::ir::lower_to_ir(*checked, !checked->ast.tests.empty());
     auto verrs = cfire::ir::verify_ir(prog);
     if (verrs.empty()) {

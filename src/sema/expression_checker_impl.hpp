@@ -824,7 +824,6 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::is_builtin_ident_sema(std::string_view name) -> bool {
         return name == "_" || name == "break" || name == "continue" ||
-               name == "nullptr" || name == "null" ||
                name == "println" || name == "print" || name == "eprintln" || name == "eprint" ||
                name == "format" || name == "embed_bytes" || name == "embed_str" || name == "readln" || name == "input" || name == "black_box" ||
                name == "panic" || name == "assert" ||
@@ -846,6 +845,7 @@
 
     CFIRE_SEMA_INLINE auto SemaFnChecker::is_known_identifier_sema(const std::string& name) const -> bool {
         if (cf_.shadowed_default_qualifiers.contains(name)) return false;
+        if (cf_.has_cpp_interop && (name == "nullptr" || name == "null")) return true;
         if (name.empty() || is_builtin_ident_sema(name)) return true;
         if (is_ident_in_scope_sema(name)) return true;
         if (is_namespace_ident_sema(name)) return true;
@@ -2184,6 +2184,10 @@
                     std::string cpp_q = cf_.cpp_qualifiers.empty() ? "cpp" : *cf_.cpp_qualifiers.begin();
                     return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-IDENT", std::format("undeclared identifier '{}'; did you mean '{}.{}'?", id->name, cpp_q, id->name))));
                 }
+                if (id->name == "null" || id->name == "nullptr") {
+                    return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-IDENT",
+                        std::format("'{}' is not a cfire keyword; use 'none' for empty optionals or pointers", id->name))));
+                }
                 return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-IDENT", std::format("undeclared identifier '{}'", id->name))));
             }
             if (!non_value_ctx_exprs_.contains(e) && !is_ident_in_scope_sema(id->name)) {
@@ -2480,6 +2484,10 @@
                                 std::format("unknown type '{}.{}' in package '{}'", qual, rest, rq.pkg_name),
                                 {{"name", st->type_name}})));
                         }
+                    } else if (!is_unresolved_local_pkg_alias_sema(qual)) {
+                        return finalize(emit_error(diag_at(e->line, e->col, "cfire/UNDECLARED-TYPE",
+                            std::format("unknown qualified type '{}'", st->type_name),
+                            {{"name", st->type_name}})));
                     }
                 }
             }
@@ -3603,13 +3611,18 @@
                     if (ns.empty() && catalog_idx.has_namespace(raw_ns)) ns = raw_ns;
                     const std::string canon_owner = ns + "." + base_t;
                     if (!ns.empty() && ns != "build" && catalog_idx.has_closed_methods(canon_owner)) {
-                        const bool ok =
-                            catalog_idx.has_type_field(canon_owner, mem.field) ||
+                        const bool has_field = catalog_idx.has_type_field(canon_owner, mem.field);
+                        const bool has_method =
                             catalog_idx.find_type_method(canon_owner, mem.field) != nullptr ||
                             catalog_idx.find_ns_fn(ns, base_t + "." + mem.field) != nullptr ||
                             cf_.methods.contains(owner + "::" + mem.field) ||
                             cf_.methods.contains(owner + "." + mem.field) ||
                             resolve_member_call_sig(mem) != nullptr;
+                        if (!callee_members_.contains(&mem) && !has_field && has_method) {
+                            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/INVALID-EXPR",
+                                std::format("method '{}.{}' must be called with '()'", canon_owner, mem.field)));
+                        }
+                        const bool ok = has_field || has_method;
                         if (!ok) {
                             if (callee_members_.contains(&mem)) {
                                 const bool is_deprecated_stream =
@@ -3647,9 +3660,20 @@
                 return {};
             }
         }
-        if (cf_.methods.contains(owner + "::" + mem.field) || cf_.methods.contains(owner + "." + mem.field)) return {};
-        if (auto oit = cf_.method_owners.find(mem.field); oit != cf_.method_owners.end() && oit->second.contains(owner)) return {};
-        if (resolve_member_call_sig(mem) != nullptr) return {};
+        bool has_method_owner = false;
+        if (auto oit = cf_.method_owners.find(mem.field); oit != cf_.method_owners.end()) {
+            has_method_owner = oit->second.contains(owner);
+        }
+        const bool is_method =
+            cf_.methods.contains(owner + "::" + mem.field) ||
+            cf_.methods.contains(owner + "." + mem.field) ||
+            has_method_owner ||
+            resolve_member_call_sig(mem) != nullptr;
+        if (is_method) {
+            if (callee_members_.contains(&mem)) return {};
+            return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/INVALID-EXPR",
+                std::format("method '{}.{}' must be called with '()'", owner, mem.field)));
+        }
         if (callee_members_.contains(&mem)) {
             return emit_error(diag_at(line, col > 0 ? col + (mem.is_namespace ? 2 : 1) : col, "cfire/UNKNOWN-METHOD",
                 std::format("unknown {} method '{}'", owner, mem.field),
@@ -4001,7 +4025,7 @@
                     for (char& c : lower_fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     return emit_error(diag_at(line, col, "cfire/DEPRECATED-API", std::format("'os.{}' has been replaced by 'os.{}()' returning an RAII 'fs.File' stream handle", mem.field, lower_fn)));
                 }
-                if (!is_ident_in_scope_sema(obj_id->name) && !is_namespace_ident_sema(obj_id->name) &&
+                if (!mem.is_namespace && !is_ident_in_scope_sema(obj_id->name) && !is_namespace_ident_sema(obj_id->name) &&
                     cf_.fn_sigs.contains(mem.field)) {
                     return {};
                 }
@@ -4185,26 +4209,53 @@
         }
         if (mem.object) non_value_ctx_exprs_.insert(mem.object);
         if (auto r = check_expr(mem.object); !r) return r;
-        if (mem.is_namespace && mem.object && !callee_members_.contains(&mem)) {
+        if (mem.is_namespace && mem.object) {
             const EnumDecl* en = nullptr;
+            bool is_allowed_ns = cf_.has_cpp_interop;
             std::string eprefix;
-            if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node);
-                obj_id && !is_ident_in_scope_sema(obj_id->name)) {
-                if (const auto* hit = resolve_enum_by_prefix_sema(obj_id->name)) {
-                    en = hit;
-                    eprefix = obj_id->name;
+            if (const auto* obj_id = std::get_if<IdentExpr>(&mem.object->node)) {
+                if (is_cpp_qualifier_sema(obj_id->name) || is_vendor_alias_sema(obj_id->name) ||
+                    is_unresolved_local_pkg_alias_sema(obj_id->name)) {
+                    is_allowed_ns = true;
+                } else if (!is_ident_in_scope_sema(obj_id->name)) {
+                    if (const auto* hit = resolve_enum_by_prefix_sema(obj_id->name)) {
+                        en = hit;
+                        eprefix = obj_id->name;
+                    }
                 }
             } else if (const auto* sub_mem = std::get_if<MemberExpr>(&mem.object->node)) {
-                if (const auto* sid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr;
-                    sid && !is_ident_in_scope_sema(sid->name)) {
-                    en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field);
-                    if (!en) {
-                        if (auto eit = cf_.enums.find(sub_mem->field); eit != cf_.enums.end()) en = &eit->second;
+                if (const auto* sid = sub_mem->object ? std::get_if<IdentExpr>(&sub_mem->object->node) : nullptr) {
+                    if (is_cpp_qualifier_sema(sid->name) || is_vendor_alias_sema(sid->name) ||
+                        is_unresolved_local_pkg_alias_sema(sid->name)) {
+                        is_allowed_ns = true;
+                    } else if (!is_ident_in_scope_sema(sid->name)) {
+                        en = resolve_enum_by_prefix_sema(sid->name + "." + sub_mem->field);
+                        if (!en) {
+                            if (auto eit = cf_.enums.find(sub_mem->field); eit != cf_.enums.end()) en = &eit->second;
+                        }
+                        eprefix = sid->name + "." + sub_mem->field;
+                        if (!en) {
+                            const std::string ns = resolve_stdlib_ns_sema(sid->name);
+                            if (!ns.empty() &&
+                                (detail::is_stdlib_enum_name(ns + "." + sub_mem->field) ||
+                                 sub_mem->field == "Level" || sub_mem->field == "OpenMode" || sub_mem->field == "Waveform" ||
+                                 sub_mem->field == "SfxPreset" || sub_mem->field == "SessionMode" ||
+                                 sub_mem->field == "Align" || sub_mem->field == "Icon" ||
+                                 sub_mem->field == "FrameMode" || sub_mem->field == "TouchKind" ||
+                                 sub_mem->field == "SeekWhence" || sub_mem->field == "Provider" ||
+                                 sub_mem->field == "Format" || sub_mem->field == "StatusBarStyle" ||
+                                 sub_mem->field == "FontRole")) {
+                                is_allowed_ns = true;
+                            }
+                        }
                     }
-                    eprefix = sid->name + "." + sub_mem->field;
                 }
             }
-            if (en && mem.field != "from_i32" && mem.field != "from_i64" && mem.field != "from_string") {
+            if (!en && !is_allowed_ns) {
+                return emit_error(diag_at(line, col, "cfire/INVALID-EXPR",
+                    "'::' is only valid for enum variants (e.g. 'Enum::Variant')"));
+            }
+            if (!callee_members_.contains(&mem) && en && mem.field != "from_i32" && mem.field != "from_i64" && mem.field != "from_string") {
                 const EnumVariant* found_v = nullptr;
                 for (const auto& v : en->variants) {
                     if (v.name == mem.field) { found_v = &v; break; }
