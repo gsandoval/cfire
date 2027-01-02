@@ -489,6 +489,30 @@ fn main() {
 }
 )", "cfire/INVALID-EXPR", "non-enum '::' separator in pure .cf emits cfire/INVALID-EXPR");
 
+            check_diag("assert_eq_one_arg.cf", R"(package main
+fn main() {
+    assert_eq(true)
+}
+)", "cfire/WRONG-ARG-COUNT", "assert_eq with 1 arg emits cfire/WRONG-ARG-COUNT");
+
+            check_diag("assert_ne_one_arg.cf", R"(package main
+fn main() {
+    assert_ne(1)
+}
+)", "cfire/WRONG-ARG-COUNT", "assert_ne with 1 arg emits cfire/WRONG-ARG-COUNT");
+
+            check_diag("assert_zero_args.cf", R"(package main
+fn main() {
+    assert()
+}
+)", "cfire/WRONG-ARG-COUNT", "assert with 0 args emits cfire/WRONG-ARG-COUNT");
+
+            check_diag("black_box_zero_args.cf", R"(package main
+fn main() {
+    _ = black_box()
+}
+)", "cfire/WRONG-ARG-COUNT", "black_box with 0 args emits cfire/WRONG-ARG-COUNT");
+
             check_diag("closure_bogus.cf", R"(package main
 fn main() {
     f := || {}

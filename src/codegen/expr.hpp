@@ -827,7 +827,7 @@ inline void parse_fmt_pattern_chunks(
                 return std::format("cfire::detail::make_error_at({}, {}, \"{}\", {}, \"{}\")",
                     emit_ir_arg(get_intent(0), ex.args[0]), emit_ir_arg(get_intent(1), ex.args[1]), esc_file, line, esc_fn);
             }
-            if (ex.op == Op::BlackBox) return std::format("cfire::black_box({})", emit_ir_arg(get_intent(0), ex.args[0]));
+            if (ex.op == Op::BlackBox && !ex.args.empty()) return std::format("cfire::black_box({})", emit_ir_arg(get_intent(0), ex.args[0]));
             if (ex.op == Op::OwnFromRaw) {
                 std::string elem_cpp = ex.extra_cpp;
                 if (e->type.is_valid()) {

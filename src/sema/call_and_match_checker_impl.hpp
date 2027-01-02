@@ -367,6 +367,37 @@
         }
         if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
             id && (id->name == "assert_eq" || id->name == "assert_ne") &&
+            !is_ident_in_scope_sema(id->name)) {
+            if (call.args.size() < 2 || call.args.size() > 3) {
+                if (auto r = emit_error(diag_at(line, col, "cfire/WRONG-ARG-COUNT",
+                    std::format("'{}' requires 2 or 3 arguments (actual, expected [, message]); got {}", id->name, call.args.size()))); !r) return r;
+            }
+        }
+        if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
+            id && (id->name == "assert" || id->name == "assert_true" || id->name == "assert_false" ||
+                   id->name == "assert_ok" || id->name == "assert_err") &&
+            !is_ident_in_scope_sema(id->name)) {
+            if (call.args.empty() || call.args.size() > 2) {
+                if (auto r = emit_error(diag_at(line, col, "cfire/WRONG-ARG-COUNT",
+                    std::format("'{}' requires 1 or 2 arguments (condition [, message]); got {}", id->name, call.args.size()))); !r) return r;
+            }
+        }
+        if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
+            id && id->name == "panic" && !is_ident_in_scope_sema(id->name)) {
+            if (call.args.size() > 1) {
+                if (auto r = emit_error(diag_at(line, col, "cfire/WRONG-ARG-COUNT",
+                    std::format("'panic' requires 0 or 1 argument ([message]); got {}", call.args.size()))); !r) return r;
+            }
+        }
+        if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
+            id && id->name == "black_box" && !is_ident_in_scope_sema(id->name)) {
+            if (call.args.size() != 1) {
+                if (auto r = emit_error(diag_at(line, col, "cfire/WRONG-ARG-COUNT",
+                    std::format("'black_box' requires exactly 1 argument; got {}", call.args.size()))); !r) return r;
+            }
+        }
+        if (const auto* id = std::get_if<IdentExpr>(&call.callee->node);
+            id && (id->name == "assert_eq" || id->name == "assert_ne") &&
             !is_ident_in_scope_sema(id->name) && call.args.size() >= 2) {
             auto is_none_lit = [](const ExprPtr& ex) -> bool {
                 if (!ex) return false;

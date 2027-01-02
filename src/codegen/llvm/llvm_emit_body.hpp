@@ -4639,6 +4639,10 @@
                 return;
             }
             case ir::IrBuiltinOp::Assert: {
+                if (args.empty()) {
+                    record_error("assert requires at least 1 argument in --backend=llvm");
+                    return;
+                }
                 std::string cond = emit_operand(args[0], frontend::TypeId::Bool(), span);
                 std::string c8 = fresh_reg("ac");
                 fn_body_ << std::format("  {} = zext i1 {} to i8\n", c8, cond);
@@ -4655,6 +4659,10 @@
             }
             case ir::IrBuiltinOp::AssertEq:
             case ir::IrBuiltinOp::AssertNe: {
+                if (args.size() < 2) {
+                    record_error("assert_eq/assert_ne requires at least 2 arguments in --backend=llvm");
+                    return;
+                }
                 bool is_eq = (cb.op == ir::IrBuiltinOp::AssertEq);
                 frontend::TypeId lt = operand_type(args[0]);
                 std::string cond;

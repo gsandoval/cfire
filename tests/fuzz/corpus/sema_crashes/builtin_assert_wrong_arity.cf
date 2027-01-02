@@ -1,0 +1,7 @@
+package main
+
+fn main() {
+    assert_eq(true)
+    assert()
+    _ = black_box()
+}
